@@ -2,50 +2,60 @@ extends Node3D
 const NX=24
 const NY=20
 const NZ=24
-const CELL=0.2
-const TANK_HALF=2.4
-const BASE_Y=0.22
+const CELL=.2
+const DT=.05
+const CAP_G=.125
 const GPU=preload("res://gpu_heat.gd")
+const MIST_SHADER=preload("res://shaders/steam.gdshader")
+const SOURCE=Vector3(-2.2,1.20,0)
+const RECEIVER=Vector3(2.2,.25,0)
 var world
 var gpu=GPU.new()
 var gpu_enabled=false
 var camera:Camera3D
-var water_mesh:MeshInstance3D
-var vapor_mesh:MultiMeshInstance3D
-var heater_mesh:MeshInstance3D
-var water_material:StandardMaterial3D
-var heater_material:StandardMaterial3D
+var flasks:Array[Dictionary]=[]
+var profile:PackedFloat32Array
+var tube_path:PackedVector3Array
+var tube_flow:MultiMeshInstance3D
+var flame:MultiMeshInstance3D
+var cooling_jacket:StandardMaterial3D
+var heater_ring:StandardMaterial3D
 var stats_label:Label
 var status_label:Label
 var heater_control:HSlider
+var heater_toggle:CheckButton
 var cooling_control:CheckButton
+var valve_control:CheckButton
+var valve_material:StandardMaterial3D
 var speed_control:HSlider
 var backend_control:OptionButton
 var pause_button:Button
 var paused=false
-var yaw=0.57
-var pitch=0.48
-var distance=10.7
+var yaw=.40
+var pitch=.36
+var distance=17.2
 var accumulator=0.0
 var refresh=0.0
 var tick_ms=0.0
-var last_snapshot:PackedFloat32Array
-var sim_time=0.0
-var smoke=false
+var sim_elapsed=0.0
+var rate_window=0.0
+var rate_sim=0.0
+var actual_rate=0.0
+var render_clock=0.0
 func _ready():
 	if not ClassDB.class_exists("ChemWorld"):
-		push_error("Rust GDExtension ChemWorld missing; run build.ps1")
+		push_error("Rust extension missing; run build.ps1")
 		get_tree().quit(1)
 		return
 	world=ClassDB.instantiate("ChemWorld")
+	profile=world.flask_profile()
 	build_scene()
 	build_ui()
-	# Compute and reference paths must agree on the same heat field.
 	if gpu.setup():
-		world.prepare(1.0,1000.0,0.0)
-		var a:PackedFloat32Array=world.heat_cpu(1.0)
-		var b:PackedFloat32Array=gpu.heat(world.fields(),1.0)
-		var err=0.0
+		world.prepare(DT,1000.,0.)
+		var a:PackedFloat32Array=world.heat_cpu(DT)
+		var b:PackedFloat32Array=gpu.heat(world.fields(),DT)
+		var err=0.
 		if a.size()==b.size():
 			for i in a.size():err=maxf(err,absf(a[i]-b[i]))
 			gpu_enabled=err<0.0002
@@ -55,277 +65,261 @@ func _ready():
 	backend_control.select(1 if gpu_enabled else 0)
 	update_camera()
 	update_visuals()
+	if "--capture-preview" in OS.get_cmdline_user_args():capture_preview.call_deferred()
+	if "--capture-hot" in OS.get_cmdline_user_args():
+		heater_toggle.button_pressed=true
+		speed_control.value=12.
+		capture_hot.call_deferred()
 	if "--smoke-test" in OS.get_cmdline_user_args():
-		for i in 100:
-			step_once(1.0,1500.,0.2)
+		for i in 1200:step_once(DT,1500.,1.)
 		var s:PackedFloat32Array=world.stats()
-		print("CHEMLAB_SMOKE_OK water_g=",s[0]," vapor_g=",s[1]," maxT=",s[3]," GPU=",gpu_enabled)
-		get_tree().quit(0 if s[0]+s[1]>0. and s[1]>0. else 2)
-func mat(color:Color,roughness:float=0.7)->StandardMaterial3D:
-	var m=StandardMaterial3D.new()
-	m.albedo_color=color
-	m.roughness=roughness
-	return m
+		var r:PackedFloat32Array=world.receiver_stats()
+		print("CHEMLAB_DISTILL_OK source_water_g=",s[0]," source_vapor_g=",s[1]," receiver_water_g=",r[0]," receiver_vapor_g=",r[1]," GPU=",gpu_enabled)
+		get_tree().quit(0 if s[0]+s[1]>0. and r[0]+r[1]>0. else 2)
+func mat(c:Color,rough:float=.5)->StandardMaterial3D:
+	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(size:Vector3,pos:Vector3,material:Material)->MeshInstance3D:
-	var mesh=BoxMesh.new()
-	mesh.size=size
-	var instance=MeshInstance3D.new()
-	instance.mesh=mesh
-	instance.material_override=material
-	instance.position=pos
-	add_child(instance)
-	return instance
+	var b=BoxMesh.new();b.size=size
+	var mi=MeshInstance3D.new();mi.mesh=b;mi.material_override=material;mi.position=pos;add_child(mi);return mi
+func cylinder(a:Vector3,b:Vector3,radius:float,material:Material)->MeshInstance3D:
+	var mesh=CylinderMesh.new();mesh.top_radius=radius;mesh.bottom_radius=radius;mesh.height=a.distance_to(b);mesh.radial_segments=32
+	var mi=MeshInstance3D.new();mi.mesh=mesh;mi.material_override=material;mi.position=(a+b)/2.;add_child(mi)
+	var dir=(b-a).normalized()
+	var q=Quaternion(Vector3.UP,dir)
+	mi.quaternion=q
+	return mi
+func glass_material(color:Color)->StandardMaterial3D:
+	var m=mat(color,.12);m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.cull_mode=BaseMaterial3D.CULL_DISABLED;m.metallic=.04;m.disable_receive_shadows=true;m.render_priority=2;return m
+func radius_at(level:float)->float:
+	var f=clampf(level-.5,0.,float(NY-1));var i=floori(f);var j=mini(i+1,NY-1)
+	return lerpf(profile[i],profile[j],f-float(i))*CELL
+func lathe(height_cells:float,material:Material,cap:bool)->ArrayMesh:
+	var st=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES);st.set_material(material)
+	var rings=maxi(1,ceili(height_cells*2.));var segments=64
+	for k in rings:
+		var l0=height_cells*float(k)/float(rings);var l1=height_cells*float(k+1)/float(rings)
+		var r0=radius_at(l0);var r1=radius_at(l1)
+		for i in segments:
+			var a=TAU*float(i)/float(segments);var b=TAU*float(i+1)/float(segments)
+			var p0=Vector3(cos(a)*r0,l0*CELL,sin(a)*r0);var p1=Vector3(cos(b)*r0,l0*CELL,sin(b)*r0)
+			var p2=Vector3(cos(b)*r1,l1*CELL,sin(b)*r1);var p3=Vector3(cos(a)*r1,l1*CELL,sin(a)*r1)
+			var slope=(r0-r1)/maxf(.001,(l1-l0)*CELL);var na=Vector3(cos(a),slope,sin(a)).normalized();var nb=Vector3(cos(b),slope,sin(b)).normalized()
+			vertex(st,p0,na);vertex(st,p1,nb);vertex(st,p2,nb);vertex(st,p0,na);vertex(st,p2,nb);vertex(st,p3,na)
+	if cap:
+		var h=height_cells*CELL;var r=radius_at(height_cells)
+		for i in segments:
+			var a=TAU*float(i)/float(segments);var b=TAU*float(i+1)/float(segments)
+			vertex(st,Vector3(0,h,0),Vector3.UP);vertex(st,Vector3(cos(a)*r,h,sin(a)*r),Vector3.UP);vertex(st,Vector3(cos(b)*r,h,sin(b)*r),Vector3.UP)
+	return st.commit()
+func vertex(st:SurfaceTool,p:Vector3,n:Vector3):st.set_normal(n);st.add_vertex(p)
+func multi_spheres(count:int,material:Material)->MultiMeshInstance3D:
+	var mm=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;mm.use_colors=true
+	var mesh=SphereMesh.new();mesh.radius=.5;mesh.height=1.;mesh.radial_segments=10;mesh.rings=5;mm.mesh=mesh;mm.instance_count=count;mm.visible_instance_count=0
+	var view=MultiMeshInstance3D.new();view.multimesh=mm;view.material_override=material;view.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(view);return view
+func build_flask(center:Vector3,index:int):
+	var glass=glass_material(Color(.55,.79,.88,.065))
+	var body=MeshInstance3D.new();body.mesh=lathe(float(NY),glass,false);body.position=center;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(body)
+	cylinder(center,center+Vector3.UP*.035,radius_at(0.),glass)
+	var rim=glass_material(Color(.65,.87,.96,.45))
+	for height in [0.,float(NY)*CELL]:
+		var r=radius_at(height/CELL);var ring=TorusMesh.new();ring.inner_radius=maxf(.01,r-.035);ring.outer_radius=r+.035;ring.rings=12;ring.ring_segments=64
+		var mi=MeshInstance3D.new();mi.mesh=ring;mi.position=center+Vector3(0,height,0);mi.material_override=rim;add_child(mi)
+	var liquid=mat(Color(.025,.42,.60,.93),.16);liquid.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;liquid.cull_mode=BaseMaterial3D.CULL_DISABLED;liquid.metallic=.12;liquid.render_priority=0
+	var surface=MeshInstance3D.new();surface.position=center;surface.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(surface)
+	var density=ImageTexture3D.new();var blank:PackedFloat32Array;blank.resize(NX*NY)
+	var images:Array[Image]=[]
+	for z in NZ:images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,blank.to_byte_array()))
+	density.create(Image.FORMAT_RF,NX,NY,NZ,false,images)
+	var mist=ShaderMaterial.new();mist.shader=MIST_SHADER;mist.set_shader_parameter("density_tex",density);mist.set_shader_parameter("flask_profile",profile);mist.render_priority=1
+	var volume=BoxMesh.new();volume.size=Vector3.ONE
+	var vol=MeshInstance3D.new();vol.mesh=volume;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=center+Vector3.UP*NY*CELL*.5;vol.material_override=mist;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol)
+	var droplets_material=mat(Color.WHITE,.22);droplets_material.vertex_color_use_as_albedo=true;droplets_material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	var droplets=multi_spheres(12000,droplets_material)
+	flasks.append({"center":center,"liquid":surface,"liquid_material":liquid,"density":density,"drops":droplets,"level":0.,"target":0.,"last_level":-1.,"index":index})
 func build_scene():
-	var env=WorldEnvironment.new()
-	var e=Environment.new()
-	e.background_mode=Environment.BG_COLOR
-	e.background_color=Color("111a24")
-	e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color=Color("c4def6")
-	e.ambient_light_energy=0.75
-	env.environment=e
-	add_child(env)
-	var light=DirectionalLight3D.new()
-	light.rotation_degrees=Vector3(-55,-30,0)
-	light.light_energy=2.0
-	light.shadow_enabled=true
-	add_child(light)
-	var fill=OmniLight3D.new()
-	fill.position=Vector3(-4,5,4)
-	fill.light_color=Color("57aaff")
-	fill.light_energy=1.3
-	fill.omni_range=15.
-	add_child(fill)
-	camera=Camera3D.new()
-	camera.current=true
-	camera.fov=44
-	add_child(camera)
-	var dark=mat(Color("25323f"))
-	var frame=mat(Color("657e92"),0.25)
-	box(Vector3(22,.15,22),Vector3(0,-.22,0),dark)
-	box(Vector3(5.25,.25,5.25),Vector3(0,-.02,0),frame)
-	heater_material=mat(Color("543024"),0.42)
-	heater_material.emission_enabled=true
-	heater_material.emission=Color("ff6320")
-	heater_material.emission_energy_multiplier=0.05
-	heater_mesh=box(Vector3(4.78,.07,4.78),Vector3(0,.15,0),heater_material)
-	for x in [-2.43,2.43]:
-		for z in [-2.43,2.43]:box(Vector3(.055,4.13,.055),Vector3(x,2.26,z),frame)
-	for y in [.19,4.27]:
-		for x in [-2.43,2.43]:box(Vector3(.055,.055,4.88),Vector3(x,y,0),frame)
-		for z in [-2.43,2.43]:box(Vector3(4.88,.055,.055),Vector3(0,y,z),frame)
-	var glass=mat(Color(0.32,0.7,0.86,0.035),0.15)
-	glass.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.cull_mode=BaseMaterial3D.CULL_DISABLED
-	for x in [-2.45,2.45]:
-		var pane=box(Vector3(.008,4.05,4.8),Vector3(x,2.23,0),glass)
-		pane.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for z in [-2.45,2.45]:
-		var pane=box(Vector3(4.8,4.05,.008),Vector3(0,2.23,z),glass)
-		pane.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	water_mesh=MeshInstance3D.new()
-	water_material=mat(Color.WHITE,0.22)
-	water_material.vertex_color_use_as_albedo=true
-	water_material.cull_mode=BaseMaterial3D.CULL_DISABLED
-	water_material.metallic=0.08
-	water_material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_mesh.material_override=water_material
-	water_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(water_mesh)
-	vapor_mesh=MultiMeshInstance3D.new()
-	var mm=MultiMesh.new()
-	mm.transform_format=MultiMesh.TRANSFORM_3D
-	mm.use_colors=true
-	var sph=SphereMesh.new()
-	sph.radius=.5
-	sph.height=1.
-	sph.radial_segments=8
-	sph.rings=4
-	mm.mesh=sph
-	mm.instance_count=NX*NY*NZ
-	mm.visible_instance_count=0
-	vapor_mesh.multimesh=mm
-	var mist=mat(Color.WHITE)
-	mist.vertex_color_use_as_albedo=true
-	mist.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	mist.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-	vapor_mesh.material_override=mist
-	vapor_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(vapor_mesh)
-func label(parent:Control,text_value:String,font_size:int=16,color:Color=Color("b4c7db"))->Label:
-	var l=Label.new()
-	l.text=text_value
-	l.add_theme_font_size_override("font_size",font_size)
-	l.add_theme_color_override("font_color",color)
-	parent.add_child(l)
-	return l
-func button(parent:Control,text_value:String,action:Callable)->Button:
-	var b=Button.new()
-	b.text=text_value
-	b.custom_minimum_size=Vector2(0,34)
-	b.pressed.connect(action)
-	parent.add_child(b)
-	return b
-func slider(parent:Control,min_v:float,max_v:float,initial:float)->HSlider:
-	var s=HSlider.new()
-	s.min_value=min_v
-	s.max_value=max_v
-	s.step=1.
-	s.value=initial
-	s.custom_minimum_size=Vector2(230,28)
-	parent.add_child(s)
-	return s
+	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("131b27");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d0e4fa");e.ambient_light_energy=.7;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;env.environment=e;add_child(env)
+	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-50,-25,0);light.light_energy=2.;light.shadow_enabled=true;add_child(light)
+	var glow=OmniLight3D.new();glow.position=Vector3(3,5,4);glow.light_color=Color("77c4ff");glow.light_energy=3.;glow.omni_range=18.;add_child(glow)
+	camera=Camera3D.new();camera.current=true;camera.fov=44.;add_child(camera)
+	var table=mat(Color("34414e"),.34);box(Vector3(15,.2,7),Vector3(0,-.17,0),table)
+	var steel=mat(Color("78838a"),.24);steel.metallic=.65
+	for pos in [SOURCE,RECEIVER]:
+		for x in [-1.55,1.55]:
+			for z in [-1.15,1.15]:box(Vector3(.09,pos.y,.09),Vector3(pos.x+x,pos.y*.5,z),steel)
+		if pos==RECEIVER:box(Vector3(3.45,.09,3.45),Vector3(pos.x,pos.y-.08,0),steel)
+		else:
+			var ring=TorusMesh.new();ring.inner_radius=1.49;ring.outer_radius=1.65;ring.rings=8;ring.ring_segments=48
+			var mount=MeshInstance3D.new();mount.mesh=ring;mount.position=pos-Vector3.UP*.055;mount.material_override=steel;add_child(mount)
+	# Burner body and orange/blue procedural flame (visual, heater energy remains in Rust).
+	var gas=mat(Color("3b4754"),.3);cylinder(Vector3(SOURCE.x,.03,0),Vector3(SOURCE.x,.30,0),.76,gas);cylinder(Vector3(SOURCE.x,.30,0),Vector3(SOURCE.x,.43,0),.56,steel)
+	heater_ring=mat(Color("ff731d"),.3);heater_ring.emission_enabled=true;heater_ring.emission=Color("ff5f19");heater_ring.emission_energy_multiplier=0.;cylinder(Vector3(SOURCE.x,.43,0),Vector3(SOURCE.x,.48,0),.48,heater_ring)
+	var flame_mat=mat(Color.WHITE);flame_mat.vertex_color_use_as_albedo=true;flame_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;flame_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	flame=multi_spheres(48,flame_mat)
+	build_flask(SOURCE,0);build_flask(RECEIVER,1)
+	var tube_glass=glass_material(Color(.73,.9,.98,.10))
+	# 24*5 mm physical tube at 40 world units per metre. Radius = 2.5*CELL.
+	var start=SOURCE+Vector3.UP*4.15;var end=RECEIVER+Vector3.UP*4.15
+	tube_path=PackedVector3Array([SOURCE+Vector3.UP*4.0,start,start.lerp(end,.18),start.lerp(end,.82),end,RECEIVER+Vector3.UP*4.0])
+	for i in tube_path.size()-1:cylinder(tube_path[i],tube_path[i+1],2.5*CELL,tube_glass)
+	cooling_jacket=glass_material(Color(.16,.56,.77,.12));cylinder(tube_path[2],tube_path[3],.69,cooling_jacket)
+	valve_material=mat(Color("70b7a7"),.3)
+	var valve_pos=tube_path[2].lerp(tube_path[3],.5)
+	cylinder(valve_pos+Vector3(0,-.01,0),valve_pos+Vector3(0,.34,0),.14,valve_material)
+	for f in [0.10,.90]:
+		var p=tube_path[2].lerp(tube_path[3],f)
+		cylinder(p,p+Vector3(0,.42,.18),.09,tube_glass)
+	var flow_mat=mat(Color.WHITE);flow_mat.vertex_color_use_as_albedo=true;flow_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;flow_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	tube_flow=multi_spheres(512,flow_mat)
+	var stand=mat(Color("506574"),.4);box(Vector3(.08,4.6,.08),Vector3(0,2.3,.75),stand);box(Vector3(1.3,.1,1.1),Vector3(0,.05,.75),stand)
+func label(parent:Control,t:String,size:int=16,color:Color=Color("c1d1e0"))->Label:
+	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",size);l.add_theme_color_override("font_color",color);parent.add_child(l);return l
+func button(parent:Control,t:String,action:Callable)->Button:
+	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);parent.add_child(b);return b
+func slider(parent:Control,lo:float,hi:float,step:float,val:float)->HSlider:
+	var s=HSlider.new();s.min_value=lo;s.max_value=hi;s.step=step;s.value=val;s.custom_minimum_size=Vector2(245,25);parent.add_child(s);return s
 func build_ui():
-	var layer=CanvasLayer.new()
-	add_child(layer)
-	var panel=PanelContainer.new()
-	panel.position=Vector2(18,18)
-	panel.custom_minimum_size=Vector2(300,0)
-	var style=StyleBoxFlat.new()
-	style.bg_color=Color(0.04,.07,.11,.94)
-	style.corner_radius_top_left=12
-	style.corner_radius_top_right=12
-	style.corner_radius_bottom_left=12
-	style.corner_radius_bottom_right=12
-	style.content_margin_left=18
-	style.content_margin_right=18
-	style.content_margin_top=16
-	style.content_margin_bottom=16
-	style.border_color=Color("34485b")
-	style.set_border_width_all(1)
-	panel.add_theme_stylebox_override("panel",style)
-	layer.add_child(panel)
-	var v=VBoxContainer.new()
-	v.add_theme_constant_override("separation",8)
-	panel.add_child(v)
-	label(v,"CHEMLAB",27,Color("eff6ff"))
-	label(v,"01  /  WATER & STEAM",13,Color("72c8ee"))
-	label(v,"24 x 20 x 24 cells  |  SI model",13)
-	v.add_child(HSeparator.new())
-	stats_label=label(v,"Starting...",16,Color("deecf5"))
-	status_label=label(v,"CPU reference",12,Color("81c7be"))
-	v.add_child(HSeparator.new())
-	label(v,"Heater power (W)",14)
-	heater_control=slider(v,0,2500,0)
-	var heat_text=label(v,"0 W",13,Color("ed9c6e"))
-	heater_control.value_changed.connect(func(value):heat_text.text="%.0f W"%value)
-	button(v,"Heat 1500 W",func():heater_control.value=1500.)
-	cooling_control=CheckButton.new()
-	cooling_control.text="Cool chamber walls"
-	v.add_child(cooling_control)
-	button(v,"Add 10 g water",func():world.add_water(12,12,10.))
-	label(v,"Time scale",14)
-	speed_control=slider(v,1,25,10)
-	var speed_text=label(v,"10x",13)
-	speed_control.value_changed.connect(func(value):speed_text.text="%.0fx"%value)
-	backend_control=OptionButton.new()
-	backend_control.add_item("CPU reference",0)
-	backend_control.add_item("GPU heat / CPU transport",1)
-	backend_control.item_selected.connect(func(ind):gpu_enabled=(ind==1 and gpu.available))
-	v.add_child(backend_control)
+	var layer=CanvasLayer.new();add_child(layer)
+	var panel=PanelContainer.new();panel.position=Vector2(18,18);panel.custom_minimum_size=Vector2(310,0)
+	var style=StyleBoxFlat.new();style.bg_color=Color(.035,.065,.10,.94);style.corner_radius_top_left=14;style.corner_radius_top_right=14;style.corner_radius_bottom_left=14;style.corner_radius_bottom_right=14;style.content_margin_left=16;style.content_margin_right=16;style.content_margin_top=13;style.content_margin_bottom=13;style.border_color=Color("354c60");style.set_border_width_all(1);panel.add_theme_stylebox_override("panel",style);layer.add_child(panel)
+	var v=VBoxContainer.new();v.add_theme_constant_override("separation",5);panel.add_child(v)
+	label(v,"CHEMLAB",25,Color("eef7ff"));label(v,"02  /  DISTILLATION",13,Color("7acceb"));label(v,"Water, vapor and energy transport",12);v.add_child(HSeparator.new())
+	stats_label=label(v,"Starting...",15,Color("e4f0fa"));status_label=label(v,"CPU reference",12,Color("8ad3ba"));v.add_child(HSeparator.new())
+	heater_toggle=CheckButton.new();heater_toggle.text="Burner ON / OFF";v.add_child(heater_toggle)
+	heater_control=slider(v,100,2500,50,1500);var heat_text=label(v,"1500 W",12,Color("f5a77f"));heater_control.value_changed.connect(func(value):heat_text.text="%.0f W"%value)
+	cooling_control=CheckButton.new();cooling_control.text="Condenser cooling";cooling_control.button_pressed=true;v.add_child(cooling_control)
+	valve_control=CheckButton.new();valve_control.text="Vapor channel open";valve_control.button_pressed=true;valve_control.toggled.connect(func(open):world.set_tube_face_open(12,open));v.add_child(valve_control)
+	button(v,"Add 10 g water to boiler",func():world.add_water(12,12,10.))
+	label(v,"Simulation time",13);speed_control=slider(v,.25,16.,.25,1.);var speed_text=label(v,"1.00x (real time)",12);speed_control.value_changed.connect(func(value):speed_text.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
+	button(v,"Real time 1x",func():speed_control.value=1.)
+	backend_control=OptionButton.new();backend_control.add_item("CPU reference",0);backend_control.add_item("GPU heat / CPU transport",1);backend_control.item_selected.connect(func(ind):gpu_enabled=(ind==1 and gpu.available));v.add_child(backend_control)
 	pause_button=button(v,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause")
-	button(v,"Reset",func():world.reset();heater_control.value=0;cooling_control.button_pressed=false;accumulator=0.;update_visuals())
-	v.add_child(HSeparator.new())
-	label(v,"Drag mouse: orbit  |  Wheel: zoom",12)
-	label(v,"Click controls to heat, cool, add water.",12)
+	button(v,"Reset apparatus",func():world.reset();heater_toggle.button_pressed=false;valve_control.button_pressed=true;speed_control.value=1.;accumulator=0.;update_visuals())
+	label(v,"Mouse drag: orbit   |   Wheel: zoom",12)
+	var title=Label.new();title.text="01 / BOILER                         02 / CONDENSER & RECEIVER";title.position=Vector2(370,38);title.add_theme_font_size_override("font_size",14);title.add_theme_color_override("font_color",Color("a8bdce"));layer.add_child(title)
 func update_camera():
-	var pivot=Vector3(-.35,1.75,0)
-	camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance
-	camera.look_at(pivot,Vector3.UP)
+	var pivot=Vector3(-.7,2.4,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
 	if event is InputEventMouseMotion and (event.button_mask&MOUSE_BUTTON_MASK_RIGHT or event.button_mask&MOUSE_BUTTON_MASK_LEFT):
-		yaw-=event.relative.x*.009
-		pitch=clampf(pitch-event.relative.y*.009,.06,1.35)
-		update_camera()
+		yaw-=event.relative.x*.008;pitch=clampf(pitch+event.relative.y*.008,.02,1.38);update_camera()
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(6.,distance-.65);update_camera()
-		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(18.,distance+.65);update_camera()
+		if event.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(8.,distance-.8);update_camera()
+		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(28.,distance+.8);update_camera()
 func step_once(dt:float,heat:float,cool:float):
 	var begin=Time.get_ticks_usec()
 	if gpu_enabled:
 		world.prepare(dt,heat,cool)
-		var answer=gpu.heat(world.fields(),dt)
-		if not world.apply_heat(answer):
-			gpu_enabled=false
-			backend_control.select(0)
-			world.apply_heat(world.heat_cpu(dt))
+		var a=gpu.heat(world.fields(),dt)
+		var b=gpu.heat(world.receiver_fields(),dt)
+		var ok_a:bool=world.apply_heat(a);var ok_b:bool=world.receiver_apply_heat(b)
+		if not ok_a:world.apply_heat(world.heat_cpu(dt))
+		if not ok_b:world.receiver_apply_heat(world.receiver_heat_cpu(dt))
+		if not ok_a or not ok_b:gpu_enabled=false;backend_control.select(0)
 		world.finish(dt)
 	else:world.step_cpu(dt,heat,cool)
-	tick_ms=float(Time.get_ticks_usec()-begin)/1000.
+	tick_ms=float(Time.get_ticks_usec()-begin)/1000.;sim_elapsed+=dt;rate_sim+=dt
 func _process(delta:float):
 	if world==null:return
+	render_clock+=delta;rate_window+=delta
 	if not paused:
-		accumulator=minf(accumulator+delta*speed_control.value,4.)
-		var count=0
-		while accumulator>=1.0 and count<2:
-			step_once(1.,heater_control.value,1. if cooling_control.button_pressed else 0.)
-			accumulator-=1.
-			count+=1
+		accumulator=minf(accumulator+delta*speed_control.value,1.5)
+		var count=0;var start=Time.get_ticks_usec()
+		while accumulator>=DT and count<24 and Time.get_ticks_usec()-start<9000:
+			step_once(DT,heater_control.value if heater_toggle.button_pressed else 0.,1. if cooling_control.button_pressed else 0.);accumulator-=DT;count+=1
+	if rate_window>.5:actual_rate=rate_sim/rate_window;rate_window=0.;rate_sim=0.
 	refresh+=delta
-	if refresh>.16:refresh=0.;update_visuals()
-func h(data:PackedFloat32Array,x:int,z:int)->float:return BASE_Y+data[2*(x+NX*z)]*CELL
-func point(data:PackedFloat32Array,x:int,z:int)->Vector3:return Vector3(-TANK_HALF+(x+.5)*CELL,h(data,x,z),-TANK_HALF+(z+.5)*CELL)
-func water_color(data:PackedFloat32Array,x:int,z:int)->Color:
-	var t=clampf((data[2*(x+NX*z)+1]-20.)/80.,0.,1.)
-	return Color(0.015,.48,.72,.83).lerp(Color(.97,.35,.1,.9),t)
-func vert(st:SurfaceTool,p:Vector3,n:Vector3,c:Color):
-	st.set_normal(n)
-	st.set_color(c)
-	st.add_vertex(p)
-func triangle(st:SurfaceTool,a:Vector3,b:Vector3,c:Vector3,ca:Color,cb:Color,cc:Color,n:Vector3=Vector3.UP):
-	vert(st,a,n,ca);vert(st,b,n,cb);vert(st,c,n,cc)
-func update_visuals():
-	var s:PackedFloat32Array=world.stats()
-	stats_label.text="Water  %7.2f g\nSteam  %7.3f g\nWater T   %6.1f C\nPeak T    %6.1f C\nSim time  %6.0f s\nEnergy in %6.1f kJ"%[s[0],s[1],s[2],s[3],s[5],s[6]/1000.]
-	status_label.text=("GPU HEAT + CPU" if gpu_enabled else "CPU REFERENCE")+"  |  %.2f ms / tick"%tick_ms
-	heater_material.emission_energy_multiplier=heater_control.value/800.0
-	var data:PackedFloat32Array=world.surface()
-	var st=SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for z in NZ-1:
-		for x in NX-1:
-			var a=point(data,x,z)
-			var b=point(data,x+1,z)
-			var c=point(data,x+1,z+1)
-			var d=point(data,x,z+1)
-			if maxf(maxf(a.y,b.y),maxf(c.y,d.y))<BASE_Y+.001:continue
-			var ca=water_color(data,x,z)
-			var cb=water_color(data,x+1,z)
-			var cc=water_color(data,x+1,z+1)
-			var cd=water_color(data,x,z+1)
-			triangle(st,a,c,b,ca,cc,cb)
-			triangle(st,a,d,c,ca,cd,cc)
-	for i in NX-1:
-		for side in 4:
-			var x0=0 if side==0 else NX-1 if side==1 else i
-			var x1=x0 if side<2 else i+1
-			var z0=i if side<2 else 0 if side==2 else NZ-1
-			var z1=i+1 if side<2 else z0
-			var a=point(data,x0,z0)
-			var b=point(data,x1,z1)
-			if maxf(a.y,b.y)<BASE_Y+.001:continue
-			var c=Vector3(b.x,BASE_Y,b.z)
-			var d=Vector3(a.x,BASE_Y,a.z)
-			var ca=water_color(data,x0,z0)
-			var cb=water_color(data,x1,z1)
-			var n=Vector3.LEFT if side==0 else Vector3.RIGHT if side==1 else Vector3.FORWARD if side==2 else Vector3.BACK
-			triangle(st,a,b,c,ca,cb,cb,n)
-			triangle(st,a,c,d,ca,cb,ca,n)
-	water_mesh.mesh=st.commit()
-	var vap:PackedFloat32Array=world.vapor()
-	var mm=vapor_mesh.multimesh
-	var visible=0
+	if refresh>.10:refresh=0.;update_visuals()
+	for f in flasks:
+		f.level=lerpf(float(f.level),float(f.target),1.-exp(-delta*13.))
+		if absf(float(f.level)-float(f.last_level))>.012:
+			f.last_level=f.level
+			f.liquid.mesh=lathe(float(f.level),f.liquid_material,true) if f.level>.005 else null
+	animate_flame()
+func animate_flame():
+	var mm=flame.multimesh;var on=heater_toggle.button_pressed;var power=heater_control.value/2500.
+	mm.visible_instance_count=48 if on else 0;heater_ring.emission_energy_multiplier=power*3. if on else 0.
+	if not on:return
+	for i in 48:
+		var phase=render_clock*2.8+float(i)*.618;var t=fposmod(phase,1.);var a=float(i)*2.399+render_clock*.4
+		var rad=.32*(1.-t)*(.6+.4*sin(float(i)*4.));var p=Vector3(SOURCE.x+cos(a)*rad,.48+t*.70, sin(a)*rad)
+		var scale=Vector3(.08+.09*(1.-t),.16+.25*power,.08+.09*(1.-t));mm.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(scale),p));mm.set_instance_color(i,Color(.20,.6,1.,.55).lerp(Color(1.,.32,.025,.3),t))
+func column_fill(cells:float)->float:
+	var remaining=cells
+	for y in NY:
+		var count=0
+		for z in NZ:
+			for x in NX:
+				if Vector2(x+.5-NX*.5,z+.5-NZ*.5).length()<profile[y]:count+=1
+		if count>0 and remaining<=float(count):return float(y)+remaining/float(count)
+		remaining-=count
+	return float(NY)
+func density_update(f:Dictionary,vap:PackedFloat32Array,fields:PackedFloat32Array):
+	var images:Array[Image]=[];var arr:PackedFloat32Array;arr.resize(NX*NY)
 	for z in NZ:
 		for y in NY:
 			for x in NX:
-				var i=x+NX*(y+NY*z)
-				var m=vap[i]
-				if m<2e-10:continue
-				var strength=clampf(m*1e7,0.04,1.)
-				var size=.15+.45*sqrt(strength)
-				var pos=Vector3(-TANK_HALF+(x+.5)*CELL,BASE_Y+(y+.5)*CELL,-TANK_HALF+(z+.5)*CELL)
-				mm.set_instance_transform(visible,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),pos))
-				mm.set_instance_color(visible,Color(.88,.94,1.,clampf(strength*.31,.015,.29)))
-				visible+=1
-	mm.visible_instance_count=visible
+				var i=x+NX*(y+NY*z);arr[x+NX*y]=clampf(vap[i]*2e7,0.,4.) if fields[4*i+3]>.5 else 0.
+		images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,arr.to_byte_array()))
+	f.density.update(images)
+func update_flask(index:int,stats:PackedFloat32Array,fields:PackedFloat32Array,vap:PackedFloat32Array):
+	var f=flasks[index];var center:Vector3=f.center;var settled=0.;var count=0;var mm=f.drops.multimesh
+	for z in NZ:
+		for x in NX:
+			var supported=true
+			var seen_active=false
+			for y in NY:
+				var i=x+NX*(y+NY*z);var mass=fields[i*4]
+				if fields[i*4+3]<.5:
+					if seen_active:supported=false
+					continue
+				seen_active=true
+				if mass<1e-8:supported=false;continue
+				if supported:settled+=mass*1000.
+				elif count<mm.instance_count:
+					var fill=clampf(mass/.000125,0.,1.);var size=.03+.22*pow(fill,1./3.);var pos=center+Vector3((x+.5-NX*.5)*CELL,(y+.5)*CELL,(z+.5-NZ*.5)*CELL)
+					mm.set_instance_transform(count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),pos));mm.set_instance_color(count,Color(.075,.65,.86,.73));count+=1
+	mm.visible_instance_count=count;f.target=column_fill(settled/CAP_G)
+	f.liquid_material.albedo_color=Color(.01,.45,.65,.91).lerp(Color(.09,.69,.96,.91),clampf((stats[2]-20.)/80.,0.,1.))
+	density_update(f,vap,fields)
+func tube_position(t:float)->Vector3:
+	var total=0.;var distances:PackedFloat32Array=[]
+	for i in tube_path.size()-1:var d=tube_path[i].distance_to(tube_path[i+1]);distances.append(d);total+=d
+	var left=clampf(t,0.,1.)*total
+	for i in distances.size():
+		if left<=distances[i]:return tube_path[i].lerp(tube_path[i+1],left/distances[i])
+		left-=distances[i]
+	return tube_path[tube_path.size()-1]
+func update_tube():
+	var vapor:PackedFloat32Array=world.tube_vapor();var water:PackedFloat32Array=world.tube_water();var count=0;var mm=tube_flow.multimesh
+	for i in vapor.size():
+		for sub in 3:
+			var blend=(float(sub)+.5)/3.;var strength=clampf(lerpf(vapor[i],vapor[mini(i+1,vapor.size()-1)],blend)*2e7,0.,1.)
+			if strength>.003:
+				var p=tube_position((float(i)+blend)/float(vapor.size()));var size=.12+.44*sqrt(strength);mm.set_instance_transform(count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p));mm.set_instance_color(count,Color(.88,.94,1.,strength*.13));count+=1
+		if i<water.size() and water[i]>1e-10:
+			var p=tube_position((i+.5)/float(vapor.size()))-Vector3.UP*.06;var size=.09+.10*clampf(water[i]*1e6,0.,1.);mm.set_instance_transform(count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p));mm.set_instance_color(count,Color(.08,.62,.96,.75));count+=1
+	mm.visible_instance_count=count;valve_material.albedo_color=Color("70b7a7") if valve_control.button_pressed else Color("de7366");cooling_jacket.albedo_color=Color(.09,.67,.97,.18) if cooling_control.button_pressed else Color(.45,.54,.63,.075)
+func update_visuals():
+	var s:PackedFloat32Array=world.stats();var r:PackedFloat32Array=world.receiver_stats();var tube:PackedFloat32Array=world.tube_stats();var flow:float=world.transfer_rate()
+	stats_label.text="BOILER    %6.2f g  |  %5.1f C\nSteam     %6.3f g\nRECEIVER  %6.2f g  |  %5.1f C\nSteam     %6.3f g\nTube      %6.3f g\nFlow      %6.4f g/s\nTime      %6.1f s"%[s[0],s[2],s[1],r[0],r[2],r[1],tube[0]+tube[1],flow,s[5]]
+	status_label.text=("GPU HEAT + CPU" if gpu_enabled else "CPU REFERENCE")+"  |  %.1f ms\nActual %.2fx  |  %.0f FPS"%[tick_ms,actual_rate,Engine.get_frames_per_second()]
+	update_flask(0,s,world.fields(),world.vapor());update_flask(1,r,world.receiver_fields(),world.receiver_vapor());update_tube()
 func _exit_tree():gpu.cleanup()
+
+func capture_preview():
+	await get_tree().create_timer(1.0).timeout
+	await RenderingServer.frame_post_draw
+	var image=get_viewport().get_texture().get_image()
+	if image!=null:
+		var target=ProjectSettings.globalize_path("user://chemlab-preview.png")
+		var result=image.save_png(target)
+		print("CHEMLAB_PREVIEW ",target," error=",result)
+
+func capture_hot():
+	while sim_elapsed<45.:await get_tree().process_frame
+	update_visuals()
+	await get_tree().create_timer(.25).timeout
+	await RenderingServer.frame_post_draw
+	var path=ProjectSettings.globalize_path("user://chemlab-hot-preview.png")
+	var result=get_viewport().get_texture().get_image().save_png(path)
+	print("CHEMLAB_HOT_PREVIEW ",path," error=",result," real_rate=",actual_rate)
+	get_tree().quit(result)

@@ -59,10 +59,7 @@ fn renderer_readback_layout_matches_si_cells_and_columns() {
     w.cells[i] = cell(CAP_WATER * 0.5, 2e-8, 45.0);
     let packed = w.packed();
     assert_eq!(packed.len(), 4 * N);
-    assert_eq!(
-        &packed[4 * i..4 * i + 4],
-        &[w.cells[i].water, w.cells[i].vapor, w.cells[i].energy, 0.0]
-    );
+    assert_eq!(&packed[4 * i..4 * i + 4], &[w.cells[i].water, w.cells[i].vapor, w.cells[i].energy, 1.0]);
     let vapor = w.vapor();
     assert_eq!(vapor.len(), N);
     assert_eq!(vapor[i], 2e-8);

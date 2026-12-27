@@ -1,23 +1,116 @@
+use chemlab_sim::{FlaskPair, flask_profile};
 use godot::prelude::*;
-use chemlab_sim::World;
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
-struct ChemWorld { base: Base<RefCounted>, world: World }
+struct ChemWorld {
+    base: Base<RefCounted>,
+    pair: FlaskPair,
+}
 #[godot_api]
-impl IRefCounted for ChemWorld { fn init(base:Base<RefCounted>)->Self { Self{base,world:World::new()} } }
+impl IRefCounted for ChemWorld {
+    fn init(base: Base<RefCounted>) -> Self {
+        Self {
+            base,
+            pair: FlaskPair::new(),
+        }
+    }
+}
 #[godot_api]
 impl ChemWorld {
- #[func] fn reset(&mut self){self.world=World::new();}
- #[func] fn add_water(&mut self,x:i32,z:i32,grams:f32){self.world.add_water(x.clamp(0,23) as usize,z.clamp(0,23) as usize,grams);}
- #[func] fn prepare(&mut self,dt:f32,heater:f32,cooling:f32){self.world.prepare(dt,heater,cooling);}
- #[func] fn heat_cpu(&self,dt:f32)->PackedFloat32Array{PackedFloat32Array::from(self.world.heat_cpu(dt).as_slice())}
- #[func] fn apply_heat(&mut self,data:PackedFloat32Array)->bool{self.world.apply_heat(data.as_slice())}
- #[func] fn finish(&mut self,dt:f32){self.world.finish(dt);}
- #[func] fn step_cpu(&mut self,dt:f32,heater:f32,cooling:f32){self.world.step_cpu(dt,heater,cooling);}
- #[func] fn fields(&self)->PackedFloat32Array{PackedFloat32Array::from(self.world.packed().as_slice())}
- #[func] fn stats(&self)->PackedFloat32Array{PackedFloat32Array::from(self.world.stats().as_slice())}
- #[func] fn surface(&self)->PackedFloat32Array{PackedFloat32Array::from(self.world.surface().as_slice())}
- #[func] fn vapor(&self)->PackedFloat32Array{PackedFloat32Array::from(self.world.vapor().as_slice())}
+    #[func]
+    fn reset(&mut self) {
+        self.pair = FlaskPair::new();
+    }
+    #[func]
+    fn add_water(&mut self, x: i32, z: i32, grams: f32) {
+        self.pair
+            .source
+            .add_water(x.clamp(0, 23) as usize, z.clamp(0, 23) as usize, grams);
+    }
+    #[func]
+    fn prepare(&mut self, dt: f32, heater: f32, cooling: f32) {
+        self.pair.prepare(dt, heater, cooling);
+    }
+    #[func]
+    fn heat_cpu(&self, dt: f32) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.source.heat_cpu(dt).as_slice())
+    }
+    #[func]
+    fn apply_heat(&mut self, data: PackedFloat32Array) -> bool {
+        self.pair.source.apply_heat(data.as_slice())
+    }
+    #[func]
+    fn finish(&mut self, dt: f32) {
+        self.pair.finish(dt);
+    }
+    #[func]
+    fn step_cpu(&mut self, dt: f32, heater: f32, cooling: f32) {
+        self.pair.step_cpu(dt, heater, cooling);
+    }
+    #[func]
+    fn fields(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.source.packed().as_slice())
+    }
+    #[func]
+    fn stats(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.source.stats().as_slice())
+    }
+    #[func]
+    fn surface(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.source.surface().as_slice())
+    }
+    #[func]
+    fn vapor(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.source.vapor().as_slice())
+    }
+    #[func]
+    fn receiver_fields(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.receiver.packed().as_slice())
+    }
+    #[func]
+    fn receiver_heat_cpu(&self, dt: f32) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.receiver.heat_cpu(dt).as_slice())
+    }
+    #[func]
+    fn receiver_apply_heat(&mut self, data: PackedFloat32Array) -> bool {
+        self.pair.receiver.apply_heat(data.as_slice())
+    }
+    #[func]
+    fn receiver_surface(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.receiver.surface().as_slice())
+    }
+    #[func]
+    fn receiver_vapor(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.receiver.vapor().as_slice())
+    }
+    #[func]
+    fn receiver_stats(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.receiver.stats().as_slice())
+    }
+    #[func]
+    fn transfer_rate(&self) -> f32 {
+        self.pair.transfer_rate
+    }
+    #[func]
+    fn tube_vapor(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.tube.vapor().as_slice())
+    }
+    #[func]
+    fn tube_water(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.tube.water().as_slice())
+    }
+    #[func]
+    fn tube_stats(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.tube.stats().as_slice())
+    }
+    #[func]
+    fn set_tube_face_open(&mut self, face: i32, open: bool) -> bool {
+        face >= 0 && self.pair.tube.set_face_open(face as usize, open)
+    }
+    #[func]
+    fn flask_profile(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(flask_profile().as_slice())
+    }
 }
 struct ChemLibrary;
 #[gdextension]
