@@ -33,16 +33,16 @@ static func build_arc(lane:MeshInstance3D,y:float,radius:float,index:int,outer_l
 	var mesh:ImmediateMesh=lane.mesh;mesh.clear_surfaces()
 	if radius<.006:return
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	var a0=float(index)*TAU/3.;var span=1.30
-	var width=minf(.025,minf(radius*.10,maxf(.001,(outer_limit-radius)*.22)))
+	var a0=float(index)*TAU/3.;var span=.95
+	var width=minf(.017,minf(radius*.07,maxf(.001,(outer_limit-radius)*.22)))
 	for j in 18:
 		var a=a0+span*float(j)/18.;var b=a0+span*float(j+1)/18.
 		var inner=radius-width;var outer=radius+width
 		var a1=Vector3(cos(a)*inner,y,sin(a)*inner);var a2=Vector3(cos(a)*outer,y,sin(a)*outer)
 		var b1=Vector3(cos(b)*inner,y,sin(b)*inner);var b2=Vector3(cos(b)*outer,y,sin(b)*outer)
 		for v in [a1,a2,b1,b1,a2,b2]:mesh.surface_add_vertex(v)
-	var at=a0+span;var tip=at+.26
-	mesh.surface_add_vertex(Vector3(cos(at)*(radius-width*3.4),y,sin(at)*(radius-width*3.4)))
-	mesh.surface_add_vertex(Vector3(cos(at)*(radius+width*3.4),y,sin(at)*(radius+width*3.4)))
+	var at=a0+span;var tip=at+.29
+	mesh.surface_add_vertex(Vector3(cos(at)*(radius-width*3.9),y,sin(at)*(radius-width*3.9)))
+	mesh.surface_add_vertex(Vector3(cos(at)*(radius+width*3.9),y,sin(at)*(radius+width*3.9)))
 	mesh.surface_add_vertex(Vector3(cos(tip)*radius,y,sin(tip)*radius))
 	mesh.surface_end()

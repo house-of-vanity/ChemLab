@@ -116,6 +116,15 @@ impl SandboxWorld{
  let mut highlights=PackedStringArray::new();for (name,_) in excess.into_iter().take(2){highlights.push(name.as_str());}
  sample.set("highlight_keys",&highlights);sample
  }
+ #[func]fn spatial_transport(&self,id:i32)->VarDictionary{
+ let mut d=VarDictionary::new();let Some(v)=self.world.vessels.get(&(id as u32))else{return d;};
+ let t:Vec<_>=v.thermal.temperatures.iter().map(|q|*q as f32).collect();
+ let q:Vec<_>=v.thermal.flux_w.iter().map(|q|*q as f32).collect();
+ d.set("temperatures",&PackedFloat32Array::from(t.as_slice()));d.set("heat_flux",&PackedFloat32Array::from(q.as_slice()));
+ let dominant=v.field.vertical_flux.iter().max_by(|a,b|a.1.iter().map(|x|x.abs()).sum::<f64>().total_cmp(&b.1.iter().map(|x|x.abs()).sum::<f64>()));
+ if let Some((name,f))=dominant{let vals:Vec<_>=f.iter().map(|q|*q as f32).collect();d.set("species_flux",&PackedFloat32Array::from(vals.as_slice()));d.set("species",name.as_str());}
+ d
+ }
  #[func]fn field(&self,id:i32)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.field_preview().as_slice()))}
  #[func]fn snapshots(&self)->Array<VarDictionary>{
  let mut rows=Array::new();
