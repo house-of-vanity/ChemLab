@@ -1,6 +1,6 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://materials.tscn"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn"]
 const NAMES=["Distillation","Acid / base","Ammonia","Corrosion","Esterification","Crystals","Gas exchange","Viscosity"]
 var tabs:Array[Button]=[]
 var switching=false

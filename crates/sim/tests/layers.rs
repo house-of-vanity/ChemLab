@@ -1,0 +1,84 @@
+use chemlab_sim::layers::{
+    aqueous_diffusivity, oil_properties, slice_capacity_ml, LayerModel, CAPACITY_ML, LAYER_COUNT,
+};
+fn close(a: f64, b: f64, tol: f64) {
+    assert!((a - b).abs() <= tol, "{a} != {b} (tol {tol})");
+}
+#[test]
+fn source_grade_properties_independent_25c_reference() {
+    let (rho, mu) = oil_properties(25.).unwrap();
+    // Dow PMX-200 100 cSt independently: SG 0.964, 100 cSt; compare to
+    // model grade Shin-Etsu KF-96 100 cSt, not cross-grade identity.
+    close(rho, 964., 2.);
+    close(mu, 0.0964, 0.0003);
+    let (lo, ml) = oil_properties(20.).unwrap();
+    let (hi, mh) = oil_properties(30.).unwrap();
+    assert!(lo > rho && rho > hi && ml > mu && mu > mh);
+    assert!(oil_properties(19.).is_none());
+}
+#[test]
+fn measured_aqueous_diffusivity_endpoints() {
+    close(aqueous_diffusivity(25., 0.02).unwrap(), 9.28e-10, 1e-17);
+    close(aqueous_diffusivity(25., 0.80).unwrap(), 1.63e-10, 1e-17);
+    assert!(aqueous_diffusivity(30., 0.5).unwrap() > aqueous_diffusivity(20., 0.5).unwrap());
+}
+#[test]
+fn sphere_geometry_and_capacity() {
+    close(
+        (0..LAYER_COUNT).map(slice_capacity_ml).sum(),
+        CAPACITY_ML,
+        1e-9,
+    );
+    let mut w = LayerModel::empty();
+    close(w.add_liquid(0, 1000.), CAPACITY_ML, 1e-9);
+    close(w.add_liquid(1, 10.), 0., 1e-9);
+    assert!(w.fields().chunks_exact(6).all(|f| (f[3] - 1.).abs() < 1e-5));
+    assert_eq!(w.add_liquid(3, 1.), 0.);
+    assert_eq!(w.add_liquid(0, f64::NAN), 0.);
+}
+#[test]
+fn initial_three_layers_stir_and_settle_conservatively() {
+    let mut w = LayerModel::default();
+    let t = w.totals_ml();
+    assert!(w.stats()[13] < 0.1 && w.stats()[14] > 0.95);
+    w.advance(20., 1.);
+    let mixed = w.stats();
+    assert!(mixed[13] > 0.98 && mixed[14] < 0.1, "{mixed:?}");
+    for _ in 0..120 {
+        w.advance(10., 0.);
+    }
+    let after = w.stats();
+    assert!(
+        after[13] > 0.98,
+        "water and glycerol must stay miscible {after:?}"
+    );
+    assert!(after[14] > 0.93, "oil should separate {after:?}");
+    for (a, b) in t.into_iter().zip(w.totals_ml()) {
+        close(a, b, 1e-7);
+    }
+    for f in w.fields().chunks_exact(6) {
+        assert!(f.iter().all(|x| x.is_finite() && *x >= 0.), "{f:?}");
+        assert!(f[3] <= 1.000001);
+        if f[3] > 1e-6 {
+            close((f[0] + f[1] + f[2]) as f64, 1., 1e-6);
+        }
+    }
+}
+#[test]
+fn adding_dense_liquid_at_top_does_not_create_or_destroy_species() {
+    let mut w = LayerModel::empty();
+    w.add_liquid(2, 100.);
+    w.add_liquid(1, 100.);
+    w.add_liquid(0, 100.);
+    let before = w.stats()[14];
+    w.advance(1200., 0.);
+    let after = w.stats()[14];
+    assert!(after > before);
+    for x in w.totals_ml() {
+        close(x, 100., 1e-8);
+    }
+    let old = w.stats();
+    w.advance(-1., 0.);
+    w.advance(1., f64::NAN);
+    assert_eq!(w.stats(), old);
+}
