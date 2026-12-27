@@ -1,0 +1,149 @@
+extends Node3D
+## A small, reusable magnetic hotplate. The model tracks UI setpoints only;
+## all heating/mixing is still calculated by SandboxWorld. The physical knobs
+## and buttons are mesh objects. A single tiny panel texture is redrawn only
+## when the state changes, rather than a live screen-space widget.
+const ASSETS=preload("res://lab_assets.gd")
+const PAPER=preload("res://lab_bench_paper.gd")
+const HEAT_BUTTON=0
+const TEMP_SLIDER=1
+const STIR_BUTTON=2
+const STIR_SLIDER=3
+const FACE_Y=.184
+const W=360.
+const H=126.
+var face_width=2.18
+var face_depth=.68
+var face_z=1.30
+var radius=.92
+var heat_on=false
+var stir_on=false
+var setpoint=25.
+var stir_setting=.60
+var heat_button:MeshInstance3D
+var stir_button:MeshInstance3D
+var heat_knob:MeshInstance3D
+var stir_knob:MeshInstance3D
+var heat_light:StandardMaterial3D
+var stir_light:StandardMaterial3D
+var display:SubViewport
+var artwork:Control
+var face:Sprite3D
+var built=false
+
+class FaceArtwork extends Control:
+	const DIGITS=[63,6,91,79,102,109,125,7,127,111]
+	var value=25
+	var active=false
+	var stirring=false
+	func _draw():
+		draw_rect(Rect2(0,0,360,126),Color("35414a"))
+		draw_rect(Rect2(1,1,358,124),Color("677075"),false,1.)
+		var font=PAPER.handwriting()
+		sticker(Rect2(5,2,70,23),"HEAT",font)
+		sticker(Rect2(89,2,92,23),"SET °C",font)
+		sticker(Rect2(188,2,65,23),"STIR",font)
+		sticker(Rect2(261,2,93,23),"SPEED",font)
+		# A deliberately simple old-style segmented display: setpoint, not a
+		# measured temperature. Dim digits remain readable while power is off.
+		draw_rect(Rect2(85,30,92,47),Color("101c1b"))
+		draw_rect(Rect2(85,30,92,47),Color("83949a"),false,2.)
+		var tens=int(value/10);var ones=value%10
+		for i in 2:
+			digit(Vector2(94+i*29,35),tens if i==0 else ones,active)
+		draw_string(ThemeDB.fallback_font,Vector2(151,46),"°C",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("a7c7b1"))
+		for i in 2:
+			var x=12+i*184
+			draw_rect(Rect2(x,96,60,21),Color("253139"))
+			draw_string(ThemeDB.fallback_font,Vector2(x+8,111),"ON" if (active if i==0 else stirring) else "OFF",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("acdfb6") if (active if i==0 else stirring) else Color("b0b8b9"))
+		for x in [88,264]:
+			draw_line(Vector2(x,118),Vector2(x,122),Color("a5adb0"),2.)
+			draw_line(Vector2(x+82,118),Vector2(x+82,122),Color("a5adb0"),2.)
+			for k in range(1,5):draw_line(Vector2(x+k*16,119),Vector2(x+k*16,122),Color("a5adb0"),1.)
+	func sticker(r:Rect2,title:String,font:Font):
+		var l=r.position;var rr=r.end
+		draw_colored_polygon(PackedVector2Array([l+Vector2(1,2),Vector2(rr.x-1,l.y),rr-Vector2(2,2),Vector2(l.x+2,rr.y-1),Vector2(l.x+5,rr.y-5)]),Color("eee5ce"))
+		draw_rect(Rect2(l+Vector2(0,5),Vector2(7,r.size.y-7)),Color(.80,.73,.53,.78))
+		draw_rect(Rect2(Vector2(rr.x-8,l.y+3),Vector2(9,r.size.y-7)),Color(.80,.73,.53,.78))
+		draw_string(font,l+Vector2(13,17),title,HORIZONTAL_ALIGNMENT_LEFT,-1,16,Color("2d3f48"))
+	func digit(origin:Vector2,n:int,on:bool):
+		var segs=[Rect2(4,0,18,4),Rect2(21,4,4,13),Rect2(21,21,4,13),Rect2(4,34,18,4),Rect2(0,21,4,13),Rect2(0,4,4,13),Rect2(4,17,18,4)]
+		for i in 7:
+			var r:Rect2=segs[i];r.position+=origin
+			var c=Color("82efbc") if on else Color("6caa91")
+			if not DIGITS[n]&(1<<i):c=Color("203a34")
+			draw_rect(r,c)
+
+func build(r:float):
+	if built:return
+	built=true;radius=r
+	face_width=maxf(1.92,r*2.35)
+	face_z=r+.38
+	var body=material(Color("35414a"),.60)
+	var steel=material(Color("a7a5a0"),.40);steel.metallic=.65
+	var rubber=material(Color("172027"),.66)
+	var knob=material(Color("bfc8c9"),.39);knob.metallic=.3
+	box(Vector3(face_width,.18,r*2.+face_depth+.16),Vector3(0,.04,.5*(face_z+face_depth*.5-r)),body)
+	mesh(ASSETS.cylinder(r*.96,.07,32),Vector3(0,.15,0),steel)
+	box(Vector3(face_width,.052,face_depth),Vector3(0,FACE_Y-.028,face_z),body)
+	# Top surface front ledge, with a genuine panel face oriented along the bench.
+	display=SubViewport.new();display.size=Vector2i(int(W),int(H));display.transparent_bg=false;display.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(display)
+	artwork=FaceArtwork.new();artwork.size=Vector2(W,H);display.add_child(artwork)
+	face=Sprite3D.new();face.texture=display.get_texture();face.billboard=BaseMaterial3D.BILLBOARD_DISABLED;face.pixel_size=face_width/W;face.scale.y=face_depth/(H*face.pixel_size);face.rotation.x=-PI*.5;face.position=Vector3(0,FACE_Y,face_z);face.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(face)
+	heat_light=material(Color("a65742"),.34);heat_light.emission_enabled=true;heat_light.emission=Color("ef633d");heat_light.emission_energy_multiplier=0.
+	stir_light=material(Color("7bab83"),.34);stir_light.emission_enabled=true;stir_light.emission=Color("80efa9");stir_light.emission_energy_multiplier=0.
+	heat_button=mesh(ASSETS.cylinder(.12,.06,18),pixel_to_local(Vector2(42,65),.044),heat_light)
+	stir_button=mesh(ASSETS.cylinder(.12,.06,18),pixel_to_local(Vector2(222,65),.044),stir_light)
+	for left in [88.,264.]:
+		box(Vector3(82.*face_width/W,.020,.034),pixel_to_local(Vector2(left+41.,103.),.014),rubber)
+	heat_knob=box(Vector3(.11,.055,.10),pixel_to_local(Vector2(110,103),.042),knob)
+	stir_knob=box(Vector3(.11,.055,.10),pixel_to_local(Vector2(310,103),.042),knob)
+	update_visuals()
+
+func material(c:Color,rough:float)->StandardMaterial3D:
+	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
+func mesh(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
+	var o=MeshInstance3D.new();o.mesh=g;o.position=p;o.material_override=m;add_child(o);return o
+func box(sz:Vector3,p:Vector3,m:Material)->MeshInstance3D:
+	return mesh(ASSETS.box(sz),p,m)
+func pixel_to_local(pt:Vector2,up:float=0.)->Vector3:
+	return Vector3((pt.x/W-.5)*face_width,FACE_Y+up,face_z+(pt.y/H-.5)*face_depth)
+func ray_point(camera:Camera3D,screen:Vector2)->Vector3:
+	var o=to_local(camera.project_ray_origin(screen))
+	var d=global_basis.inverse()*camera.project_ray_normal(screen)
+	if absf(d.y)<.00001:return Vector3(INF,INF,INF)
+	var dist=(FACE_Y-o.y)/d.y
+	if dist<=0.:return Vector3(INF,INF,INF)
+	var p=o+d*dist
+	return Vector3((p.x/face_width+.5)*W,(p.z-face_z)/face_depth*H+H*.5,dist)
+func hit(camera:Camera3D,screen:Vector2)->Vector2:
+	if not visible:return Vector2(-1,INF)
+	var p=ray_point(camera,screen)
+	if not is_finite(p.z):return Vector2(-1,INF)
+	var pt=Vector2(p.x,p.y)
+	# Wide physical touch targets encompass the raised controls as well as tracks.
+	var regions=[Rect2(5,28,72,96),Rect2(79,78,101,47),Rect2(188,28,70,96),Rect2(259,78,96,47)]
+	for i in regions.size():
+		if regions[i].has_point(pt):return Vector2(i,p.z)
+	return Vector2(-1,INF)
+func slider_value(kind:int,camera:Camera3D,screen:Vector2)->float:
+	var p=ray_point(camera,screen)
+	if not is_finite(p.x):return setpoint if kind==TEMP_SLIDER else stir_setting
+	var t=clampf((p.x-(88. if kind==TEMP_SLIDER else 264.))/82.,0.,1.)
+	return roundf(5.+90.*t) if kind==TEMP_SLIDER else maxf(.05,snappedf(t,.05))
+func sync_state(heat:bool,target:float,stir:float):
+	var old=[heat_on,stir_on,setpoint,stir_setting]
+	heat_on=heat;stir_on=stir>0.
+	if heat_on:setpoint=clampf(target,5.,95.)
+	if stir_on:stir_setting=clampf(stir,.05,1.)
+	if old!=[heat_on,stir_on,setpoint,stir_setting]:update_visuals()
+func update_visuals():
+	if not built:return
+	heat_button.position.y=FACE_Y+(.027 if heat_on else .044)
+	stir_button.position.y=FACE_Y+(.027 if stir_on else .044)
+	heat_light.emission_energy_multiplier=.7 if heat_on else 0.
+	stir_light.emission_energy_multiplier=.7 if stir_on else 0.
+	heat_knob.position=pixel_to_local(Vector2(88.+82.*(setpoint-5.)/90.,103.),.042)
+	stir_knob.position=pixel_to_local(Vector2(264.+82.*stir_setting,103.),.042)
+	artwork.value=int(roundf(setpoint));artwork.active=heat_on;artwork.stirring=stir_on;artwork.queue_redraw()
+	display.render_target_update_mode=SubViewport.UPDATE_ONCE

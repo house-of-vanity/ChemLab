@@ -1,5 +1,7 @@
 extends Node3D
 const VIS=preload("res://lab_visuals.gd")
+const BENCH_CONTROLS=preload("res://lab_bench_controls.gd")
+const BENCH_PAPER=preload("res://lab_bench_paper.gd")
 const GEOM=preload("res://vessel_geometry.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const GESTURES=preload("res://lab_gestures.gd")
@@ -53,7 +55,7 @@ var rate_box:OptionButton
 var open_fit=0.
 var zoom=12.0
 var yaw=.05
-var pitch=.34
+var pitch=.55
 var grid_lines:Node3D
 var pivot=Vector3.ZERO
 var paused=false
@@ -81,6 +83,9 @@ var summary:Label
 var inventory:RichTextLabel
 var closure:OptionButton
 var heater:CheckButton
+var heat_row:HBoxContainer
+var equipment_drag=Vector2i(-1,-1)
+var equipment_anchor=Vector2.ZERO
 var temperature:SpinBox
 var stirrer:CheckButton
 var stir_power:HSlider
@@ -197,6 +202,7 @@ func _ready():
 	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
 	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
+	elif "--sandbox-bench-smoke" in args:bench_smoke.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -281,14 +287,9 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var condense_drip=sphere(root,.035,Vector3.ZERO,VIS.liquid(Color(.58,.8,.93,.6)));condense_drip.scale=Vector3(.65,1.3,.65);condense_drip.hide()
 	var motion_lines=MOTION.create_lanes(root);motion_lines.hide()
 	var motion_label=text3(root,"",Vector3(0,h+1.0,0),.0052);motion_label.modulate=Color("fdd3d0");motion_label.hide()
-	var heater_node=Node3D.new();root.add_child(heater_node)
-	box(heater_node,Vector3(r*2.30,.18,r*2.25),Vector3(0,.04,0),mat(Color("27333b"),.5))
-	cyl(heater_node,r*.96,.07,Vector3(0,.15,0),RENDER_ROOM.metal(Color("aba9a1"),.42))
-	var hot_material=mat(Color("b66044"));hot_material.emission_enabled=true;hot_material.emission=Color("ef6840");hot_material.emission_energy_multiplier=.55
-	var lamp=cyl(heater_node,.055,.04,Vector3(r*.78,.16,r*.94),hot_material)
-	var knob=cyl(heater_node,.13,.07,Vector3(-r*.73,.16,r*.90),mat(Color("171b21")))
-	var heat_status=text3(heater_node,"25 C",Vector3(0,.23,r*1.13),.0032)
-	heater_node.hide()
+	var heater_node=BENCH_CONTROLS.new();root.add_child(heater_node)
+	if kind!=4:heater_node.build(r)
+	heater_node.visible=kind in [0,1]
 	var stir=box(root,Vector3(r*.62,.065,.115),Vector3(0,profile[0].x+.15,0),mat(Color("dfeff3"),.21));stir.hide()
 	var selection=ring(root,r+.19,Vector3(0,.008,0),mat(GREEN));selection.hide()
 	var mmesh=MultiMesh.new();mmesh.transform_format=MultiMesh.TRANSFORM_3D;var gram=BoxMesh.new();gram.size=Vector3.ONE;mmesh.mesh=gram;mmesh.instance_count=160;mmesh.visible_instance_count=0
@@ -310,7 +311,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -362,6 +363,58 @@ func finish_vent():
 	if vent_shift>=12.:world.closure(id,0);refresh_world(true);message("Air admitted through vent")
 	elif vent_shift<=-12.:world.closure(id,1);refresh_world(true);message("Vent sealed")
 	else:message("Drag the stopper up or down")
+func equipment_hit(screen:Vector2)->Vector2i:
+	var result=Vector2i(-1,-1);var best=INF
+	for id in nodes:
+		var board=nodes[id]["heater"]
+		if not board.built or not board.visible:continue
+		var candidate:Vector2=board.hit(camera,screen)
+		if candidate.x>=0 and candidate.y<best:
+			result=Vector2i(id,int(candidate.x));best=candidate.y
+	return result
+func begin_equipment(screen:Vector2)->bool:
+	var hit=equipment_hit(screen)
+	if hit.x<0:return false
+	equipment_drag=hit;equipment_anchor=screen
+	if context_panel!=null:context_panel.hide()
+	choose_vessel(hit.x)
+	if hit.y in [BENCH_CONTROLS.TEMP_SLIDER,BENCH_CONTROLS.STIR_SLIDER]:move_equipment(screen)
+	return true
+func move_equipment(screen:Vector2):
+	if equipment_drag.x<0 or not nodes.has(equipment_drag.x):return
+	var id=equipment_drag.x;var board=nodes[id]["heater"];var kind=equipment_drag.y
+	if kind not in [BENCH_CONTROLS.TEMP_SLIDER,BENCH_CONTROLS.STIR_SLIDER]:return
+	var v:float=board.slider_value(kind,camera,screen)
+	if kind==BENCH_CONTROLS.TEMP_SLIDER:
+		if is_equal_approx(board.setpoint,v):return
+		board.setpoint=v
+	else:
+		if is_equal_approx(board.stir_setting,v):return
+		board.stir_setting=v
+	apply_bench_equipment(id)
+func finish_equipment(screen:Vector2):
+	var hit=equipment_drag
+	if hit.x<0:return
+	if hit.y in [BENCH_CONTROLS.TEMP_SLIDER,BENCH_CONTROLS.STIR_SLIDER]:move_equipment(screen)
+	elif screen.distance_to(equipment_anchor)<12. and equipment_hit(screen)==hit and nodes.has(hit.x):
+		var board=nodes[hit.x]["heater"]
+		if hit.y==BENCH_CONTROLS.HEAT_BUTTON:board.heat_on=not board.heat_on
+		else:board.stir_on=not board.stir_on
+		apply_bench_equipment(hit.x)
+	equipment_drag=Vector2i(-1,-1)
+	refresh_world(true)
+func apply_bench_equipment(id:int):
+	var board=nodes[id]["heater"];var d=row_for(id)
+	if d.is_empty():return
+	if world.equipment(id,board.heat_on,board.setpoint,board.stir_setting if board.stir_on else 0.,bool(d["react"])):
+		board.update_visuals()
+		# UI-only state updates while dragging; the normal 8 Hz simulation refresh
+		# updates the full vessel view. No new mesh/material build per pointer event.
+		if selected==id:
+			ui_loading=true
+			heater.set_pressed_no_signal(board.heat_on);temperature.set_value_no_signal(board.setpoint)
+			stirrer.set_pressed_no_signal(board.stir_on);stir_power.set_value_no_signal(board.stir_setting)
+			ui_loading=false
 func pick_port(screen:Vector2)->Vector2i:
 	var result=Vector2i(-1,-1);var distance=25.
 	for id in nodes:
@@ -372,7 +425,7 @@ func pick_port(screen:Vector2)->Vector2i:
 	return result
 func set_tool(value:int):
 	if context_panel!=null:context_panel.hide()
-	pan_drag=false;vent_drag=-1;note_drag=-1;note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
+	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
 	if LabShell.compact_layout and value!=0:show_drawer(-1)
 	if grid_lines!=null:grid_lines.hide()
 	dragging=false
@@ -406,6 +459,7 @@ func _unhandled_input(event):
 			return
 		if event.button_index==MOUSE_BUTTON_LEFT:
 			if not event.pressed:
+				if equipment_drag.x>=0:finish_equipment(event.position);return
 				if vent_drag>=0:finish_vent()
 				dragging=false;pan_drag=false;note_drag=-1;return
 			if tool==0 and placement<0 and note_placement<0:
@@ -415,6 +469,7 @@ func _unhandled_input(event):
 					return
 				var v=pick_vent(event.position)
 				if v>=0:begin_vent(v,event.position);return
+				if begin_equipment(event.position):return
 			world_tap(event.position,true);return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_RIGHT and tool==0:
 		orbit_delta(event.relative);return
@@ -423,6 +478,8 @@ func _unhandled_input(event):
 		var forward=camera.global_transform.basis.z;forward.y=0.;pivot+=forward.normalized()*event.relative.y*.014*zoom/12.;update_camera();return
 	if event is InputEventMouseMotion and vent_drag>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 		move_vent(event.position);return
+	if event is InputEventMouseMotion and equipment_drag.x>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+		move_equipment(event.position);return
 	if event is InputEventMouseMotion and note_drag>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 		move_note(event.position);return
 	if event is InputEventMouseMotion and pan_drag and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
@@ -455,6 +512,7 @@ func world_tap(pos:Vector2,from_mouse=false):
 			toggle_valve(valve)
 			if not from_mouse:show_probe_touch(pos)
 			return
+		if begin_equipment(pos):finish_equipment(pos);return
 		var nh=note_hit(pos)
 		if nh.x>=0:
 			if nh.y==1:edit_note(nh.x)
@@ -469,7 +527,7 @@ func world_tap(pos:Vector2,from_mouse=false):
 		var origin=pour_source;open_transfer(origin,id)
 		return
 	var probe=molecule_target_at(pos)
-	if not probe.is_empty() and str(probe.get("kind",""))!="vessel":
+	if not probe.is_empty() and str(probe.get("kind","")) not in ["vessel","condenser"]:
 		if context_panel!=null:context_panel.hide()
 		if not from_mouse:LabShell.inspect_target(self,probe,pos)
 		return
@@ -665,7 +723,7 @@ func build_ui():
 	closure=option(r,["Open to air","Sealed","Evacuated"]);closure.hide()
 	closure.item_selected.connect(func(i):
 		if not ui_loading and selected>=0:world.closure(selected,i);refresh_world(false))
-	var heat_row=HBoxContainer.new();r.add_child(heat_row);heater=CheckButton.new();heater.text="Heat";heater.icon=ICON.icon("heat");heater.tooltip_text="Enable temperature regulation for the selected vessel";heat_row.add_child(heater);temperature=spin(heat_row,5.,95.,1.,25.);temperature.suffix=" C";temperature.tooltip_text="Target temperature of selected vessel"
+	heat_row=HBoxContainer.new();r.add_child(heat_row);heater=CheckButton.new();heater.text="Heat";heater.icon=ICON.icon("heat");heater.tooltip_text="Enable temperature regulation for the selected vessel";heat_row.add_child(heater);temperature=spin(heat_row,5.,95.,1.,25.);temperature.suffix=" C";temperature.tooltip_text="Target temperature of selected vessel"
 	stirrer=CheckButton.new();stirrer.text="Stir";stirrer.icon=ICON.icon("stir");r.add_child(stirrer)
 	stir_power=HSlider.new();stir_power.min_value=0.;stir_power.max_value=1.;stir_power.step=.05;stir_power.value=.6;r.add_child(stir_power)
 	reaction=CheckButton.new();reaction.text="Allow modeled reactions";reaction.button_pressed=true;r.add_child(reaction)
@@ -757,7 +815,11 @@ func choose_vessel(id:int):
 	refresh_selection(true)
 func equipment_changed():
 	if ui_loading or selected<0:return
+	var board=nodes[selected]["heater"]
+	if board.built:
+		board.setpoint=temperature.value;board.stir_setting=stir_power.value;board.update_visuals()
 	world.equipment(selected,heater.button_pressed,temperature.value,stir_power.value if stirrer.button_pressed else 0.,reaction.button_pressed)
+	refresh_world(false)
 func build_context(canvas:Control):
 	context_panel=PanelContainer.new();canvas.add_child(context_panel);context_panel.add_theme_stylebox_override("panel",LabShell.panel_style(5.))
 	var c=VBoxContainer.new();context_panel.add_child(c)
@@ -794,6 +856,8 @@ func show_context():
 	context_title.text=str(d["title"])
 	context_buttons["Heat"].text="Stop heat" if d["heat"] else "Heat"
 	context_buttons["Stir"].text="Stop stir" if float(d["stir"])>0. else "Stir"
+	var physical=active_preset!=0 and nodes[selected]["heater"].visible
+	context_buttons["Heat"].visible=not physical;context_buttons["Stir"].visible=not physical
 	context_buttons["Air"].text="Seal" if int(d["closure"])==0 else "Admit air"
 	context_buttons["Pour"].disabled=float(d["liquid_ml"])<=.000001 or nodes.size()<2
 	context_panel.reset_size();context_panel.show();position_context()
@@ -864,6 +928,8 @@ func refresh_selection(reset:bool):
 	selection_title.text="SELECTED · "+str(d["title"])
 	atmosphere_badge.text="OPEN · room air" if int(d["closure"])==0 else ("SEALED · evacuated" if float(d["pressure"])<.01 else "SEALED · internal gas")
 	heater.text="Cool" if int(d["kind"])==4 else "Heat"
+	var physical=active_preset!=0 and nodes[selected]["heater"].visible
+	heat_row.visible=not physical;stirrer.visible=not physical;stir_power.visible=not physical
 	var ph_text="--" if float(d["ph"])<0. else ("~" if d["ph_outside"] else "")+("%.2f"%d["ph"])
 	summary.text="Liquid %.1f / %.0f mL\nActual %.1f C   |   %.2f kPa\npH %s"%[d["liquid_ml"],float(d["capacity"])*.9,d["temperature"],d["pressure"],ph_text]
 	var names=d["names"];var amounts=d["amounts"];var t=""
@@ -882,7 +948,7 @@ func refresh_selection(reset:bool):
 	inventory.text=t if not t.is_empty() else "Empty (vacuum)"
 	notice.text=str(d["notice"]);notice.visible=not str(d["notice"]).begins_with("Bulk equilibrium")
 	if reset:
-		ui_loading=true;closure.select(d["closure"]);heater.set_pressed_no_signal(d["heat"]);temperature.set_value_no_signal(d["target"]);stirrer.set_pressed_no_signal(float(d["stir"])>0.);stir_power.set_value_no_signal(maxf(.05,float(d["stir"])));reaction.set_pressed_no_signal(d["react"]);ui_loading=false
+		ui_loading=true;closure.select(d["closure"]);heater.set_pressed_no_signal(d["heat"]);temperature.set_value_no_signal(nodes[selected]["heater"].setpoint if nodes[selected]["heater"].built else float(d["target"]));stirrer.set_pressed_no_signal(float(d["stir"])>0.);stir_power.set_value_no_signal(nodes[selected]["heater"].stir_setting if nodes[selected]["heater"].built else maxf(.05,float(d["stir"])));reaction.set_pressed_no_signal(d["react"]);ui_loading=false
 		destinations.clear()
 		for v in rows:
 			if int(v["id"])!=selected:destinations.add_item(v["title"],v["id"])
@@ -924,9 +990,12 @@ func refresh_world(rebuild=false):
 		if view_layer==5 and visible_fill and active_motion>0. and int(n["kind"])!=4 and absf(float(n["motion_height"])-y)>.006:
 			n["motion_height"]=y;build_motion_lines(n,profile,bottom,y)
 		update_motion_appearance(n,d,0.)
-		n["heater"].visible=d["heat"] or float(d["stir"])>0.
-		n["lamp"].visible=d["heat"]
-		n["heat_status"].text=("%.1f / %.0f C"%[d["temperature"],d["target"]]) if d["heat"] else ("STIR %.0f%%"%(float(d["stir"])*100.))
+		var board=n["heater"]
+		if board.built:
+			# Once fitted, the hotplate stays under the vessel after both
+			# devices are switched off. Beakers/flasks have one by default.
+			board.visible=board.visible or bool(d["heat"]) or float(d["stir"])>0.
+			board.sync_state(bool(d["heat"]),float(d["target"]),float(d["stir"]))
 		n["stir"].visible=float(d["stir"])>0. or float(d["swirl"])>.001
 		var color=Color(.64,.85,.91,.37)
 		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
@@ -1242,10 +1311,11 @@ func find_probe_slot(kind:String,id:int)->int:
 		if str(items[i].get("probe_kind",""))==kind and int(items[i].get("probe_id",-2))==id:return i
 	return -1
 func can_inspect()->bool:
-	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0
+	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0
 func molecule_target_at(point:Vector2)->Dictionary:
 	if not can_inspect():return {}
 	var link=pick_valve(point)
+	if link<0 and (equipment_hit(point).x>=0 or note_hit(point).x>=0):return {}
 	if link<0:link=pick_hose(point)
 	if link>=0:
 		for key in hose_nodes:
@@ -1389,7 +1459,7 @@ func load_preset(index:int):
 		world.connect_ports(ids[link[0]],link[1],ids[link[2]],link[3])
 	for n in spec.get("notes",[]):
 		var data:Dictionary=n.duplicate(true)
-		var point:Vector3=data["pos"];point.z=minf(4.4,point.z+1.25);data["pos"]=point
+		var point:Vector3=data["pos"];point.z=minf(4.1,point.z+1.05);data["pos"]=point
 		var a:Dictionary=data["action"]
 		if a.has("target"):a["target"]=ids[int(a["target"])]
 		notes.append(data)
@@ -1401,7 +1471,7 @@ func load_preset(index:int):
 	if index!=0:message(spec["name"]+" • follow the note on the bench")
 	reset_view()
 	# A narrower field of view on phone still fits the assembled apparatus.
-	if ids.size()>=3:zoom=15.;update_camera()
+	if ids.size()>=3:zoom=maxf(15.,zoom);update_camera()
 	show_drawer(-1)
 	print("LAB_PRESET ",index," build_ms=",(Time.get_ticks_usec()-started)/1000.)
 func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
@@ -1496,43 +1566,60 @@ func rebuild_notes():
 	for i in notes.size():
 		var n:Dictionary=notes[i]
 		var sub=SubViewport.new();sub.transparent_bg=true;sub.size=Vector2i(220,140);sub.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(sub)
-		var c=PanelContainer.new();c.custom_minimum_size=Vector2(216,0);sub.add_child(c)
-		var style=StyleBoxFlat.new();style.bg_color=Color("e9dba1");style.border_color=Color("b4a16f");style.set_border_width_all(2);style.set_corner_radius_all(4);style.set_content_margin_all(7.)
+		var paper=BENCH_PAPER.new();paper.size=Vector2(236,140);sub.add_child(paper)
+		var c=PanelContainer.new();c.custom_minimum_size=Vector2(236,0);sub.add_child(c)
+		var style=StyleBoxFlat.new();style.bg_color=Color.TRANSPARENT;style.content_margin_left=22.;style.content_margin_right=13.;style.content_margin_top=20.;style.content_margin_bottom=13.
 		c.add_theme_stylebox_override("panel",style)
 		var col=VBoxContainer.new();c.add_child(col)
 		var row=HBoxContainer.new();col.add_child(row)
-		var title=label(row,"NOTE "+str(i+1),11,Color("5b5036"));title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var edit=button(row,"...",edit_note.bind(i));edit.size_flags_horizontal=0;edit.custom_minimum_size=Vector2(32,28)
-		var t=label(col,n["text"],15,Color("30291c"));t.custom_minimum_size.x=195.
+		var title=label(row,"Note "+str(i+1),13,Color("605a48"));title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;title.add_theme_font_override("font",BENCH_PAPER.handwriting())
+		var edit=button(row,"...",edit_note.bind(i));edit.size_flags_horizontal=0;edit.custom_minimum_size=Vector2(30,25);paper_button(edit,14)
+		var t=label(col,n["text"],19,Color("25384a"));t.custom_minimum_size.x=190.;t.add_theme_font_override("font",BENCH_PAPER.handwriting())
 		var action:Button=null
 		if not n["action"].is_empty():
 			action=button(col,"Done" if n["done"] else ("Adding..." if n.get("running",false) else (n["button"] if not n["button"].is_empty() else "Run action")),run_note.bind(i))
-			action.disabled=bool(n["done"] or n.get("running",false));action.custom_minimum_size.y=34.
-		var sprite=Sprite3D.new();sprite.texture=sub.get_texture();sprite.pixel_size=.007; sprite.billboard=BaseMaterial3D.BILLBOARD_ENABLED;sprite.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(sprite)
+			action.disabled=bool(n["done"] or n.get("running",false));action.custom_minimum_size.y=34.;paper_button(action,18)
+		var sprite=Sprite3D.new();sprite.texture=sub.get_texture();sprite.pixel_size=.011; sprite.billboard=BaseMaterial3D.BILLBOARD_DISABLED;sprite.rotation.x=-PI*.5;sprite.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(sprite)
 		note_cards.append(c);note_visuals.append(sprite);note_viewports.append(sub);note_edits.append(edit);note_actions.append(action)
 		refresh_note_layout.call_deferred(i)
 	position_notes()
+func paper_button(b:Button,font_size:int):
+	b.add_theme_font_override("font",BENCH_PAPER.handwriting())
+	b.add_theme_font_size_override("font_size",font_size)
+	b.add_theme_color_override("font_color",Color("31536a"))
+	b.add_theme_color_override("font_hover_color",Color("132d43"))
+	b.add_theme_color_override("font_pressed_color",Color("31536a"))
+	b.add_theme_color_override("font_disabled_color",Color("85816e"))
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		var ink=StyleBoxFlat.new();ink.bg_color=Color(.44,.67,.67,.10) if state=="normal" else Color(.44,.67,.67,.20)
+		ink.border_color=Color(.24,.38,.48,.58);ink.border_width_bottom=1
+		if state=="disabled":ink.bg_color=Color.TRANSPARENT;ink.border_color=Color.TRANSPARENT
+		b.add_theme_stylebox_override(state,ink)
 func refresh_note_layout(idx:int):
 	if idx<0 or idx>=note_cards.size():return
 	var c:Control=note_cards[idx];var sub:SubViewport=note_viewports[idx]
 	if not is_instance_valid(c) or not is_instance_valid(sub):return
 	var h=maxi(85,int(ceil(c.get_combined_minimum_size().y)))
-	sub.size=Vector2i(216,h);c.size=Vector2(216,h);sub.render_target_update_mode=SubViewport.UPDATE_ONCE
+	sub.size=Vector2i(236,h);c.size=Vector2(236,h);var paper:Control=sub.get_child(0);paper.size=Vector2(236,h);sub.render_target_update_mode=SubViewport.UPDATE_ONCE
 	position_notes()
 func position_notes():
 	for i in mini(notes.size(),note_visuals.size()):
 		var sprite:Sprite3D=note_visuals[i]
 		if not is_instance_valid(sprite):continue
-		sprite.position=notes[i]["pos"]+Vector3.UP*(float(note_viewports[i].size.y)*sprite.pixel_size*.5+.03)
+		var p:Vector3=notes[i]["pos"]
+		var half_h=float(note_viewports[i].size.y)*sprite.pixel_size*.5
+		p.z=clampf(p.z,-5.+half_h,5.-half_h)
+		p.y=.012
+		if sprite.position!=p:sprite.position=p
 		sprite.visible=not LabShell.compact_layout or mobile_drawer<0
 func note_hit(screen:Vector2)->Vector2i:
 	if camera==null:return Vector2i(-1,-1)
 	var origin=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen)
-	var bx=camera.global_transform.basis.x;var by=camera.global_transform.basis.y;var normal=camera.global_transform.basis.z
 	var best=INF;var result=Vector2i(-1,-1)
 	for i in note_visuals.size():
 		var sprite:Sprite3D=note_visuals[i]
 		if not is_instance_valid(sprite) or not sprite.visible:continue
+		var bx=sprite.global_basis.x;var by=sprite.global_basis.y;var normal=sprite.global_basis.z
 		var center=sprite.global_position;var denom=normal.dot(ray)
 		if absf(denom)<.00001:continue
 		var dist=normal.dot(center-origin)/denom
@@ -1826,7 +1913,7 @@ func review_preview():
 	var sprite:Sprite3D=note_visuals[0]
 	var r:Rect2=note_actions[0].get_global_rect()
 	var pt=r.get_center()-Vector2(note_viewports[0].size)*.5
-	var w=sprite.global_position+camera.global_transform.basis.x*pt.x*sprite.pixel_size-camera.global_transform.basis.y*pt.y*sprite.pixel_size
+	var w=sprite.global_position+sprite.global_basis.x*pt.x*sprite.pixel_size-sprite.global_basis.y*pt.y*sprite.pixel_size
 	var pos=camera.unproject_position(w);var hit=note_hit(pos)
 	world_tap(pos,false)
 	for j in 20:advance_flow(.05);world.step(.05)
@@ -1921,6 +2008,7 @@ func handle_gesture(action:Dictionary):
 				if pick_valve(point)>=0:touch_move_id=-1;return
 				var v=pick_vent(point)
 				if v>=0:begin_vent(v,point);return
+				if begin_equipment(point):touch_move_id=-1;return
 				var nh=note_hit(point)
 				if nh.x>=0:
 					note_drag=nh.x if nh.y==0 else -1
@@ -1930,8 +2018,9 @@ func handle_gesture(action:Dictionary):
 			if touch_move_id!=selected or tool!=0 or placement>=0:touch_move_id=-1
 			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
 		"multi_begin","multi_end":
-			touch_move_id=-1;dragging=false;note_drag=-1;vent_drag=-1
+			touch_move_id=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
 		"drag":
+			if equipment_drag.x>=0:move_equipment(action["position"]);return
 			if vent_drag>=0:move_vent(action["position"]);return
 			if note_drag>=0:move_note(action["position"]);return
 			if touch_move_id>=0 and not action.get("from_multi",false):
@@ -1942,6 +2031,7 @@ func handle_gesture(action:Dictionary):
 		"pinch":
 			pan_at(action["position"],action["delta"]);zoom_at(action["position"],action["factor"])
 		"tap":
+			if equipment_drag.x>=0:finish_equipment(action["position"]);return
 			if vent_drag>=0:
 				finish_vent()
 				if LabShell.compact_layout:show_probe_touch(action["position"])
@@ -1950,6 +2040,7 @@ func handle_gesture(action:Dictionary):
 			world_tap(action["position"],false);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap Vessel for controls")
 		"end":
+			if equipment_drag.x>=0:finish_equipment(action["position"]);return
 			if vent_drag>=0:finish_vent()
 			note_drag=-1;touch_move_id=-1
 func toggle_drawer(which:int):
@@ -1993,7 +2084,12 @@ func apply_compact(on:bool):
 		left_panel.show();right_panel.show()
 
 func reset_view():
-	yaw=.05;pitch=.34;zoom=12.;pivot=Vector3.ZERO;update_camera()
+	yaw=.05;pitch=.55;zoom=12.8; pivot=Vector3(0,-.32,1.35)
+	# In a short landscape touch viewport the two HUD bars leave a narrower
+	# vertical band; fit the apparatus and the front paper in that band.
+	var vp=get_viewport().get_visible_rect().size
+	if LabShell.compact_layout and vp.x>vp.y:zoom=16.5;
+	update_camera()
 func touch_smoke():
 	set_process(false)
 	var g=GESTURES.new();var ok=true
@@ -2041,4 +2137,55 @@ func inspector_v3_smoke():
 	var queried=LabShell.sample_queries-q;ok=ok and queried<=9 and queried>=5
 	card.close_button.pressed.emit();ok=ok and LabShell.inspector_mode==0 and not card.visible
 	print("INSPECTOR_V3 ",ok," rows=",all_rows," reused=",before," formula=",formula," queries_per_second=",queried," scale=",initial_scale,"->",card.scale.x)
+	get_tree().quit(0 if ok else 2)
+
+func bench_smoke():
+	set_process(false)
+	load_preset(12)
+	await get_tree().process_frame;await get_tree().process_frame
+	var board=nodes[0]["heater"];var ok=board.visible and not board.heat_on and not board.stir_on
+	var mouse_point=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(42,65))))
+	ok=ok and equipment_hit(mouse_point)==Vector2i(0,BENCH_CONTROLS.HEAT_BUTTON)
+	var ev=InputEventMouseButton.new();ev.button_index=MOUSE_BUTTON_LEFT;ev.position=mouse_point;ev.pressed=true
+	_unhandled_input(ev);ev.pressed=false;_unhandled_input(ev)
+	ok=ok and row_for(0)["heat"] and is_equal_approx(float(row_for(0)["target"]),25.)
+	var slider_a=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(90,103))))
+	var slider_b=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(152,103))))
+	handle_gesture({"kind":"begin","position":slider_a})
+	handle_gesture({"kind":"drag","position":slider_b,"delta":slider_b-slider_a})
+	handle_gesture({"kind":"end","position":slider_b})
+	ok=ok and absf(float(row_for(0)["target"])-75.)<=1.
+	var stir_pt=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(222,65))))
+	handle_gesture({"kind":"begin","position":stir_pt});handle_gesture({"kind":"tap","position":stir_pt})
+	ok=ok and float(row_for(0)["stir"])>.0
+	var stir_slider=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(340,103))))
+	handle_gesture({"kind":"begin","position":stir_slider});handle_gesture({"kind":"tap","position":stir_slider})
+	ok=ok and float(row_for(0)["stir"])>=.9
+	handle_gesture({"kind":"begin","position":stir_pt});handle_gesture({"kind":"tap","position":stir_pt})
+	ok=ok and is_zero_approx(float(row_for(0)["stir"])) and board.visible
+	handle_gesture({"kind":"begin","position":stir_pt});handle_gesture({"kind":"tap","position":stir_pt})
+	ok=ok and float(row_for(0)["stir"])>=.9
+	ev.pressed=true;_unhandled_input(ev);ev.pressed=false;_unhandled_input(ev)
+	ok=ok and not row_for(0)["heat"] and board.setpoint>=74. and board.visible
+	var old_pos:Vector3=board.global_position
+	nodes[0]["root"].position.x+=1.2;positions[0]=nodes[0]["root"].position
+	ok=ok and is_equal_approx(board.global_position.x-old_pos.x,1.2)
+	mouse_point=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(42,65))))
+	ok=ok and equipment_hit(mouse_point)==Vector2i(0,BENCH_CONTROLS.HEAT_BUTTON)
+	ev.position=mouse_point;ev.pressed=true;_unhandled_input(ev);ev.pressed=false;_unhandled_input(ev)
+	ok=ok and row_for(0)["heat"] and float(row_for(0)["target"])>=74.
+	load_preset(1)
+	await get_tree().process_frame;await get_tree().process_frame
+	var sprite:Sprite3D=note_visuals[0]
+	ok=ok and sprite.billboard==BaseMaterial3D.BILLBOARD_DISABLED and sprite.global_basis.z.dot(Vector3.UP)>.999 and sprite.position.y<.03
+	var rect:Rect2=note_actions[0].get_global_rect()
+	var pt=rect.get_center()-Vector2(note_viewports[0].size)*.5
+	var point=camera.unproject_position(sprite.to_global(Vector3(pt.x*sprite.pixel_size,-pt.y*sprite.pixel_size,0.)))
+	ok=ok and note_hit(point)==Vector2i(0,2)
+	world_tap(point,false)
+	for i in 20:advance_flow(.05);world.step(.05)
+	for i in 80:world.step(.25)
+	refresh_world(true)
+	ok=ok and notes[0]["done"] and float(row_for(0)["ph"])<5.
+	print("BENCH_SMOKE ",ok," target/stir move checks; note pH=",row_for(0)["ph"])
 	get_tree().quit(0 if ok else 2)
