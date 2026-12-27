@@ -43,19 +43,20 @@ func set_sample(s:Dictionary):
 				var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",3);rows.add_child(row)
 				var tex=TextureRect.new();tex.texture=CATALOG.texture(str(ids[i]));tex.custom_minimum_size=Vector2(29,20);tex.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;tex.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;tex.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_child(tex)
 				var name=tip_label(row,11,Color("e1edf0"));name.text=SUMMARY.display_name(s,i);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-				var qty=tip_label(row,10,Color("d4e5e9"));qty.custom_minimum_size.x=85.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;captions[i]=qty
+				var qty=tip_label(row,10,Color("d4e5e9"));qty.custom_minimum_size.x=112. if touch_mode else 110.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;captions[i]=qty
 			var extra=g["ids"].size()-shown[j].size()
-			if extra>0:tip_label(rows,10,Color("9fb3bd")).text=("+%d more"%extra) if touch_mode else ("+%d more (M)"%extra)
+			if extra>0 and not touch_mode:tip_label(rows,10,Color("9fb3bd")).text=("+%d more (M)"%extra)
 	var basis=str(s.get("basis","Model equivalents"))
 	for j in groups.size():
 		var g=groups[j]
 		headings[j].text=SUMMARY.phase_name(g["phase"])+" | "+SUMMARY.amount(g["total"],basis)
+		if touch_mode and g["ids"].size()>shown[j].size():headings[j].text+=" | +%d"%(g["ids"].size()-shown[j].size())
 		for i in shown[j]:
 			captions[i].text=SUMMARY.amount(float(amounts[i]),basis)+" "+SUMMARY.share(float(amounts[i]),float(g["total"]))
 	heading.text=str(s.get("title","Sample"))+("" if touch_mode else " | M: all")
 	meta.text=SUMMARY.meta(s)
 	if meta.text.is_empty():meta.text=basis.split(char(183))[0].strip_edges()
-	if not groups.is_empty():meta.text+=" | " + ("phase share" if s.has("phases") else "share")
+	if not touch_mode and not groups.is_empty():meta.text+=" | " + ("phase share" if s.has("phases") else "share")
 	if groups.is_empty():heading.text=str(s.get("title","Sample"))+" | empty"
 	custom_minimum_size=Vector2(222.,0.);size=Vector2(222.,0.);show()
 func position_near(point:Vector2,dims:Vector2,previous:Rect2=Rect2()):
