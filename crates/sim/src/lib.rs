@@ -959,3 +959,4 @@ mod tests {
 pub mod compartment;
 
 pub mod sandbox;
+pub mod nearfield;

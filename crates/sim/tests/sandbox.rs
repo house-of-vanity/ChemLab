@@ -203,3 +203,27 @@ fn condenser_drains_only_through_open_valve(){
  assert!(w.set_valve(0,true));w.step(0.5);assert!(w.links[0].last_liquid_ml_s>0.);assert!(w.vessels[&b].inv.total("Water")>0.);
  near(total(&w,"Water"),0.,1e-8);
 }
+
+#[test]
+fn connector_species_flux_is_actual_signed_exchange_and_closed_zero(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.add(a,"Nitrogen",Phase::Gas,1.);w.add(b,"Oxygen",Phase::Gas,0.5);assert!(w.connect(a,0,b,0));
+ let before=w.vessels[&b].inv.clone();w.step(0.1);
+ let rates=w.links[0].last_species.clone();let measured=w.vessels[&b].inv.delta_rates(&before,0.1);
+ assert_eq!(rates,measured);assert!(rates["Nitrogen"][2]>0.);assert!(rates["Oxygen"][2]<0.);
+ assert!(w.set_valve(0,false));assert!(w.links[0].last_species.is_empty());w.step(0.2);assert!(w.links[0].last_species.is_empty());
+ near(total(&w,"Nitrogen"),0.,1e-9);near(total(&w,"Oxygen"),0.,1e-9);
+}
+#[test]
+fn vent_nearfield_only_tracks_emissions_without_double_counting_main_ledger(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();
+ w.add(a,"Carbon dioxide",Phase::Gas,5.);w.closure(a,Closure::Open);w.step(0.2);
+ let v=&w.vessels[&a];assert!(v.ambient_species["Carbon dioxide"]<0.);assert!(v.ambient_species["Nitrogen"]>0.);
+ assert!(v.nearfield.total("Carbon dioxide")>0.);assert_eq!(v.nearfield.total("Nitrogen"),0.);
+ near(v.nearfield.emitted["Carbon dioxide"],-v.ambient_species["Carbon dioxide"]*0.2,1e-12);
+ near(total(&w,"Carbon dioxide"),0.,1e-9);
+ let emitted=v.nearfield.emitted["Carbon dioxide"];w.closure(a,Closure::Sealed);
+ for _ in 0..50{w.step(0.2);}
+ let f=&w.vessels[&a].nearfield;near(f.total("Carbon dioxide")+f.escaped["Carbon dioxide"],emitted,1e-9);
+ near(total(&w,"Carbon dioxide"),0.,1e-9);
+}
