@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const REACTION_GPU=preload("res://gpu_lumped_reactions.gd")
 var gpu=REACTION_GPU.new()
@@ -70,8 +71,7 @@ func node_mesh(g: Mesh, p: Vector3, m: Material) -> MeshInstance3D:
 	return node
 
 func box(size: Vector3, p: Vector3, m: Material) -> MeshInstance3D:
-	var g = BoxMesh.new()
-	g.size = size
+	var g=ASSETS.box(size)
 	return node_mesh(g, p, m)
 
 func cylinder(radius: float, height: float, p: Vector3, m: Material, open_top: bool = false) -> MeshInstance3D:
@@ -332,6 +332,9 @@ func update_readings():
 		liquid_material.albedo_color = neutral.lerp(tint,.80)
 
 func update_hover():
+	if LabShell.compact_layout:
+		if hover!=null:hover.hide()
+		return
 	if hover == null or last_stats.size()<8:
 		return
 	var cursor = get_viewport().get_mouse_position()
@@ -406,3 +409,8 @@ func run_gpu_smoke():
 
 func molecule_snapshots()->Array:
 	return [{"title":"Reaction vessel","names":SPECIES,"amounts":last_stats.slice(0,4),"basis":"Model equivalents · mole fraction"}]
+
+func molecule_slot_at(point:Vector2)->int:
+	if camera==null:return -1
+	var o=camera.project_ray_origin(point);var ray=camera.project_ray_normal(point)
+	return 0 if (o+ray*maxf(0.,(VESSEL_CENTER-o).dot(ray))).distance_to(VESSEL_CENTER)<=1.65 else -1

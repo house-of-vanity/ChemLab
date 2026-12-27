@@ -8,6 +8,8 @@ var rows:VBoxContainer
 var key=""
 var captions:Dictionary={}
 var headings:Array=[]
+var touch_mode=false
+var actions:HBoxContainer
 func _ready():
 	mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_theme_stylebox_override("panel",LabShell.panel_style(4.))
@@ -15,14 +17,22 @@ func _ready():
 	heading=tip_label(c,12,Color("bdd9e4"));heading.custom_minimum_size.x=208.
 	meta=tip_label(c,10,Color("a9c6d5"))
 	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.add_theme_constant_override("separation",1);c.add_child(rows)
+	actions=HBoxContainer.new();c.add_child(actions);actions.hide()
+	var more=Button.new();more.text="Details";more.custom_minimum_size.y=30.;more.size_flags_horizontal=Control.SIZE_EXPAND_FILL;more.pressed.connect(LabShell.open_touch_details);actions.add_child(more)
+	var close=Button.new();close.text="×";close.custom_minimum_size=Vector2(32.,30.);close.pressed.connect(LabShell.hide_touch_summary);actions.add_child(close)
 	hide()
+func set_touch_mode(on:bool):
+	touch_mode=on
+	mouse_filter=Control.MOUSE_FILTER_STOP if on else Control.MOUSE_FILTER_IGNORE
+	if actions!=null:actions.visible=on
+	key=""
 func tip_label(parent:Control,font:int,tint:Color)->Label:
 	var l=Label.new();l.add_theme_font_size_override("font_size",font);l.add_theme_color_override("font_color",tint);l.mouse_filter=Control.MOUSE_FILTER_IGNORE;l.clip_text=true;l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;l.autowrap_mode=TextServer.AUTOWRAP_OFF;parent.add_child(l);return l
 func set_sample(s:Dictionary):
 	var names=s.get("names",[]);var ids=s.get("keys",names);var amounts=s.get("amounts",[])
 	var groups=SUMMARY.groups(s)
 	var shown=[]
-	for g in groups:shown.append(g["ids"].slice(0,mini(2,g["ids"].size())))
+	for g in groups:shown.append(g["ids"].slice(0,mini(1 if touch_mode else 2,g["ids"].size())))
 	var next_key=str(shown)+str(ids)+str(names)
 	if next_key!=key:
 		key=next_key;captions.clear();headings.clear()
@@ -35,14 +45,14 @@ func set_sample(s:Dictionary):
 				var name=tip_label(row,11,Color("e1edf0"));name.text=SUMMARY.display_name(s,i);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 				var qty=tip_label(row,10,Color("d4e5e9"));qty.custom_minimum_size.x=85.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;captions[i]=qty
 			var extra=g["ids"].size()-shown[j].size()
-			if extra>0:tip_label(rows,10,Color("9fb3bd")).text="+%d more (M)"%extra
+			if extra>0:tip_label(rows,10,Color("9fb3bd")).text=("+%d more"%extra) if touch_mode else ("+%d more (M)"%extra)
 	var basis=str(s.get("basis","Model equivalents"))
 	for j in groups.size():
 		var g=groups[j]
 		headings[j].text=SUMMARY.phase_name(g["phase"])+" | "+SUMMARY.amount(g["total"],basis)
 		for i in shown[j]:
 			captions[i].text=SUMMARY.amount(float(amounts[i]),basis)+" "+SUMMARY.share(float(amounts[i]),float(g["total"]))
-	heading.text=str(s.get("title","Sample"))+" | M: all"
+	heading.text=str(s.get("title","Sample"))+("" if touch_mode else " | M: all")
 	meta.text=SUMMARY.meta(s)
 	if meta.text.is_empty():meta.text=basis.split(char(183))[0].strip_edges()
 	if not groups.is_empty():meta.text+=" | " + ("phase share" if s.has("phases") else "share")
@@ -54,3 +64,12 @@ func position_near(point:Vector2,dims:Vector2,previous:Rect2=Rect2()):
 	if p.x+extent.x>dims.x-8.:p.x=point.x-extent.x-12.
 	if p.y+extent.y>dims.y-8.:p.y=(previous.position.y if previous.size.x>0. else point.y)-extent.y-8.
 	position=Vector2(clampf(p.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(p.y,60.,maxf(60.,dims.y-extent.y-8.)))
+
+func position_pinned(dims:Vector2):
+	# A compact corner card, independent of touch position. The full
+	# structural inspector opens on demand, not on every tap.
+	reset_size()
+	size=Vector2(maxf(222.,minf(254.,dims.x-16.)),0.)
+	var minimum=get_combined_minimum_size()
+	var extent=Vector2(maxf(size.x,minimum.x),maxf(size.y,minimum.y))
+	position=Vector2(maxf(8.,dims.x-extent.x-8.),maxf(68.,dims.y-extent.y-62.))

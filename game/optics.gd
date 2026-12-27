@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const GPU_OPTICS=preload("res://gpu_optics.gd")
 var gpu=GPU_OPTICS.new()
 var gpu_enabled=false
@@ -49,7 +50,7 @@ func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 func node_mesh(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
 	var n=MeshInstance3D.new();n.mesh=g;n.position=p;n.material_override=m;add_child(n);return n
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=size;return node_mesh(g,p,m)
+	var g=ASSETS.box(size);return node_mesh(g,p,m)
 func cylinder(radius:float,height:float,p:Vector3,m:Material,open_top:bool=false)->MeshInstance3D:
 	var g=CylinderMesh.new();g.top_radius=radius;g.bottom_radius=radius;g.height=height;g.radial_segments=64;g.cap_top=not open_top;g.cap_bottom=not open_top
 	return node_mesh(g,p,m)

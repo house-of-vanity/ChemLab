@@ -28,7 +28,7 @@ static func amount(q:float,basis:String)->String:
 	var unit=basis.split(char(183))[0].split(",")[0].strip_edges()
 	if unit=="mmol":
 		if q<.001:return "%.2f nmol"%(q*1e6)
-		if q<1.:return "%.2f "+char(181)+"mol"%(q*1000.)
+		if q<1.:return ("%.2f"%(q*1000.))+" "+char(181)+"mol"
 		return "%.2f mmol"%q
 	if unit in ["g","mg","mL","kPa","ppm",char(181)+"mol"]:
 		if q<.001 and q>0.:return str(q)+" "+unit

@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const GPU_LEDGER=preload("res://gpu_organic_ledger.gd")
 var gpu=GPU_LEDGER.new()
@@ -55,7 +56,7 @@ func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 func node(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
 	var n=MeshInstance3D.new();n.mesh=g;n.position=p;n.material_override=m;add_child(n);return n
 func box(sz:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=sz;return node(g,p,m)
+	var g=ASSETS.box(sz);return node(g,p,m)
 func tube(a:Vector3,b:Vector3,r:float,m:Material)->MeshInstance3D:
 	var g=CylinderMesh.new();g.top_radius=r;g.bottom_radius=r;g.height=a.distance_to(b);g.radial_segments=40;var n=node(g,(a+b)*.5,m);n.quaternion=Quaternion(Vector3.UP,(b-a).normalized());return n
 func sphere(p:Vector3,r:float,m:Material)->MeshInstance3D:
@@ -174,6 +175,9 @@ func _unhandled_input(event):
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(8.,distance-.6);update_camera()
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(22.,distance+.6);update_camera()
 func update_hover():
+	if LabShell.compact_layout:
+		if hover!=null:hover.hide()
+		return
 	if state.size()!=10:return
 	var m=get_viewport().get_mouse_position();var area=get_viewport().get_visible_rect().size
 	if m.x<342. or m.x>area.x-318. or m.y<66.:hover.hide();return
@@ -198,3 +202,10 @@ func molecule_snapshots()->Array:
 	{"title":"Receiver","names":["Benzene","Toluene"],"amounts":state.slice(6,8),"basis":"Model equivalents"}]
 
 var mol_hover_slot=0
+
+func molecule_slot_at(point:Vector2)->int:
+	if cam==null:return -1
+	if point.distance_to(cam.unproject_position(B))<90.:return 0
+	if point.distance_to(cam.unproject_position(R))<70.:return 2
+	if point.distance_to(cam.unproject_position(Vector3(.23,3.31,0.)))<70.:return 1
+	return -1

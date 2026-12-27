@@ -139,6 +139,8 @@ var vent_drag=-1
 var vent_anchor=Vector2.ZERO
 var vent_shift=0.
 var active_preset=0
+var batch_preset=false
+const ASSETS=preload("res://lab_assets.gd")
 
 func _ready():
 	if not ClassDB.class_exists("SandboxWorld"):
@@ -189,16 +191,13 @@ func mat(c:Color,rough=.37)->StandardMaterial3D:
 func add_mesh(parent:Node3D,g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
 	var n=MeshInstance3D.new();n.mesh=g;n.position=p;n.material_override=m;parent.add_child(n);return n
 func box(parent:Node3D,size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=size;return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.box(size),p,m)
 func cyl(parent:Node3D,r:float,h:float,p:Vector3,m:Material,open=false)->MeshInstance3D:
-	var g=CylinderMesh.new();g.top_radius=r;g.bottom_radius=r;g.height=h;g.radial_segments=48;g.cap_top=not open;g.cap_bottom=not open
-	return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.cylinder(r,h,48,open),p,m)
 func sphere(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
-	var g=SphereMesh.new();g.radius=r;g.height=r*2.;g.radial_segments=32;g.rings=16
-	return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.sphere(r),p,m)
 func ring(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
-	var g=TorusMesh.new();g.inner_radius=maxf(.01,r-.023);g.outer_radius=r+.027;g.rings=48;g.ring_segments=12
-	return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.torus(maxf(.01,r-.023),r+.027),p,m)
 func text3(parent:Node3D,t:String,p:Vector3,px=.006)->Label3D:
 	var n=Label3D.new();n.text=t;n.position=p;n.pixel_size=px;n.font_size=24;n.billboard=BaseMaterial3D.BILLBOARD_ENABLED;n.outline_size=5;parent.add_child(n);return n
 func build_world():
@@ -249,7 +248,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 			var candidate=LABWARE.inner_profile(kind,r,h)
 			if candidate.size()>=2:profile=candidate;rim_radius=LABWARE.rim_radius(kind,r);imported=true
 		else:
-			vessel=add_mesh(root,GEOM.lathe(outer,true,false),Vector3.ZERO,glass)
+			vessel=add_mesh(root,GEOM.lathe_static(outer,true,false),Vector3.ZERO,glass)
 			ring(root,rim_radius,Vector3(0,h,0),metal)
 	vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Ring support for round-bottom flasks, rather than a full flashing disc.
@@ -257,7 +256,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var lm=ShaderMaterial.new();lm.shader=LIQUID_SHADER;lm.render_priority=1
 	var liquid=add_mesh(root,ArrayMesh.new(),Vector3.ZERO,lm);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;liquid.hide()
 	var gas_material=VIS.liquid(Color(.29,.6,1.,.10))
-	var gas_mesh=add_mesh(root,GEOM.lathe(profile,true,true),Vector3.ZERO,gas_material)
+	var gas_mesh=add_mesh(root,GEOM.lathe_static(profile,true,true),Vector3.ZERO,gas_material)
 	if kind==4:
 		var core_gas=CylinderMesh.new();core_gas.top_radius=.081;core_gas.bottom_radius=.081;core_gas.height=2.74
 		gas_mesh.mesh=core_gas;gas_mesh.position=Vector3(0,.91,0);gas_mesh.basis=Basis(Quaternion(Vector3.UP,Vector3(1.,-.13,0.).normalized()))
@@ -299,7 +298,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.76,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+.92,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.12,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -449,8 +448,14 @@ func world_tap(pos:Vector2,from_mouse=false):
 		var origin=pour_source;open_transfer(origin,id)
 		return
 	choose_vessel(id)
-	if id>=0:show_context()
-	elif context_panel!=null:context_panel.hide()
+	if id>=0:
+		show_context()
+		if LabShell.compact_layout:
+			for i in rows.size():
+				if int(rows[i]["id"])==id:LabShell.show_touch_summary(self,i);break
+	else:
+		LabShell.hide_touch_summary()
+		if context_panel!=null:context_panel.hide()
 	if from_mouse:
 		pan_drag=id<0;dragging=id>=0;drag_anchor=pos
 		if dragging:drag_offset=nodes[id]["root"].position-plane_point(pos)
@@ -712,7 +717,8 @@ func context_action(which:String):
 			set_tool(1)
 		"Air":set_atmosphere(1 if int(d["closure"])==0 else 0)
 		"Inspect":
-			inspector_tabs.current_tab=1;show_drawer(2)
+			if LabShell.compact_layout:LabShell.open_touch_details()
+			else:inspector_tabs.current_tab=1;show_drawer(2)
 func show_context():
 	if context_panel==null or selected<0 or tool!=0:return
 	var d=row_for(selected)
@@ -815,7 +821,7 @@ func refresh_selection(reset:bool):
 	update_transfer_preview()
 	if reset and transfer_amount.value<=.1 and transfer_fit>0.:set_transfer_amount(minf(10.,transfer_fit))
 func refresh_world(rebuild=false):
-	if world==null:return
+	if world==null or batch_preset:return
 	rows=world.snapshots()
 	for d in rows:
 		var id=int(d["id"])
@@ -833,9 +839,8 @@ func refresh_world(rebuild=false):
 		if visible_fill!=previous_visible or (visible_fill and absf(float(n["drawn_fill"])-f)>.00015):
 			n["liquid"].mesh=GEOM.lathe(GEOM.interval(profile,bottom,y),true,true) if visible_fill else ArrayMesh.new()
 			n["drawn_fill"]=f if visible_fill else 0.
-		if absf(float(n["last_fill"])-f)>.00015:
-			n["last_fill"]=f
-			if int(n["kind"])!=4:n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
+		if view_layer in [4,6] and int(n["kind"])!=4 and absf(float(n["gas_fill"])-f)>.00015:
+			n["gas_fill"]=f;n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
 		n["liquid"].visible=visible_fill
 		var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
 		pc=clampf(pc,0.,1.)
@@ -1103,7 +1108,7 @@ func clear_lab():
 		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
 	flow_jobs.clear()
 	notes.clear()
-	rebuild_notes()
+	if not batch_preset:rebuild_notes()
 	for id in nodes:nodes[id]["root"].queue_free()
 	nodes.clear();positions.clear();rows.clear();selected=-1
 	world=ClassDB.instantiate("SandboxWorld");LabShell.sandbox_world=world;LabShell.sandbox_initialized=true
@@ -1112,6 +1117,8 @@ func clear_lab():
 
 func load_preset(index:int):
 	if index<0 or index>=presets.size():return
+	var started=Time.get_ticks_usec()
+	batch_preset=true
 	active_preset=index;LabShell.sandbox_preset=index
 	clear_lab()
 	preset_select.select(index)
@@ -1136,6 +1143,7 @@ func load_preset(index:int):
 		notes.append(data)
 	rebuild_notes()
 	set_layer(5 if index==12 else (4 if index in [7,8] else 0))
+	batch_preset=false
 	refresh_world(true)
 	if not ids.is_empty():choose_vessel(ids[0])
 	if index!=0:message(spec["name"]+" • follow the note on the bench")
@@ -1143,6 +1151,7 @@ func load_preset(index:int):
 	# A narrower field of view on phone still fits the assembled apparatus.
 	if ids.size()>=3:zoom=15.;update_camera()
 	show_drawer(-1)
+	print("LAB_PRESET ",index," build_ms=",(Time.get_ticks_usec()-started)/1000.)
 func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 	var target=int(a.get("target",-1))
 	if not ids.is_empty():
@@ -1550,6 +1559,7 @@ func toggle_drawer(which:int):
 	show_drawer(-1 if mobile_drawer==which else which)
 func show_drawer(which:int):
 	mobile_drawer=which
+	if which>=0:LabShell.hide_touch_summary()
 	if context_panel!=null:context_panel.hide()
 	if not LabShell.compact_layout:return
 	left_panel.visible=which in [0,1]
@@ -1558,14 +1568,14 @@ func show_drawer(which:int):
 	if which in [0,1]:palette_tabs.current_tab=which
 func apply_compact(on:bool):
 	if left_panel==null:return
-	mobile_dock.visible=on;mobile_drawer=-1;footer_panel.show()
+	mobile_dock.visible=on;footer_panel.show()
 	gesture_help.text="1 finger: pan · 2 fingers: pan / pinch" if on else "Right drag: orbit · middle drag: pan"
 	if on:
-		left_panel.anchor_left=0.;left_panel.anchor_right=1.;left_panel.offset_left=8.;left_panel.offset_right=-8.;left_panel.offset_top=115.;left_panel.offset_bottom=-60.
-		right_panel.anchor_left=0.;right_panel.anchor_right=1.;right_panel.offset_left=8.;right_panel.offset_right=-8.;right_panel.offset_top=115.;right_panel.offset_bottom=-60.
+		left_panel.anchor_left=0.;left_panel.anchor_right=1.;left_panel.anchor_top=.52;left_panel.offset_left=8.;left_panel.offset_right=-8.;left_panel.offset_top=0.;left_panel.offset_bottom=-60.
+		right_panel.anchor_left=0.;right_panel.anchor_right=1.;right_panel.anchor_top=.52;right_panel.offset_left=8.;right_panel.offset_right=-8.;right_panel.offset_top=0.;right_panel.offset_bottom=-60.
 		if get_viewport().get_visible_rect().size.x>=650.:
-			left_panel.anchor_right=0.;left_panel.offset_right=298.
-			right_panel.anchor_left=1.;right_panel.offset_left=-304.
+			left_panel.anchor_right=0.;left_panel.offset_right=298.;left_panel.anchor_top=0.;left_panel.offset_top=115.
+			right_panel.anchor_left=1.;right_panel.offset_left=-304.;right_panel.anchor_top=0.;right_panel.offset_top=115.
 		toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=109.
 		footer_panel.anchor_left=0.;footer_panel.anchor_right=1.;footer_panel.offset_left=8.;footer_panel.offset_right=-8.;footer_panel.offset_top=-101.;footer_panel.offset_bottom=-60.
 		legend.hide()
@@ -1574,10 +1584,10 @@ func apply_compact(on:bool):
 		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
 		reset_button.text="";reset_button.custom_minimum_size=Vector2(36,35)
 		layer_select.custom_minimum_size.x=75.
-		show_drawer(-1)
+		show_drawer(mobile_drawer)
 	else:
-		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.offset_left=10.;left_panel.offset_right=266.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
-		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=66.;right_panel.offset_bottom=-12.
+		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.offset_left=10.;left_panel.offset_right=266.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
+		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.anchor_top=0.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=66.;right_panel.offset_bottom=-12.
 		toolbar_panel.offset_left=274.;toolbar_panel.offset_right=-290.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=108.
 		footer_panel.anchor_left=.5;footer_panel.anchor_right=.5;footer_panel.offset_left=-300.;footer_panel.offset_right=300.;footer_panel.offset_top=-145.;footer_panel.offset_bottom=-100.
 		legend.show()

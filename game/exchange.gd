@@ -283,6 +283,9 @@ func build_inspector():
 	hover.hide()
 
 func update_inspector():
+	if LabShell.compact_layout:
+		if hover!=null:hover.hide()
+		return
 	if state.size()<12 or hover == null:
 		return
 	var v := get_viewport()
@@ -333,4 +336,9 @@ func _exit_tree():
 
 func molecule_snapshots()->Array:
 	if state.size()<12:return []
-	return [{"title":"CO2 inventory across phases","names":["CO2 in headspace","CO2 dissolved"],"keys":["Carbon dioxide","Carbon dioxide"],"amounts":[state[2],state[3]],"basis":"µmol · share of tracked CO2, not solution composition"}]
+	return [{"title":"CO2 inventory across phases","names":["CO2 in headspace","CO2 dissolved"],"keys":["Carbon dioxide","Carbon dioxide"],"amounts":[state[2],state[3]],"phases":[2,0],"basis":"µmol · share of tracked CO2, not solution composition"}]
+
+func molecule_slot_at(point:Vector2)->int:
+	if camera==null:return -1
+	var hit=AABB(Vector3(-1.7,.2,-1.4),Vector3(3.4,3.8,2.8)).intersects_ray(camera.project_ray_origin(point),camera.project_ray_normal(point))
+	return 0 if hit is Vector3 else -1

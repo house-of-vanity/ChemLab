@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const SMALL_GPU=preload("res://gpu_small_physics.gd")
 const RUST_SHADER=preload("res://shaders/rust_coupon.gdshader")
@@ -35,7 +36,7 @@ func _ready():
 func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var mesh=BoxMesh.new();mesh.size=size;var mi=MeshInstance3D.new();mi.mesh=mesh;mi.material_override=m;mi.position=p;add_child(mi);return mi
+	var mesh=ASSETS.box(size);var mi=MeshInstance3D.new();mi.mesh=mesh;mi.material_override=m;mi.position=p;add_child(mi);return mi
 func build_scene():
 	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("182231");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d7e9ff");e.ambient_light_energy=.65;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var sun=DirectionalLight3D.new();sun.rotation_degrees=Vector3(-48,-31,0);sun.light_energy=2.3;sun.shadow_enabled=true;add_child(sun)
@@ -112,6 +113,9 @@ func build_inspector():
 	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
 	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
 func update_inspector():
+	if LabShell.compact_layout:
+		if inspector_panel!=null:inspector_panel.hide()
+		return
 	if inspector_panel==null:return
 	var vp=get_viewport();var mouse=vp.get_mouse_position()
 	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
