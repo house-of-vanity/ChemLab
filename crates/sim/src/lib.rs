@@ -962,3 +962,4 @@ pub mod compartment;
 
 pub mod sandbox;
 pub mod nearfield;
+pub mod jet_foil;

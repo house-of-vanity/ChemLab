@@ -23,10 +23,10 @@ fn rate_text(r:f64)->String{
 }
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
-struct SandboxWorld {base:Base<RefCounted>,world:Sandbox}
+struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,jet:Option<chemlab_sim::jet_foil::JetFoil>,jet_id:Option<u32>}
 #[godot_api]
 impl IRefCounted for SandboxWorld{
- fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default()}}
+ fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),jet:None,jet_id:None}}
 }
 #[godot_api]
 impl SandboxWorld{
@@ -60,16 +60,41 @@ impl SandboxWorld{
  #[func]fn transfer_limit(&self,a:i32,b:i32,sealed:bool)->f64{self.world.transfer_limit(a as u32,b as u32,sealed)}
  #[func]fn molar_volume(&self,name:GString)->f64{chemlab_sim::sandbox::liquid_volume(&name.to_string()).unwrap_or(0.)}
  #[func]fn equipment(&mut self,id:i32,heat:bool,temp:f64,stir:f64,react:bool)->bool{
+ let max_temp=if self.jet_id==Some(id as u32)&&self.jet_source_valid(){120.}else{95.};
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
- if !temp.is_finite()||!stir.is_finite(){return false;}v.heat_target=heat.then_some(temp.clamp(5.,95.));v.stir=stir.clamp(0.,1.);v.chemistry=react;true
+ if !temp.is_finite()||!stir.is_finite(){return false;}v.heat_target=heat.then_some(temp.clamp(5.,max_temp));v.stir=stir.clamp(0.,1.);v.chemistry=react;true
  }
  #[func]fn set_link_geometry(&mut self,i:i32,length_m:f64,head_m:f64,route_ok:bool)->bool{i>=0&&self.world.set_link_geometry(i as usize,length_m,head_m,route_ok)}
  #[func]fn set_wall_geometry(&mut self,id:i32,values:PackedFloat32Array){if values.len()==8{self.world.surface.set_fractions(id as u32,std::array::from_fn(|i|values[i] as f64));}}
- #[func]fn surface_wall(&self,id:i32)->PackedFloat32Array{let p:Vec<_>=self.world.surface.wall(id as u32).into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
- #[func]fn surface_plate(&self,id:i32)->f64{self.world.surface.plate(id as u32)}
+ #[func]fn surface_wall(&self,id:i32)->PackedFloat32Array{if self.jet_id==Some(id as u32)&&self.jet_source_valid(){if let Some(j)=self.jet.as_ref(){return PackedFloat32Array::from([j.wall_c() as f32;8].as_slice());}}let p:Vec<_>=self.world.surface.wall(id as u32).into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
+ #[func]fn surface_plate(&self,id:i32)->f64{if self.jet_id==Some(id as u32)&&self.jet_source_valid(){if let Some(j)=self.jet.as_ref(){return j.wall_c();}}self.world.surface.plate(id as u32)}
  #[func]fn surface_hose(&self,i:i32)->PackedFloat32Array{let a=self.world.links.get(i as usize).map(|l|self.world.surface.hose((l.a,l.port_a,l.b,l.port_b))).unwrap_or([25.;8]);let p:Vec<_>=a.into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
  #[func]fn gravity_drain_state(&self,i:i32)->i32{let Some(l)=self.world.links.get(i as usize)else{return 0;};if l.gas()||l.pump_ml_s!=0.{return 0;}let sign=if self.world.vessels[&l.a].kind==VesselKind::Condenser&&l.port_a==3{1.}else if self.world.vessels[&l.b].kind==VesselKind::Condenser&&l.port_b==3{-1.}else{return 0;};if l.drain_route_ok&&l.drain_head_m*sign>0.{1}else{-1}}
- #[func]fn step(&mut self,dt:f64){self.world.step(dt);}
+ #[func]fn jet_enable(&mut self,id:i32){self.jet_id=Some(id as u32);self.jet=Some(chemlab_sim::jet_foil::JetFoil::default());}
+ #[func]fn jet_pump(&mut self,on:bool,direction:f64,power:f64){if let Some(j)=self.jet.as_mut(){j.set_pump(on,direction,power);}}
+ #[func]fn jet_running(&mut self,on:bool){if let Some(j)=self.jet.as_mut(){j.source_on=on;}}
+ #[func]fn jet_move(&mut self,x:f64,y:f64,z:f64){if let Some(j)=self.jet.as_mut(){j.move_plate(x,y,z);}}
+ #[func]fn jet_snapshot(&self)->VarDictionary{
+ let mut d=VarDictionary::new();let Some(j)=self.jet.as_ref()else{return d;};
+ let t=j.temperatures().map(|t|t as f32);let g=j.gas_temperatures().map(|t|t as f32);
+ d.set("foil",&PackedFloat32Array::from(t.as_slice()));d.set("gas",&PackedFloat32Array::from(g.as_slice()));
+ d.set("on",j.source_on);d.set("direction",j.direction);d.set("power",j.pump_power);d.set("actual_flow",j.actual_flow);d.set("outlet_c",j.outlet_c);d.set("wall_c",j.wall_c());d.set("jet_input_j",j.jet_input_j);d.set("valid",self.jet_source_valid());d.set("input_j",j.input_j);d.set("foil_j",j.foil.iter().sum::<f64>());d.set("gas_j",j.gas.iter().sum::<f64>());d.set("exhaust_j",j.exhaust_j);d.set("room_j",j.room_j);d.set("balance_j",j.balance_j());d.set("plate_power",j.last_plate_w);d
+ }
+ // Only the explicit, empty, open dry-air demonstration has the extended
+ // setpoint. Regular chemistry proceeds through the unchanged Sandbox.
+ #[func]fn step(&mut self,dt:f64){
+ let valid=self.jet_source_valid();let id=self.jet_id;
+ let target=id.and_then(|i|self.world.vessels.get(&i)).and_then(|v|v.heat_target);
+ if let Some(i)=id{if let Some(v)=self.world.vessels.get_mut(&i){v.heat_target=if valid{None}else{target.map(|t|t.min(95.))};}}
+ self.world.step(dt);
+ if let Some(j)=self.jet.as_mut(){j.flow_allowed=valid;j.heater_target=if valid{target}else{None};j.step(dt);
+ if valid{if let Some(v)=id.and_then(|i|self.world.vessels.get_mut(&i)){v.heat_target=target;}}
+ }
+ }
+ fn jet_source_valid(&self)->bool{
+ let Some(v)=self.jet_id.and_then(|i|self.world.vessels.get(&i))else{return false;};
+ v.closure==Closure::Open&&v.kind==VesselKind::Flask&&v.inv.phase_total(Phase::Liquid)<1e-9&&v.inv.phase_total(Phase::Solid)<1e-9&&v.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"))
+ }
  #[func]fn time(&self)->f64{self.world.time}
  #[func]fn links(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.a as f32,l.port_a as f32,l.b as f32,l.port_b as f32,l.pump_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
  #[func]fn link_flows(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.last_gas_mmol_s as f32,l.last_liquid_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
@@ -136,7 +161,7 @@ impl SandboxWorld{
  let mut rows=Array::new();
  for v in self.world.vessels.values(){
  let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));
- d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",v.temperature);d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
+ d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){120.}else{95.});d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
  d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("nearfield_active",v.nearfield.active());d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
  let mut names=PackedStringArray::new();let mut keys=PackedStringArray::new();let mut amounts=PackedFloat32Array::new();let mut phases=PackedInt32Array::new();
  for (s,a) in &v.inv.species{for (i,&q) in a.iter().enumerate(){if q>1e-9{
