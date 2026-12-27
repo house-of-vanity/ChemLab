@@ -1,0 +1,4 @@
+# Preserve official third-party notices verbatim (including upstream whitespace).
+third_party/licenses/*.txt -text -diff
+third_party/licenses/Godot-AUTHORS.md -text -diff
+third_party/licenses/*.html -text -diff

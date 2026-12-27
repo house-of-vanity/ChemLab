@@ -23,6 +23,13 @@ def smoke(site):
     for name in required:
         if not (site / name).is_file() or not (site / name).stat().st_size:
             raise RuntimeError(f"Missing export asset: {name}")
+    notices = ("licenses/index.html", "licenses/Godot-LICENSE.txt",
+               "licenses/Godot-COPYRIGHT.txt", "licenses/Godot-AUTHORS.md",
+               "licenses/Rust-std-COPYRIGHT-library.html", "licenses/Emscripten-LICENSE.txt",
+               "licenses/godot-ffi-0.5.6-patched-source.zip")
+    for name in notices:
+        if not (site / name).is_file() or not (site / name).stat().st_size:
+            raise RuntimeError(f"Missing third-party notice: {name}")
     with tempfile.TemporaryDirectory(prefix="chemlab-pages-") as root:
         # Project Pages is served at /repository/, not at hostname root.
         shutil.copytree(site, Path(root) / "chemlab-preview")
@@ -60,6 +67,10 @@ def smoke(site):
                         # Splash disappearance alone is not enough: the Godot Sandbox must start.
                         assert any("LAB_PRESET" in log for log in logs), logs
                         assert not errors, errors
+                        assert page.locator('link[rel="license"]').get_attribute("href") == "licenses/"
+                        notice = page.request.get(url + "licenses/")
+                        assert notice.ok and "ChemLab — third-party notices" in notice.text()
+                        assert "corresponding patched MPL source" in notice.text()
                         print(f"PAGES_READY {size[0]}x{size[1]} crossOriginIsolated=false "
                               f"serviceWorkers=0 errors=0", flush=True)
                         context.close()

@@ -64,7 +64,7 @@ is not overwritten; move it aside or use a clean worktree for a new build.
 The smoke test needs installed Google Chrome and tests real desktop and
 mobile-size loads under a repository-like path. It asserts no special cross-origin
 headers, no isolation and no service worker or page errors. The workflow
-uploads only this export directory, not source, build caches or native DLLs.
+uploads only this export directory, not the application source, build caches or native DLLs. Third-party notices and corresponding patched MPL source are staged under `licenses/` during the build. Open `https://YOUR-OWNER.github.io/YOUR-REPO/licenses/` for the notices and source links. See [license provenance](../third_party/licenses/README.md). Public visibility does not grant an open-source license for ChemLab's original code.
 
 The `Web CPU` preset disables threads and enables GDExtensions; it is a
 single-threaded Compatibility/WebGL 2 export. Official Godot documentation

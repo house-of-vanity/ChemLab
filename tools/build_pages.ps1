@@ -164,4 +164,8 @@ if (!(Test-Path 'target/web/index.html')) { throw 'Web export did not create ind
 $html = Get-Content 'target/web/index.html' -Raw
 if ($html -notmatch 'GODOT_THREADS_ENABLED\s*=\s*false') { throw 'Web export must be single-threaded for Pages' }
 if (Get-ChildItem -LiteralPath target/web -Filter '*service*worker*') { throw 'Unexpected service worker in Web export' }
+$metadataPath = Join-Path $tools 'cargo-metadata.json'
+$metadata | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $metadataPath
+& python tools/stage_web_notices.py target/web $metadataPath $patchDir
+Check-Exit 'Stage third-party license notices'
 Write-Host 'Pages export ready at target/web; verify with python tools/smoke_pages.py target/web'
