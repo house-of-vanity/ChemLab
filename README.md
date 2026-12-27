@@ -6,6 +6,10 @@ ChemLab is a reduced-order educational chemical-physics sandbox. The same unifie
 
 On Windows, `./build.ps1` builds the Rust Godot extension; `./run.ps1` opens the editor with Forward+ graphics. `./run.ps1 -Cpu` selects the Compatibility graphics renderer. `Start-ChemLab.cmd` is also available. The current Sandbox solver is CPU-based on both desktop and web; renderer selection is not a simulation backend selection. See [web build instructions](docs/web.md) for the WASM export and local preview.
 
+## Publishing
+
+For version-tagged GitHub Pages builds and setup, see [Publishing ChemLab Web](docs/pages.md).
+
 ## Architecture and validation
 
 - `game/sandbox.tscn` and `game/sandbox.gd`: unified editor and visualization.

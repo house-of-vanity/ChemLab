@@ -3,3 +3,4 @@
 /game/bin/*
 !/game/bin/.gitkeep
 *.tmp
+/AGENTS.local.md
