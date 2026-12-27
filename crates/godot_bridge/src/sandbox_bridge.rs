@@ -1,5 +1,6 @@
 use chemlab_sim::sandbox::{Sandbox,VesselKind,Closure,Phase};
 use godot::prelude::*;
+use chemlab_sim::solid_material::{GrainStoryboard,SolidContactGrid,MaterialPhase};
 // The shared presentation schema uses absolute quantities for phase shares
 // and an explicit direction on signed transit rates.
 #[derive(Default)]
@@ -23,10 +24,10 @@ fn rate_text(r:f64)->String{
 }
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
-struct SandboxWorld {base:Base<RefCounted>,world:Sandbox}
+struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,grain_storyboard:GrainStoryboard,solid_contact:Option<SolidContactGrid>}
 #[godot_api]
 impl IRefCounted for SandboxWorld{
- fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default()}}
+ fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),grain_storyboard:GrainStoryboard::default(),solid_contact:None}}
 }
 #[godot_api]
 impl SandboxWorld{
@@ -64,6 +65,25 @@ impl SandboxWorld{
  if !temp.is_finite()||!stir.is_finite(){return false;}v.heat_target=heat.then_some(temp.clamp(5.,95.));v.stir=stir.clamp(0.,1.);v.chemistry=react;true
  }
  #[func]fn step(&mut self,dt:f64){self.world.step(dt);}
+ // Generic normalized passive tracer; intentionally not a strength / material-damage model.
+ #[func]fn create_solid_contact(&mut self,nx:i32,ny:i32,nz:i32,capacity:f64,tracer:f64)->bool{
+ let Some(grid)=SolidContactGrid::new([nx as usize,ny as usize,nz as usize],capacity,tracer)else{return false;};
+ self.solid_contact=Some(grid);true
+ }
+ #[func]fn step_solid_contact(&mut self,internal:f64,contact:f64){if let Some(g)=self.solid_contact.as_mut(){g.advance(internal,contact);}}
+ #[func]fn solid_contact_field(&self)->PackedFloat32Array{
+ let Some(g)=self.solid_contact.as_ref()else{return PackedFloat32Array::new();};
+ let cells:Vec<_>=g.cells().iter().map(|&v|v as f32).collect();PackedFloat32Array::from(cells.as_slice())
+ }
+ #[func]fn solid_contact_inventory(&self)->PackedFloat32Array{
+ let Some(g)=self.solid_contact.as_ref()else{return PackedFloat32Array::new();};
+ PackedFloat32Array::from(&[g.inventory(MaterialPhase::Liquid) as f32,g.inventory(MaterialPhase::Solid) as f32][..])
+ }
+ #[func]fn start_grain_storyboard(&mut self){self.grain_storyboard.start();}
+ #[func]fn advance_grain_storyboard(&mut self, fraction:f64){self.grain_storyboard.play(fraction);}
+ #[func]fn grain_storyboard_progress(&self)->f64{self.grain_storyboard.progress()}
+ #[func]fn grain_storyboard_running(&self)->bool{self.grain_storyboard.running()}
+
  #[func]fn time(&self)->f64{self.world.time}
  #[func]fn links(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.a as f32,l.port_a as f32,l.b as f32,l.port_b as f32,l.pump_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
  #[func]fn link_flows(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.last_gas_mmol_s as f32,l.last_liquid_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
