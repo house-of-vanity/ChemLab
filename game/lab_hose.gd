@@ -1,8 +1,9 @@
 extends RefCounted
+const ROUTER=preload("res://lab_hose_router.gd")
 ## Pure geometry for flexible lab hoses. No rope-body physics, no per-frame
 ## solver, no chemistry-side effects. An indexed tube follows a smooth cubic
 ## spine with explicit outward connector axes and a bounded sag.
-static func spine(a:Vector3,b:Vector3,axis_a:Vector3=Vector3.UP,axis_b:Vector3=Vector3.UP,radius:float=.045,floor_y:float=.08)->PackedVector3Array:
+static func spine(a:Vector3,b:Vector3,axis_a:Vector3=Vector3.UP,axis_b:Vector3=Vector3.UP,radius:float=.045,floor_y:float=.08,gravity:bool=false)->PackedVector3Array:
 	var out=PackedVector3Array()
 	var dist=a.distance_to(b)
 	if dist<.0001:return out
@@ -19,18 +20,35 @@ static func spine(a:Vector3,b:Vector3,axis_a:Vector3=Vector3.UP,axis_b:Vector3=V
 	tangent.y*=.4
 	if tangent.length_squared()<.000001:tangent=chord
 	tangent=tangent.normalized()*lead
+	# First/last hose rings exactly match the mounting axis. A short straight
+	# neck lets the collar overlap without a visible bend inside the joint.
+	var stub=minf(radius*1.6,dist*.15)
+	var vertical=absf(b.y-a.y);var sign_y=signf(b.y-a.y)
+	var slope_fit=gravity and vertical>1.e-4 and da.y*sign_y>=-.00001 and db.y*sign_y<=.00001
+	if slope_fit:stub=minf(stub,vertical*.65/maxf(.0001,absf(da.y)+absf(db.y)))
+	var aa=a+da*stub;var bb=b+db*stub
 	var c=Curve3D.new()
-	c.add_point(a,Vector3.ZERO,da*lead)
-	c.add_point(mid,-tangent,tangent)
-	c.add_point(b,db*lead,Vector3.ZERO)
+	if slope_fit:
+		# One monotonic cubic for an unobstructed gravity drain. Keep both
+		# control heights inside its endpoint range; exact fitting tangents.
+		var drop=absf(bb.y-aa.y)
+		var la=minf(lead,drop*.45/maxf(absf(da.y),.00001))
+		var lb=minf(lead,drop*.45/maxf(absf(db.y),.00001))
+		c.add_point(aa,Vector3.ZERO,da*la)
+		c.add_point(bb,db*lb,Vector3.ZERO)
+	else:
+		c.add_point(aa,Vector3.ZERO,da*lead)
+		c.add_point(mid,-tangent,tangent)
+		c.add_point(bb,db*lead,Vector3.ZERO)
 	c.bake_interval=clampf(dist/30.,.04,.23)
-	var count=clampi(ceili(c.get_baked_length()/.16),12,48)
+	var count=clampi(ceili(c.get_baked_length()/.16),12,46)
 	var length=c.get_baked_length()
+	out.append(a)
 	for i in range(count+1):
-		# Use the actual baked curve, with the exact end coordinates.
-		var p=a if i==0 else (b if i==count else c.sample_baked(length*float(i)/count,true))
+		var p=aa if i==0 else (bb if i==count else c.sample_baked(length*float(i)/count,true))
 		p.y=maxf(floor_y+radius,p.y) if i!=0 and i!=count else p.y
 		out.append(p)
+	out.append(b)
 	return out
 static func tube(points:PackedVector3Array,radius:float=.045,sides:int=10)->ArrayMesh:
 	var result=ArrayMesh.new()
@@ -79,23 +97,40 @@ static func tube(points:PackedVector3Array,radius:float=.045,sides:int=10)->Arra
 	arrays[Mesh.ARRAY_INDEX]=indices
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	return result
-static func update_hose(instance:MeshInstance3D,a:Vector3,b:Vector3,axis_a:Vector3=Vector3.UP,axis_b:Vector3=Vector3.UP,radius:float=.045,floor_y:float=.08,sides:int=10)->bool:
-	var signature=[a,b,axis_a,axis_b,radius,floor_y,sides]
+static func update_hose(instance:MeshInstance3D,a:Vector3,b:Vector3,axis_a:Vector3=Vector3.UP,axis_b:Vector3=Vector3.UP,radius:float=.045,floor_y:float=.08,sides:int=10,obstacles:Array=[],owner_a:int=-1,owner_b:int=-1,gravity:bool=false)->bool:
+	# Only nearby obstacles can affect a compact hose. Include its last
+	# geometry envelope too, so any obstacle entering an existing detour
+	# invalidates the cache even when it did not move either endpoint.
+	var area=AABB(a.min(b),(a-b).abs()).grow(2.5)
+	var old:PackedVector3Array=instance.get_meta("hose_spine",PackedVector3Array())
+	for pt in old:area=area.expand(pt+Vector3.ONE*(radius+.015)).expand(pt-Vector3.ONE*(radius+.015))
+	var nearby=[]
+	for obstacle in obstacles:
+		if int(obstacle["owner"]) in [owner_a,owner_b] or area.intersects(obstacle["box"]):nearby.append(obstacle)
+	var signature=[a,b,axis_a,axis_b,radius,floor_y,sides,nearby,owner_a,owner_b,gravity]
 	if instance.get_meta("hose_signature",[])==signature:return false
 	instance.set_meta("hose_signature",signature)
-	var pts=spine(a,b,axis_a,axis_b,radius,floor_y)
+	var pts=spine(a,b,axis_a,axis_b,radius,floor_y,gravity)
+	pts=ROUTER.route(pts,a,b,axis_a.normalized(),axis_b.normalized(),radius,floor_y+radius,obstacles,owner_a,owner_b)
+	instance.set_meta("hose_blocked",pts.size()<2)
 	instance.mesh=tube(pts,radius,sides)
 	instance.set_meta("hose_spine",pts)
 	return true
-static func collar(parent:Node3D,at:Vector3,axis:Vector3,mat:Material,radius:float=.045)->MeshInstance3D:
+static func collar(parent:Node3D,at:Vector3,axis:Vector3,mat:Material,radius:float=.045,socket_radius:float=0.)->MeshInstance3D:
 	var mesh=CylinderMesh.new()
-	mesh.top_radius=radius*1.35;mesh.bottom_radius=radius*1.4
-	mesh.height=radius*2.7;mesh.radial_segments=12;mesh.rings=1
+	# Taper from the outer nozzle diameter to the tube diameter, rather than
+	# assigning one universal ring which may fail to cover a larger nozzle.
+	var socket=socket_radius if socket_radius>0. else radius
+	mesh.top_radius=radius*1.22;mesh.bottom_radius=socket*1.14
+	mesh.height=maxf(radius,socket)*2.1;mesh.radial_segments=12;mesh.rings=1
 	var instance=MeshInstance3D.new()
 	instance.mesh=mesh
 	instance.material_override=mat
 	parent.add_child(instance)
+	place_collar(instance,at,axis)
+	return instance
+static func place_collar(instance:MeshInstance3D,at:Vector3,axis:Vector3)->void:
 	var direction=axis.normalized() if axis.length_squared()>.001 else Vector3.UP
+	var mesh=instance.mesh as CylinderMesh
 	instance.position=at+direction*mesh.height*.25
 	instance.basis=Basis(Quaternion(Vector3.UP,direction))
-	return instance

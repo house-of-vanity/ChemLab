@@ -7,6 +7,28 @@ static func has_asset(kind:int)->bool:
 	return kind>=0 and kind<PATHS.size()
 static func rim_radius(kind:int,r:float)->float:
 	return r*[.98,.342,.999,.425][kind]
+# Measured outer wall rings from the glass meshes (normalized y/r). Unlike
+# the conservative inner profile, these describe the actual mating surface.
+# Mounts use measured wall rings, away from the rim/spout asymmetry.
+static func outer_radius_at_side(kind:int,r:float,h:float,local_y:float=.70)->float:
+	assert(has_asset(kind), "Imported labware must declare its outer mounting profile")
+	var rings=[
+		[[.04059,.9778],[.96350,.9778]],
+		[[.22701,.9293],[.28275,.9924],[.34049,1.]],
+		[[.05459,.9418],[.99321,.9418]],
+		[[.09381,.9688],[.65200,.5000],[.70827,.4000],[.76456,.3750],[.94745,.3688],[.95874,.4250]]
+	][kind]
+	var y=local_y/h
+	assert(y>=float(rings[0][0]) and y<=float(rings[-1][0]), "Side mount outside measured glass profile")
+	for i in range(1,rings.size()):
+		if y<=float(rings[i][0]):
+			var a=rings[i-1];var b=rings[i]
+			return r*lerpf(float(a[1]),float(b[1]),(y-float(a[0]))/(float(b[0])-float(a[0])))
+	return r*float(rings[-1][1])
+# Beaker's spout is the highest point; the ordinary rim sits lower.
+# Seat the cap down onto that rim rather than leaving a visible air gap.
+static func rim_seat(kind:int,h:float)->float:
+	return h*[.972,1.,.9999,1.][kind]
 static func inner_profile(kind:int,r:float,h:float)->PackedVector2Array:
 	var curves=[
 		[[.0162,.860],[.0203,.910],[.0426,.933],[.9634,.933]],

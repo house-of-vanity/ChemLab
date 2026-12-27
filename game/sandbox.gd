@@ -6,6 +6,7 @@ const GESTURES=preload("res://lab_gestures.gd")
 const CAT=preload("res://molecule_catalog.gd")
 const PRESETS=preload("res://sandbox_presets.gd")
 const HOSE=preload("res://lab_hose.gd")
+const PORT_GEOMETRY=preload("res://lab_ports.gd")
 const LABWARE=preload("res://labware_models.gd")
 const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
@@ -196,6 +197,7 @@ func _ready():
 	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
 	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
+	elif "--sandbox-port-smoke" in args:port_smoke.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -229,7 +231,7 @@ func update_camera():
 	camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*zoom+Vector3.UP*.85;camera.look_at(pivot+Vector3.UP*.85,Vector3.UP)
 	if render_room!=null:render_room.update_view(camera.global_position)
 func dimensions(kind:int)->Vector2:
-	return [Vector2(.92,2.15),Vector2(1.02,2.55),Vector2(.40,2.35),Vector2(.75,2.15),Vector2(1.42,1.25)][kind]
+	return [Vector2(.92,2.15),Vector2(1.02,2.55),Vector2(.40,2.35),Vector2(.75,2.15),Vector2(1.42,2.38)][kind]
 func build_vessel(id:int,kind:int,pos:Vector3):
 	var root=Node3D.new();add_child(root);root.position=pos
 	var d=dimensions(kind);var r=d.x;var h=d.y
@@ -240,18 +242,20 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var vessel:MeshInstance3D
 	var condensate:MeshInstance3D=null
 	if kind==4:
-		var direction=Vector3(1.,-.13,0.).normalized()
+		var direction=PORT_GEOMETRY.condenser_axis()
 		var jacket=RENDER_ROOM.glass(Color(.42,.76,.88,.12),.33)
-		vessel=cyl(root,.30,2.35,Vector3(0,.91,0),jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
-		var core=cyl(root,.115,2.75,Vector3(0,.91,0),glass);core.basis=Basis(Quaternion(Vector3.UP,direction))
+		vessel=cyl(root,.30,2.35,PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
+		var core=cyl(root,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CENTER,glass,true);core.basis=Basis(Quaternion(Vector3.UP,direction))
 		for x in [-1.,1.]:
-			var end=cyl(root,.315,.08,Vector3(x*1.13,.91-x*.145,0),metal);end.basis=Basis(Quaternion(Vector3.UP,direction))
-			var water_port=cyl(root,.065,.36,Vector3(x*.72,.91-x*.09+.31,.04),jacket);water_port.rotation.z=.30*x
+			var end=cyl(root,.315,.08,PORT_GEOMETRY.condenser_point(x*1.13),metal);end.basis=Basis(Quaternion(Vector3.UP,direction))
+			var water_port=cyl(root,.065,.36,PORT_GEOMETRY.condenser_point(x*.72)+Vector3(0,.31,.04),jacket);water_port.rotation.z=.30*x
 		# Two stand feet with a slim support.
 		box(root,Vector3(.55,.08,.66),Vector3(-.84,.04,0),mat(Color("47555b")))
 		box(root,Vector3(.55,.08,.66),Vector3(.84,.04,0),mat(Color("47555b")))
-		for x in [-.84,.84]:cyl(root,.055,.82-x*.13,Vector3(x,(.82-x*.13)*.5,0),metal)
-		condensate=cyl(root,.085,1.,Vector3(.40,.86,0),VIS.liquid(Color(.48,.82,.93,.46)));condensate.basis=Basis(Quaternion(Vector3.UP,direction));condensate.hide()
+		for x in [-.84,.84]:
+			var support_h=PORT_GEOMETRY.CONDENSER_CENTER.y-.09-x*.13
+			cyl(root,.055,support_h,Vector3(x,support_h*.5,0),metal)
+		condensate=cyl(root,.085,1.,PORT_GEOMETRY.condenser_point(.40),VIS.liquid(Color(.48,.82,.93,.46)));condensate.basis=Basis(Quaternion(Vector3.UP,direction));condensate.hide()
 	else:
 		vessel=LABWARE.build_shell(root,kind,r,h,glass)
 		if vessel!=null:
@@ -263,18 +267,24 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Ring support for round-bottom flasks, rather than a full flashing disc.
 	if kind==1:ring(root,r*.43,Vector3(0,.22,0),mat(Color("52616a"),.45))
+	# Only physical parts are hose blockers. Never include liquid, labels,
+	# selection rings, diagnostic grids, or hidden editor port markers.
+	var hose_obstacles:Array=root.find_children("*","MeshInstance3D",true,false)
 	var lm=ShaderMaterial.new();lm.shader=LIQUID_SHADER;lm.render_priority=1
 	var liquid=add_mesh(root,ArrayMesh.new(),Vector3.ZERO,lm);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;liquid.hide()
 	var gas_material=VIS.liquid(Color(.29,.6,1.,.10))
 	var gas_mesh=add_mesh(root,GEOM.lathe_static(profile,true,true),Vector3.ZERO,gas_material)
 	if kind==4:
-		var core_gas=CylinderMesh.new();core_gas.top_radius=.081;core_gas.bottom_radius=.081;core_gas.height=2.74
-		gas_mesh.mesh=core_gas;gas_mesh.position=Vector3(0,.91,0);gas_mesh.basis=Basis(Quaternion(Vector3.UP,Vector3(1.,-.13,0.).normalized()))
+		var core_gas=CylinderMesh.new();core_gas.top_radius=.081;core_gas.bottom_radius=.081;core_gas.height=PORT_GEOMETRY.CONDENSER_CORE_LENGTH-.01
+		gas_mesh.mesh=core_gas;gas_mesh.position=PORT_GEOMETRY.CONDENSER_CENTER;gas_mesh.basis=Basis(Quaternion(Vector3.UP,PORT_GEOMETRY.condenser_axis()))
 	gas_mesh.hide()
-	var cap=cyl(root,rim_radius*1.03,.09,Vector3(0,h+.045,0),mat(Color("303e4d"),.26));cap.hide()
+	var seat_y=LABWARE.rim_seat(kind,h) if imported else h
+	var cap_height=h+.09-seat_y
+	var cap=cyl(root,rim_radius*1.03,cap_height,Vector3(0,seat_y+cap_height*.5,0),mat(Color("303e4d"),.26));cap.hide()
 	var vent_base=cyl(root,.10,.03,Vector3(0,h+.098,0),mat(Color("141a23"),.5))
 	var plug=cyl(root,.075,.16,Vector3(0,h+.18,0),mat(Color("c49858"),.32))
 	var plug_knob=sphere(plug,.10,Vector3(0,.085,0),mat(Color("deab65"),.33))
+	if kind!=4:hose_obstacles.append_array([cap,vent_base,plug,plug_knob])
 	var entry_arrow=make_flow_arrow(root);entry_arrow.hide()
 	var condense_arrow=make_flow_sleeve(root,Color("3aa8ff"),2.);condense_arrow.hide()
 	var condense_drip=sphere(root,.035,Vector3.ZERO,VIS.liquid(Color(.58,.8,.93,.6)));condense_drip.scale=Vector3(.65,1.3,.65);condense_drip.hide()
@@ -288,6 +298,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var knob=cyl(heater_node,.13,.07,Vector3(-r*.73,.16,r*.90),mat(Color("171b21")))
 	var heat_status=text3(heater_node,"25 C",Vector3(0,.23,r*1.13),.0032)
 	heater_node.hide()
+	if kind!=4:hose_obstacles.append_array(heater_node.find_children("*","MeshInstance3D",true,false))
 	var stir=box(root,Vector3(r*.62,.065,.115),Vector3(0,profile[0].x+.15,0),mat(Color("dfeff3"),.21));stir.hide()
 	var selection=ring(root,r+.19,Vector3(0,.008,0),mat(GREEN));selection.hide()
 	var mmesh=MultiMesh.new();mmesh.transform_format=MultiMesh.TRANSFORM_3D;var gram=BoxMesh.new();gram.size=Vector3.ONE;mmesh.mesh=gram;mmesh.instance_count=160;mmesh.visible_instance_count=0
@@ -298,18 +309,36 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var near_box=BoxMesh.new();near_box.size=Vector3.ONE;near_mesh.mesh=near_box;near_mesh.instance_count=NEAR_SIZE*NEAR_SIZE*NEAR_SIZE;near_mesh.visible_instance_count=0
 	var near_grid=MultiMeshInstance3D.new();near_grid.multimesh=near_mesh;root.add_child(near_grid)
 	var nm=mat(Color.WHITE,.5);nm.vertex_color_use_as_albedo=true;nm.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;nm.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;near_grid.material_override=nm;near_grid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ports=[]
-	var neck=rim_radius;var side=GEOM.radius_at(profile,.70)*1.05+.03;var offsets=[Vector3(-neck*.70,h+.10,0),Vector3(neck*.70,h+.10,0),Vector3(-side,.70,0),Vector3(side,.70,0)]
-	if kind==4:offsets=[Vector3(-1.39,1.09,0),Vector3(1.39,.73,0),Vector3(-1.35,.55,0),Vector3(1.39,.44,0)]
-	for i in range(4):
-		var port=sphere(root,.115,offsets[i],mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
+	var ports=[];var fittings=[]
+	# The receiver inlet sits on the upper shoulder, above expected
+	# collection level. The raised sloping condenser can drain downward.
+	var side_y=1.40 if kind==3 else .70
+	var wall=LABWARE.outer_radius_at_side(kind,r,h,side_y) if imported else GEOM.radius_at(outer,side_y)
+	var mounts=PORT_GEOMETRY.condenser_mounts() if kind==4 else PORT_GEOMETRY.vessel_mounts(rim_radius,h,wall,GEOM.radius_at(profile,side_y),side_y)
+	# Fail closed even in release builds: malformed mounts cannot be picked
+	# or produce disconnected hoses. The validation smoke covers all kinds.
+	if not PORT_GEOMETRY.validate(mounts):
+		push_error("Invalid/incomplete labware mounting geometry: %d"%kind)
+		mounts.clear()
+	for i in mounts.size():
+		var mount=mounts[i]
+		# Gas sockets on the condenser ARE the already-built core ends.
+		# Other ports get a tube whose exact endpoint is the mounting plane.
+		if kind!=4 or i>=2:
+			var stem=add_mesh(root,ASSETS.cylinder(mount.radius,mount.seat.distance_to(mount.origin),16,true),(mount.seat+mount.origin)*.5,glass)
+			stem.basis=mount.local_transform().basis;stem.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			fittings.append(stem);hose_obstacles.append(stem)
+		else:fittings.append(null)
+		var lip=add_mesh(root,ASSETS.torus(maxf(.005,mount.radius-.010),mount.radius+.009,16,6),mount.origin-mount.axis*.010,metal)
+		lip.basis=mount.local_transform().basis;hose_obstacles.append(lip)
+		var port=sphere(root,.115,mount.origin,mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
 	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;var sg=SphereMesh.new();sg.radius=.5;sg.height=1.;sg.radial_segments=12;sg.rings=6;sm.mesh=sg;sm.instance_count=32;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;root.add_child(solids)
 	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.72,0),.0062);name.no_depth_test=true
 	var read=text3(root,"",Vector3(0,h+.48,0),.0052);read.modulate=Color("b8d6e0");read.no_depth_test=true
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -364,7 +393,7 @@ func finish_vent():
 func pick_port(screen:Vector2)->Vector2i:
 	var result=Vector2i(-1,-1);var distance=25.
 	for id in nodes:
-		for p in range(4):
+		for p in nodes[id]["ports"].size():
 			var point=camera.unproject_position(nodes[id]["ports"][p].global_position)
 			var d=point.distance_to(screen)
 			if d<distance:distance=d;result=Vector2i(id,p)
@@ -391,7 +420,13 @@ func connect_port(p:Vector2i):
 	if not world.connect_ports(first_port.x,first_port.y,p.x,p.y):
 		message("Cannot connect: same vessel, incompatible or already occupied port")
 		first_port=Vector2i(-1,-1);return
-	first_port=Vector2i(-1,-1);refresh_links();set_tool(0);choose_vessel(p.x);message("Gas tube connected" if p.y<2 else "Liquid tube connected")
+	var old_port=first_port
+	first_port=Vector2i(-1,-1);refresh_links();set_tool(0);choose_vessel(p.x)
+	var forward="%d:%d-%d:%d"%[old_port.x,old_port.y,p.x,p.y];var reverse="%d:%d-%d:%d"%[p.x,p.y,old_port.x,old_port.y]
+	var link=hose_nodes.get(forward,hose_nodes.get(reverse,{}))
+	if not link.is_empty() and link["tube"].get_meta("hose_blocked",false):
+		message("Connection retained; hose route blocked. Move equipment apart.")
+	else:message("Gas tube connected" if p.y<2 else "Liquid tube connected")
 func _unhandled_input(event):
 	if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION:return
 	if event is InputEventMagnifyGesture and gestures.touches.is_empty():zoom_at(event.position,event.factor);return
@@ -517,7 +552,7 @@ func pick_valve(screen:Vector2)->int:
 	var closest=22.;var result=-1
 	for n in hose_nodes.values():
 		var valve:Node3D=n["valve"]["root"]
-		if camera.is_position_behind(valve.global_position):continue
+		if not valve.is_visible_in_tree() or camera.is_position_behind(valve.global_position):continue
 		var point=camera.unproject_position(valve.global_position)
 		var d=point.distance_to(screen)
 		if d<closest:closest=d;result=int(n["idx"])
@@ -546,17 +581,27 @@ func update_hose_motion(delta:float):
 				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:flow+=float(j.get("accepted_rate",0.))
 				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:flow-=float(j.get("accepted_rate",0.))
 		var sleeve:MeshInstance3D=n["sleeve"]
-		sleeve.visible=view_layer==5 and opened and absf(flow)>(.0001 if gas else .0003)
+		sleeve.visible=view_layer==5 and opened and not n["tube"].get_meta("hose_blocked",false) and absf(flow)>(.0001 if gas else .0003)
 		if not sleeve.visible:continue
 		var relative=clampf(log(1.+absf(flow)*(20. if gas else 50.))*.45,.09,1.)
 		var speed=.11+.35*log(1.+absf(flow)*(10. if gas else 20.))
 		if not paused:n["phase"]=fposmod(float(n["phase"])+delta*rate*speed*signf(flow),1.)
 		var sm:ShaderMaterial=sleeve.material_override
 		sm.set_shader_parameter("phase",float(n["phase"]));sm.set_shader_parameter("direction",signf(flow));sm.set_shader_parameter("strength",relative)
+func port_transform(id:int,port:int)->Transform3D:
+	return nodes[id]["port_mounts"][port].world_transform(nodes[id]["root"])
 func port_axis(id:int,port:int)->Vector3:
-	if int(nodes[id]["kind"])==4:return Vector3.LEFT if port in [0,2] else Vector3.RIGHT
-	return Vector3.UP if port<2 else (Vector3.LEFT if port==2 else Vector3.RIGHT)
+	return port_transform(id,port).basis.y.normalized()
+func physical_hose_obstacles()->Array:
+	var result=[]
+	for id in nodes:
+		for physical in nodes[id]["hose_obstacles"]:
+			if not is_instance_valid(physical) or not physical.is_visible_in_tree():continue
+			var bounds:AABB=physical.global_transform*physical.get_aabb()
+			if bounds.size.length_squared()>.000001:result.append({"owner":id,"box":bounds})
+	return result
 func refresh_links(update_ui=true):
+	var obstacles=physical_hose_obstacles()
 	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
 	var old=-1;var keep={}
 	if link_select!=null and link_select.selected>=0:old=link_select.get_item_id(link_select.selected)
@@ -564,30 +609,43 @@ func refresh_links(update_ui=true):
 	for i in range(0,links.size(),5):
 		var a=int(links[i]);var pa=int(links[i+1]);var b=int(links[i+2]);var pb=int(links[i+3])
 		if not nodes.has(a) or not nodes.has(b):continue
+		if pa<0 or pb<0 or pa>=nodes[a]["port_mounts"].size() or pb>=nodes[b]["port_mounts"].size():continue
 		var key="%d:%d-%d:%d"%[a,pa,b,pb];keep[key]=true
-		var start:Vector3=nodes[a]["ports"][pa].global_position;var end:Vector3=nodes[b]["ports"][pb].global_position
-		var da=port_axis(a,pa);var db=port_axis(b,pb)
+		var ta=port_transform(a,pa);var tb=port_transform(b,pb)
+		var start=ta.origin;var end=tb.origin
+		var da=ta.basis.y.normalized();var db=tb.basis.y.normalized()
+		var ra:float=nodes[a]["port_mounts"][pa].radius;var rb:float=nodes[b]["port_mounts"][pb].radius
 		if not hose_nodes.has(key):
 			var root=Node3D.new();pipes.add_child(root)
 			var tube=MeshInstance3D.new();root.add_child(tube)
 			var tint=GAS if pa<2 else LIQUID;tint.a=.22;tube.material_override=RENDER_ROOM.glass(tint,.45)
 			var fittings=mat(Color("779199"),.28)
-			var ca=HOSE.collar(root,start,da,fittings,.065);var cb=HOSE.collar(root,end,db,fittings,.065)
+			var ca=HOSE.collar(root,start,da,fittings,PORT_GEOMETRY.HOSE_RADIUS,ra);var cb=HOSE.collar(root,end,db,fittings,PORT_GEOMETRY.HOSE_RADIUS,rb)
 			var drain=pa>=2 and (int(nodes[a]["kind"])==4 or int(nodes[b]["kind"])==4)
 			var sleeve=make_flow_sleeve(root,Color("3aa8ff") if drain else Color("f52238"))
 			var valve=make_valve(root)
 			hose_nodes[key]={"root":root,"tube":tube,"a":ca,"b":cb,"sleeve":sleeve,"valve":valve,"phase":0.,"idx":int(i/5)}
 		var n=hose_nodes[key];n["idx"]=int(i/5)
-		if HOSE.update_hose(n["tube"],start,end,da,db,.065):
-			n["a"].position=start+da*.04;n["a"].basis=Basis(Quaternion(Vector3.UP,da))
-			n["b"].position=end+db*.04;n["b"].basis=Basis(Quaternion(Vector3.UP,db))
+		var was_blocked=bool(n["tube"].get_meta("hose_blocked",false))
+		var gravity=pa>=2 and (int(nodes[a]["kind"])==4 or int(nodes[b]["kind"])==4)
+		if HOSE.update_hose(n["tube"],start,end,da,db,PORT_GEOMETRY.HOSE_RADIUS,.08,10,obstacles,a,b,gravity):
+			HOSE.place_collar(n["a"],start,da)
+			HOSE.place_collar(n["b"],end,db)
 			var pts:PackedVector3Array=n["tube"].get_meta("hose_spine")
+			var blocked=bool(n["tube"].get_meta("hose_blocked",false))
+			n["valve"]["root"].visible=not blocked
+			n["tube"].visible=not blocked
 			set_flow_path(n["sleeve"],pts,.037)
+			if blocked:n["sleeve"].hide()
+			if blocked and not was_blocked:message("Hose route blocked: move equipment apart. Connection retained in simulation.")
 			if pts.size()>2:
 				var k=int(pts.size()/2);var axis=(pts[k+1]-pts[k-1]).normalized()
 				n["valve"]["root"].position=pts[k];n["valve"]["root"].basis=Basis(Quaternion(Vector3.UP,axis))
 		var opened=valves[int(i/5)]!=0;update_valve(n,opened)
-		if update_ui and link_select!=null:link_select.add_item("%s %d-%d | %s"%["Gas" if pa<2 else "Liquid",a+1,b+1,"Open" if opened else "Closed"],int(i/5))
+		if update_ui and link_select!=null:
+			var status="Open" if opened else "Closed"
+			if n["tube"].get_meta("hose_blocked",false):status+=" - route blocked"
+			link_select.add_item("%s %d-%d | %s"%["Gas" if pa<2 else "Liquid",a+1,b+1,status],int(i/5))
 	for key in hose_nodes.keys():
 		if not keep.has(key):hose_nodes[key]["root"].queue_free();hose_nodes.erase(key)
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
@@ -1042,7 +1100,7 @@ func build_condense_path(n:Dictionary)->PackedVector3Array:
 	if int(n["kind"])==4:
 		for i in 17:
 			var t=float(i)/16.
-			pts.append(Vector3(lerpf(-1.1,1.1,t),lerpf(1.05,.77,t)-.06,0.))
+			pts.append(PORT_GEOMETRY.condenser_point(lerpf(-1.1,1.1,t))+Vector3.DOWN*.06)
 	else:
 		var profile:PackedVector2Array=n["profile"]
 		var hi=profile[-1].x-.035;var lo=maxf(float(n["level"]),profile[0].x)+.035
@@ -1125,7 +1183,7 @@ func _process(delta:float):
 	if tool==1:
 		var hot=pick_port(get_viewport().get_mouse_position())
 		for id in nodes:
-			for i in range(4):
+			for i in nodes[id]["ports"].size():
 				var p=Vector2i(id,i);nodes[id]["ports"][i].scale=Vector3.ONE*(1.55 if p==first_port else (1.25 if p==hot else 1.))
 	if not paused:
 		accumulator=minf(accumulator+delta*rate,1.)
@@ -1961,3 +2019,83 @@ func touch_smoke():
 	var old_yaw=yaw;orbit_delta(Vector2(.5,0.));ok=ok and yaw!=old_yaw
 	print("TOUCH_GESTURE_SMOKE ",ok," factor=",pinch["factor"]," zoom=",old_zoom," -> ",zoom)
 	get_tree().quit(0 if ok else 2)
+
+func port_smoke():
+	clear_lab()
+	var ids:Array[int]=[]
+	for k in range(5):ids.append(place_vessel(k,Vector3((k-2)*3.1,0.,0.)))
+	var ok=true;var err=0.
+	for id in ids:
+		var n=nodes[id];var mounts=n["port_mounts"]
+		ok=ok and PORT_GEOMETRY.validate(mounts)
+		for i in mounts.size():
+			var m=mounts[i];var t=port_transform(id,i)
+			err=maxf(err,t.origin.distance_to(n["ports"][i].global_position))
+			if n["port_fittings"][i]!=null:
+				var fitting:MeshInstance3D=n["port_fittings"][i];var cm=fitting.mesh as CylinderMesh
+				err=maxf(err,(fitting.position+fitting.basis.y*cm.height*.5).distance_to(m.origin))
+				ok=ok and fitting.basis.y.dot(m.axis)>.9999 and absf(cm.top_radius-m.radius)<.0001
+			else:
+				var sign=-1. if i==0 else 1.
+				err=maxf(err,m.origin.distance_to(PORT_GEOMETRY.condenser_point(sign*PORT_GEOMETRY.CONDENSER_CORE_LENGTH*.5)))
+				ok=ok and m.axis.dot(PORT_GEOMETRY.condenser_axis()*sign)>.9999
+	# Connect a real in/out scenario and all additional vessel kinds.
+	ok=ok and world.connect_ports(ids[1],1,ids[4],0)
+	ok=ok and world.connect_ports(ids[4],3,ids[3],2)
+	ok=ok and world.connect_ports(ids[0],0,ids[2],0)
+	refresh_world(true)
+	for attempt in range(2):
+		if attempt==1:
+			# Model local port axes must follow rotations and translations.
+			for k in ids.size():
+				nodes[ids[k]]["root"].rotation.y=float(k)*.47
+				nodes[ids[k]]["root"].position+=Vector3(.34,0.,.20*float(k))
+			refresh_links()
+		for key in hose_nodes:
+			var fields=key.split("-");var ap=fields[0].split(":");var bp=fields[1].split(":")
+			var a=port_transform(int(ap[0]),int(ap[1]));var b=port_transform(int(bp[0]),int(bp[1]));var n=hose_nodes[key]
+			var pts:PackedVector3Array=n["tube"].get_meta("hose_spine")
+			ok=ok and pts.size()>3
+			if pts.size()<4:continue
+			err=maxf(err,maxf(pts[0].distance_to(a.origin),pts[-1].distance_to(b.origin)))
+			ok=ok and (pts[1]-pts[0]).normalized().dot(a.basis.y)>.9999 and (pts[-2]-pts[-1]).normalized().dot(b.basis.y)>.9999
+			ok=ok and n["a"].basis.y.dot(a.basis.y)>.9999 and n["b"].basis.y.dot(b.basis.y)>.9999
+			var cached:Mesh=n["tube"].mesh
+			refresh_links();ok=ok and n["tube"].mesh==cached
+	# A non-endpoint obstacle entering the route invalidates the geometry
+	# cache; both new curved paths and matching flow sleeve are checked.
+	clear_lab()
+	var a_id=place_vessel(0,Vector3(-3.,0.,0.));var b_id=place_vessel(0,Vector3(3.,0.,0.))
+	var obstacle_id=place_vessel(0,Vector3(0.,0.,3.))
+	ok=ok and world.connect_ports(a_id,3,b_id,2);refresh_world(true)
+	var hose= hose_nodes.values()[0];var cached:Mesh=hose["tube"].mesh
+	var direct:PackedVector3Array=hose["tube"].get_meta("hose_spine")
+	nodes[obstacle_id]["root"].position=Vector3.ZERO;refresh_links()
+	var routed:PackedVector3Array=hose["tube"].get_meta("hose_spine")
+	var ta=port_transform(a_id,3);var tb=port_transform(b_id,2)
+	var obs=HOSE.ROUTER.expanded(physical_hose_obstacles(),PORT_GEOMETRY.HOSE_RADIUS)
+	var ca=HOSE.ROUTER.escape(ta.origin,ta.basis.y,a_id,obs,PORT_GEOMETRY.HOSE_RADIUS)
+	var cb=HOSE.ROUTER.escape(tb.origin,tb.basis.y,b_id,obs,PORT_GEOMETRY.HOSE_RADIUS)
+	ok=ok and not HOSE.ROUTER.clear_path(direct,obs,[ca,cb],.08+PORT_GEOMETRY.HOSE_RADIUS)
+	ok=ok and routed.size()>3 and HOSE.ROUTER.clear_path(routed,obs,[ca,cb],.08+PORT_GEOMETRY.HOSE_RADIUS) and hose["tube"].mesh!=cached
+	print("PORT_ROUTE direct=",HOSE.ROUTER.length(direct)," bent=",HOSE.ROUTER.length(routed)," points=",routed.size()," ok=",ok)
+	cached=hose["tube"].mesh;refresh_links();ok=ok and hose["tube"].mesh==cached
+	nodes[obstacle_id]["root"].position=Vector3(0.,0.,3.);refresh_links()
+	ok=ok and hose["tube"].mesh!=cached and not hose["tube"].get_meta("hose_blocked",false)
+	# An overlapping separate obstacle can cover the socket completely. The
+	# simulation link remains, but no hose is drawn through that obstruction.
+	nodes[obstacle_id]["root"].position=ta.origin-Vector3.UP*.70;refresh_links()
+	ok=ok and hose["tube"].get_meta("hose_blocked",false) and not hose["valve"]["root"].visible and world.links().size()==5
+	nodes[obstacle_id]["root"].position=Vector3(0.,0.,3.);refresh_links();ok=ok and not hose["tube"].get_meta("hose_blocked",false)
+	# Restore the normal distillation preset, including source and receiver.
+	load_preset(5);ok=ok and hose_nodes.size()==2
+	for link in hose_nodes.values():ok=ok and not link["tube"].get_meta("hose_blocked",false)
+	var drain:PackedVector3Array=hose_nodes["1:3-2:2"]["tube"].get_meta("hose_spine")
+	var highest_rise=0.
+	for i in range(1,drain.size()):highest_rise=maxf(highest_rise,drain[i].y-drain[i-1].y)
+	var expected_level=GEOM.level(nodes[2]["profile"],100./250.)
+	ok=ok and drain.size()>3 and highest_rise<.0001 and drain[-1].y>expected_level+.05
+	print("PORT_GRAVITY_DRAIN upward step=",highest_rise," head=",drain[0].y-drain[-1].y," receiver inlet=",drain[-1].y," expected fill=",expected_level)
+	ok=ok and err<.0001
+	print("SANDBOX_PORTS ",ok," max_error=",err," all five models, rotation, exact axes, cached sleeves/fittings")
+	get_tree().quit(0 if ok else 1)
