@@ -190,3 +190,20 @@ fn daily_and_single_year_steps_are_equivalent_and_partial_age_resolves() {
     assert_eq!(partial.oxide_mol, 0.);
     assert_eq!(partial.atmosphere.pressure_pa(), 0.);
 }
+
+#[test]
+fn dry_air_partial_pressures_sum_to_atmospheric_pressure() {
+    use chemlab_sim::atmosphere::{Atmosphere, GasComponent};
+    let air = Atmosphere::reference_air(0.001);
+    let sum = [
+        GasComponent::Oxygen,
+        GasComponent::Nitrogen,
+        GasComponent::Argon,
+        GasComponent::CarbonDioxide,
+    ]
+    .into_iter()
+    .map(|g| air.partial_pressure_pa(g))
+    .sum::<f64>();
+    assert!((sum - 101325.).abs() < 1e-7);
+    assert!((air.partial_pressure_pa(GasComponent::Oxygen) - 21227.5875).abs() < 1e-7);
+}

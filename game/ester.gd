@@ -3,17 +3,17 @@ const CHART = preload("res://reaction_chart.gd")
 const SPECIES = ["Acetic acid", "Ethanol", "Ethyl acetate", "Water"]
 const FORMULAS = ["CH3COOH", "C2H5OH", "CH3COOC2H5", "H2O"]
 const COLORS = [Color("#f99384"), Color("#83c9ff"), Color("#c0a3ff"), Color("#62d8b1")]
-const PARTICLES = 192
 const VESSEL_CENTER = Vector3(0., 1.3, 0.)
 var world
 var camera: Camera3D
-var beads: MultiMesh
-var positions: Array[Vector3] = []
-var particle_order: Array[int] = []
 var liquid: MeshInstance3D
+var liquid_material: StandardMaterial3D
+var composition_overlay: CheckButton
+var fraction_segments: Array[ColorRect] = []
 var chart
 var readings: Array[Label] = []
 var status: Label
+var heat_label: Label
 var feedback: Label
 var preset: OptionButton
 var speed: HSlider
@@ -119,37 +119,12 @@ func build_scene():
 	node_mesh(ring, Vector3(0., .205,0.), rim)
 	for i in range(1, 6):
 		box(Vector3(.32,.025,.028),Vector3(0.0,.40+i*.40,1.55),rim)
-	var fluid_mat = mat(Color(.25,.56,.83,.13), .17)
-	fluid_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fluid_mat.render_priority = 1
-	liquid = cylinder(1.46,1.,Vector3(0.,.8,0.),fluid_mat)
+	# One continuous homogeneous liquid; no pseudo-molecules or artificial phase boundaries.
+	liquid_material = mat(Color(.70,.84,.91,.42), .10)
+	liquid_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	liquid_material.render_priority = 1
+	liquid = cylinder(1.46,1.,Vector3(0.,.8,0.),liquid_material)
 	liquid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var g = SphereMesh.new()
-	g.radius = .07
-	g.height = .14
-	g.radial_segments = 12
-	g.rings = 6
-	beads = MultiMesh.new()
-	beads.transform_format = MultiMesh.TRANSFORM_3D
-	beads.use_colors = true
-	beads.mesh = g
-	beads.instance_count = PARTICLES
-	var dots = MultiMeshInstance3D.new()
-	dots.multimesh = beads
-	var dot_mat = mat(Color.WHITE,.3)
-	dot_mat.vertex_color_use_as_albedo = true
-	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	dots.material_override = dot_mat
-	dots.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(dots)
-	var rng = RandomNumberGenerator.new()
-	rng.seed = 9231
-	for i in range(PARTICLES):
-		var r := sqrt(rng.randf()) * 1.34
-		var theta := rng.randf_range(0., TAU)
-		positions.append(Vector3(r*cos(theta),rng.randf(),r*sin(theta)))
-		particle_order.append(i)
-	# Fixed pseudo-random spatial ordering; these are visual samples, not molecular trajectories.
 
 func label(parent: Control, s: String, n: int = 13, c: Color = Color("c8d7e5"), tip: String = "") -> Label:
 	var l = Label.new()
@@ -220,12 +195,31 @@ func build_ui():
 	pause_button = button(row,"Play","Start or pause the model clock.",toggle_pause)
 	button(row,"Step","Advance the solver by 0.25 model time units.",func():world.advance(.25);update_readings())
 	button(v,"Reset mixture","Return to the selected virtual mixture and clear chart.",func():reset_experiment(preset.selected))
-	label(v,"Drag: orbit | Wheel: zoom",12,Color("91a6b9"),"Hover the vessel to inspect the current bulk composition. The dots are illustrative only.")
+	composition_overlay = CheckButton.new()
+	composition_overlay.text = "Composition tint (overlay)"
+	composition_overlay.tooltip_text = "Blend one illustrative color from the bulk composition. This tint is not the real color of the solution."
+	composition_overlay.toggled.connect(func(_enabled):update_readings())
+	v.add_child(composition_overlay)
+	label(v,"Clear, homogeneous solution",12,Color("91a6b9"),"The continuously filled liquid represents a well-mixed model. Its level represents normalized total amount, not calibrated volume. No particles, flow or phase boundaries are simulated.")
+	label(v,"Drag: orbit | Wheel: zoom",12,Color("91a6b9"),"Hover the vessel to inspect the current bulk composition.")
 	for i in range(4):
 		readings.append(label(r,SPECIES[i],14,COLORS[i],FORMULAS[i]+" | Model amount and fraction of the current mixture."))
+	var fractions = HBoxContainer.new()
+	fractions.custom_minimum_size.y = 10.
+	fractions.add_theme_constant_override("separation",0)
+	fractions.tooltip_text = "Bulk mole-fraction representation (not four physical liquid layers)."
+	r.add_child(fractions)
+	for i in range(4):
+		var segment = ColorRect.new()
+		segment.color = COLORS[i]
+		segment.tooltip_text = SPECIES[i] + " | Bulk composition fraction"
+		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fractions.add_child(segment)
+		fraction_segments.append(segment)
 	r.add_child(HSeparator.new())
 	status = label(r,"",13,Color("c8d7e5"),"Q is the current ideal reaction quotient; K is the reference equilibrium quotient. Equal means equilibrium. Model time has no calibrated physical units.")
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heat_label=label(r,"",12,Color("e7c48f"),"Standard-state enthalpy at 298.15 K from NIST formation data, net extent heat on a virtual molar basis; not calorimetry of the mixture.")
 	chart = CHART.new()
 	r.add_child(chart)
 	label(r,"Ideal K = 3.38 | normalized time",12,Color("91a6b9"),"Reference equilibrium quotient from a teaching experiment. Does not predict activity coefficients, phase separation or physical temperature.")
@@ -304,26 +298,26 @@ func update_readings():
 	if total <= 0.:
 		direction = "Empty vessel"
 	status.text = "Time: %.2f model units\nQ: %s   |   K: %.2f\nEquilibrium ester: %.3f\n%s" % [last_stats[4],quotient,last_stats[7],last_stats[6],direction]
+	var thermal:PackedFloat32Array=world.thermo()
+	heat_label.text="Ref. reaction heat %.2f kJ/mol\nNet heat %.3f kJ (model basis)"%[thermal[0],thermal[1]]
 	chart.push_sample(last_stats)
 	var height := clampf(total*.58,.05,2.6)
 	liquid.visible = total>0.
 	liquid.scale.y = height
 	liquid.position.y = .2+height*.5
-	var visible_count := mini(PARTICLES, roundi(total*70.))
-	beads.visible_instance_count = visible_count
-	if total <= 0.:
-		return
-	var species_index := 0
-	var boundary := last_stats[0]/total
-	for i in range(visible_count):
-		var share := (float(i)+.5)/float(visible_count)
-		while species_index<3 and share>boundary:
-			species_index += 1
-			boundary += last_stats[species_index]/total
-		var p = positions[i]
-		p.y = .25+p.y*maxf(.02,height-.1)
-		beads.set_instance_transform(i,Transform3D(Basis.IDENTITY,p))
-		beads.set_instance_color(i,COLORS[species_index])
+	var tint := Color(0.,0.,0.,1.)
+	for i in range(4):
+		var share: float = last_stats[i]/total if total > 0. else 0.
+		fraction_segments[i].visible = share > 0.
+		fraction_segments[i].size_flags_stretch_ratio = maxf(.0001,share)
+		tint.r += COLORS[i].r*share
+		tint.g += COLORS[i].g*share
+		tint.b += COLORS[i].b*share
+	var neutral := Color(.70,.84,.91,.42)
+	liquid_material.albedo_color = neutral
+	if composition_overlay.button_pressed and total > 0.:
+		tint.a = .55
+		liquid_material.albedo_color = neutral.lerp(tint,.80)
 
 func update_hover():
 	if hover == null or last_stats.size()<8:

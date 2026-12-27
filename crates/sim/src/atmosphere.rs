@@ -71,6 +71,11 @@ impl Atmosphere {
     pub fn pressure_pa(&self) -> f64 {
         self.total_moles() * IDEAL_GAS_R_J_MOL_K * (self.temperature_c + 273.15) / self.volume_m3
     }
+    /// Ideal-gas contribution of one constituent (Pa).
+    pub fn partial_pressure_pa(&self, component: GasComponent) -> f64 {
+        self.component_moles(component) * IDEAL_GAS_R_J_MOL_K * (self.temperature_c + 273.15)
+            / self.volume_m3
+    }
     /// Remove at most available moles; invalid/negative requests remove zero.
     pub fn consume(&mut self, component: GasComponent, moles: f64) -> f64 {
         if !moles.is_finite() || moles <= 0. {

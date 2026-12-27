@@ -1,7 +1,7 @@
 //! Educational virtual dilute aqueous sulfate solution. Ideal activities only.
 //! No concentrated-acid preparation, reaction recipes, or pressure model.
 use crate::thermal::{temperature_c, total_enthalpy_j};
-use crate::{LIQUID_FALL_TIME, N, NX, NY, NZ, ix};
+use crate::{ix, LIQUID_FALL_TIME, N, NX, NY, NZ};
 
 pub const STOCK_CONCENTRATION_MOL_L: f64 = 0.02;
 pub const MAX_SODIUM_MOL_L: f64 = 0.02;
@@ -358,12 +358,31 @@ fn sodium_move(a: &mut AqueousCell, b: &mut AqueousCell, requested: f64) {
     a.enthalpy_j -= e;
     b.enthalpy_j += e;
 }
+// Temperature-indexed property table avoids expensive IAPWS evaluations per voxel face.
+// Stokes-Einstein-like relative mobility correction for dilute water; the base
+// diffusivity remains the measured reference at 25 C. Not ion-specific at other T.
+fn water_mobility_factor(temp_c: f64) -> f64 {
+    static TABLE: std::sync::OnceLock<[f64; 101]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mu_ref = crate::materials::water_viscosity_pa_s(298.15).unwrap();
+        std::array::from_fn(|i| {
+            let k = i as f64 + 273.15;
+            k / 298.15 * mu_ref / crate::materials::water_viscosity_pa_s(k).unwrap()
+        })
+    });
+    let t = temp_c.clamp(0., 100.);
+    let lo = t.floor() as usize;
+    let hi = (lo + 1).min(100);
+    let alpha = t - lo as f64;
+    table[lo] + (table[hi] - table[lo]) * alpha
+}
 fn diffuse_and_conduct(a: &mut AqueousCell, b: &mut AqueousCell, dt: f64, stir: f64) {
     if !a.wet() || !b.wet() {
         return;
     }
     let accessible = a.solvent_kg.min(b.solvent_kg);
-    let d = MOLECULAR_DIFFUSIVITY_M2_S + MAX_STIR_EFFECTIVE_DIFFUSIVITY * stir;
+    let mobility = water_mobility_factor((a.temperature_c + b.temperature_c) * 0.5);
+    let d = MOLECULAR_DIFFUSIVITY_M2_S * mobility + MAX_STIR_EFFECTIVE_DIFFUSIVITY * stir;
     let k = (d * dt / (CELL_EDGE_M * CELL_EDGE_M)).min(0.15);
     let dn = k * accessible * (a.concentration_mol_l() - b.concentration_mol_l());
     if dn >= 0. {
@@ -880,6 +899,14 @@ impl AqueousWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dilute_water_mobility_reference_and_temperature_scaling() {
+        assert!((water_mobility_factor(25.) - 1.).abs() < 1e-12);
+        // Independent published values near 25 C (0.890 mPa s) and 40 C
+        // (0.653 mPa s), with T/mu scaling for dilute water.
+        let reference = (313.15 / 298.15) * 0.890 / 0.653;
+        assert!((water_mobility_factor(40.) - reference).abs() < 0.02);
+    }
     #[test]
     fn passive_face_diffusion_matches_fick_coefficient() {
         let mut a = AqueousCell::at(CELL_WATER_KG, 0.02, 25.);

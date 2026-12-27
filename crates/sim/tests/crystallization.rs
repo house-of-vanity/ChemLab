@@ -1,0 +1,96 @@
+use chemlab_sim::crystallization::{nacl_solubility_kg_per_kg_water, CrystallizationModel};
+fn close(a: f64, b: f64, tol: f64) {
+    assert!(
+        (a - b).abs() <= tol,
+        "actual={a}, reference={b}, tolerance={tol}"
+    );
+}
+fn wt_percent(t: f64) -> f64 {
+    let r = nacl_solubility_kg_per_kg_water(t).unwrap();
+    100. * r / (1. + r)
+}
+#[test]
+fn observed_usgs_1978_solubility() {
+    // Potter & Clynne, Table 1, observed data (not computed fit values).
+    // Allow 0.25 percentage points across the inter-study dispersion of the evaluated dataset.
+    for (t, observed) in [
+        (17.62, 26.18),
+        (28.77, 26.40),
+        (39.90, 26.59),
+        (59.78, 27.01),
+        (80.87, 27.49),
+    ] {
+        close(wt_percent(t), observed, 0.25);
+    }
+}
+#[test]
+fn observed_girich_1979_and_iupac_curves() {
+    // Girich et al., reported in IUPAC SDS 47 p. 202-203; and evaluation table 2.
+    close(wt_percent(25.), 26.23, 0.25);
+    close(wt_percent(50.), 26.99, 0.21);
+    close(wt_percent(25.), 26.46, 0.02);
+    close(wt_percent(40.), 26.67, 0.02);
+}
+#[test]
+fn saturated_inventory_matches_measured_mass_percent() {
+    let mut w = CrystallizationModel::new(0.1, 0.08, 39.90).unwrap();
+    w.advance(1000.);
+    close(w.dissolved_mass_fraction() * 100., 26.59, 0.25);
+    assert!(w.solid_kg() > 0.);
+    close(w.saturation_ratio(), 1., 1e-13);
+    close(w.dissolved_kg() + w.solid_kg(), 0.08, 1e-14);
+    close(w.water_kg(), 0.1, 1e-14);
+}
+#[test]
+fn heating_and_cooling_reverse_partition_without_mass_loss() {
+    let mut w = CrystallizationModel::new(0.1, 0.045, 10.).unwrap();
+    w.advance(1000.);
+    let cold = w.dissolved_kg();
+    assert!(w.set_temperature(90.));
+    w.advance(1000.);
+    let hot = w.dissolved_kg();
+    assert!(hot > cold);
+    assert!(w.set_temperature(10.));
+    w.advance(1000.);
+    close(w.dissolved_kg(), cold, 1e-14);
+    close(w.total_salt_kg(), 0.045, 1e-14);
+    close(w.water_kg(), 0.1, 1e-14);
+}
+#[test]
+fn finite_inventory_and_exact_time_steps() {
+    let mut long = CrystallizationModel::new(0.1, 0.005, 25.).unwrap();
+    let mut split = long.clone();
+    long.advance(20.);
+    for _ in 0..200 {
+        split.advance(0.1);
+    }
+    close(long.dissolved_kg(), split.dissolved_kg(), 1e-14);
+    long.advance(1e100);
+    close(long.solid_kg(), 0., 1e-14);
+    assert!(long.saturation_ratio() < 1.);
+    let mut dry = CrystallizationModel::new(0., 0.1, 25.).unwrap();
+    dry.advance(1e100);
+    assert_eq!(dry.dissolved_kg(), 0.);
+    close(dry.add_water_kg(0.1), 0.1, 1e-14);
+    dry.advance(100.);
+    assert!(dry.dissolved_kg() > 0.);
+}
+#[test]
+fn invalid_commands_rejected_capacity_and_conservation() {
+    assert!(CrystallizationModel::new(0., 0., 0.).is_none());
+    assert!(nacl_solubility_kg_per_kg_water(f64::NAN).is_none());
+    assert!(nacl_solubility_kg_per_kg_water(96.).is_none());
+    let mut w = CrystallizationModel::default();
+    let old = w.stats();
+    assert_eq!(w.add_salt_kg(f64::NAN), 0.);
+    assert_eq!(w.add_water_kg(-1.), 0.);
+    assert!(!w.set_temperature(f64::INFINITY));
+    w.advance(-1.);
+    assert_eq!(w.stats(), old);
+    let accepted = w.add_salt_kg(10.);
+    close(accepted + 0.038 + 0.1, 0.5, 1e-14);
+    assert_eq!(w.add_water_kg(5.), 0.);
+    w.advance(100.);
+    close(w.total_salt_kg(), accepted + 0.038, 1e-14);
+    close(w.dissolved_kg() + w.solid_kg(), w.total_salt_kg(), 1e-14);
+}

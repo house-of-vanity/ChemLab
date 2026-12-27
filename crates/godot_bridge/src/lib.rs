@@ -244,3 +244,9 @@ unsafe impl ExtensionLibrary for ChemLibrary {}
 mod corrosion_bridge;
 
 mod reaction_bridge;
+
+mod crystal_bridge;
+
+mod exchange_bridge;
+
+mod material_bridge;

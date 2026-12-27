@@ -14,3 +14,6 @@ The shared segmented virtual probe samples each occupied cell, with local hover 
 
 ## Interactive esterification sandbox
 Open the Esterification tab and use a virtual starting mixture or an empty vessel, add any of the four virtual species, pause, and advance the ideal reversible model. The chart and composition are computed from the Rust reaction extent, with atomic conservation and dimensionless model time. The reference quotient is illustrative; modeled color is not physical color and this is not a lab procedure. All experiments share the same navigation and controls/readings layout.
+
+## Material and phase sandbox extensions
+Use Crystals, Gas exchange, and Viscosity tabs. Evaluated aqueous NaCl solubility, dilute CO2 Henry equilibrium, and water/glycerol material-property correlations are compared to published measurement data. Viscosity/density enter the Newtonian Couette momentum solver; molecular diffusion in the dilute acid/base scene uses a cached approximate T/mu mobility correction. Crystal and gas transfer rates are illustrative, not independently calibrated. The esterification reference heat is computed from reaction extent, not a measured mixture calorimeter. See docs/materials.md, docs/crystallization.md, docs/gas_exchange.md and docs/thermochemistry.md.

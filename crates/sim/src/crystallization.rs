@@ -1,0 +1,156 @@
+//! Binary NaCl-water equilibrium at near-ambient pressure; a lumped, isothermal model.
+//! Phase relaxation is illustrative: no calibrated surface kinetics or thermal coupling.
+pub const MIN_TEMP_C: f64 = 5.;
+pub const MAX_TEMP_C: f64 = 95.;
+pub const NACL_KG_MOL: f64 = 0.05844277;
+pub const WATER_KG_MOL: f64 = 0.01801528;
+const MAX_INVENTORY_KG: f64 = 0.5;
+const TRANSFER_TIME_S: f64 = 2.; // illustrative model seconds, not laboratory calibration
+
+/// IUPAC Solubility Data Series 47 (NaCl-water, table 1, eqs 1-2).
+/// Return kg dissolved NaCl / kg water at equilibrium. Both phases are anhydrous.
+/// The restricted temperature range avoids the ice/dihydrate and boiling regimes.
+pub fn nacl_solubility_kg_per_kg_water(temp_c: f64) -> Option<f64> {
+    if !(MIN_TEMP_C..=MAX_TEMP_C).contains(&temp_c) {
+        return None;
+    }
+    const T0: f64 = 273.15;
+    const X0: f64 = 0.09896;
+    let t = T0 + temp_c;
+    let dy = 99.14456 * (1. / t - 1. / T0) - 1.53935 * (t / T0).ln() + 7.24959e-3 * (t - T0);
+    // Y = 2 ln(x/(1+x)); a factor inside the logarithm cancels at the reference.
+    let y = X0 / (1. + X0) * (0.5 * dy).exp();
+    let x = y / (1. - y); // molecular (formula-unit) mole fraction, not ionic fraction
+    Some(x * NACL_KG_MOL / ((1. - x) * WATER_KG_MOL))
+}
+
+/// Explicit phase mass inventory. Salt_total = dissolved + solid, and water is conserved
+/// except explicit additions. Temperature is an imposed reservoir state, not solved energy.
+#[derive(Clone, Debug)]
+pub struct CrystallizationModel {
+    water_kg: f64,
+    total_salt_kg: f64,
+    dissolved_kg: f64,
+    temperature_c: f64,
+    time_s: f64,
+}
+impl Default for CrystallizationModel {
+    fn default() -> Self {
+        Self::new(0.1, 0.038, 25.).expect("valid default")
+    }
+}
+impl CrystallizationModel {
+    /// New inventory begins with salt in solid form and water in liquid form.
+    pub fn new(water_kg: f64, salt_kg: f64, temperature_c: f64) -> Option<Self> {
+        if !water_kg.is_finite()
+            || !salt_kg.is_finite()
+            || water_kg < 0.
+            || salt_kg < 0.
+            || water_kg + salt_kg > MAX_INVENTORY_KG
+            || nacl_solubility_kg_per_kg_water(temperature_c).is_none()
+        {
+            return None;
+        }
+        Some(Self {
+            water_kg,
+            total_salt_kg: salt_kg,
+            dissolved_kg: 0.,
+            temperature_c,
+            time_s: 0.,
+        })
+    }
+    pub fn water_kg(&self) -> f64 {
+        self.water_kg
+    }
+    pub fn dissolved_kg(&self) -> f64 {
+        self.dissolved_kg
+    }
+    pub fn solid_kg(&self) -> f64 {
+        self.total_salt_kg - self.dissolved_kg
+    }
+    pub fn total_salt_kg(&self) -> f64 {
+        self.total_salt_kg
+    }
+    pub fn temperature_c(&self) -> f64 {
+        self.temperature_c
+    }
+    pub fn time_s(&self) -> f64 {
+        self.time_s
+    }
+    pub fn equilibrium_dissolved_kg(&self) -> f64 {
+        self.total_salt_kg
+            .min(self.water_kg * self.solubility_ratio())
+    }
+    pub fn solubility_ratio(&self) -> f64 {
+        nacl_solubility_kg_per_kg_water(self.temperature_c).expect("valid t")
+    }
+    pub fn saturation_ratio(&self) -> f64 {
+        if self.water_kg > 0. {
+            self.dissolved_kg / (self.water_kg * self.solubility_ratio())
+        } else {
+            0.
+        }
+    }
+    pub fn dissolved_mass_fraction(&self) -> f64 {
+        let solution_mass = self.water_kg + self.dissolved_kg;
+        if solution_mass > 0. {
+            self.dissolved_kg / solution_mass
+        } else {
+            0.
+        }
+    }
+    /// Externally metered mass addition; return represented accepted mass in kg.
+    pub fn add_water_kg(&mut self, kg: f64) -> f64 {
+        if !kg.is_finite() || kg <= 0. {
+            return 0.;
+        }
+        let old = self.water_kg;
+        self.water_kg += kg.min((MAX_INVENTORY_KG - (self.water_kg + self.total_salt_kg)).max(0.));
+        self.water_kg - old
+    }
+    pub fn add_salt_kg(&mut self, kg: f64) -> f64 {
+        if !kg.is_finite() || kg <= 0. {
+            return 0.;
+        }
+        let old = self.total_salt_kg;
+        self.total_salt_kg +=
+            kg.min((MAX_INVENTORY_KG - (self.water_kg + self.total_salt_kg)).max(0.));
+        self.total_salt_kg - old
+    }
+    pub fn set_temperature(&mut self, temperature_c: f64) -> bool {
+        if nacl_solubility_kg_per_kg_water(temperature_c).is_none() {
+            return false;
+        }
+        self.temperature_c = temperature_c;
+        true
+    }
+    /// Conservative ideal relaxation toward saturation, exact for fixed T and water mass.
+    /// Time-step independent, bounded and stable for arbitrarily large finite advances.
+    pub fn advance(&mut self, seconds: f64) {
+        if !seconds.is_finite() || seconds <= 0. {
+            return;
+        }
+        let alpha = -(-seconds / TRANSFER_TIME_S).exp_m1();
+        let equilibrium = self.equilibrium_dissolved_kg();
+        self.dissolved_kg = (self.dissolved_kg + alpha * (equilibrium - self.dissolved_kg))
+            .clamp(0., self.total_salt_kg);
+        self.time_s = (self.time_s + seconds).min(f64::MAX);
+    }
+    /// UI-oriented stats: water g, dissolved salt g, crystalline salt g, temperature C,
+    /// equilibrium capacity g NaCl / 100 g water, saturation ratio, elapsed model s,
+    /// equilibrium dissolved g, dissolved solution wt%, total salt g.
+    pub fn stats(&self) -> [f32; 10] {
+        [
+            (self.water_kg * 1e3) as f32,
+            (self.dissolved_kg * 1e3) as f32,
+            (self.solid_kg() * 1e3) as f32,
+            self.temperature_c as f32,
+            (self.solubility_ratio() * 100.) as f32,
+            self.saturation_ratio() as f32,
+            self.time_s.min(f32::MAX as f64) as f32,
+            (self.equilibrium_dissolved_kg() * 1e3) as f32,
+            (self.dissolved_mass_fraction() * 100.) as f32,
+            (self.total_salt_kg * 1e3) as f32,
+        ]
+    }
+}

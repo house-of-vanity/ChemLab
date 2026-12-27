@@ -30,6 +30,7 @@ pub struct Reaction2x2 {
     pub amounts: [f64; 4],
     pub k: f64,
     pub time: f64,
+    pub reaction_extent: f64,
 }
 impl Default for Reaction2x2 {
     fn default() -> Self {
@@ -43,6 +44,7 @@ impl Reaction2x2 {
             amounts,
             k,
             time: 0.,
+            reaction_extent: 0.,
         }
     }
     fn drift(&self, x: f64) -> f64 {
@@ -85,6 +87,7 @@ impl Reaction2x2 {
         let x = x.clamp(-c.min(d), a.min(b));
         self.amounts = [a - x, b - x, c + x, d + x];
         self.time += dt;
+        self.reaction_extent += x;
     }
     /// Add a bounded virtual amount; explicit user input is the only source.
     pub fn add_species(&mut self, index: usize, amount: f64) -> f64 {

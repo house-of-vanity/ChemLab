@@ -41,6 +41,15 @@ impl EsterWorld {
         self.world.add_species(index as usize, amount)
     }
     #[func]
+    fn thermo(&self) -> PackedFloat32Array {
+        let dh = chemlab_sim::thermochemistry::esterification_delta_h_j_mol();
+        let data = [
+            (dh / 1000.) as f32,
+            (-dh * self.world.reaction_extent / 1000.) as f32,
+        ];
+        PackedFloat32Array::from(data.as_slice())
+    }
+    #[func]
     fn stats(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stats().as_slice())
     }

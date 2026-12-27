@@ -2,7 +2,7 @@
 //! K=3.38 is a teaching reference, not thermodynamics calibrated for arbitrary
 //! composition; t is dimensionless, normalized by total amount, not seconds.
 mod common;
-use chemlab_sim::chemistry::reaction::{ESTER_K, ESTER_SPECIES, Reaction2x2};
+use chemlab_sim::chemistry::reaction::{Reaction2x2, ESTER_K, ESTER_SPECIES};
 use common::close;
 
 fn assert_balance(before: &Reaction2x2, after: &Reaction2x2) {
@@ -221,4 +221,17 @@ fn explicit_species_addition_changes_atom_budget_once_and_respects_capacity() {
         assert_eq!(w.add_species(0, n), 0.);
     }
     assert_eq!(w.amounts, before);
+}
+
+#[test]
+fn heat_extent_is_not_changed_by_external_species_inputs() {
+    let mut w = Reaction2x2::default();
+    w.advance(3.);
+    let extent = w.reaction_extent;
+    assert!(extent > 0.);
+    let before = w.amounts[2];
+    w.add_species(2, 0.2);
+    assert_eq!(w.reaction_extent, extent);
+    w.advance(1.);
+    assert!((w.reaction_extent - extent - (w.amounts[2] - before - 0.2)).abs() < 1e-12);
 }

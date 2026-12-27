@@ -1,7 +1,7 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn"]
-const NAMES=["Distillation","Acid / base","Ammonia","Corrosion","Esterification"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://materials.tscn"]
+const NAMES=["Distillation","Acid / base","Ammonia","Corrosion","Esterification","Crystals","Gas exchange","Viscosity"]
 var tabs:Array[Button]=[]
 var switching=false
 
@@ -11,7 +11,7 @@ func _ready():
 	var bar=PanelContainer.new();canvas.add_child(bar);bar.anchor_right=1.;bar.offset_left=12.;bar.offset_top=9.;bar.offset_right=-12.;bar.offset_bottom=55.
 	bar.add_theme_stylebox_override("panel",panel_style(8.))
 	var row=HBoxContainer.new();row.add_theme_constant_override("separation",7);bar.add_child(row)
-	var brand=heading("CHEMLAB",19,Color("eaf4ff"));brand.custom_minimum_size.x=132.;row.add_child(brand)
+	var brand=heading("CHEMLAB",19,Color("eaf4ff"));brand.custom_minimum_size.x=103.;row.add_child(brand)
 	var group=ButtonGroup.new()
 	for i in PATHS.size():
 		var b=Button.new();b.text=NAMES[i];b.toggle_mode=true;b.button_group=group;b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.custom_minimum_size.y=34.;b.add_theme_font_size_override("font_size",14)
@@ -19,7 +19,7 @@ func _ready():
 		b.add_theme_stylebox_override("hover",tab_style(Color("34485d"),Color("7facc7")))
 		b.add_theme_stylebox_override("pressed",tab_style(Color("21546a"),Color("78cce9")))
 		b.tooltip_text="Open "+NAMES[i]+" | starts a fresh experiment";b.pressed.connect(open_tab.bind(i));row.add_child(b);tabs.append(b)
-	var note=heading("Switching resets experiment",11,Color("91a6b9"));row.add_child(note)
+	var note=heading("Tabs reset",11,Color("91a6b9"));note.tooltip_text="Switching tabs resets the experiment";row.add_child(note)
 	get_tree().scene_changed.connect(sync_selection)
 	if "--navigation-smoke" in OS.get_cmdline_user_args():navigation_smoke.call_deferred()
 
@@ -66,7 +66,7 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 
 func navigation_smoke():
 	while get_tree().current_scene==null:await get_tree().process_frame
-	for i in [0,2,3,4,1]:
+	for i in [0,2,3,4,5,6,7,1]:
 		if get_tree().current_scene.scene_file_path!=PATHS[i]:
 			tabs[i].pressed.emit();await get_tree().scene_changed
 		await get_tree().process_frame
