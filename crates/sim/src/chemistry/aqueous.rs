@@ -1,0 +1,694 @@
+//! Educational virtual dilute aqueous sulfate solution. Ideal activities only.
+//! No concentrated-acid preparation, reaction recipes, or pressure model.
+use crate::thermal::{temperature_c, total_enthalpy_j};
+use crate::{LIQUID_FALL_TIME, N, NX, NY, NZ, ix};
+
+pub const STOCK_CONCENTRATION_MOL_L: f64 = 0.02;
+pub const REFERENCE_TEMP_C: f64 = 25.;
+pub const KA2_REFERENCE: f64 = 0.012;
+pub const KW_REFERENCE: f64 = 1e-14;
+/// Association H+ + SO4^2- -> HSO4- has +21.81 kJ/mol; dissociation is opposite.
+/// IUPAC technical report, DOI 10.1515/pac-2024-0304.
+pub const SECOND_DISSOCIATION_ENTHALPY_J_MOL: f64 = -21810.;
+const WATER_IONIZATION_ENTHALPY_J_MOL: f64 = 55_800.; // approximate local van't Hoff slope
+const GAS_CONSTANT: f64 = 8.314462618;
+const CP: f64 = 4180.;
+const REF_K: f64 = 298.15;
+pub const CELL_EDGE_M: f64 = 0.005;
+pub const CELL_WATER_KG: f64 = 1000. * CELL_EDGE_M * CELL_EDGE_M * CELL_EDGE_M;
+pub const MOLECULAR_DIFFUSIVITY_M2_S: f64 = 1e-9;
+const MAX_STIR_EFFECTIVE_DIFFUSIVITY: f64 = 2e-4; // explicitly heuristic
+const WET_EPS: f64 = 1e-14;
+const MAX_DT: f64 = 0.025;
+pub const BEAKER_RADIUS_CELLS: f64 = 10.;
+pub const INITIAL_WATER_ML: f64 = 200.;
+
+/// Analytic sulfate speciation at given total dissolved sulfate (mol/L).
+/// First dissociation is assumed complete; second follows mass action and
+/// electroneutrality including water autoionization. Activities = concentrations
+/// divided by standard 1 mol/L (an ideal-dilute approximation).
+#[derive(Clone, Copy, Debug)]
+pub struct SulfateEquilibrium {
+    pub hydrogen_mol_l: f64,
+    pub hydroxide_mol_l: f64,
+    pub bisulfate_mol_l: f64,
+    pub sulfate_mol_l: f64,
+    pub ph: f64,
+    pub ka2: f64,
+    pub kw: f64,
+}
+fn van_t_hoff(reference: f64, enthalpy: f64, temp_c: f64) -> f64 {
+    let k = temp_c + 273.15;
+    reference * (-enthalpy / GAS_CONSTANT * (1. / k - 1. / REF_K)).exp()
+}
+pub fn speciate_sulfate(total_mol_l: f64, temp_c: f64) -> SulfateEquilibrium {
+    debug_assert!(
+        total_mol_l >= 0. && total_mol_l.is_finite() && temp_c > -273.15 && temp_c.is_finite()
+    );
+    let c = total_mol_l.max(0.);
+    let ka = van_t_hoff(KA2_REFERENCE, SECOND_DISSOCIATION_ENTHALPY_J_MOL, temp_c);
+    let kw = van_t_hoff(KW_REFERENCE, WATER_IONIZATION_ENTHALPY_J_MOL, temp_c);
+    // Stable exact quadratic solution ignoring Kw, then monotone Newton with
+    // water autoionization retained. This avoids cancellation near pure water.
+    let b = ka - c;
+    let disc = (b * b + 8. * c * ka).sqrt();
+    let acid_h = if c == 0. {
+        0.
+    } else if b >= 0. {
+        4. * c * ka / (disc + b)
+    } else {
+        (disc - b) / 2.
+    };
+    let mut h = acid_h.max(kw.sqrt());
+    if c > 0. {
+        for _ in 0..8 {
+            let h_plus_ka = h + ka;
+            let f = h - kw / h - c * (1. + ka / h_plus_ka);
+            let df = 1. + kw / (h * h) + c * ka / (h_plus_ka * h_plus_ka);
+            let next = (h - f / df).max(kw.sqrt());
+            if (next - h).abs() <= 1e-14 * h.max(1e-7) {
+                h = next;
+                break;
+            }
+            h = next;
+        }
+    }
+    let sulfate = c * ka / (h + ka);
+    SulfateEquilibrium {
+        hydrogen_mol_l: h,
+        hydroxide_mol_l: kw / h,
+        bisulfate_mol_l: c - sulfate,
+        sulfate_mol_l: sulfate,
+        ph: -h.log10(),
+        ka2: ka,
+        kw,
+    }
+}
+
+/// Extensive conserved quantities. Dissociated_mol is carried alongside total
+/// sulfate as a chemical-energy tracer until local equilibrium is restored.
+/// Water-density/additive-volume approximation: 1 kg of solvent = 1 L solution.
+#[derive(Clone, Copy, Debug)]
+pub struct AqueousCell {
+    pub solvent_kg: f64,
+    pub sulfate_mol: f64,
+    pub enthalpy_j: f64,
+    pub dissociated_mol: f64,
+    pub temperature_c: f64,
+    pub ph: f64,
+}
+impl Default for AqueousCell {
+    fn default() -> Self {
+        Self {
+            solvent_kg: 0.,
+            sulfate_mol: 0.,
+            enthalpy_j: 0.,
+            dissociated_mol: 0.,
+            temperature_c: REFERENCE_TEMP_C,
+            ph: 7.,
+        }
+    }
+}
+impl AqueousCell {
+    pub fn at(solvent_kg: f64, concentration_mol_l: f64, temp_c: f64) -> Self {
+        if solvent_kg <= 0. {
+            return Self::default();
+        }
+        let eq = speciate_sulfate(concentration_mol_l, temp_c);
+        let sulfate_mol = solvent_kg * concentration_mol_l;
+        let dissociated_mol = eq.sulfate_mol_l * solvent_kg;
+        let enthalpy_j = total_enthalpy_j(
+            temp_c,
+            SECOND_DISSOCIATION_ENTHALPY_J_MOL * dissociated_mol,
+            CP * solvent_kg,
+            REFERENCE_TEMP_C,
+        );
+        Self {
+            solvent_kg,
+            sulfate_mol,
+            enthalpy_j,
+            dissociated_mol,
+            temperature_c: temp_c,
+            ph: eq.ph,
+        }
+    }
+    pub fn wet(self) -> bool {
+        self.solvent_kg > WET_EPS
+    }
+    pub fn concentration_mol_l(self) -> f64 {
+        if self.solvent_kg > 0. {
+            (self.sulfate_mol / self.solvent_kg).max(0.)
+        } else {
+            0.
+        }
+    }
+    pub fn chemical_enthalpy_j(self) -> f64 {
+        SECOND_DISSOCIATION_ENTHALPY_J_MOL * self.dissociated_mol
+    }
+    pub fn sensible_enthalpy_j(self) -> f64 {
+        self.enthalpy_j - self.chemical_enthalpy_j()
+    }
+    fn aliquot(self, kg: f64) -> Parcel {
+        let ratio = (kg / self.solvent_kg).clamp(0., 1.);
+        Parcel {
+            solvent: self.solvent_kg * ratio,
+            sulfate: self.sulfate_mol * ratio,
+            enthalpy: self.enthalpy_j * ratio,
+            dissociated: self.dissociated_mol * ratio,
+        }
+    }
+    fn remove(&mut self, p: Parcel) {
+        self.solvent_kg -= p.solvent;
+        self.sulfate_mol -= p.sulfate;
+        self.enthalpy_j -= p.enthalpy;
+        self.dissociated_mol -= p.dissociated;
+    }
+    fn add(&mut self, p: Parcel) {
+        self.solvent_kg += p.solvent;
+        self.sulfate_mol += p.sulfate;
+        self.enthalpy_j += p.enthalpy;
+        self.dissociated_mol += p.dissociated;
+    }
+    /// Restore coupled local equilibrium without changing total enthalpy.
+    /// Returns signed released chemical heat in J (positive exothermic).
+    pub fn equilibrate(&mut self) -> f64 {
+        if !self.wet() {
+            if self.solvent_kg == 0. {
+                self.temperature_c = REFERENCE_TEMP_C;
+                self.ph = 7.;
+            }
+            return 0.;
+        }
+        let concentration = self.concentration_mol_l();
+        let before = self.dissociated_mol;
+        let capacity = self.solvent_kg * CP;
+        let mut t = temperature_c(
+            self.enthalpy_j,
+            self.chemical_enthalpy_j(),
+            capacity,
+            REFERENCE_TEMP_C,
+        );
+        // The stock is dilute and the coupling is weak. Iterate the enthalpy
+        // relation and mass-action equation to the same temperature.
+        for _ in 0..6 {
+            let eq = speciate_sulfate(concentration, t);
+            let q = eq.sulfate_mol_l * self.solvent_kg;
+            let next = temperature_c(
+                self.enthalpy_j,
+                SECOND_DISSOCIATION_ENTHALPY_J_MOL * q,
+                capacity,
+                REFERENCE_TEMP_C,
+            );
+            if (next - t).abs() < 1e-11 {
+                t = next;
+                break;
+            }
+            t = next;
+        }
+        let eq = speciate_sulfate(concentration, t);
+        self.dissociated_mol = eq.sulfate_mol_l * self.solvent_kg;
+        self.temperature_c = temperature_c(
+            self.enthalpy_j,
+            self.chemical_enthalpy_j(),
+            capacity,
+            REFERENCE_TEMP_C,
+        );
+        self.ph = eq.ph;
+        -SECOND_DISSOCIATION_ENTHALPY_J_MOL * (self.dissociated_mol - before)
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+struct Parcel {
+    solvent: f64,
+    sulfate: f64,
+    enthalpy: f64,
+    dissociated: f64,
+}
+fn two_mut(c: &mut [AqueousCell], a: usize, b: usize) -> (&mut AqueousCell, &mut AqueousCell) {
+    if a < b {
+        let (l, r) = c.split_at_mut(b);
+        (&mut l[a], &mut r[0])
+    } else {
+        let (l, r) = c.split_at_mut(a);
+        (&mut r[0], &mut l[b])
+    }
+}
+fn liquid_move(a: &mut AqueousCell, b: &mut AqueousCell, requested: f64) {
+    let amount = requested
+        .min(a.solvent_kg)
+        .min((CELL_WATER_KG - b.solvent_kg).max(0.))
+        .max(0.);
+    if amount <= 0. {
+        return;
+    }
+    let p = a.aliquot(amount);
+    a.remove(p);
+    b.add(p);
+}
+fn sulfate_move(a: &mut AqueousCell, b: &mut AqueousCell, requested: f64) {
+    let n = requested.min(a.sulfate_mol).max(0.);
+    if n <= 0. {
+        return;
+    }
+    let q = a.dissociated_mol * (n / a.sulfate_mol);
+    let e = SECOND_DISSOCIATION_ENTHALPY_J_MOL * q;
+    a.sulfate_mol -= n;
+    b.sulfate_mol += n;
+    a.dissociated_mol -= q;
+    b.dissociated_mol += q;
+    a.enthalpy_j -= e;
+    b.enthalpy_j += e;
+}
+fn diffuse_and_conduct(a: &mut AqueousCell, b: &mut AqueousCell, dt: f64, stir: f64) {
+    if !a.wet() || !b.wet() {
+        return;
+    }
+    let accessible = a.solvent_kg.min(b.solvent_kg);
+    let d = MOLECULAR_DIFFUSIVITY_M2_S + MAX_STIR_EFFECTIVE_DIFFUSIVITY * stir;
+    let k = (d * dt / (CELL_EDGE_M * CELL_EDGE_M)).min(0.15);
+    let dn = k * accessible * (a.concentration_mol_l() - b.concentration_mol_l());
+    if dn >= 0. {
+        sulfate_move(a, b, dn)
+    } else {
+        sulfate_move(b, a, -dn)
+    }
+    // Conduct sensible heat over a wetted face; stable explicit limiter.
+    let g = (0.60 * CELL_EDGE_M * dt * accessible / CELL_WATER_KG).min(0.12 * CP * accessible);
+    let q = g * (a.temperature_c - b.temperature_c);
+    a.enthalpy_j -= q;
+    b.enthalpy_j += q;
+}
+
+#[derive(Clone)]
+struct BeakerGeometry {
+    mask: Vec<bool>,
+    active: Vec<usize>,
+    vertical: Vec<(usize, usize)>,
+    horizontal: Vec<(usize, usize)>,
+    rings: Vec<(Vec<usize>, f64)>,
+    turns: Vec<([usize; 4], f64)>,
+}
+impl BeakerGeometry {
+    fn new() -> Self {
+        let center = (NX as f64 - 1.) / 2.;
+        let mut mask = vec![false; N];
+        for z in 0..NZ {
+            for y in 0..NY {
+                for x in 0..NX {
+                    mask[ix(x, y, z)] = (x as f64 - center).powi(2) + (z as f64 - center).powi(2)
+                        <= BEAKER_RADIUS_CELLS.powi(2);
+                }
+            }
+        }
+        let mut g = Self {
+            mask,
+            active: Vec::new(),
+            vertical: Vec::new(),
+            horizontal: Vec::new(),
+            rings: Vec::new(),
+            turns: Vec::new(),
+        };
+        for z in 0..NZ {
+            for y in 0..NY {
+                for x in 0..NX {
+                    let i = ix(x, y, z);
+                    if !g.mask[i] {
+                        continue;
+                    }
+                    g.active.push(i);
+                    if y + 1 < NY && g.mask[ix(x, y + 1, z)] {
+                        g.vertical.push((i, ix(x, y + 1, z)));
+                    }
+                    for j in [
+                        if x + 1 < NX {
+                            Some(ix(x + 1, y, z))
+                        } else {
+                            None
+                        },
+                        if z + 1 < NZ {
+                            Some(ix(x, y, z + 1))
+                        } else {
+                            None
+                        },
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        if g.mask[j] {
+                            g.horizontal.push((i, j));
+                        }
+                    }
+                }
+            }
+        }
+        // Closed nearest-neighbor rings, bottom driven magnetic swirl; no path
+        // crosses the curved wall. Additional vertical plaquettes approximate
+        // toroidal return circulation. This is not a solved velocity field.
+        for y in 0..NY {
+            let attenuation = 1. / (1. + (y as f64 / 5.).powi(2));
+            for r in 1..=7 {
+                let lo = NX / 2 - r;
+                let hi = NX / 2 + r - 1;
+                let mut ring = vec![];
+                for x in lo..hi {
+                    ring.push(ix(x, y, lo));
+                }
+                for z in lo..hi {
+                    ring.push(ix(hi, y, z));
+                }
+                for x in (lo + 1..=hi).rev() {
+                    ring.push(ix(x, y, hi));
+                }
+                for z in (lo + 1..=hi).rev() {
+                    ring.push(ix(lo, y, z));
+                }
+                if ring.iter().all(|&i| g.mask[i]) {
+                    g.rings.push((ring, attenuation));
+                }
+            }
+            if y + 1 < NY {
+                for z in (2..NZ - 2).step_by(2) {
+                    for x in (2..NX - 2).step_by(2) {
+                        let mut q = [
+                            ix(x, y, z),
+                            ix(x + 1, y, z),
+                            ix(x + 1, y + 1, z),
+                            ix(x, y + 1, z),
+                        ];
+                        if x >= NX / 2 {
+                            q.reverse()
+                        }
+                        if g.mask[q[0]] && q.iter().all(|&i| g.mask[i]) {
+                            g.turns.push((q, attenuation));
+                        }
+                    }
+                }
+            }
+        }
+        g
+    }
+}
+fn rotate_aliquots(
+    cells: &mut [AqueousCell],
+    ring: &[usize],
+    fraction: f64,
+    scratch: &mut Vec<Parcel>,
+) {
+    let min_mass = ring
+        .iter()
+        .map(|&i| cells[i].solvent_kg)
+        .fold(f64::INFINITY, f64::min);
+    let amount = min_mass * fraction;
+    if amount <= WET_EPS {
+        return;
+    }
+    scratch.clear();
+    for &i in ring {
+        let p = cells[i].aliquot(amount);
+        cells[i].remove(p);
+        scratch.push(p);
+    }
+    for (k, p) in scratch.iter().enumerate() {
+        cells[ring[(k + 1) % ring.len()]].add(*p);
+    }
+}
+
+/// Educational beaker with conserved water solvent, analytical sulfate and
+/// sensible+chemical enthalpy. No scalar pH transport: derive it from species.
+#[derive(Clone)]
+pub struct AqueousWorld {
+    pub cells: Vec<AqueousCell>,
+    geometry: BeakerGeometry,
+    pub elapsed_s: f64,
+    pub added_solvent_kg: f64,
+    pub added_sulfate_mol: f64,
+    pub added_enthalpy_j: f64,
+    pub chemical_heat_j: f64,
+}
+impl Default for AqueousWorld {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl AqueousWorld {
+    pub fn empty() -> Self {
+        Self {
+            cells: vec![AqueousCell::default(); N],
+            geometry: BeakerGeometry::new(),
+            elapsed_s: 0.,
+            added_solvent_kg: 0.,
+            added_sulfate_mol: 0.,
+            added_enthalpy_j: 0.,
+            chemical_heat_j: 0.,
+        }
+    }
+    pub fn new() -> Self {
+        let mut w = Self::empty();
+        let mut remaining = INITIAL_WATER_ML / 1000.;
+        for y in 0..NY {
+            let ids: Vec<_> = w
+                .geometry
+                .active
+                .iter()
+                .copied()
+                .filter(|&i| (i / NX) % NY == y)
+                .collect();
+            let amount = (remaining / ids.len() as f64).min(CELL_WATER_KG).max(0.);
+            for i in ids {
+                w.cells[i] = AqueousCell::at(amount, 0., REFERENCE_TEMP_C);
+                remaining -= amount;
+            }
+            if remaining <= 1e-12 {
+                break;
+            }
+        }
+        w
+    }
+    pub fn is_active(&self, i: usize) -> bool {
+        self.geometry.mask.get(i).copied().unwrap_or(false)
+    }
+    fn pour(&mut self, ml: f64, x: usize, z: usize, concentration: f64) -> f64 {
+        if !ml.is_finite() || ml <= 0. || x >= NX || z >= NZ || !self.is_active(ix(x, 0, z)) {
+            return 0.;
+        }
+        let mut remaining = ml / 1000.;
+        let mut accepted = 0.;
+        let mut columns = vec![];
+        for zz in z.saturating_sub(2)..=(z + 2).min(NZ - 1) {
+            for xx in x.saturating_sub(2)..=(x + 2).min(NX - 1) {
+                if self.is_active(ix(xx, 0, zz)) {
+                    columns.push((xx, zz));
+                }
+            }
+        }
+        columns.sort_by_key(|&(xx, zz)| xx.abs_diff(x).pow(2) + zz.abs_diff(z).pow(2));
+        // Begin on each local free surface and add upward in round-robin order;
+        // no deposition outside the clicked beaker footprint or through a wall.
+        let mut levels: Vec<_> = columns
+            .iter()
+            .map(|&(xx, zz)| {
+                let top = (0..NY).rev().find(|&y| self.cells[ix(xx, y, zz)].wet());
+                match top {
+                    Some(y) if self.cells[ix(xx, y, zz)].solvent_kg >= CELL_WATER_KG - 1e-12 => {
+                        y + 1
+                    }
+                    Some(y) => y,
+                    None => 0,
+                }
+            })
+            .collect();
+        for _ in 0..NY {
+            let mut any = false;
+            for (k, &(xx, zz)) in columns.iter().enumerate() {
+                let y = levels[k];
+                if y >= NY {
+                    continue;
+                }
+                let i = ix(xx, y, zz);
+                let amount = remaining.min((CELL_WATER_KG - self.cells[i].solvent_kg).max(0.));
+                levels[k] += 1;
+                if amount <= 0. {
+                    continue;
+                }
+                any = true;
+                let added = AqueousCell::at(amount, concentration, REFERENCE_TEMP_C);
+                self.cells[i].add(added.aliquot(amount));
+                self.added_solvent_kg += amount;
+                self.added_sulfate_mol += added.sulfate_mol;
+                self.added_enthalpy_j += added.enthalpy_j;
+                self.chemical_heat_j += self.cells[i].equilibrate();
+                remaining -= amount;
+                accepted += amount;
+                if remaining <= 1e-12 {
+                    return accepted * 1000.;
+                }
+            }
+            if !any {
+                break;
+            }
+        }
+        accepted * 1000.
+    }
+    pub fn add_acid(&mut self, ml: f64, x: usize, z: usize) -> f64 {
+        self.pour(ml, x, z, STOCK_CONCENTRATION_MOL_L)
+    }
+    pub fn add_water(&mut self, ml: f64, x: usize, z: usize) -> f64 {
+        self.pour(ml, x, z, 0.)
+    }
+    fn substep(&mut self, dt: f64, stir: f64, scratch: &mut Vec<Parcel>) {
+        let fall = (dt / LIQUID_FALL_TIME as f64).min(1.);
+        for &(a, b) in &self.geometry.vertical {
+            let (a, b) = two_mut(&mut self.cells, a, b);
+            liquid_move(b, a, b.solvent_kg * fall);
+        }
+        let level = (4. * dt).min(0.15);
+        for &(a, b) in &self.geometry.horizontal {
+            let (a, b) = two_mut(&mut self.cells, a, b);
+            let dm = level * (a.solvent_kg - b.solvent_kg);
+            if dm > 0. {
+                liquid_move(a, b, dm)
+            } else {
+                liquid_move(b, a, -dm)
+            }
+        }
+        if stir > 0. {
+            for (ring, attenuation) in &self.geometry.rings {
+                let f = (0.08 * dt / CELL_EDGE_M * stir * attenuation).min(0.40);
+                rotate_aliquots(&mut self.cells, ring, f, scratch);
+            }
+            for (ring, attenuation) in &self.geometry.turns {
+                let f = (0.025 * dt / CELL_EDGE_M * stir * attenuation).min(0.15);
+                rotate_aliquots(&mut self.cells, ring, f, scratch);
+            }
+        }
+        for &(a, b) in self
+            .geometry
+            .horizontal
+            .iter()
+            .chain(&self.geometry.vertical)
+        {
+            let (a, b) = two_mut(&mut self.cells, a, b);
+            diffuse_and_conduct(a, b, dt, stir);
+        }
+        for &i in &self.geometry.active {
+            if self.cells[i].wet() {
+                self.chemical_heat_j += self.cells[i].equilibrate();
+            } else if self.cells[i].solvent_kg == 0. {
+                self.cells[i].temperature_c = REFERENCE_TEMP_C;
+                self.cells[i].ph = 7.;
+            }
+        }
+    }
+    pub fn step(&mut self, dt: f64, stir: f64) {
+        if !dt.is_finite() || !stir.is_finite() {
+            return;
+        }
+        let dt = dt.clamp(0., 1.);
+        if dt == 0. {
+            return;
+        }
+        let stir = stir.clamp(0., 1.);
+        let n = (dt / MAX_DT).ceil() as usize;
+        let sub = dt / n as f64;
+        let mut scratch = Vec::with_capacity(64);
+        for _ in 0..n {
+            self.substep(sub, stir, &mut scratch)
+        }
+        self.elapsed_s += dt;
+    }
+    pub fn fields(&self) -> Vec<f32> {
+        self.cells
+            .iter()
+            .enumerate()
+            .flat_map(|(i, c)| {
+                if self.is_active(i) {
+                    [
+                        (c.solvent_kg / CELL_WATER_KG) as f32,
+                        c.concentration_mol_l() as f32,
+                        c.ph as f32,
+                        c.temperature_c as f32,
+                    ]
+                } else {
+                    [0.; 4]
+                }
+            })
+            .collect()
+    }
+    pub fn probe(&self, x: usize, y: usize, z: usize) -> Option<[f32; 3]> {
+        if x >= NX || y >= NY || z >= NZ {
+            return None;
+        }
+        let i = ix(x, y, z);
+        let c = self.cells[i];
+        if !self.is_active(i) || !c.wet() {
+            return None;
+        }
+        Some([
+            c.ph as f32,
+            c.temperature_c as f32,
+            c.concentration_mol_l() as f32,
+        ])
+    }
+    pub fn stats(&self) -> [f32; 8] {
+        let mut mass = 0.;
+        let mut sulfate = 0.;
+        let mut weighted_t = 0.;
+        let mut peak = REFERENCE_TEMP_C;
+        for &i in &self.geometry.active {
+            let c = self.cells[i];
+            mass += c.solvent_kg;
+            sulfate += c.sulfate_mol;
+            weighted_t += c.solvent_kg * c.temperature_c;
+            if c.wet() {
+                peak = peak.max(c.temperature_c);
+            }
+        }
+        let mean = if mass > 0. {
+            weighted_t / mass
+        } else {
+            REFERENCE_TEMP_C
+        };
+        let avg = if mass > 0. { sulfate / mass } else { 0. };
+        let variance = if mass > 0. {
+            self.geometry
+                .active
+                .iter()
+                .map(|&i| {
+                    let c = self.cells[i];
+                    c.solvent_kg * (c.concentration_mol_l() - avg).powi(2)
+                })
+                .sum::<f64>()
+                / mass
+        } else {
+            0.
+        };
+        [
+            (mass * 1000.) as f32,
+            (sulfate * 1000.) as f32,
+            speciate_sulfate(avg, mean).ph as f32,
+            mean as f32,
+            peak as f32,
+            self.elapsed_s as f32,
+            self.chemical_heat_j as f32,
+            variance.sqrt() as f32,
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn passive_face_diffusion_matches_fick_coefficient() {
+        let mut a = AqueousCell::at(CELL_WATER_KG, 0.02, 25.);
+        let mut b = AqueousCell::at(CELL_WATER_KG, 0., 25.);
+        let n = a.sulfate_mol;
+        let energy = a.enthalpy_j + b.enthalpy_j;
+        diffuse_and_conduct(&mut a, &mut b, 0.025, 0.);
+        let expected =
+            MOLECULAR_DIFFUSIVITY_M2_S * 0.025 / (CELL_EDGE_M * CELL_EDGE_M) * CELL_WATER_KG * 0.02;
+        assert!((b.sulfate_mol - expected).abs() < 1e-18);
+        assert!((a.sulfate_mol + b.sulfate_mol - n).abs() < 1e-18);
+        assert!((a.enthalpy_j + b.enthalpy_j - energy).abs() < 1e-12);
+    }
+}

@@ -1,4 +1,6 @@
 //! Conservative reduced-order lab model. SI units, no Godot dependency.
+pub mod chemistry;
+pub mod thermal;
 pub const NX: usize = 24;
 pub const NY: usize = 20;
 pub const NZ: usize = 24;
@@ -52,7 +54,12 @@ impl Cell {
         self.temp_for(VOLUME)
     }
     fn temp_for(self, volume: f32) -> f32 {
-        (self.energy - self.vapor * LATENT_0) / self.capacity_for(volume)
+        thermal::temperature_c(
+            self.energy,
+            self.vapor * LATENT_0,
+            self.capacity_for(volume),
+            0.,
+        )
     }
     pub fn conductivity(self) -> f32 {
         0.026 + (0.60 - 0.026) * (self.water / CAP_WATER).clamp(0.0, 1.0)

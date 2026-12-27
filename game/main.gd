@@ -194,6 +194,7 @@ func build_ui():
 	backend_control=OptionButton.new();backend_control.add_item("CPU reference",0);backend_control.add_item("GPU heat / CPU transport",1);backend_control.item_selected.connect(func(ind):gpu_enabled=(ind==1 and gpu.available));v.add_child(backend_control)
 	pause_button=button(v,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause")
 	button(v,"Reset apparatus",func():world.reset();heater_toggle.button_pressed=false;valve_control.button_pressed=true;speed_control.value=1.;accumulator=0.;update_visuals())
+	button(v,"Acid mixing experiment",func():get_tree().change_scene_to_file("res://acid.tscn"))
 	label(v,"Mouse drag: orbit   |   Wheel: zoom",12)
 	var title=Label.new();title.text="01 / BOILER                         02 / CONDENSER & RECEIVER";title.position=Vector2(370,38);title.add_theme_font_size_override("font_size",14);title.add_theme_color_override("font_color",Color("a8bdce"));layer.add_child(title)
 func update_camera():
