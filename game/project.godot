@@ -3,6 +3,9 @@ config_version=5
 config/name="ChemLab | Physics sandbox"
 run/main_scene="res://acid.tscn"
 config/features=PackedStringArray("4.5", "Forward Plus")
+[autoload]
+LabShell="*res://lab_shell.gd"
+
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=800

@@ -53,22 +53,18 @@ func label(p:Control,t:String,n:int=14,c:Color=Color("cad8e5"))->Label:
 func button(p:Control,t:String,action:Callable)->Button:
 	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);p.add_child(b);return b
 func build_ui():
-	var layer=CanvasLayer.new();add_child(layer);var panel=PanelContainer.new();panel.position=Vector2(16,16);panel.custom_minimum_size=Vector2(345,0)
-	var style=StyleBoxFlat.new();style.bg_color=Color(.035,.06,.095,.94);style.set_corner_radius_all(12);style.set_border_width_all(1);style.border_color=Color("3e5165");style.content_margin_left=16;style.content_margin_right=16;style.content_margin_top=14;style.content_margin_bottom=14;panel.add_theme_stylebox_override("panel",style);layer.add_child(panel)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(315,738);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;panel.add_child(scroll)
-	var v=VBoxContainer.new();v.size_flags_horizontal=Control.SIZE_EXPAND_FILL;v.add_theme_constant_override("separation",4);scroll.add_child(v)
-	label(v,"CHEMLAB",24,Color("edf6ff"));label(v,"05 / CARBON STEEL OXIDATION",13,Color("f5a278"));label(v,"Reference: Fukui rural exposure, first year",12);label(v,"Measured annual penetration: 22 um/year",12)
+	var panels=LabShell.create_panels(self,"Corrosion");var v=panels[0];var readings=panels[1]
+	label(v,"Fukui rural exposure, first year",12);label(v,"Measured annual loss: 22 um/year",12)
 	label(v,"Atmosphere",14);air_selector=OptionButton.new();air_selector.add_item("Standard air + moisture",0);air_selector.add_item("Vacuum (no gas oxygen)",1);air_selector.item_selected.connect(func(i):world.reset(i==1);update_visuals());v.add_child(air_selector)
-	atmosphere_label=label(v,"",14);v.add_child(HSeparator.new());stats_label=label(v,"",15);status_label=label(v,"",12,Color("9fd4b9"))
+	atmosphere_label=label(readings,"",14);readings.add_child(HSeparator.new());stats_label=label(readings,"",15);status_label=label(readings,"",12,Color("9fd4b9"))
 	label(v,"Time acceleration (analytic extent)",14);speed_selector=OptionButton.new()
 	for t in ["1x real time","60x","1 hour / sec","1 day / sec","1 week / sec","30 days / sec"]:speed_selector.add_item(t)
 	speed_selector.select(3);speed_selector.item_selected.connect(func(i):rate=SCALES[i]);v.add_child(speed_selector)
 	var r=HBoxContainer.new();v.add_child(r);button(r,"Advance 1 day",func():world.advance(SECONDS_PER_DAY);update_visuals());button(r,"Advance 30 days",func():world.advance(30.*SECONDS_PER_DAY);update_visuals())
 	pause_button=button(v,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause")
 	button(v,"Reset experiment",func():world.reset(air_selector.selected==1);update_visuals());label(v,"Color coverage is magnified for display only.",12,Color("dfb997"));label(v,"Reference average, not a universal corrosion law.",12)
-	button(v,"Aqueous acid/base experiment",func():get_tree().change_scene_to_file("res://acid.tscn"));button(v,"Ammonia trace gas",func():get_tree().change_scene_to_file("res://gas.tscn"));button(v,"Distillation experiment",func():get_tree().change_scene_to_file("res://main.tscn"));label(v,"Drag: orbit | Wheel: zoom",12)
 func update_camera():
-	var pivot=Vector3(-.7,1.4,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
+	var pivot=Vector3(0.,1.4,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
 	if event is InputEventMouseMotion and (event.button_mask&MOUSE_BUTTON_MASK_RIGHT or event.button_mask&MOUSE_BUTTON_MASK_LEFT):yaw-=event.relative.x*.008;pitch=clampf(pitch+event.relative.y*.008,.04,1.38);update_camera()
 	if event is InputEventMouseButton and event.pressed:

@@ -68,20 +68,16 @@ func label(p:Control,t:String,n:int=14,c:Color=Color("c8d7e5"))->Label:
 func button(p:Control,t:String,action:Callable)->Button:
 	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);p.add_child(b);return b
 func build_ui():
-	var layer=CanvasLayer.new();add_child(layer);var panel=PanelContainer.new();panel.position=Vector2(16,16);panel.custom_minimum_size=Vector2(330,0)
-	var st=StyleBoxFlat.new();st.bg_color=Color(.035,.06,.095,.94);st.set_corner_radius_all(12);st.set_border_width_all(1);st.border_color=Color("3f5368");st.content_margin_left=15;st.content_margin_right=15;st.content_margin_top=14;st.content_margin_bottom=14;panel.add_theme_stylebox_override("panel",st);layer.add_child(panel)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(315,738);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;panel.add_child(scroll)
-	var v=VBoxContainer.new();v.size_flags_horizontal=Control.SIZE_EXPAND_FILL;v.add_theme_constant_override("separation",4);scroll.add_child(v)
-	label(v,"CHEMLAB",24,Color("eef6ff"));label(v,"04 / AMMONIA TRACE GAS",13,Color("8de2c6"));label(v,"Sealed virtual chamber, fixed at 25 C",12);label(v,"Molecular diffusion | no physical release",12)
-	v.add_child(HSeparator.new());stats_label=label(v,"Starting...",15);status_label=label(v,"",12,Color("80cdb4"));v.add_child(HSeparator.new())
+	var panels=LabShell.create_panels(self,"Ammonia");var v=panels[0];var readings=panels[1]
+	label(v,"Sealed virtual chamber | 25 C",12);label(v,"Molecular diffusion",12)
+	v.add_child(HSeparator.new());stats_label=label(readings,"Starting...",15);status_label=label(readings,"",12,Color("80cdb4"));v.add_child(HSeparator.new())
 	var overlay=CheckButton.new();overlay.text="Show concentration overlay";overlay.button_pressed=true;overlay.toggled.connect(func(on):field_mat.set_shader_parameter("show_overlay",on));v.add_child(overlay)
 	label(v,"Green to yellow = virtual concentration",12,Color("addb8d"));label(v,"Actual ammonia vapor is colorless.",12)
-	label(v,"Live damp red litmus indicator",14,Color("f3c1c6"));label(v,"Drag strip | Wheel: depth | Shift-drag: vertical",11);reading_label=label(v,"",13,Color("dae4ef"));button(v,"Reset indicator",func():probe.reset())
+	label(v,"Live damp red litmus indicator",14,Color("f3c1c6"));label(v,"Drag strip | Wheel: depth | Shift-drag: vertical",11);readings.add_child(HSeparator.new());reading_label=label(readings,"",13,Color("dae4ef"));button(v,"Reset indicator",func():probe.reset())
 	v.add_child(HSeparator.new());label(v,"Simulation time",13);speed=HSlider.new();speed.min_value=1.;speed.max_value=64.;speed.step=1.;speed.value=1.;speed.custom_minimum_size=Vector2(250,24);v.add_child(speed);var speed_l=label(v,"1x (real time)",12);speed.value_changed.connect(func(n):speed_l.text="%.0fx"%n)
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",func():world.reset();probe.reset();accumulator=0.;update_visuals())
-	button(v,"Aqueous acid/base experiment",func():get_tree().change_scene_to_file("res://acid.tscn"));button(v,"Corrosion / atmosphere",func():get_tree().change_scene_to_file("res://corrosion.tscn"));button(v,"Distillation experiment",func():get_tree().change_scene_to_file("res://main.tscn"))
 func update_camera():
-	var pivot=Vector3(-.65,1.8,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
+	var pivot=Vector3(0.,1.8,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
 	if probe!=null and probe.consume_input(event):get_viewport().set_input_as_handled();return
 	if event is InputEventMouseMotion and (event.button_mask&MOUSE_BUTTON_MASK_RIGHT or event.button_mask&MOUSE_BUTTON_MASK_LEFT):yaw-=event.relative.x*.008;pitch=clampf(pitch+event.relative.y*.008,.04,1.38);update_camera()

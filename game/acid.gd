@@ -127,14 +127,9 @@ func slider(parent:Control,lo:float,hi:float,step:float,value:float)->HSlider:
 func coordinate(parent:Control,tag:String,start:float,maximum:float)->HSlider:
 	var row=HBoxContainer.new();parent.add_child(row);label(row,tag,12);var a=slider(row,0,maximum,1.,start);var v=label(row,"%02d"%start,12);a.value_changed.connect(func(n):v.text="%02d"%n);return a
 func build_ui():
-	var layer=CanvasLayer.new();add_child(layer)
-	var panel=PanelContainer.new();panel.position=Vector2(16,14);panel.custom_minimum_size=Vector2(330,0)
-	var style=StyleBoxFlat.new();style.bg_color=Color(.035,.06,.095,.94);style.corner_radius_top_left=12;style.corner_radius_top_right=12;style.corner_radius_bottom_left=12;style.corner_radius_bottom_right=12;style.content_margin_left=14;style.content_margin_right=14;style.content_margin_top=10;style.content_margin_bottom=10;style.border_color=Color("3f5368");style.set_border_width_all(1);panel.add_theme_stylebox_override("panel",style);layer.add_child(panel)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(314,760);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;panel.add_child(scroll)
-	var v=VBoxContainer.new();v.size_flags_horizontal=Control.SIZE_EXPAND_FILL;v.add_theme_constant_override("separation",3);scroll.add_child(v)
-	label(v,"CHEMLAB",24,Color("eaf4ff"));label(v,"03 / ACID-BASE CHEMISTRY",13,Color("78cce9"));label(v,"Virtual dilute aqueous model | 25 C reference",12);v.add_child(HSeparator.new())
-	var nav=HBoxContainer.new();v.add_child(nav);button(nav,"Distillation",func():get_tree().change_scene_to_file("res://main.tscn"));button(nav,"Gas / NH3",func():get_tree().change_scene_to_file("res://gas.tscn"));button(nav,"Corrosion",func():get_tree().change_scene_to_file("res://corrosion.tscn"))
-	stats_label=label(v,"Starting...",15,Color("e1edf7"));time_label=label(v,"CPU chemistry",12,Color("79cbb0"));button(v,"RESET EXPERIMENT",reset_experiment);v.add_child(HSeparator.new())
+	var panels=LabShell.create_panels(self,"Acid / base");var v=panels[0];var readings=panels[1]
+	label(v,"Virtual dilute aqueous model | 25 C reference",12)
+	stats_label=label(readings,"Starting...",15,Color("e1edf7"));time_label=label(readings,"CPU chemistry",12,Color("79cbb0"));v.add_child(HSeparator.new())
 	label(v,"Dose: virtual 0.020 M stock",13);dose=slider(v,1.,30.,1.,10.);var d=label(v,"10 mL",12);dose.value_changed.connect(func(n):d.text="%.0f mL"%n)
 	var doses=HBoxContainer.new();v.add_child(doses)
 	var dl=VBoxContainer.new();dl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dl);dosing_x=coordinate(dl,"X",7,23)
@@ -148,12 +143,12 @@ func build_ui():
 	label(v,"Move indicator directly in 3D",13)
 	label(v,"Left drag: move | Wheel: depth | Shift-drag: vertical",11)
 	button(v,"Reset indicator position",func():live_probe.reset())
-	sample_label=label(v,"Live indicator",13,Color("e5edf3"));v.add_child(HSeparator.new())
-	speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
-	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset",reset_experiment)
+	readings.add_child(HSeparator.new());sample_label=label(readings,"Live indicator",13,Color("e5edf3"));v.add_child(HSeparator.new())
+	label(v,"Simulation time",13);speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
+	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
 	field_mat.set_shader_parameter("display_mode",1)
 func update_camera():
-	var pivot=Vector3(-.7,1.9,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
+	var pivot=Vector3(0.,1.9,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
 	if live_probe!=null and live_probe.consume_input(event):
 		get_viewport().set_input_as_handled();return

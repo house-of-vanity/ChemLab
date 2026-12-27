@@ -33,7 +33,7 @@ var pause_button:Button
 var paused=false
 var yaw=.40
 var pitch=.36
-var distance=17.2
+var distance=19.5
 var accumulator=0.0
 var refresh=0.0
 var tick_ms=0.0
@@ -178,12 +178,9 @@ func button(parent:Control,t:String,action:Callable)->Button:
 func slider(parent:Control,lo:float,hi:float,step:float,val:float)->HSlider:
 	var s=HSlider.new();s.min_value=lo;s.max_value=hi;s.step=step;s.value=val;s.custom_minimum_size=Vector2(245,25);parent.add_child(s);return s
 func build_ui():
-	var layer=CanvasLayer.new();add_child(layer)
-	var panel=PanelContainer.new();panel.position=Vector2(18,18);panel.custom_minimum_size=Vector2(310,0)
-	var style=StyleBoxFlat.new();style.bg_color=Color(.035,.065,.10,.94);style.corner_radius_top_left=14;style.corner_radius_top_right=14;style.corner_radius_bottom_left=14;style.corner_radius_bottom_right=14;style.content_margin_left=16;style.content_margin_right=16;style.content_margin_top=13;style.content_margin_bottom=13;style.border_color=Color("354c60");style.set_border_width_all(1);panel.add_theme_stylebox_override("panel",style);layer.add_child(panel)
-	var v=VBoxContainer.new();v.add_theme_constant_override("separation",5);panel.add_child(v)
-	label(v,"CHEMLAB",25,Color("eef7ff"));label(v,"02  /  DISTILLATION",13,Color("7acceb"));label(v,"Water, vapor and energy transport",12);v.add_child(HSeparator.new())
-	stats_label=label(v,"Starting...",15,Color("e4f0fa"));status_label=label(v,"CPU reference",12,Color("8ad3ba"));v.add_child(HSeparator.new())
+	var panels=LabShell.create_panels(self,"Distillation");var v=panels[0];var readings=panels[1]
+	label(v,"Water, vapor and energy transport",12)
+	stats_label=label(readings,"Starting...",15,Color("e4f0fa"));status_label=label(readings,"CPU reference",12,Color("8ad3ba"));v.add_child(HSeparator.new())
 	heater_toggle=CheckButton.new();heater_toggle.text="Burner ON / OFF";v.add_child(heater_toggle)
 	heater_control=slider(v,100,2500,50,1500);var heat_text=label(v,"1500 W",12,Color("f5a77f"));heater_control.value_changed.connect(func(value):heat_text.text="%.0f W"%value)
 	cooling_control=CheckButton.new();cooling_control.text="Condenser cooling";cooling_control.button_pressed=true;v.add_child(cooling_control)
@@ -194,11 +191,9 @@ func build_ui():
 	backend_control=OptionButton.new();backend_control.add_item("CPU reference",0);backend_control.add_item("GPU heat / CPU transport",1);backend_control.item_selected.connect(func(ind):gpu_enabled=(ind==1 and gpu.available));v.add_child(backend_control)
 	pause_button=button(v,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause")
 	button(v,"Reset apparatus",func():world.reset();heater_toggle.button_pressed=false;valve_control.button_pressed=true;speed_control.value=1.;accumulator=0.;update_visuals())
-	button(v,"Acid mixing experiment",func():get_tree().change_scene_to_file("res://acid.tscn"))
 	label(v,"Mouse drag: orbit   |   Wheel: zoom",12)
-	var title=Label.new();title.text="01 / BOILER                         02 / CONDENSER & RECEIVER";title.position=Vector2(370,38);title.add_theme_font_size_override("font_size",14);title.add_theme_color_override("font_color",Color("a8bdce"));layer.add_child(title)
 func update_camera():
-	var pivot=Vector3(-.7,2.4,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
+	var pivot=Vector3(0.,2.4,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
 	if event is InputEventMouseMotion and (event.button_mask&MOUSE_BUTTON_MASK_RIGHT or event.button_mask&MOUSE_BUTTON_MASK_LEFT):
 		yaw-=event.relative.x*.008;pitch=clampf(pitch+event.relative.y*.008,.02,1.38);update_camera()
