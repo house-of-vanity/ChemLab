@@ -1,0 +1,13 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://0a5bl0q4vwx3"
+path="res://.godot/imported/heat.glsl-2c5770023b12a97de6b37aa9c1abc1ca.res"
+
+[deps]
+
+source_file="res://shaders/heat.glsl"
+dest_files=["res://.godot/imported/heat.glsl-2c5770023b12a97de6b37aa9c1abc1ca.res"]
+
+[params]

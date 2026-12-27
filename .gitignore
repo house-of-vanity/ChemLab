@@ -1,0 +1,5 @@
+/target/
+/game/.godot/
+/game/bin/*
+!/game/bin/.gitkeep
+*.tmp
