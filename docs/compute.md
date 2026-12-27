@@ -75,3 +75,33 @@ whole-scene claim. Selection is exposed explicitly for A/B measurement.
 
 Visual weighted voxel fields are packed in Rust rather than in script
 loops; shaders raymarch 96 samples for the finer geometry.
+
+
+## GPU-resident aqueous equilibrium
+
+For nonstirred liquid with no solid pellet remaining, the GPU now also solves
+the dilute sulfate/sodium charge equation and temperature/enthalpy equilibrium
+per cell after the four transport substeps. The same reference constants are
+uploaded from Rust, with bracketed Newton and algebraically stable residual.
+The device buffer remains resident across model ticks. CPU receives a snapshot
+only on visual refresh or before external input, mode changes, or CPU-only
+work. CPU validates elemental and enthalpy ledgers, reconstructed pH and
+speciation bounds; it does not advance physics in this path. Unacceptable
+snapshots trigger reference replay from the last accepted checkpoint.
+
+On RTX 4070 Ti, 240 batches / 12 simulated seconds with 1 upload and 30
+validated readbacks:
+- dilute acid: CPU 1379.496 ms, GPU resident 138.959 ms (9.93x);
+  max local pH error 0.0001295; concentration 2.55e-6 M; temperature 1.91e-6 C.
+- dissolved base plus localized dilute acid: CPU 1233.107 ms, GPU resident
+  103.760 ms (11.88x); maximum local pH error 0.002221, temperature
+  1.34e-5 C, concentration 5.89e-7 M.
+- volume error 0.0 mL for both; live 120 ticks in 3 s, 28 readbacks,
+  0.69 ms/tick dispatch, 1.988x model rate, 165 FPS.
+
+CPU/GPU still synchronize once per compute submission; the global renderer
+readback has not been eliminated. Solid pellet dissolution retains the
+previous GPU-transport/CPU-chemistry path until the solid disappears, and
+the stirrer and special settled-time-lapse remain CPU. GPU resident mode is
+not a general organic kinetics model. The isolated benchmarks are not
+blanket speedup estimates for every scene.

@@ -158,6 +158,10 @@ impl AcidWorld {
     fn transport_plan(&self,dt:f32)->PackedFloat32Array {AqueousWorld::transport_plan(dt as f64).map_or_else(PackedFloat32Array::new,|(n,sub)|PackedFloat32Array::from([n as f32,sub as f32].as_slice()))}
     #[func]
     fn apply_transport(&mut self,values:PackedFloat32Array,dt:f32)->bool {self.world.apply_transport(values.as_slice(),dt as f64)}
+    #[func]
+    fn apply_resident(&mut self,values:PackedFloat32Array,dt:f32)->bool {self.world.apply_resident(values.as_slice(),dt as f64)}
+    #[func]
+    fn has_solid(&self)->bool {self.world.solid_base_mol()>0.}
 
     #[func]
     fn reset(&mut self) {

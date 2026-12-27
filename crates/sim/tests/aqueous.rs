@@ -392,3 +392,24 @@ fn cropped_compute_boundary_is_transactional_and_preserves_ledgers() {
     assert_valid(&w);
     assert_eq!(w.elapsed_s,0.05);
 }
+
+#[test]
+fn resident_snapshot_checks_conserved_inputs_and_chemical_state() {
+    let mut w=AqueousWorld::new();
+    let height=w.transport_height();
+    let before=totals(&w);
+    let initial=w.transport_fields(height);
+    let mut invalid=initial.clone();
+    let wet=invalid.chunks_exact(8).position(|p|p[0]>0.5).unwrap();
+    invalid[wet*8+5]=0.001;
+    assert!(!w.apply_resident(&invalid,0.4));
+    let mut invalid=initial.clone();invalid[wet*8]=0.;
+    assert!(!w.apply_resident(&invalid,0.4));
+    assert_eq!(w.elapsed_s,0.);
+    assert!(w.apply_resident(&initial,0.4));
+    assert_conserved(before,totals(&w),0.,0.,0.);
+    assert_valid(&w);
+    assert_eq!(w.elapsed_s,0.4);
+    w.add_base_pellet(25.,NX/2,NZ/2);
+    assert!(!w.apply_resident(&initial,0.4));
+}

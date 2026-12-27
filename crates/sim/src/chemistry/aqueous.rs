@@ -847,10 +847,10 @@ impl AqueousWorld {
         packed
     }
     pub fn mobility_table()->Vec<f32> {(0..=100).map(|t| water_mobility_factor(t as f64) as f32).collect()}
-    pub fn transport_constants()->[f32;10] {
+    pub fn transport_constants()->[f32;15] {
         [CELL_EDGE_M as f32,CELL_WATER_KG as f32,LIQUID_FALL_TIME as f32,
             REFINEMENT as f32,SECOND_DISSOCIATION_ENTHALPY_J_MOL as f32,
-            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32]
+            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32,KA2_REFERENCE as f32,KW_REFERENCE as f32,GAS_CONSTANT as f32,REF_K as f32,REFERENCE_TEMP_C as f32]
     }
     pub fn transport_step_limit()->f64 {MAX_DT}
     pub fn transport_plan(dt:f64)->Option<(usize,f64)> {
@@ -861,8 +861,18 @@ impl AqueousWorld {
     /// boundaries, positivity, capacity and all six extensive ledgers.
     /// Correct only roundoff-sized residuals, before local chemical equilibrium.
     pub fn apply_transport(&mut self,values:&[f32],dt:f64)->bool {
+        self.accept_backend(values,dt,false)
+    }
+    /// Read-only-to-GPU snapshot: transport and chemical equilibrium have
+    /// already run on the device. CPU only validates the extensive budgets,
+    /// reconstructs local display pH, and updates the recoverable checkpoint.
+    pub fn apply_resident(&mut self,values:&[f32],dt:f64)->bool {
+        if !self.pellets.is_empty(){return false;}
+        self.accept_backend(values,dt,true)
+    }
+    fn accept_backend(&mut self,values:&[f32],dt:f64,resident:bool)->bool {
         let layer=NX*NZ*8;
-        if values.is_empty() || values.len()%layer!=0 || !dt.is_finite() || dt<=0. || dt>0.05000001 {return false;}
+        if values.is_empty() || values.len()%layer!=0 || !dt.is_finite() || dt<=0. || dt>(if resident {5.} else {0.05000001}) {return false;}
         let height=values.len()/layer;
         if height>NY || height<self.transport_height(){return false;}
         let mut next=Vec::with_capacity(values.len()/8);
@@ -879,6 +889,7 @@ impl AqueousWorld {
                 enthalpy_j:b[4],dissociated_mol:b[5],temperature_c:old.temperature_c,ph:old.ph});
         }
         for j in 0..6 {
+            if resident && (j==3 || j==5){continue;}
             if (new_sum[j]-old_sum[j]).abs()>2e-5*abs_sum[j].max(1e-12) {return false;}
         }
         // Rescale positive inventories to the reference sum. Water capacity is
@@ -896,6 +907,7 @@ impl AqueousWorld {
         }
         let mut scale=[1.;6];
         for j in [1,2,3,5] {
+            if resident && (j==3 || j==5){continue;}
             if old_sum[j]>0. && new_sum[j]<=0. {return false;}
             if new_sum[j]>0. {scale[j]=old_sum[j]/new_sum[j];}
         }
@@ -903,8 +915,29 @@ impl AqueousWorld {
             c.sulfate_mol*=scale[1];c.sodium_mol*=scale[2];c.neutralized_mol*=scale[3];c.dissociated_mol*=scale[5];
             if old_sum[0]>0. {c.enthalpy_j+=(old_sum[4]-new_sum[4])*c.solvent_kg/old_sum[0];}
         }
+        if resident {
+            // Validate completed chemistry; changes of the two reaction
+            // tracers are expected, but no elemental or energy change is.
+            let before=SECOND_DISSOCIATION_ENTHALPY_J_MOL*old_sum[5]+NAOH_DISSOLUTION_ENTHALPY_J_MOL*old_sum[2]-WATER_IONIZATION_ENTHALPY_J_MOL*old_sum[3];
+            let mut after=0.;
+            for c in &mut next {
+                if c.wet() {
+                    if c.dissociated_mol>c.sulfate_mol+1e-12 || c.neutralized_mol>c.sodium_mol+1e-12 {return false;}
+                    c.temperature_c=temperature_c(c.enthalpy_j,c.chemical_enthalpy_j(),c.solvent_kg*CP,REFERENCE_TEMP_C);
+                    if !c.temperature_c.is_finite() || !(0. ..=100.).contains(&c.temperature_c){return false;}
+                    let eq=speciate_solution(c.concentration_mol_l(),c.sodium_concentration_mol_l(),c.temperature_c);
+                    let q=eq.sulfate_mol_l*c.solvent_kg;
+                    let neutral=c.neutralized_at(eq);
+                    if (q-c.dissociated_mol).abs()>1e-6*c.solvent_kg+1e-14 ||
+                        (neutral-c.neutralized_mol).abs()>1e-6*c.solvent_kg+1e-14 {return false;}
+                    c.ph=eq.ph;
+                }
+                after+=c.chemical_enthalpy_j();
+            }
+            self.chemical_heat_j+=before-after;
+        }
         for (j,c) in next.into_iter().enumerate(){self.cells[ix(j%NX,(j/NX)%height,j/(NX*height))]=c;}
-        self.finish_transport(dt);
+        if !resident {self.finish_transport(dt);}
         self.elapsed_s+=dt;
         true
     }

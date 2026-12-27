@@ -26,7 +26,7 @@ void move_sodium(inout Cell a,inout Cell b,float want){
 }
 float mobility(float t){
  t=clamp(t,0.0,100.0);int lo=int(floor(t)),hi=min(lo+1,100);
- return mix(params.c[10+lo],params.c[10+hi],fract(t));
+ return mix(params.c[15+lo],params.c[15+hi],fract(t));
 }
 void diffuse(inout Cell a,inout Cell b,float dt){
  if(a.a.x<=params.c[9]||b.a.x<=params.c[9])return;
@@ -39,9 +39,56 @@ void diffuse(inout Cell a,inout Cell b,float dt){
  float conduct=min(.60*dx*dt*access/cap,.12*cp*access);
  float q=conduct*(a.b.z-b.b.z);a.b.x-=q;b.b.x+=q;
 }
+
+float vanthoff(float refv,float dh,float t){
+ return refv*exp(-dh/params.c[12]*(1.0/(t+273.15)-1.0/params.c[13]));
+}
+vec2 speciate(float total,float sodium,float T){
+ float ka=vanthoff(params.c[10],params.c[4],T),kw=vanthoff(params.c[11],params.c[6],T);
+ float c=max(0.0,total),na=max(0.0,sodium),h;
+ if(na<=0.0){
+  float bb=ka-c,disc=sqrt(bb*bb+8.0*c*ka);
+  h=max(c==0.0?0.0:bb>=0.0?4.0*c*ka/(disc+bb):(disc-bb)*.5,sqrt(kw));
+  if(c>0.0)for(int j=0;j<8;j++){
+    float q=h+ka,f=h-kw/h-c*(1.0+ka/q),df=1.0+kw/(h*h)+c*ka/(q*q);
+    float next=max(h-f/df,sqrt(kw));if(next==h)break;h=next;
+  }
+ }else{
+  float net=2.0*c-na,r=sqrt(net*net+4.0*kw);
+  h=net>=0.0?(r+net)*.5:2.0*kw/(r-net);
+  float lo=kw/(na+2.0*c+sqrt(kw)),hi=max(h,lo);
+  for(int j=0;j<32;j++){
+   // Algebraically equivalent charge equation with less cancellation.
+   float q=h+ka,f=h-kw/h+(na-2.0*c)+c*h/q;
+   if(abs(f)<2e-15)break;
+   if(f>0.0)hi=h;else lo=h;
+   float df=1.0+kw/(h*h)+c*ka/(q*q),next=h-f/df;
+   next=(next>lo&&next<hi)?next:sqrt(lo*hi);
+   if(next==h)break;h=next;
+  }
+ }
+ return vec2(c*ka/(h+ka),kw/h);
+}
+float chem(Cell a){return params.c[4]*a.b.y+params.c[5]*a.a.z-params.c[6]*a.a.w;}
+void equilibrium(inout Cell a){
+ if(a.a.x<=params.c[9]){if(a.a.x==0.0)a.b.z=params.c[14];return;}
+ float cap=params.c[7]*a.a.x;
+ if(a.a.y==0.0&&a.a.z==0.0){a.a.w=0.0;a.b.y=0.0;a.b.z=params.c[14]+a.b.x/cap;return;}
+ float c=a.a.y/a.a.x,na=a.a.z/a.a.x,t=params.c[14]+(a.b.x-chem(a))/cap;
+ for(int i=0;i<6;i++){
+  vec2 eq=speciate(c,na,t);
+  float q=eq.x*a.a.x,neutral=clamp(a.a.z-eq.y*a.a.x,0.0,a.a.z);
+  float next=params.c[14]+(a.b.x-params.c[4]*q-params.c[5]*a.a.z+params.c[6]*neutral)/cap;
+  if(next==t)break;t=next;
+ }
+ vec2 eq=speciate(c,na,t);
+ a.b.y=eq.x*a.a.x;a.a.w=clamp(a.a.z-eq.y*a.a.x,0.0,a.a.z);
+ a.b.z=params.c[14]+(a.b.x-chem(a))/cap;
+}
 void main(){
  int nx=int(p.dims.x),ny=int(p.dims.y),nz=int(p.dims.z),axis=int(p.dims.w);
  int i=int(gl_GlobalInvocationID.x);if(i>=nx*ny*nz)return;
+ if(int(p.pass.y)==3){Cell a=field.cells[i];if(a.b.w>.5){equilibrium(a);field.cells[i]=a;}return;}
  int x=i%nx,y=(i/nx)%ny,z=i/(nx*ny);
  int coord=axis==0?x:axis==1?y:z,sz=axis==0?nx:axis==1?ny:nz;
  if(coord%2!=int(p.pass.x)||coord+1>=sz)return;
@@ -67,7 +114,7 @@ var available=false
 func setup(size:Vector3i,constants:PackedFloat32Array,mobility:PackedFloat32Array)->bool:
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
 	dims=size;n=size.x*size.y*size.z
-	if constants.size()!=10 or mobility.size()!=101 or n<=0:return false
+	if constants.size()!=15 or mobility.size()!=101 or n<=0:return false
 	rd=RenderingServer.create_local_rendering_device()
 	if rd==null:return false
 	var source=RDShaderSource.new();source.source_compute=CODE
@@ -87,23 +134,35 @@ func setup(size:Vector3i,constants:PackedFloat32Array,mobility:PackedFloat32Arra
 	uniforms=rd.uniform_set_create(us,shader,0)
 	available=pipeline.is_valid() and uniforms.is_valid()
 	return available
-func solve(field:PackedFloat32Array,dt:float,substeps:int,height:int)->PackedFloat32Array:
+func upload(field:PackedFloat32Array,height:int)->bool:
 	var count:int=dims.x*height*dims.z
-	if not available or height<1 or height>dims.y or field.size()!=count*8:return PackedFloat32Array()
+	if not available or height<1 or height>dims.y or field.size()!=count*8:return false
 	var bytes=field.to_byte_array()
-	if rd.buffer_update(state,0,bytes.size(),bytes)!=OK:return PackedFloat32Array()
+	return rd.buffer_update(state,0,bytes.size(),bytes)==OK
+func advance(dt:float,substeps:int,height:int,batches:int,chemistry:bool):
+	var count:int=dims.x*height*dims.z
 	var cl=rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(cl,pipeline);rd.compute_list_bind_uniform_set(cl,uniforms,0)
-	for step in substeps:
-		for op in 3:
-			var axes:Array=[1] if op==0 else ([0,2] if op==1 else [0,1,2])
-			for axis in axes:
-				for parity in 2:
-					var pc=PackedFloat32Array([dims.x,height,dims.z,axis,parity,op,dt,0.]).to_byte_array()
-					rd.compute_list_set_push_constant(cl,pc,pc.size());rd.compute_list_dispatch(cl,ceili(count/128.),1,1)
-					if not (step==substeps-1 and op==2 and axis==2 and parity==1):rd.compute_list_add_barrier(cl)
+	for batch in batches:
+		for step in substeps:
+			for op in 3:
+				var axes:Array=[1] if op==0 else ([0,2] if op==1 else [0,1,2])
+				for axis in axes:
+					for parity in 2:
+						var pc=PackedFloat32Array([dims.x,height,dims.z,axis,parity,op,dt,0.]).to_byte_array()
+						rd.compute_list_set_push_constant(cl,pc,pc.size());rd.compute_list_dispatch(cl,ceili(count/128.),1,1)
+						rd.compute_list_add_barrier(cl)
+		if chemistry:
+			var pc=PackedFloat32Array([dims.x,height,dims.z,0,0,3,dt,0.]).to_byte_array()
+			rd.compute_list_set_push_constant(cl,pc,pc.size());rd.compute_list_dispatch(cl,ceili(count/128.),1,1)
+			rd.compute_list_add_barrier(cl)
 	rd.compute_list_end();rd.submit();rd.sync()
-	return rd.buffer_get_data(state,0,bytes.size()).to_float32_array()
+func readback(height:int)->PackedFloat32Array:
+	return rd.buffer_get_data(state,0,dims.x*height*dims.z*32).to_float32_array()
+func solve(field:PackedFloat32Array,dt:float,substeps:int,height:int)->PackedFloat32Array:
+	if not upload(field,height):return PackedFloat32Array()
+	advance(dt,substeps,height,1,false)
+	return readback(height)
 func cleanup():
 	available=false
 	if rd!=null:

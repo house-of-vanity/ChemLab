@@ -12,6 +12,11 @@ var gpu=GPU_TRANSPORT.new()
 var gpu_enabled=false
 var gpu_available=false
 var gpu_batches=0
+var gpu_resident_supported=true
+var resident_active=false
+var resident_height=0
+var resident_steps=0
+var resident_readbacks=0
 var backend_label="CPU reference"
 var backend_toggle:CheckButton
 const VOLUME_SHADER=preload("res://shaders/lab_chemistry_volume.gdshader")
@@ -72,8 +77,14 @@ func _ready():
 		gpu_available=gpu.setup(Vector3i(NX,NY,NZ),world.transport_constants(),world.mobility_table())
 		gpu_enabled=gpu_available
 	backend_toggle.button_pressed=gpu_enabled;backend_toggle.disabled=not gpu_available
+	if "--liquid-resident-smoke" in args or "--liquid-resident-base-smoke" in args:
+		run_resident_comparison("--liquid-resident-base-smoke" in args)
+		return
 	if "--liquid-gpu-smoke" in args:
 		run_gpu_comparison()
+		return
+	if "--liquid-transition-smoke" in args:
+		resident_transition_smoke()
 		return
 	if "--liquid-live-smoke" in args:
 		world.add_acid(10.,15,24);speed.value=2.;live_gpu_smoke.call_deferred()
@@ -169,16 +180,16 @@ func build_ui():
 	var dl=VBoxContainer.new();dl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dl);dosing_x=coordinate(dl,"X",23 if indicator_demo else 15,NX-1)
 	var dr=VBoxContainer.new();dr.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dr);dosing_z=coordinate(dr,"Z",32 if indicator_demo else 24,NZ-1)
 	var adds=HBoxContainer.new();v.add_child(adds)
-	var ab=button(adds,"Add acid",func():world.add_acid(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());ab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var wb=button(adds,"Add water",func():world.add_water(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());wb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	button(v,"Add virtual NaOH granules",func():world.add_base_pellet(100.,int(dosing_x.value),int(dosing_z.value));update_visuals())
+	var ab=button(adds,"Add acid",func():flush_resident(true);world.add_acid(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());ab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var wb=button(adds,"Add water",func():flush_resident(true);world.add_water(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());wb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	button(v,"Add virtual NaOH granules",func():flush_resident(true);world.add_base_pellet(100.,int(dosing_x.value),int(dosing_z.value));update_visuals())
 	stir_toggle=CheckButton.new();stir_toggle.text="Magnetic stirrer";v.add_child(stir_toggle);stir_level=slider(v,0.,1.,.05,.75)
 	mode=OptionButton.new();mode.add_item("Clear solution",0);mode.add_item("Composition overlay",1);mode.add_item("pH overlay",2);mode.add_item("Temperature overlay",3);mode.add_item("BTB indicator (local)",4);mode.select((4 if indicator_demo else 0) if LAB_VISUALS.realistic() else 1);v.add_child(mode);var legend=label(v,"BTB: local qualitative color" if indicator_demo and LAB_VISUALS.realistic() else ("Clear liquid" if LAB_VISUALS.realistic() else "Blue: water | warm: sulfate | green: sodium"),11,Color("e7c48f"));mode.item_selected.connect(func(i):field_mat.set_shader_parameter("display_mode",i);legend.text=["Clear liquid","Blue: water | warm: sulfate | green: sodium","Red: acidic | green: near neutral","Blue: cool | red: warmer (scaled)","BTB: local qualitative color"][i])
 	label(v,"Move indicator directly in 3D",13)
 	label(v,"Left drag: move | Wheel: depth | Shift-drag: vertical",11)
 	button(v,"Reset indicator position",func():live_probe.reset())
 	readings.add_child(HSeparator.new());sample_label=label(readings,"Live indicator",13,Color("e5edf3"));v.add_child(HSeparator.new())
-	backend_toggle=CheckButton.new();backend_toggle.text="GPU field transport";backend_toggle.tooltip_text="GPU for nonstirred field; CPU chemistry and stirring. Toggle off for CPU reference.";backend_toggle.toggled.connect(func(on):gpu_enabled=on and gpu_available);v.add_child(backend_toggle)
+	backend_toggle=CheckButton.new();backend_toggle.text="GPU field transport";backend_toggle.tooltip_text="GPU resident transport and equilibrium when liquid is still and no solid remains; hybrid while dissolving; CPU when stirring.";backend_toggle.toggled.connect(func(on):gpu_enabled=on and gpu_available);v.add_child(backend_toggle)
 	label(v,"Simulation time",13);speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
 	var wait_button=button(v,"Wait 10 min (still)",func():wait_remaining=600. if wait_remaining<=0. else 0.;stir_toggle.button_pressed=false;paused=false;pause_button.text="Pause");wait_button.tooltip_text="Advance actual simulated time using larger stable steps after the liquid settles; click again to cancel."
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
@@ -211,6 +222,7 @@ func _process(delta:float):
 	smooth_height=lerpf(smooth_height,surface_height,1.-exp(-15.*delta));surface_mesh.position=CENTER+Vector3.UP*smooth_height
 	var stirring=stir_level.value if stir_toggle.button_pressed else 0.
 	if stirring>0.:wait_remaining=0.
+	if stirring>0. or not gpu_enabled or wait_remaining>0. or world.has_solid():flush_resident(true)
 	if not paused and wait_remaining>0. and stirring==0.:
 		var begin=Time.get_ticks_usec()
 		while wait_remaining>0. and Time.get_ticks_usec()-begin<8500:
@@ -220,7 +232,15 @@ func _process(delta:float):
 			wait_remaining=maxf(0.,wait_remaining-advanced);sim_elapsed+=advanced;rate_steps+=advanced;frame_sim+=advanced
 	elif not paused:
 		accumulator=minf(accumulator+delta*speed.value,1.5);var count=0;var begin=Time.get_ticks_usec()
-		while accumulator>=DT and count<24 and Time.get_ticks_usec()-begin<8500:
+		if gpu_enabled and gpu_resident_supported and stirring==0. and not world.has_solid():
+			var batches:int=mini(8,floori(accumulator/DT))
+			if batches>0:
+				if resident_batch(batches):
+					var advanced:float=DT*batches
+					accumulator-=advanced;sim_elapsed+=advanced;rate_steps+=advanced;frame_sim+=advanced;count+=batches
+					tick_ms=float(Time.get_ticks_usec()-begin)/1000./batches
+				else:gpu_resident_supported=false;flush_resident(true)
+		while not resident_active and accumulator>=DT and count<24 and Time.get_ticks_usec()-begin<8500:
 			var started=Time.get_ticks_usec();step_world(DT,stirring);tick_ms=float(Time.get_ticks_usec()-started)/1000.;accumulator-=DT;sim_elapsed+=DT;rate_steps+=DT;frame_sim+=DT;count+=1
 		stir_bar.rotation.y+=delta*speed.value*stirring*16.
 	if rate_window>.5:achieved=rate_steps/rate_window;rate_window=0.;rate_steps=0.
@@ -231,6 +251,7 @@ func _process(delta:float):
 	sample_label.text=live_probe.summary()
 	update_inspector()
 func update_visuals():
+	flush_resident(false)
 	var s:PackedFloat32Array=world.stats()
 	if s.size()<8:return
 	surface_mesh.visible=mode.selected==0
@@ -258,7 +279,7 @@ func update_visuals():
 	for i in count:
 		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-NX*.5)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-NX*.5)*CELL);var size=.075+.17*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
 func reset_experiment():
-	world.reset();sim_elapsed=0.;wait_remaining=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
+	resident_active=false;resident_steps=0;world.reset();sim_elapsed=0.;wait_remaining=0.;accumulator=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
 func capture_preview():
 	await get_tree().create_timer(3.0).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-acid-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("ACID_PREVIEW ",path," error=",result);get_tree().quit(result)
 
@@ -342,6 +363,85 @@ func run_gpu_comparison():
 	get_tree().quit(0 if ok else 2)
 func live_gpu_smoke():
 	await get_tree().create_timer(3.).timeout
-	print("LIQUID_GPU_LIVE batches=",gpu_batches," rate=",achieved," tick_ms=",tick_ms," fps=",Engine.get_frames_per_second())
+	print("LIQUID_GPU_LIVE batches=",gpu_batches," readbacks=",resident_readbacks," resident=",gpu_resident_supported," rate=",achieved," tick_ms=",tick_ms," fps=",Engine.get_frames_per_second())
 	get_tree().quit(0 if gpu_batches>0 and gpu_enabled else 2)
 func _exit_tree():gpu.cleanup()
+
+func resident_batch(batches:int)->bool:
+	if not resident_active:
+		resident_height=world.transport_height()
+		if not gpu.upload(world.transport_fields(resident_height),resident_height):return false
+		resident_active=true
+	var plan:PackedFloat32Array=world.transport_plan(DT)
+	if plan.size()!=2:return false
+	gpu.advance(plan[1],int(plan[0]),resident_height,batches,true)
+	resident_steps+=batches;gpu_batches+=batches;backend_label="GPU resident | CPU readout"
+	return true
+func flush_resident(release:bool):
+	if not resident_active:return
+	if resident_steps>0:
+		var dt:float=float(resident_steps)*DT
+		var field:PackedFloat32Array=gpu.readback(resident_height)
+		resident_readbacks+=1
+		if not world.apply_resident(field,dt):
+			# Recover from the last validated CPU snapshot, replaying all
+			# pending ticks with the reference. Never skip model time.
+			print("LIQUID_RESIDENT_FALLBACK replay_ticks=",resident_steps)
+			for i in resident_steps:world.step(DT,0.)
+			release=true;gpu_resident_supported=false;backend_label="CPU checkpoint fallback"
+		resident_steps=0
+	if release:resident_active=false
+func run_resident_comparison(base_case:bool=false):
+	if not gpu_available:print("LIQUID_GPU_UNAVAILABLE");get_tree().quit(2);return
+	var cpu=ClassDB.instantiate("AcidWorld")
+	var device=ClassDB.instantiate("AcidWorld")
+	for w in [cpu,device]:
+		if base_case:
+			w.add_base_pellet(25.,24,24)
+			for i in 300:
+				if not w.has_solid():break
+				w.step(DT,1.)
+			if w.has_solid():print("BASE_PREP_NOT_DISSOLVED");get_tree().quit(2);return
+			w.add_acid(1.,15,24)
+		else:w.add_acid(10.,15,24)
+	var start=Time.get_ticks_usec()
+	for i in 240:cpu.step(DT,0.)
+	var cpu_ms=float(Time.get_ticks_usec()-start)/1000.
+	start=Time.get_ticks_usec()
+	var h:int=device.transport_height()
+	var plan:PackedFloat32Array=device.transport_plan(DT)
+	if not gpu.upload(device.transport_fields(h),h):get_tree().quit(2);return
+	for i in 30:
+		gpu.advance(plan[1],int(plan[0]),h,8,true)
+		if not device.apply_resident(gpu.readback(h),DT*8.):
+			print("LIQUID_RESIDENT_REJECT batch=",i);get_tree().quit(2);return
+	var gpu_ms=float(Time.get_ticks_usec()-start)/1000.
+	var a:PackedFloat32Array=cpu.fields();var b:PackedFloat32Array=device.fields()
+	var sa:PackedFloat32Array=cpu.stats();var sb:PackedFloat32Array=device.stats()
+	var max_fill=0.;var max_conc=0.;var max_temp=0.;var max_ph=0.
+	for i in range(0,a.size(),4):
+		max_fill=maxf(max_fill,absf(a[i]-b[i]))
+		if a[i]>.01 and b[i]>.01:
+			max_conc=maxf(max_conc,absf(a[i+1]-b[i+1]));max_temp=maxf(max_temp,absf(a[i+3]-b[i+3]));max_ph=maxf(max_ph,absf(a[i+2]-b[i+2]))
+	var err=absf(sa[0]-sb[0]);var ok=err<.0005 and max_fill<.0005 and max_conc<.0001 and max_temp<.01 and max_ph<.01 and absf(sa[1]-sb[1])<.000001
+	print("LIQUID_RESIDENT_PARITY ",ok," CPU_ms=",cpu_ms," GPU_ms=",gpu_ms," readbacks=30 uploads=1 volume_error=",err," fill_error=",max_fill," conc_M_error=",max_conc," temp_C_error=",max_temp," pH_error=",max_ph)
+	get_tree().quit(0 if ok else 2)
+
+func resident_transition_smoke():
+	var ok:bool=gpu_available and resident_batch(6)
+	flush_resident(true)
+	ok=ok and absf(world.stats()[5]-.3)<.00001
+	ok=ok and world.add_water(10.,15,24)>0.
+	ok=ok and resident_batch(4)
+	flush_resident(true)
+	ok=ok and absf(world.stats()[0]-210.)<.0005 and absf(world.stats()[5]-.5)<.00001
+	ok=ok and world.add_base_pellet(25.,24,24)>0.
+	step_world(DT,0.)
+	step_world(DT,1.)
+	ok=ok and world.has_solid() and absf(world.stats()[5]-.6)<.00001
+	reset_experiment()
+	ok=ok and absf(world.stats()[0]-200.)<.0005 and world.stats()[5]==0.
+	ok=ok and resident_batch(4);flush_resident(true)
+	ok=ok and absf(world.stats()[5]-.2)<.00001 and gpu_resident_supported
+	print("LIQUID_RESIDENT_TRANSITION ",ok," total_ml=",world.stats()[0]," time=",world.stats()[5])
+	get_tree().quit(0 if ok else 2)
