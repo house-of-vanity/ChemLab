@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded, cull_back, blend_mix, depth_draw_never, shadows_disabled;
 uniform sampler3D chemistry_tex : filter_linear, repeat_disable;
+uniform sampler3D sodium_tex : filter_linear, repeat_disable;
 uniform int display_mode = 1;
 uniform float stir = 0.;
 uniform float stock_concentration = 0.02;
@@ -26,7 +27,7 @@ void fragment(){
   // The color is an overlay on the actual computed concentration; no visual diffusion.
   float acid=clamp(s.g/(max(s.r,.01)*max(.00001,stock_concentration)),0.,1.);
   vec3 c=vec3(.04,.25,.55);
-  if(display_mode==1)c=mix(vec3(.015,.20,.65),vec3(.95,.12,.005),pow(acid,.33));
+  if(display_mode==1){float base=clamp(texture(sodium_tex,clamp(p,vec3(.001),vec3(.999))).r/max(s.r,.01)/stock_concentration,0.,1.);c=mix(vec3(.015,.20,.65),vec3(.95,.12,.005),pow(acid,.33));c=mix(c,vec3(.13,.78,.10),pow(base,.33)*.85);}
   else if(display_mode==2)c=ph_color(s.b/max(s.r,.01));
   else if(display_mode==3)c=mix(vec3(.12,.52,.9),vec3(.99,.24,.08),clamp((s.a/max(s.r,.01)-25.)/.05,0.,1.));
   float optical=1.-exp(-fill*len*(display_mode==0?3.0:4.5));

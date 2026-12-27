@@ -1,5 +1,8 @@
 //! Conservative reduced-order lab model. SI units, no Godot dependency.
+pub mod atmosphere;
 pub mod chemistry;
+pub mod corrosion;
+pub mod gas;
 pub mod thermal;
 pub const NX: usize = 24;
 pub const NY: usize = 20;

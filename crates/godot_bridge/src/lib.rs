@@ -149,8 +149,71 @@ impl AcidWorld {
         self.world.add_water(ml as f64, x as usize, z as usize) as f32
     }
     #[func]
+    fn add_base_pellet(&mut self, micromol: f32, x: i32, z: i32) -> f32 {
+        if x < 0 || z < 0 { return 0.; }
+        self.world.add_base_pellet(micromol as f64, x as usize, z as usize) as f32
+    }
+    #[func]
+    fn sodium_fields(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.sodium_fields().as_slice())
+    }
+    #[func]
+    fn base_stats(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.base_stats().as_slice())
+    }
+    #[func]
+    fn pellet_fields(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.pellet_fields().as_slice())
+    }
+    #[func]
     fn step(&mut self, dt: f32, stir: f32) {
         self.world.step(dt as f64, stir as f64);
+    }
+    #[func]
+    fn fields(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.fields().as_slice())
+    }
+    #[func]
+    fn stats(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.stats().as_slice())
+    }
+    #[func]
+    fn probe(&self, x: i32, y: i32, z: i32) -> PackedFloat32Array {
+        if x < 0 || y < 0 || z < 0 {
+            return PackedFloat32Array::new();
+        }
+        self.world
+            .probe(x as usize, y as usize, z as usize)
+            .map_or_else(PackedFloat32Array::new, |v| {
+                PackedFloat32Array::from(v.as_slice())
+            })
+    }
+}
+use chemlab_sim::gas::GasDiffusionWorld;
+#[derive(GodotClass)]
+#[class(base=RefCounted)]
+struct GasWorld {
+    base: Base<RefCounted>,
+    world: GasDiffusionWorld,
+}
+#[godot_api]
+impl IRefCounted for GasWorld {
+    fn init(base: Base<RefCounted>) -> Self {
+        Self {
+            base,
+            world: GasDiffusionWorld::new(),
+        }
+    }
+}
+#[godot_api]
+impl GasWorld {
+    #[func]
+    fn reset(&mut self) {
+        self.world.reset();
+    }
+    #[func]
+    fn step(&mut self, dt: f32) {
+        self.world.step(dt as f64);
     }
     #[func]
     fn fields(&self) -> PackedFloat32Array {
@@ -175,3 +238,4 @@ impl AcidWorld {
 struct ChemLibrary;
 #[gdextension]
 unsafe impl ExtensionLibrary for ChemLibrary {}
+mod corrosion_bridge;

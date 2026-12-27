@@ -1,0 +1,152 @@
+mod common;
+use chemlab_sim::chemistry::aqueous::*;
+use chemlab_sim::{N, NX, NZ, ix};
+use common::close;
+
+fn sodium(w: &AqueousWorld) -> f64 {
+    w.cells.iter().map(|c| c.sodium_mol).sum()
+}
+fn enthalpy(w: &AqueousWorld) -> f64 {
+    w.cells.iter().map(|c| c.enthalpy_j).sum()
+}
+fn check_budget(w: &AqueousWorld) {
+    close(
+        "sodium+undissolved solid [mol]",
+        sodium(w) + w.solid_base_mol(),
+        w.added_base_mol,
+        1e-13,
+        1e-9,
+    );
+    close("enthalpy [J]", enthalpy(w), w.added_enthalpy_j, 1e-10, 1e-9);
+    for (i, c) in w.cells.iter().enumerate() {
+        assert!(c.sodium_mol >= 0.);
+        assert!(c.sodium_concentration_mol_l() <= MAX_SODIUM_MOL_L + 1e-12);
+        if !w.is_active(i) {
+            assert_eq!(c.sodium_mol, 0.);
+        }
+    }
+}
+#[test]
+fn charge_mass_action_and_acid_neutral_alkaline_equivalents() {
+    for temp in [15., 25., 35.] {
+        for sulfate in [0., 0.0001, 0.001, 0.01] {
+            for na in [0., 0.0001, 0.001, 2. * sulfate, 0.02] {
+                let q = speciate_solution(sulfate, na, temp);
+                close(
+                    "charge",
+                    q.hydrogen_mol_l + na,
+                    q.hydroxide_mol_l + q.bisulfate_mol_l + 2. * q.sulfate_mol_l,
+                    1e-12,
+                    1e-9,
+                );
+                close(
+                    "sulfate",
+                    q.bisulfate_mol_l + q.sulfate_mol_l,
+                    sulfate,
+                    1e-15,
+                    1e-12,
+                );
+                close(
+                    "Kw",
+                    q.hydrogen_mol_l * q.hydroxide_mol_l,
+                    q.kw,
+                    1e-20,
+                    1e-10,
+                );
+                if sulfate > 0. {
+                    close(
+                        "Ka2",
+                        q.hydrogen_mol_l * q.sulfate_mol_l / q.bisulfate_mol_l,
+                        q.ka2,
+                        1e-8,
+                        1e-7,
+                    );
+                }
+            }
+        }
+    }
+    let acid = speciate_solution(0.001, 0., 25.);
+    let equival = speciate_solution(0.001, 0.002, 25.);
+    let excess = speciate_solution(0.001, 0.003, 25.);
+    assert!(acid.ph < 3. && (equival.ph - 7.).abs() < 0.1 && excess.ph > 10.9);
+}
+#[test]
+fn solid_dissolution_is_local_time_dependent_and_conservative() {
+    let mut w = AqueousWorld::new();
+    let n = w.add_base_pellet(25., NX / 2, NZ / 2);
+    close("accepted dose", n, 25., 1e-12, 1e-12);
+    assert_eq!(sodium(&w), 0.);
+    assert_eq!(w.pellet_fields().len(), 4);
+    w.step(0., 0.);
+    assert_eq!(sodium(&w), 0.);
+    w.step(0.2, 0.);
+    let first = sodium(&w);
+    assert!(first > 0. && first < 25e-6);
+    let far = ix(NX / 2 - 5, 0, NZ / 2 - 5);
+    assert!(w.cells[far].sodium_mol < first * 1e-4);
+    assert!(w.stats()[4] > 25.);
+    check_budget(&w);
+    for _ in 0..40 {
+        w.step(0.25, 1.);
+    }
+    assert!(sodium(&w) > first);
+    assert!(w.stats()[2] > 7.);
+    assert_eq!(w.sodium_fields().len(), N);
+    check_budget(&w);
+    close(
+        "chemical heat",
+        w.chemical_heat_j,
+        -w.cells.iter().map(|c| c.chemical_enthalpy_j()).sum::<f64>(),
+        1e-9,
+        1e-8,
+    );
+}
+#[test]
+fn acid_base_heat_balance_and_replay() {
+    let mut a = AqueousWorld::new();
+    a.add_acid(1., NX / 2, NZ / 2);
+    let initial_ph = a.stats()[2];
+    a.add_base_pellet(100., NX / 2, NZ / 2);
+    let mut b = a.clone();
+    for _ in 0..24 {
+        a.step(0.5, 1.);
+        b.step(0.5, 1.);
+    }
+    assert_eq!(a.fields(), b.fields());
+    assert_eq!(a.sodium_fields(), b.sodium_fields());
+    assert_eq!(a.pellet_fields(), b.pellet_fields());
+    assert!(a.stats()[2] > initial_ph);
+    assert!(a.stats()[3] > 25.);
+    assert!(a.cells.iter().map(|c| c.neutralized_mol).sum::<f64>() > 0.);
+    check_budget(&a);
+    close(
+        "heat including imported acid state",
+        a.chemical_heat_j,
+        a.added_enthalpy_j - a.cells.iter().map(|c| c.chemical_enthalpy_j()).sum::<f64>(),
+        1e-8,
+        1e-8,
+    );
+}
+#[test]
+fn pellet_geometry_and_dilute_budgets_are_enforced() {
+    let mut w = AqueousWorld::new();
+    assert_eq!(w.add_base_pellet(100., 0, 0), 0.);
+    assert_eq!(w.add_base_pellet(100., NX, 0), 0.);
+    assert_eq!(w.add_base_pellet(f64::NAN, NX / 2, NZ / 2), 0.);
+    close(
+        "accepted dose cap",
+        w.add_base_pellet(1000., NX / 2, NZ / 2),
+        100.,
+        1e-12,
+        1e-12,
+    );
+    for _ in 0..100 {
+        w.add_base_pellet(100., NX / 2, NZ / 2);
+    }
+    assert!(w.added_base_mol <= 0.2 * MAX_SODIUM_MOL_L + 1e-12);
+    check_budget(&w);
+    assert_eq!(
+        AqueousWorld::empty().add_base_pellet(10., NX / 2, NZ / 2),
+        0.
+    );
+}

@@ -4,6 +4,11 @@ use crate::thermal::{temperature_c, total_enthalpy_j};
 use crate::{LIQUID_FALL_TIME, N, NX, NY, NZ, ix};
 
 pub const STOCK_CONCENTRATION_MOL_L: f64 = 0.02;
+pub const MAX_SODIUM_MOL_L: f64 = 0.02;
+pub const NAOH_DISSOLUTION_ENTHALPY_J_MOL: f64 = -44_510.;
+const MAX_PELLET_MICROMOL: f64 = 100.;
+const PELLET_DISSOLUTION_RATE_S: f64 = 0.12; // educational effective surface-rate, not calibrated
+
 pub const REFERENCE_TEMP_C: f64 = 25.;
 pub const KA2_REFERENCE: f64 = 0.012;
 pub const KW_REFERENCE: f64 = 1e-14;
@@ -85,6 +90,55 @@ pub fn speciate_sulfate(total_mol_l: f64, temp_c: f64) -> SulfateEquilibrium {
     }
 }
 
+/// Ideal dilute charge balance with analytical sodium added as a strong base.
+pub fn speciate_solution(total: f64, sodium: f64, temp_c: f64) -> SulfateEquilibrium {
+    if sodium <= 0. {
+        return speciate_sulfate(total, temp_c);
+    }
+    let c = total.max(0.);
+    let na = sodium.max(0.);
+    let ka = van_t_hoff(KA2_REFERENCE, SECOND_DISSOCIATION_ENTHALPY_J_MOL, temp_c);
+    let kw = van_t_hoff(KW_REFERENCE, WATER_IONIZATION_ENTHALPY_J_MOL, temp_c);
+    let net = 2. * c - na;
+    let root = (net * net + 4. * kw).sqrt();
+    let mut h = if net >= 0. {
+        (root + net) / 2.
+    } else {
+        2. * kw / (root - net)
+    };
+    // Strong-electrolyte estimate is an upper bound; use bracketed Newton.
+    let mut lo = kw / (na + 2. * c + kw.sqrt());
+    let mut hi = h.max(lo);
+    for _ in 0..32 {
+        let f = h + na - kw / h - c * (1. + ka / (h + ka));
+        if f.abs() <= 2e-15 {
+            break;
+        }
+        if f > 0. {
+            hi = h;
+        } else {
+            lo = h;
+        }
+        let df = 1. + kw / (h * h) + c * ka / (h + ka).powi(2);
+        let next = h - f / df;
+        h = if next > lo && next < hi {
+            next
+        } else {
+            (lo * hi).sqrt()
+        };
+    }
+    let sulfate = c * ka / (h + ka);
+    SulfateEquilibrium {
+        hydrogen_mol_l: h,
+        hydroxide_mol_l: kw / h,
+        bisulfate_mol_l: c * h / (h + ka),
+        sulfate_mol_l: sulfate,
+        ph: -h.log10(),
+        ka2: ka,
+        kw,
+    }
+}
+
 /// Extensive conserved quantities. Dissociated_mol is carried alongside total
 /// sulfate as a chemical-energy tracer until local equilibrium is restored.
 /// Water-density/additive-volume approximation: 1 kg of solvent = 1 L solution.
@@ -92,6 +146,8 @@ pub fn speciate_sulfate(total_mol_l: f64, temp_c: f64) -> SulfateEquilibrium {
 pub struct AqueousCell {
     pub solvent_kg: f64,
     pub sulfate_mol: f64,
+    pub sodium_mol: f64,
+    pub neutralized_mol: f64,
     pub enthalpy_j: f64,
     pub dissociated_mol: f64,
     pub temperature_c: f64,
@@ -102,6 +158,8 @@ impl Default for AqueousCell {
         Self {
             solvent_kg: 0.,
             sulfate_mol: 0.,
+            sodium_mol: 0.,
+            neutralized_mol: 0.,
             enthalpy_j: 0.,
             dissociated_mol: 0.,
             temperature_c: REFERENCE_TEMP_C,
@@ -126,6 +184,8 @@ impl AqueousCell {
         Self {
             solvent_kg,
             sulfate_mol,
+            sodium_mol: 0.,
+            neutralized_mol: 0.,
             enthalpy_j,
             dissociated_mol,
             temperature_c: temp_c,
@@ -142,8 +202,21 @@ impl AqueousCell {
             0.
         }
     }
+    pub fn sodium_concentration_mol_l(self) -> f64 {
+        if self.solvent_kg > 0. {
+            (self.sodium_mol / self.solvent_kg).max(0.)
+        } else {
+            0.
+        }
+    }
+    fn neutralized_at(self, eq: SulfateEquilibrium) -> f64 {
+        // Approximate OH- consumption by acid; excludes water's intrinsic OH-.
+        (self.sodium_mol - eq.hydroxide_mol_l * self.solvent_kg).clamp(0., self.sodium_mol)
+    }
     pub fn chemical_enthalpy_j(self) -> f64 {
         SECOND_DISSOCIATION_ENTHALPY_J_MOL * self.dissociated_mol
+            + NAOH_DISSOLUTION_ENTHALPY_J_MOL * self.sodium_mol
+            - WATER_IONIZATION_ENTHALPY_J_MOL * self.neutralized_mol
     }
     pub fn sensible_enthalpy_j(self) -> f64 {
         self.enthalpy_j - self.chemical_enthalpy_j()
@@ -153,6 +226,8 @@ impl AqueousCell {
         Parcel {
             solvent: self.solvent_kg * ratio,
             sulfate: self.sulfate_mol * ratio,
+            sodium: self.sodium_mol * ratio,
+            neutralized: self.neutralized_mol * ratio,
             enthalpy: self.enthalpy_j * ratio,
             dissociated: self.dissociated_mol * ratio,
         }
@@ -160,12 +235,16 @@ impl AqueousCell {
     fn remove(&mut self, p: Parcel) {
         self.solvent_kg -= p.solvent;
         self.sulfate_mol -= p.sulfate;
+        self.sodium_mol -= p.sodium;
+        self.neutralized_mol -= p.neutralized;
         self.enthalpy_j -= p.enthalpy;
         self.dissociated_mol -= p.dissociated;
     }
     fn add(&mut self, p: Parcel) {
         self.solvent_kg += p.solvent;
         self.sulfate_mol += p.sulfate;
+        self.sodium_mol += p.sodium;
+        self.neutralized_mol += p.neutralized;
         self.enthalpy_j += p.enthalpy;
         self.dissociated_mol += p.dissociated;
     }
@@ -180,7 +259,8 @@ impl AqueousCell {
             return 0.;
         }
         let concentration = self.concentration_mol_l();
-        let before = self.dissociated_mol;
+        let before = self.chemical_enthalpy_j();
+        let sodium = self.sodium_concentration_mol_l();
         let capacity = self.solvent_kg * CP;
         let mut t = temperature_c(
             self.enthalpy_j,
@@ -191,11 +271,13 @@ impl AqueousCell {
         // The stock is dilute and the coupling is weak. Iterate the enthalpy
         // relation and mass-action equation to the same temperature.
         for _ in 0..6 {
-            let eq = speciate_sulfate(concentration, t);
+            let eq = speciate_solution(concentration, sodium, t);
             let q = eq.sulfate_mol_l * self.solvent_kg;
             let next = temperature_c(
                 self.enthalpy_j,
-                SECOND_DISSOCIATION_ENTHALPY_J_MOL * q,
+                SECOND_DISSOCIATION_ENTHALPY_J_MOL * q
+                    + NAOH_DISSOLUTION_ENTHALPY_J_MOL * self.sodium_mol
+                    - WATER_IONIZATION_ENTHALPY_J_MOL * self.neutralized_at(eq),
                 capacity,
                 REFERENCE_TEMP_C,
             );
@@ -205,7 +287,8 @@ impl AqueousCell {
             }
             t = next;
         }
-        let eq = speciate_sulfate(concentration, t);
+        let eq = speciate_solution(concentration, sodium, t);
+        self.neutralized_mol = self.neutralized_at(eq);
         self.dissociated_mol = eq.sulfate_mol_l * self.solvent_kg;
         self.temperature_c = temperature_c(
             self.enthalpy_j,
@@ -214,13 +297,15 @@ impl AqueousCell {
             REFERENCE_TEMP_C,
         );
         self.ph = eq.ph;
-        -SECOND_DISSOCIATION_ENTHALPY_J_MOL * (self.dissociated_mol - before)
+        before - self.chemical_enthalpy_j()
     }
 }
 #[derive(Clone, Copy, Debug, Default)]
 struct Parcel {
     solvent: f64,
     sulfate: f64,
+    sodium: f64,
+    neutralized: f64,
     enthalpy: f64,
     dissociated: f64,
 }
@@ -259,6 +344,20 @@ fn sulfate_move(a: &mut AqueousCell, b: &mut AqueousCell, requested: f64) {
     a.enthalpy_j -= e;
     b.enthalpy_j += e;
 }
+fn sodium_move(a: &mut AqueousCell, b: &mut AqueousCell, requested: f64) {
+    let n = requested.min(a.sodium_mol).max(0.);
+    if n <= 0. {
+        return;
+    }
+    let q = a.neutralized_mol * n / a.sodium_mol;
+    let e = NAOH_DISSOLUTION_ENTHALPY_J_MOL * n - WATER_IONIZATION_ENTHALPY_J_MOL * q;
+    a.sodium_mol -= n;
+    b.sodium_mol += n;
+    a.neutralized_mol -= q;
+    b.neutralized_mol += q;
+    a.enthalpy_j -= e;
+    b.enthalpy_j += e;
+}
 fn diffuse_and_conduct(a: &mut AqueousCell, b: &mut AqueousCell, dt: f64, stir: f64) {
     if !a.wet() || !b.wet() {
         return;
@@ -271,6 +370,12 @@ fn diffuse_and_conduct(a: &mut AqueousCell, b: &mut AqueousCell, dt: f64, stir: 
         sulfate_move(a, b, dn)
     } else {
         sulfate_move(b, a, -dn)
+    }
+    let dn = k * accessible * (a.sodium_concentration_mol_l() - b.sodium_concentration_mol_l());
+    if dn >= 0. {
+        sodium_move(a, b, dn);
+    } else {
+        sodium_move(b, a, -dn);
     }
     // Conduct sensible heat over a wetted face; stable explicit limiter.
     let g = (0.60 * CELL_EDGE_M * dt * accessible / CELL_WATER_KG).min(0.12 * CP * accessible);
@@ -416,9 +521,19 @@ fn rotate_aliquots(
 /// Educational beaker with conserved water solvent, analytical sulfate and
 /// sensible+chemical enthalpy. No scalar pH transport: derive it from species.
 #[derive(Clone)]
+struct BasePellet {
+    x: usize,
+    y: f64,
+    z: usize,
+    initial_mol: f64,
+    remaining_mol: f64,
+}
+#[derive(Clone)]
 pub struct AqueousWorld {
     pub cells: Vec<AqueousCell>,
     geometry: BeakerGeometry,
+    pellets: Vec<BasePellet>,
+    pub added_base_mol: f64,
     pub elapsed_s: f64,
     pub added_solvent_kg: f64,
     pub added_sulfate_mol: f64,
@@ -435,6 +550,8 @@ impl AqueousWorld {
         Self {
             cells: vec![AqueousCell::default(); N],
             geometry: BeakerGeometry::new(),
+            pellets: Vec::new(),
+            added_base_mol: 0.,
             elapsed_s: 0.,
             added_solvent_kg: 0.,
             added_sulfate_mol: 0.,
@@ -535,6 +652,88 @@ impl AqueousWorld {
     pub fn add_water(&mut self, ml: f64, x: usize, z: usize) -> f64 {
         self.pour(ml, x, z, 0.)
     }
+    /// Introduce a bounded virtual solid dose at the local free surface.
+    pub fn add_base_pellet(&mut self, micromol: f64, x: usize, z: usize) -> f64 {
+        if !micromol.is_finite()
+            || micromol <= 0.
+            || x >= NX
+            || z >= NZ
+            || !self.is_active(ix(x, 0, z))
+            || self.pellets.len() >= 256
+        {
+            return 0.;
+        }
+        let mass: f64 = self.cells.iter().map(|c| c.solvent_kg).sum();
+        let capacity = (MAX_SODIUM_MOL_L * mass - self.added_base_mol).max(0.);
+        let n = (micromol.min(MAX_PELLET_MICROMOL) * 1e-6).min(capacity);
+        if n <= 0. {
+            return 0.;
+        }
+        let y = (0..NY)
+            .rev()
+            .find(|&y| self.cells[ix(x, y, z)].wet())
+            .map(|y| (y + 1).min(NY - 1))
+            .unwrap_or(NY - 1) as f64;
+        self.pellets.push(BasePellet {
+            x,
+            y,
+            z,
+            initial_mol: n,
+            remaining_mol: n,
+        });
+        self.added_base_mol += n;
+        n * 1e6
+    }
+    pub fn sodium_fields(&self) -> Vec<f32> {
+        self.cells
+            .iter()
+            .map(|c| c.sodium_concentration_mol_l() as f32)
+            .collect()
+    }
+    pub fn solid_base_mol(&self) -> f64 {
+        self.pellets.iter().map(|p| p.remaining_mol).sum()
+    }
+    pub fn base_stats(&self) -> [f32; 2] {
+        let sodium: f64 = self.cells.iter().map(|c| c.sodium_mol).sum();
+        [
+            (sodium * 1000.) as f32,
+            (self.solid_base_mol() * 1000.) as f32,
+        ]
+    }
+    pub fn pellet_fields(&self) -> Vec<f32> {
+        self.pellets
+            .iter()
+            .flat_map(|p| {
+                [
+                    p.x as f32,
+                    p.y as f32,
+                    p.z as f32,
+                    (p.remaining_mol / p.initial_mol) as f32,
+                ]
+            })
+            .collect()
+    }
+    fn dissolve_pellets(&mut self, dt: f64) {
+        for p in &mut self.pellets {
+            let i = ix(p.x, p.y.floor() as usize, p.z);
+            let speed = if self.cells[i].wet() { 3. } else { 30. };
+            p.y = (p.y - speed * dt).max(0.);
+            let i = ix(p.x, p.y.floor() as usize, p.z);
+            let c = &mut self.cells[i];
+            if !self.geometry.mask[i] || !c.wet() {
+                continue;
+            }
+            let capacity = (MAX_SODIUM_MOL_L * c.solvent_kg - c.sodium_mol).max(0.);
+            let n = (p.initial_mol * PELLET_DISSOLUTION_RATE_S * dt)
+                .min(capacity)
+                .min(p.remaining_mol);
+            c.sodium_mol += n;
+            p.remaining_mol -= n;
+            // Solid reference enthalpy zero; dissolution lowers chemical energy.
+            self.chemical_heat_j -= NAOH_DISSOLUTION_ENTHALPY_J_MOL * n;
+        }
+        self.pellets.retain(|p| p.remaining_mol > 0.);
+    }
     fn substep(&mut self, dt: f64, stir: f64, scratch: &mut Vec<Parcel>) {
         let fall = (dt / LIQUID_FALL_TIME as f64).min(1.);
         for &(a, b) in &self.geometry.vertical {
@@ -570,6 +769,7 @@ impl AqueousWorld {
             let (a, b) = two_mut(&mut self.cells, a, b);
             diffuse_and_conduct(a, b, dt, stir);
         }
+        self.dissolve_pellets(dt);
         for &i in &self.geometry.active {
             if self.cells[i].wet() {
                 self.chemical_heat_j += self.cells[i].equilibrate();
@@ -632,12 +832,14 @@ impl AqueousWorld {
     pub fn stats(&self) -> [f32; 8] {
         let mut mass = 0.;
         let mut sulfate = 0.;
+        let mut sodium = 0.;
         let mut weighted_t = 0.;
         let mut peak = REFERENCE_TEMP_C;
         for &i in &self.geometry.active {
             let c = self.cells[i];
             mass += c.solvent_kg;
             sulfate += c.sulfate_mol;
+            sodium += c.sodium_mol;
             weighted_t += c.solvent_kg * c.temperature_c;
             if c.wet() {
                 peak = peak.max(c.temperature_c);
@@ -665,7 +867,7 @@ impl AqueousWorld {
         [
             (mass * 1000.) as f32,
             (sulfate * 1000.) as f32,
-            speciate_sulfate(avg, mean).ph as f32,
+            speciate_solution(avg, if mass > 0. { sodium / mass } else { 0. }, mean).ph as f32,
             mean as f32,
             peak as f32,
             self.elapsed_s as f32,

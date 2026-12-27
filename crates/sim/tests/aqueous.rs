@@ -153,6 +153,8 @@ fn pre_equilibrated_stock_dilution_releases_only_incremental_second_dissociation
     let stock = AqueousCell::at(0.01, STOCK_CONCENTRATION_MOL_L, 25.);
     let water = AqueousCell::at(0.20, 0., 25.);
     let mut mixed = AqueousCell {
+        sodium_mol: 0.,
+        neutralized_mol: 0.,
         solvent_kg: stock.solvent_kg + water.solvent_kg,
         sulfate_mol: stock.sulfate_mol,
         enthalpy_j: stock.enthalpy_j + water.enthalpy_j,
