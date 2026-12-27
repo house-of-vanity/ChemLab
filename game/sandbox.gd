@@ -206,15 +206,13 @@ func ring(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
 	var g=TorusMesh.new();g.inner_radius=maxf(.01,r-.023);g.outer_radius=r+.027;g.rings=48;g.ring_segments=12
 	return add_mesh(parent,g,p,m)
 func text3(parent:Node3D,t:String,p:Vector3,px=.006)->Label3D:
-	var n=Label3D.new();n.text=t;n.position=p;n.pixel_size=px;n.font_size=24;n.billboard=BaseMaterial3D.BILLBOARD_ENABLED;n.outline_size=5;parent.add_child(n);return n
+	var n=Label3D.new();n.text=t;n.position=p;n.pixel_size=px;n.font_size=24;n.billboard=BaseMaterial3D.BILLBOARD_ENABLED;n.outline_size=8;n.outline_modulate=Color("#101c25");parent.add_child(n);return n
+const RENDER_ROOM=preload("res://lab_render_room.gd")
+var render_room:Node3D
 func build_world():
-	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("101924");e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;VIS.studio(e);env.environment=e;add_child(env)
-	var sun=DirectionalLight3D.new();sun.rotation_degrees=Vector3(-55.,-25.,0.);sun.light_energy=1.4;sun.shadow_enabled=true;add_child(sun)
-	var fill=OmniLight3D.new();fill.position=Vector3(1,7,5);fill.omni_range=20.;fill.light_energy=1.3;add_child(fill)
+	var env=WorldEnvironment.new();var e=Environment.new();env.environment=e;add_child(env)
+	render_room=RENDER_ROOM.new();render_room.name="Laboratory room";add_child(render_room);render_room.build(e)
 	camera=Camera3D.new();camera.projection=Camera3D.PROJECTION_PERSPECTIVE;camera.fov=44.;camera.current=true;add_child(camera);update_camera()
-	box(self,Vector3(17,.22,10.2),Vector3(0,-.16,0),mat(Color("46545a"),.72))
-	box(self,Vector3(17,.38,.12),Vector3(0,-.39,5.06),mat(Color("273b46"),.55))
-	box(self,Vector3(17,.13,.15),Vector3(0,.01,-5.0),mat(Color("a5b1b5"),.55))
 	# Fine placement guide only when constructing; normal view is a lab bench.
 	grid_lines=Node3D.new();add_child(grid_lines)
 	var line=mat(Color("5b6b70"))
@@ -225,12 +223,13 @@ func build_world():
 	var g=BoxMesh.new();g.size=Vector3(1.65,.04,1.65);ghost=add_mesh(self,g,Vector3.ZERO,VIS.liquid(Color(.33,.94,.65,.45)));ghost.hide()
 func update_camera():
 	camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*zoom+Vector3.UP*.85;camera.look_at(pivot+Vector3.UP*.85,Vector3.UP)
+	if render_room!=null:render_room.update_view(camera.global_position)
 func dimensions(kind:int)->Vector2:
 	return [Vector2(.92,2.15),Vector2(1.02,2.55),Vector2(.40,2.35),Vector2(.75,2.15),Vector2(1.42,1.25)][kind]
 func build_vessel(id:int,kind:int,pos:Vector3):
 	var root=Node3D.new();add_child(root);root.position=pos
 	var d=dimensions(kind);var r=d.x;var h=d.y
-	var glass=VIS.glass(Color(.91,.97,1.,.030),.27);var metal=mat(Color("a9bdc8"),.28)
+	var glass=RENDER_ROOM.glass(Color(.91,.97,1.,.030),.33);root.set_meta("render_glass_material",glass);var metal=RENDER_ROOM.metal(Color("a9bdc8"),.28)
 	var profile=GEOM.shape(kind,r,h,true)
 	var outer=GEOM.shape(kind,r,h,false)
 	var rim_radius=float(outer[outer.size()-1].y);var imported=false
@@ -238,7 +237,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var condensate:MeshInstance3D=null
 	if kind==4:
 		var direction=Vector3(1.,-.13,0.).normalized()
-		var jacket=VIS.glass(Color(.42,.76,.88,.12),.33)
+		var jacket=RENDER_ROOM.glass(Color(.42,.76,.88,.12),.33)
 		vessel=cyl(root,.30,2.35,Vector3(0,.91,0),jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
 		var core=cyl(root,.115,2.75,Vector3(0,.91,0),glass);core.basis=Basis(Quaternion(Vector3.UP,direction))
 		for x in [-1.,1.]:
@@ -279,7 +278,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var motion_label=text3(root,"",Vector3(0,h+1.0,0),.0052);motion_label.modulate=Color("fdd3d0");motion_label.hide()
 	var heater_node=Node3D.new();root.add_child(heater_node)
 	box(heater_node,Vector3(r*2.30,.18,r*2.25),Vector3(0,.04,0),mat(Color("27333b"),.5))
-	cyl(heater_node,r*.96,.07,Vector3(0,.15,0),mat(Color("aba9a1"),.42))
+	cyl(heater_node,r*.96,.07,Vector3(0,.15,0),RENDER_ROOM.metal(Color("aba9a1"),.42))
 	var hot_material=mat(Color("b66044"));hot_material.emission_enabled=true;hot_material.emission=Color("ef6840");hot_material.emission_energy_multiplier=.55
 	var lamp=cyl(heater_node,.055,.04,Vector3(r*.78,.16,r*.94),hot_material)
 	var knob=cyl(heater_node,.13,.07,Vector3(-r*.73,.16,r*.90),mat(Color("171b21")))
@@ -549,7 +548,7 @@ func refresh_links(update_ui=true):
 		if not hose_nodes.has(key):
 			var root=Node3D.new();pipes.add_child(root)
 			var tube=MeshInstance3D.new();root.add_child(tube)
-			var tint=GAS if pa<2 else LIQUID;tint.a=.22;tube.material_override=VIS.glass(tint,.45)
+			var tint=GAS if pa<2 else LIQUID;tint.a=.22;tube.material_override=RENDER_ROOM.glass(tint,.45)
 			var fittings=mat(Color("779199"),.28)
 			var ca=HOSE.collar(root,start,da,fittings,.065);var cb=HOSE.collar(root,end,db,fittings,.065)
 			var drain=pa>=2 and (int(nodes[a]["kind"])==4 or int(nodes[b]["kind"])==4)
@@ -924,6 +923,9 @@ func refresh_world(rebuild=false):
 		var fm:ShaderMaterial=n["fluid_mat"]
 		fm.set_shader_parameter("base_tint",color)
 		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",y)
+		fm.set_shader_parameter("top_radius",GEOM.radius_at(profile,y))
+		if RENDER_ROOM.desktop_quality() and n["root"].has_meta("render_glass_material"):
+			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
 		var real_field=view_layer in [0,5] and keys.has("Bromothymol blue") and visible_fill and int(n["kind"])!=4
 		fm.set_shader_parameter("field_active",real_field)

@@ -1,0 +1,245 @@
+extends Node3D
+## Static render-only laboratory. Its meshes never enter vessel picking,
+## placement, volume or flow calculations.
+const VIS=preload("res://lab_visuals.gd")
+const GLASS_DESKTOP=preload("res://shaders/lab_glass_refractive.gdshader")
+const GLASS_MOBILE=preload("res://shaders/lab_glass_mobile.gdshader")
+const TILE_SHADER=preload("res://shaders/lab_wall_tile.gdshader")
+const EPOXY_ALBEDO=preload("res://assets/lab_render/epoxy_albedo.png")
+const EPOXY_NORMAL=preload("res://assets/lab_render/epoxy_normal.png")
+const EPOXY_ROUGH=preload("res://assets/lab_render/epoxy_roughness.png")
+const ROOM_LAYER=512
+var rear:Node3D
+var side:Node3D
+var forward_quality=false
+static var _palette:Dictionary={}
+
+static func desktop_quality()->bool:
+	return RenderingServer.get_current_rendering_method()=="forward_plus" and not OS.has_feature("web") and not OS.has_feature("mobile")
+
+static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMaterial:
+	var m=ShaderMaterial.new()
+	m.shader=GLASS_DESKTOP if desktop_quality() else GLASS_MOBILE
+	m.render_priority=3
+	m.set_shader_parameter("glass_tint",Vector3(tint.r,tint.g,tint.b))
+	m.set_shader_parameter("face_alpha",tint.a)
+	m.set_shader_parameter("edge_alpha",edge)
+	if desktop_quality():m.set_shader_parameter("refraction_strength",.010 if tint.a>.07 else .018)
+	return m
+
+static func metal(tint:Color=Color("#b9c3c6"),roughness:float=.30)->StandardMaterial3D:
+	var key="metal:"+tint.to_html()+":"+str(roughness)
+	if _palette.has(key):return _palette[key]
+	var m=StandardMaterial3D.new()
+	m.albedo_color=tint;m.roughness=roughness;m.metallic=.76
+	_palette[key]=m
+	return m
+
+static func solid(tint:Color,roughness:float=.62)->StandardMaterial3D:
+	var key="solid:"+tint.to_html()+":"+str(roughness)
+	if _palette.has(key):return _palette[key]
+	var m=StandardMaterial3D.new()
+	m.albedo_color=tint;m.roughness=roughness
+	_palette[key]=m
+	return m
+
+static func _emit(tint:Color,energy:float=.5)->StandardMaterial3D:
+	var key="emit:"+tint.to_html()+":"+str(energy)
+	if _palette.has(key):return _palette[key]
+	var m=StandardMaterial3D.new()
+	m.albedo_color=tint;m.roughness=.32
+	m.emission_enabled=true;m.emission=tint;m.emission_energy_multiplier=energy
+	_palette[key]=m
+	return m
+
+static func _bench_material()->StandardMaterial3D:
+	if _palette.has("epoxy"):return _palette["epoxy"]
+	var m=solid(Color("#52646a"),.96)
+	m.albedo_texture=EPOXY_ALBEDO
+	m.roughness_texture=EPOXY_ROUGH
+	m.roughness_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_RED
+	m.normal_enabled=true
+	m.normal_scale=.045
+	m.normal_texture=EPOXY_NORMAL
+	m.uv1_triplanar=true
+	m.uv1_scale=Vector3(1.7,1.7,1.7)
+	_palette["epoxy"]=m
+	return m
+
+func _mesh(parent:Node3D,mesh:Mesh,pos:Vector3,material:Material)->MeshInstance3D:
+	var item=MeshInstance3D.new()
+	item.mesh=mesh
+	item.position=pos
+	item.material_override=material
+	# Camera sees both layer 1 and the static-scene layer; the optional
+	# one-shot reflection probe sees only the static room.
+	item.layers=1|ROOM_LAYER
+	parent.add_child(item)
+	return item
+
+func _box(parent:Node3D,sz:Vector3,pos:Vector3,mat:Material)->MeshInstance3D:
+	var m=BoxMesh.new();m.size=sz
+	return _mesh(parent,m,pos,mat)
+
+func _cyl(parent:Node3D,r0:float,r1:float,h:float,pos:Vector3,mat:Material)->MeshInstance3D:
+	var m=CylinderMesh.new()
+	m.top_radius=r0;m.bottom_radius=r1;m.height=h;m.radial_segments=16;m.rings=2
+	return _mesh(parent,m,pos,mat)
+
+func _plane(parent:Node3D,sz:Vector2,pos:Vector3,rot:Vector3,mat:Material)->MeshInstance3D:
+	var m=PlaneMesh.new();m.size=sz
+	var o=_mesh(parent,m,pos,mat);o.rotation_degrees=rot
+	o.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return o
+
+func _beaker_prop(parent:Node3D,p:Vector3,sz:float,body:Material,label:Material,cap:Material):
+	# A softly shouldered stock bottle silhouette, empty of sim data.
+	_cyl(parent,.29*sz,.32*sz,.72*sz,p+Vector3.UP*.36*sz,body)
+	_cyl(parent,.15*sz,.29*sz,.19*sz,p+Vector3.UP*.815*sz,body)
+	_cyl(parent,.15*sz,.15*sz,.12*sz,p+Vector3.UP*.97*sz,body)
+	_cyl(parent,.174*sz,.174*sz,.13*sz,p+Vector3.UP*1.07*sz,cap)
+	# A small neutral paper band; no reagent name or hazard symbol.
+	_box(parent,Vector3(.39,.28,.018)*sz,p+Vector3(0,.40,.306)*sz,label)
+
+func _shelf(parent:Node3D,x:float,y:float,width:float):
+	var powder=solid(Color("#5b6d70"),.51)
+	var sheet=solid(Color("#c5cac2"),.60)
+	_box(parent,Vector3(width,.085,.68),Vector3(x,y,-5.04),sheet)
+	_box(parent,Vector3(width,.065,.09),Vector3(x,y+.10,-4.73),powder)
+	for px in [x-width*.44,x+width*.44]:
+		_box(parent,Vector3(.055,.54,.055),Vector3(px,y-.24,-5.24),powder)
+		_box(parent,Vector3(.055,.06,.47),Vector3(px,y-.25,-5.03),powder)
+	var amber=solid(Color("#784c25"),.26);amber.metallic=.07
+	var porcelain=solid(Color("#c3c8bd"),.36)
+	var label=solid(Color("#d8d5c6"),.85)
+	var cap=solid(Color("#323b3f"),.52)
+	var dark_cap=solid(Color("#59666a"),.36)
+	var sizes=[.56,.80,.65,.90]
+	for i in (4 if forward_quality else 3):
+		_beaker_prop(parent,Vector3(x-width*.34+float(i)*.67,y+.043,-4.99),sizes[i],
+			amber if i!=2 else porcelain,label,cap if i%2==0 else dark_cap)
+
+func _cabinet(parent:Node3D,x:float):
+	var trim=solid(Color("#344247"),.65)
+	var face=solid(Color("#a9b5b4"),.50)
+	var steel=metal(Color("#96a0a0"),.40)
+	_box(parent,Vector3(5.18,2.14,9.78),Vector3(x,-1.30,0.),trim)
+	for i in 2:
+		var px=x-1.28+float(i)*2.56
+		_box(parent,Vector3(2.51,1.53,.10),Vector3(px,-1.47,4.92),face)
+		_box(parent,Vector3(2.51,.45,.10),Vector3(px,-.43,4.92),face)
+		_box(parent,Vector3(.73,.075,.09),Vector3(px,-.43,5.02),steel)
+		_box(parent,Vector3(.09,.40,.09),Vector3(px+.91,-.97,5.02),steel)
+
+func _batch_static(parent:Node3D):
+	var buckets:Dictionary={}
+	for child in parent.get_children():
+		if not child is MeshInstance3D:continue
+		var m:MeshInstance3D=child
+		if m.mesh==null or m.material_override==null:continue
+		var id=str(m.material_override.get_instance_id())+":"+str(m.cast_shadow)
+		if not buckets.has(id):buckets[id]=[]
+		buckets[id].append(m)
+	for bucket in buckets.values():
+		if bucket.size()<2:continue
+		var first:MeshInstance3D=bucket[0]
+		var material=first.material_override
+		var shadow=first.cast_shadow
+		var st=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for m in bucket:
+			for surf in m.mesh.get_surface_count():
+				st.append_from(m.mesh,surf,m.transform)
+		var merged=_mesh(parent,st.commit(),Vector3.ZERO,material)
+		merged.cast_shadow=shadow
+		for m in bucket:m.free()
+
+func build(environment:Environment):
+	forward_quality=desktop_quality()
+	var op=RenderingServer.get_current_rendering_method()
+	environment.background_mode=Environment.BG_COLOR
+	environment.background_color=Color("#82938e")
+	environment.tonemap_mode=Environment.TONE_MAPPER_FILMIC
+	VIS.studio(environment)
+	environment.ambient_light_color=Color("#eaf0ef")
+	environment.ambient_light_energy=.42 if forward_quality else .26
+	# Use modest SSAO only with the desktop renderer. The mobile/web path has
+	# the same material colors and composed light without screen-space passes.
+	if forward_quality:
+		var vp=get_viewport();var prior_msaa=vp.msaa_3d
+		vp.msaa_3d=Viewport.MSAA_2X
+		tree_exiting.connect(func():
+			if is_instance_valid(vp):vp.msaa_3d=prior_msaa,CONNECT_ONE_SHOT)
+		environment.ssao_enabled=true
+		environment.ssao_radius=.48
+		environment.ssao_intensity=.85
+		environment.ssao_power=1.35
+	var key=DirectionalLight3D.new();key.name="Large window key"
+	key.rotation_degrees=Vector3(-56.,-32.,0.)
+	key.light_color=Color("#fff6e6")
+	key.light_energy=.94 if forward_quality else .54
+	key.shadow_enabled=true
+	key.directional_shadow_max_distance=27.
+	if forward_quality:key.light_angular_distance=.25
+	add_child(key)
+	var fill=OmniLight3D.new();fill.name="Cool fill";fill.position=Vector3(4.,6.,3.)
+	fill.omni_range=19.;fill.light_energy=.72 if forward_quality else .30;fill.light_color=Color("#e0efff")
+	add_child(fill)
+	var rim=OmniLight3D.new();rim.name="Rear strip";rim.position=Vector3(-4.,5.,-4.)
+	rim.omni_range=15.;rim.light_energy=.62 if forward_quality else .25;rim.light_color=Color("#f5fbff")
+	add_child(rim)
+
+	var bench=_bench_material()
+	var edge=solid(Color("#34464c"),.45)
+	var metal_trim=metal(Color("#a1b5b7"),.37)
+	# Keep exactly the previous top (-.05) and footprint. All physical
+	# placement/grid bounds therefore remain unchanged.
+	_box(self,Vector3(17.,.22,10.2),Vector3(0.,-.16,0.),bench)
+	_box(self,Vector3(17.,.085,.06),Vector3(0.,-.085,5.095),edge)
+	_box(self,Vector3(.065,.085,10.2),Vector3(-8.49,-.085,0.),edge)
+	_box(self,Vector3(.065,.085,10.2),Vector3(8.49,-.085,0.),edge)
+	_box(self,Vector3(17.,.14,.095),Vector3(0.,-.05,-5.035),metal_trim)
+	for x in [-5.64,0.,5.64]:_cabinet(self,x)
+	_plane(self,Vector2(45.,45.),Vector3(0.,-2.54,0.),Vector3.ZERO,solid(Color("#838f8d"),.75))
+
+	rear=Node3D.new();rear.name="Rear laboratory backdrop";add_child(rear)
+	side=Node3D.new();side.name="Side laboratory backdrop";add_child(side)
+	var wall=solid(Color("#9ba7a0"),.74)
+	var tile=ShaderMaterial.new();tile.shader=TILE_SHADER
+	_plane(rear,Vector2(20.,7.5),Vector3(0.,2.55,-5.47),Vector3(90.,0.,0.),wall)
+	_plane(rear,Vector2(20.,3.1),Vector3(0.,1.40,-5.445),Vector3(90.,0.,0.),tile)
+	_plane(side,Vector2(7.5,12.),Vector3(-8.78,2.55,0.),Vector3(0.,0.,-90.),wall)
+	_plane(side,Vector2(3.1,12.),Vector3(-8.755,1.40,0.),Vector3(0.,0.,-90.),tile)
+	# The sparse wall-mounted shelf composition leaves the center of the
+	# bench free, with recognizable lab silhouettes to refract in the glass.
+	_shelf(rear,-5.0,2.05,3.8)
+	_shelf(rear,5.0,2.05,3.8)
+	if forward_quality:
+		_shelf(rear,-5.0,3.82,3.8)
+		_shelf(rear,5.0,3.82,3.8)
+	var outlet=solid(Color("#e1e2d9"),.52)
+	var slot=solid(Color("#47555a"),.87)
+	for x in [-3.02,3.02]:
+		_box(rear,Vector3(.58,.29,.05),Vector3(x,.41,-5.40),outlet)
+		for dx in [-.12,.12]:
+			_box(rear,Vector3(.045,.13,.012),Vector3(x+dx,.41,-5.369),slot)
+	var chrome=metal(Color("#a1b3b6"),.33)
+	_box(rear,Vector3(3.35,.075,.08),Vector3(0.,1.92,-5.37),chrome)
+	_box(rear,Vector3(3.55,.14,.12),Vector3(0.,3.16,-5.25),solid(Color("#6d7978"),.5))
+	_box(rear,Vector3(3.43,.045,.095),Vector3(0.,3.075,-5.19),_emit(Color("#fafaf1"),.65))
+
+	_batch_static(self);_batch_static(rear);_batch_static(side)
+	# Only one static-room reflection capture, never updated during the sim.
+	# Dynamic vessels are excluded from the probe's cull mask.
+	if forward_quality:
+		var probe=ReflectionProbe.new();probe.name="Static laboratory reflection"
+		probe.size=Vector3(17.,7.,10.4);probe.position=Vector3(0.,2.2,-.05)
+		probe.max_distance=18.;probe.intensity=.65;probe.box_projection=true
+		probe.update_mode=ReflectionProbe.UPDATE_ONCE;probe.cull_mask=ROOM_LAYER
+		add_child(probe)
+	print("LAB_RENDER_PROFILE ", "Desktop" if forward_quality else "Compatibility", " method=",op)
+
+func update_view(camera_position:Vector3):
+	# A wall nearest an orbiting camera should not obscure the working area.
+	# This is visual culling only, independent of geometry/physics.
+	if rear!=null:rear.visible=camera_position.z>-5.37
+	if side!=null:side.visible=camera_position.x>-8.65

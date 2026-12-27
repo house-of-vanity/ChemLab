@@ -7,10 +7,17 @@ uniform bool field_active=false;
 uniform float fill_bottom=.2;
 uniform float fill_top=1.;
 uniform float extent=2.;
+uniform float top_radius=.8;
 varying vec3 local_pos;
 varying vec3 local_camera;
+varying vec3 view_x;
+varying vec3 view_y;
+varying vec3 view_z;
 void vertex(){
  local_pos=VERTEX;
+ view_x=normalize(MODELVIEW_MATRIX[0].xyz);
+ view_y=normalize(MODELVIEW_MATRIX[1].xyz);
+ view_z=normalize(MODELVIEW_MATRIX[2].xyz);
  local_camera=(inverse(MODEL_MATRIX)*vec4(CAMERA_POSITION_WORLD,1.)).xyz;
 }
 void fragment(){
@@ -31,8 +38,20 @@ void fragment(){
   }
   if(weight>.001)col=sum/weight;
  }
+ // Optical meniscus on the unchanged volume-integrated fill plane.
+ // A wetting-liquid surface bends upward very slightly toward the wall;
+ // tilt the normal near the perimeter rather than changing the solver fill.
+ float on_top=step(.73,dot(normalize(NORMAL),normalize(view_y)))*(1.-smoothstep(.006,.026,abs(local_pos.y-fill_top)));
+ float radial=length(local_pos.xz)/max(.0001,top_radius);
+ float wet_edge=on_top*smoothstep(.88,.985,radial);
+ vec2 outward=local_pos.xz/max(.0001,length(local_pos.xz));
+ vec3 radial_view=normalize(view_x*outward.x+view_z*outward.y+vec3(.000001));
+ NORMAL=normalize(NORMAL-radial_view*wet_edge*.34);
+ float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
+ float fresnel=.0204+.9796*pow(1.-nv,5.);
  ALBEDO=col;
- ALPHA=base_tint.a;
- ROUGHNESS=.12;
- SPECULAR=.45;
+ EMISSION=vec3(.15,.17,.18)*wet_edge;
+ ALPHA=clamp(base_tint.a+fresnel*.055+wet_edge*.07,0.,.95);
+ ROUGHNESS=mix(.095,.06,wet_edge);
+ SPECULAR=.48;
 }
