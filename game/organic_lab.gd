@@ -3,6 +3,7 @@ const GPU=preload("res://gpu_organic_equilibrium.gd")
 const VIS=preload("res://lab_visuals.gd")
 const CATALOG=preload("res://molecule_catalog.gd")
 const CURVE=preload("res://organic_curve.gd")
+const MOLECULE_HOVER=preload("res://molecule_hover.gd")
 const COLORS=CURVE.PALETTE
 var world
 var gpu=GPU.new()
@@ -26,8 +27,6 @@ var molecule_title:Label
 var liquid_mat:StandardMaterial3D
 var camera:Camera3D
 var hover:PanelContainer
-var hover_grid:GridContainer
-var hover_caption:Label
 var yaw=.20
 var pitch=.35
 var distance=9.4
@@ -47,6 +46,7 @@ func _ready():
 	var args=OS.get_cmdline_user_args()
 	if "--organic-gpu-smoke" in args:gpu_smoke.call_deferred()
 	elif "--organic-preview" in args:preview.call_deferred()
+	elif "--molecule-layout-smoke" in args:layout_smoke.call_deferred()
 
 func mat(c:Color)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=.38;return m
@@ -90,8 +90,7 @@ func build_ui():
 	note=label(right,"",11)
 	label(right,"Equilibrium only · no kinetics, precipitation, phase split or optical prediction. No inferred reagent dose.",11)
 	var layer=CanvasLayer.new();layer.layer=12;add_child(layer)
-	hover=PanelContainer.new();hover.mouse_filter=Control.MOUSE_FILTER_IGNORE;hover.add_theme_stylebox_override("panel",LabShell.panel_style(8.));layer.add_child(hover)
-	var hv=VBoxContainer.new();hover.add_child(hv);hover_caption=label(hv,"",12);hover_grid=GridContainer.new();hover_grid.columns=3;hv.add_child(hover_grid);hover.hide()
+	hover=MOLECULE_HOVER.new();layer.add_child(hover)
 func recalculate():
 	if ph==null:return
 	phs[257]=ph.value
@@ -127,15 +126,10 @@ func update_readout():
 	if not LabShell.realistic_view:
 		var ionic=clampf(absf(result[offset+7]),0.,1.);shade=Color(.28,.65,.95,.65).lerp(Color(.94,.42,.64,.65),ionic)
 	liquid_mat.albedo_color=shade
-	if hover_grid!=null:
-		for c in hover_grid.get_children():hover_grid.remove_child(c);c.queue_free()
-		hover_caption.text="Bulk buffered sample · pH %.2f\nMole %% of dissolved solutes (excludes water/buffer)"%ph.value
-		var sum=0.
-		for a in totals:sum+=a
-		if sum>0.:
-			for i in infos.size():
-				if totals[i]>0.:CATALOG.card(hover_grid,infos[i][0],"%.1f%% · %.1f mM"%[totals[i]*100./sum,totals[i]],110.,58.)
-		else:label(hover_grid,"Water / buffer only",12)
+	if hover!=null and hover.visible:refresh_hover()
+func refresh_hover():
+	var sample=molecule_snapshot();sample["title"]="pH %.2f | Solutes"%ph.value;sample["basis"]="mol %"
+	hover.set_sample(sample)
 func compact_number(v:float)->String:
 	if v==0.:return "0"
 	if v>=.001:return "%.3f"%v
@@ -156,12 +150,14 @@ func _unhandled_input(event):
 		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(15.,distance+.5);update_camera()
 func _process(_delta):
 	if hover==null:return
+	if LabShell.molecule_inspector.visible or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):hover.hide();return
 	var pos=get_viewport().get_mouse_position();var area=get_viewport().get_visible_rect().size
 	if pos.x<342. or pos.x>area.x-318. or pos.y<66.:hover.hide();return
 	var origin=camera.project_ray_origin(pos);var ray=camera.project_ray_normal(pos);var center=Vector3(0.,1.3,0.)
 	var hit=origin+ray*maxf(0.,(center-origin).dot(ray))
 	if hit.distance_to(center)>1.65:hover.hide();return
-	hover.show();hover.position=Vector2(minf(pos.x+16.,area.x-hover.size.x-12.),minf(pos.y+16.,area.y-hover.size.y-12.))
+	if not hover.visible:refresh_hover()
+	hover.position_near(pos,area)
 func gpu_smoke():
 	if not gpu.available:get_tree().quit(2);return
 	var sample=PackedFloat32Array()
@@ -205,4 +201,36 @@ func molecule_snapshots()->Array:
 			amounts.append(totals[i]*result[(257*infos.size()+i)*8+j])
 		records.append({"title":infos[i][0]+" · molecular forms","names":names,"keys":form_keys[i],"amounts":amounts,"basis":"mM · species fraction within selected family"+("; EDTA macrostate has no unique proton placement" if i==1 else "")})
 	return records
+
+
+
+
+func layout_smoke():
+	set_process(false)
+	var ok=true
+	for n in [0,1,3,6]:
+		totals.fill(0.)
+		for i in n:totals[i]=i+1.
+		refresh_hover()
+		await get_tree().process_frame;await get_tree().process_frame
+		hover.position_near(Vector2(1270.,780.),get_viewport().get_visible_rect().size)
+		var r=hover.get_rect()
+		var pass_size=r.size.x<=360. and r.size.y<=155. and r.size.y>0. and r.end.x<=get_viewport().get_visible_rect().size.x and r.end.y<=get_viewport().get_visible_rect().size.y
+		ok=ok and pass_size
+		print("HOVER_LAYOUT n=",n," rect=",r," pass=",pass_size)
+	totals.fill(0.);totals[0]=1.;refresh_hover()
+	await get_tree().process_frame;await get_tree().process_frame
+	hover.position_near(Vector2(680.,330.),get_viewport().get_visible_rect().size)
+	await RenderingServer.frame_post_draw
+	var p=ProjectSettings.globalize_path("user://chemlab-hover-fixed.png")
+	print("HOVER_PREVIEW ",p," error=",get_viewport().get_texture().get_image().save_png(p))
+	hover.hide();LabShell.toggle_molecules()
+	await get_tree().process_frame;await get_tree().process_frame
+	var r=LabShell.molecule_inspector.get_rect()
+	ok=ok and r.size.x<=560. and r.size.y<=460. and r.position.y>=60.
+	print("INSPECTOR_LAYOUT rect=",r," pass=",ok)
+	await RenderingServer.frame_post_draw
+	p=ProjectSettings.globalize_path("user://chemlab-inspector-fixed.png")
+	print("INSPECTOR_PREVIEW ",p," error=",get_viewport().get_texture().get_image().save_png(p))
+	get_tree().quit(0 if ok else 2)
 

@@ -281,6 +281,5 @@ func update_molecule_hover():
 	if not molecule_hover.visible:return
 	var dims=get_viewport().get_visible_rect().size
 	var cursor=get_viewport().get_mouse_position()
-	var pos=old.position+Vector2(0.,old.size.y+4.) if old!=null else cursor+Vector2(14.,14.)
-	if pos.y+molecule_hover.size.y>dims.y-8.:pos.y=(old.position.y if old!=null else cursor.y)-molecule_hover.size.y-4.
-	molecule_hover.position=Vector2(clampf(pos.x,6.,maxf(6.,dims.x-molecule_hover.size.x-6.)),clampf(pos.y,60.,maxf(60.,dims.y-molecule_hover.size.y-6.)))
+	molecule_hover.position_near(cursor,dims,old.get_rect() if old!=null else Rect2())
+

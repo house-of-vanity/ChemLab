@@ -17,8 +17,8 @@ func _ready():
 	var head=HBoxContainer.new();outer.add_child(head)
 	title=Label.new();title.text="MOLECULAR INSPECTOR";title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;title.add_theme_font_size_override("font_size",16);head.add_child(title)
 	close_button=Button.new();close_button.text="Close";close_button.pressed.connect(hide);head.add_child(close_button)
-	scope=OptionButton.new();scope.item_selected.connect(func(i):selected=i;refresh_cards());outer.add_child(scope)
-	basis=Label.new();basis.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;basis.add_theme_font_size_override("font_size",12);outer.add_child(basis)
+	scope=OptionButton.new();scope.fit_to_longest_item=false;scope.item_selected.connect(func(i):selected=i;refresh_cards());outer.add_child(scope)
+	basis=Label.new();basis.custom_minimum_size.x=470.;basis.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;basis.add_theme_font_size_override("font_size",12);outer.add_child(basis)
 	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(470.,240.);scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;outer.add_child(scroll)
 	grid=GridContainer.new();grid.columns=3;grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;grid.add_theme_constant_override("h_separation",8);grid.add_theme_constant_override("v_separation",8);scroll.add_child(grid)
 func update_snapshots(items:Array):
@@ -53,9 +53,10 @@ func refresh_cards():
 	for i in labels.size():
 		var a=float(amounts[i]) if i<amounts.size() else 0.
 		var part=100.*a/total if total>0. else 0.
-		labels[i].text=str(names[i])+"\n"+("%.3f"%a)+"  |  %.2f%%"%part
+		labels[i].tooltip_text=str(names[i])+" | "+str(CATALOG.info(str(keys[i])).get("smiles","Structure not registered"));labels[i].text=str(names[i])+"\n"+("%.3f"%a)+"  |  %.2f%%"%part
 		if CATALOG.info(str(keys[i])).is_empty():
 			labels[i].text+="\nNo discrete structure registered"
 func _unhandled_key_input(event):
 	if visible and event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:hide();get_viewport().set_input_as_handled()
+
 
