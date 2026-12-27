@@ -10,6 +10,7 @@ const FLOW_INSPECT=preload("res://molecule_flow.gd")
 const PRESETS=preload("res://sandbox_presets.gd")
 const HOSE=preload("res://lab_hose.gd")
 const PORT_GEOMETRY=preload("res://lab_ports.gd")
+const PICKING=preload("res://lab_picking.gd")
 const LABWARE=preload("res://labware_models.gd")
 const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
@@ -50,6 +51,8 @@ var selected=-1
 var placement=-1
 var tool=0
 var first_port=Vector2i(-1,-1)
+var port_hover_tick=0.
+var port_hover_id=Vector2i(-1,-1)
 var dragging=false
 var drag_anchor=Vector2.ZERO
 var drag_offset=Vector3.ZERO
@@ -225,6 +228,7 @@ func _ready():
 	elif "--sandbox-surface-smoke" in args:surface_smoke.call_deferred()
 	elif "--sandbox-port-smoke" in args:port_smoke.call_deferred()
 	elif "--sandbox-jet-smoke" in args:jet_smoke.call_deferred()
+	elif "--sandbox-pick-smoke" in args:pick_smoke.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -385,21 +389,56 @@ func plane_point(screen:Vector2)->Vector3:
 	return o+r*t
 func snap(p:Vector3)->Vector3:
 	return Vector3(snappedf(p.x,.5),0.,snappedf(p.z,.5))
-func pick(screen:Vector2)->int:
-	var o=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen);var best=-1;var closest=INF
+# All physical hits use a common depth order, rather than a fixed priority
+# for screen-space rectangles. The AABBs in PICKING only reject rays.
+func consider_pick(candidate:Dictionary,mesh:MeshInstance3D,origin:Vector3,ray:Vector3,target:Dictionary)->Dictionary:
+	var distance=PICKING.distance(mesh,origin,ray,float(candidate.get("distance",INF)))
+	if not is_finite(distance):return candidate
+	target["distance"]=distance;target["mesh"]=mesh
+	return target
+func physical_ray_pick(screen:Vector2)->Dictionary:
+	if camera==null:return {}
+	var origin=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen)
+	var result={}
 	for id in nodes:
-		var n=nodes[id];var r=float(n["radius"]);var p=n["root"].position
-		var hit=AABB(p+Vector3(-r,0,-r),Vector3(2*r,float(n["height"])+.5,2*r)).intersects_ray(o,ray)
-		if hit is Vector3 and o.distance_to(hit)<closest:closest=o.distance_to(hit);best=id
-	return best
-func pick_vent(screen:Vector2)->int:
-	var closest=22.;var result=-1
-	for id in nodes:
-		var n=nodes[id]
-		if int(n["kind"])==4:continue
-		var d=camera.unproject_position(n["vent"].global_position).distance_to(screen)
-		if d<closest:closest=d;result=id
+		var n:Dictionary=nodes[id]
+		for mesh in n["hose_obstacles"]:
+			var kind="vent" if mesh==n["vent"] or n["vent"].is_ancestor_of(mesh) else ("vent_base" if mesh==n["vent_base"] else "vessel")
+			result=consider_pick(result,mesh,origin,ray,{"kind":kind,"id":id})
+		for i in n["ports"].size():
+			result=consider_pick(result,n["ports"][i],origin,ray,{"kind":"port","id":id,"port":i})
+		if n["entry_arrow"].visible:
+			for mesh in n["entry_arrow"].get_children():
+				if mesh is MeshInstance3D:result=consider_pick(result,mesh,origin,ray,{"kind":"vent_flow","id":id})
+	for key in hose_nodes:
+		var n:Dictionary=hose_nodes[key];var idx=int(n["idx"])
+		for mesh in [n["tube"],n["a"],n["b"]]:
+			result=consider_pick(result,mesh,origin,ray,{"kind":"link","id":idx,"link":key})
+		for mesh in n["valve"]["meshes"]:
+			result=consider_pick(result,mesh,origin,ray,{"kind":"valve","id":idx,"link":key})
+	if is_instance_valid(jet_foil):
+		result=consider_pick(result,jet_foil.foil,origin,ray,{"kind":"jetfoil","id":jet_foil.source_id})
+		for mesh in jet_foil.source.get_children():
+			if mesh is MeshInstance3D:result=consider_pick(result,mesh,origin,ray,{"kind":"jetpump","id":jet_foil.source_id})
+		result=consider_pick(result,jet_foil.hose,origin,ray,{"kind":"jetpump","id":jet_foil.source_id})
 	return result
+func physical_pick(screen:Vector2,touch=false)->Dictionary:
+	var hit=physical_ray_pick(screen)
+	if not touch or not hit.is_empty():return hit
+	# A small touch-only halo, and only after an exact ray misses everything.
+	# Reject ambiguous adjacent targets instead of selecting the wrong item.
+	for offset in [Vector2(4,0),Vector2(-4,0),Vector2(0,4),Vector2(0,-4)]:
+		var nearby=physical_ray_pick(screen+offset)
+		if nearby.is_empty():continue
+		if not hit.is_empty() and (hit["kind"]!=nearby["kind"] or hit["id"]!=nearby["id"] or hit.get("port",-1)!=nearby.get("port",-1)):return {}
+		if hit.is_empty() or nearby["distance"]<hit["distance"]:hit=nearby
+	return hit
+func pick(screen:Vector2,touch=false)->int:
+	var hit=physical_pick(screen,touch)
+	return int(hit["id"]) if str(hit.get("kind","")) in ["vessel","vent","vent_base","port"] else -1
+func pick_vent(screen:Vector2,touch=false)->int:
+	var hit=physical_pick(screen,touch)
+	return int(hit["id"]) if hit.get("kind","")=="vent" else -1
 func begin_vent(id:int,point:Vector2):
 	vent_drag=id;vent_anchor=point;vent_shift=0.
 	choose_vessel(id)
@@ -415,13 +454,15 @@ func finish_vent():
 	if vent_shift>=12.:world.closure(id,0);refresh_world(true);message("Air admitted through vent")
 	elif vent_shift<=-12.:world.closure(id,1);refresh_world(true);message("Vent sealed")
 	else:message("Drag the stopper up or down")
-func equipment_hit(screen:Vector2)->Vector2i:
+func equipment_hit(screen:Vector2,physical:Variant=null)->Vector2i:
 	var result=Vector2i(-1,-1);var best=INF
+	if physical==null:physical=physical_ray_pick(screen)
 	for id in nodes:
 		var board=nodes[id]["heater"]
 		if not board.built or not board.visible:continue
 		var candidate:Vector2=board.hit(camera,screen)
 		if candidate.x>=0 and candidate.y<best:
+			if not physical.is_empty() and float(physical["distance"])+.12<candidate.y and not board.is_ancestor_of(physical["mesh"]):continue
 			result=Vector2i(id,int(candidate.x));best=candidate.y
 	return result
 func begin_equipment(screen:Vector2)->bool:
@@ -466,15 +507,11 @@ func apply_bench_equipment(id:int):
 			heater.set_pressed_no_signal(board.heat_on);temperature.set_value_no_signal(board.setpoint)
 			stirrer.set_pressed_no_signal(board.stir_on);stir_power.set_value_no_signal(board.stir_setting)
 			ui_loading=false
-func pick_port(screen:Vector2)->Vector2i:
-	var result=Vector2i(-1,-1);var distance=25.
-	for id in nodes:
-		for p in nodes[id]["ports"].size():
-			var point=camera.unproject_position(nodes[id]["ports"][p].global_position)
-			var d=point.distance_to(screen)
-			if d<distance:distance=d;result=Vector2i(id,p)
-	return result
+func pick_port(screen:Vector2,touch=false)->Vector2i:
+	var hit=physical_pick(screen,touch)
+	return Vector2i(hit["id"],hit["port"]) if hit.get("kind","")=="port" else Vector2i(-1,-1)
 func set_tool(value:int):
+	port_hover_tick=1.;port_hover_id=Vector2i(-1,-1)
 	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
 	if LabShell.compact_layout and value!=0:show_drawer(-1)
 	if grid_lines!=null:grid_lines.hide()
@@ -566,9 +603,9 @@ func world_tap(pos:Vector2,from_mouse=false):
 			var id=place_vessel(placement,p);set_tool(0);choose_vessel(id);message("Vessel placed")
 		else:message("Choose a clear grid position")
 		return
-	if tool==1:connect_port(pick_port(pos));return
+	if tool==1:connect_port(pick_port(pos,not from_mouse));return
 	if tool==0:
-		var valve=pick_valve(pos)
+		var valve=pick_valve(pos,not from_mouse)
 		if valve>=0:
 			toggle_valve(valve)
 			if not from_mouse:show_probe_touch(pos)
@@ -580,7 +617,7 @@ func world_tap(pos:Vector2,from_mouse=false):
 			elif nh.y==2:run_note(nh.x)
 			elif from_mouse:note_drag=nh.x;drag_offset=notes[nh.x]["pos"]-plane_point(pos)
 			return
-	var id=pick(pos)
+	var id=pick(pos,not from_mouse)
 	if tool==2:
 		if id<0:return
 		if pour_source<0:pour_source=id;choose_vessel(id);message("Click destination vessel.");return
@@ -617,25 +654,19 @@ func set_flow_path(sleeve:MeshInstance3D,pts:PackedVector3Array,radius:float):
 	sleeve.material_override.set_shader_parameter("path_uv_length",length/maxf(.0001,radius*TAU))
 func make_valve(parent:Node3D)->Dictionary:
 	var root=Node3D.new();parent.add_child(root)
-	var body=mat(Color("38505b"),.35);cyl(root,.10,.26,Vector3.ZERO,body)
+	var body=mat(Color("38505b"),.35);var body_mesh=cyl(root,.10,.26,Vector3.ZERO,body)
 	var pivot=Node3D.new();pivot.position=Vector3(0,0,.13);root.add_child(pivot)
 	var handle=box(pivot,Vector3(.10,.36,.065),Vector3.ZERO,mat(Color("73d6a7"),.3));handle.material_override.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	var label3=text3(root,"OPEN",Vector3.ZERO,.0052);label3.no_depth_test=true
-	return {"root":root,"pivot":pivot,"handle":handle,"label":label3}
+	return {"root":root,"pivot":pivot,"handle":handle,"label":label3,"meshes":[body_mesh,handle]}
 func update_valve(n:Dictionary,opened:bool):
 	var data:Dictionary=n["valve"];data["pivot"].rotation.z=0. if opened else PI*.5
 	data["handle"].material_override.albedo_color=Color("6dd99a") if opened else Color("ef6471")
 	data["label"].text="OPEN" if opened else "CLOSED";data["label"].modulate=Color("9cebc2") if opened else Color("ffc0c4")
 	data["label"].global_position=data["root"].global_position+Vector3.UP*.27
-func pick_valve(screen:Vector2)->int:
-	var closest=22.;var result=-1
-	for n in hose_nodes.values():
-		var valve:Node3D=n["valve"]["root"]
-		if not valve.is_visible_in_tree() or camera.is_position_behind(valve.global_position):continue
-		var point=camera.unproject_position(valve.global_position)
-		var d=point.distance_to(screen)
-		if d<closest:closest=d;result=int(n["idx"])
-	return result
+func pick_valve(screen:Vector2,touch=false)->int:
+	var hit=physical_pick(screen,touch)
+	return int(hit["id"]) if hit.get("kind","")=="valve" else -1
 func toggle_valve(idx:int):
 	var values:PackedInt32Array=world.link_valves()
 	if idx<0 or idx>=values.size():return
@@ -1388,7 +1419,10 @@ func _process(delta:float):
 		var p=snap(plane_point(get_viewport().get_mouse_position()));ghost.position=p+Vector3.UP*.025
 		ghost.material_override.albedo_color=Color(.33,.94,.65,.45) if valid_position(p,placement) else Color(.96,.30,.21,.55)
 	if tool==1:
-		var hot=pick_port(get_viewport().get_mouse_position())
+		port_hover_tick+=delta
+		if port_hover_tick>=.07:
+			port_hover_tick=0.;port_hover_id=pick_port(get_viewport().get_mouse_position())
+		var hot=port_hover_id
 		for id in nodes:
 			for i in nodes[id]["ports"].size():
 				var p=Vector2i(id,i);nodes[id]["ports"][i].scale=Vector3.ONE*(1.55 if p==first_port else (1.25 if p==hot else 1.))
@@ -1469,15 +1503,8 @@ func molecule_snapshots()->Array:
 		if not local.is_empty():result.append(local)
 	return result
 func pick_hose(screen:Vector2)->int:
-	var closest=13.;var result=-1
-	for n in hose_nodes.values():
-		var pts:PackedVector3Array=n["tube"].get_meta("hose_spine",PackedVector3Array())
-		for j in range(1,pts.size()):
-			if camera.is_position_behind(pts[j-1]) or camera.is_position_behind(pts[j]):continue
-			var a=camera.unproject_position(pts[j-1]);var b=camera.unproject_position(pts[j])
-			var d=Geometry2D.get_closest_point_to_segment(screen,a,b).distance_to(screen)
-			if d<closest:closest=d;result=int(n["idx"])
-	return result
+	var hit=physical_pick(screen)
+	return int(hit["id"]) if str(hit.get("kind","")) in ["link","valve"] else -1
 func pick_atmosphere(point:Vector2)->Vector3i:
 	var o=camera.project_ray_origin(point);var ray=camera.project_ray_normal(point);var best=INF;var result=Vector3i(-1,-1,-1)
 	for d in rows:
@@ -1486,12 +1513,12 @@ func pick_atmosphere(point:Vector2)->Vector3i:
 		var n=nodes[id]
 		var base:Vector3=n["root"].position+Vector3.UP*(float(n["height"])+.22)
 		if camera.is_position_behind(base):continue
-		if int(d["closure"])==0:
+		if int(d["closure"])==0 and view_layer in [4,5] and (n["entry_arrow"].visible or d.get("nearfield_active",false)):
 			var start=camera.unproject_position(base);var stop=camera.unproject_position(base+Vector3.UP*.70)
-			if Geometry2D.get_closest_point_to_segment(point,start,stop).distance_to(point)<10.:return Vector3i(id,-1,0)
+			if Geometry2D.get_closest_point_to_segment(point,start,stop).distance_to(point)<5.:return Vector3i(id,-1,0)
 		# Prefer a visible diagnostic cell's projected center, so cells inside
 		# the small cube can be inspected rather than only its outer face.
-		if d.get("nearfield_active",false):
+		if view_layer==5 and d.get("nearfield_active",false):
 			var values:PackedFloat32Array=n.get("near_pick_values",PackedFloat32Array());var cell=-1;var pixel_distance=10.
 			for i in values.size():
 				if float(values[i])<.0005:continue
@@ -1501,6 +1528,7 @@ func pick_atmosphere(point:Vector2)->Vector3i:
 				var px=camera.unproject_position(center).distance_to(point)
 				if px<pixel_distance:pixel_distance=px;cell=i
 			if cell>=0:return Vector3i(id,cell,1)
+		if view_layer!=5 or not d.get("nearfield_active",false):continue
 		var lower=base+Vector3(-NEAR_EXTENT*.5,0.,-NEAR_EXTENT*.5)
 		var box3=AABB(lower,Vector3.ONE*NEAR_EXTENT);var hit=box3.intersects_ray(o,ray)
 		if hit==null:continue
@@ -1519,23 +1547,25 @@ func can_inspect()->bool:
 	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag
 func molecule_target_at(point:Vector2)->Dictionary:
 	if not can_inspect():return {}
-	if is_instance_valid(jet_foil) and jet_foil.hit(camera,point)==2:return {"kind":"jetfoil","id":jet_foil.source_id}
-	var link=pick_valve(point);var valve=link>=0
-	if link<0 and (equipment_hit(point).x>=0 or note_hit(point).x>=0):return {}
-	if link<0:link=pick_hose(point)
-	if link>=0:
-		for key in hose_nodes:
-			if int(hose_nodes[key]["idx"])==link:
-				var endpoints=link_endpoints(key)
-				var points:PackedVector3Array=hose_nodes[key]["tube"].get_meta("hose_spine",PackedVector3Array())
-				var ref=endpoints.x
-				if points.size()>1 and not camera.is_position_behind(points[-1]):
-					if camera.is_position_behind(points[0]) or camera.unproject_position(points[-1]).distance_to(point)<camera.unproject_position(points[0]).distance_to(point):ref=endpoints.z
-				return {"kind":"link","link":key,"ref":ref,"valve":valve}
+	var hit=physical_pick(point,LabShell.compact_layout)
+	var kind=str(hit.get("kind",""))
+	if kind=="jetfoil":return {"kind":"jetfoil","id":hit["id"]}
+	if kind=="jetpump":return {}
+	if kind in ["valve","link"]:
+		var key=hit["link"];var endpoints=link_endpoints(key)
+		var points:PackedVector3Array=hose_nodes[key]["tube"].get_meta("hose_spine",PackedVector3Array())
+		var ref=endpoints.x
+		if points.size()>1 and not camera.is_position_behind(points[-1]):
+			if camera.is_position_behind(points[0]) or camera.unproject_position(points[-1]).distance_to(point)<camera.unproject_position(points[0]).distance_to(point):ref=endpoints.z
+		return {"kind":"link","link":key,"ref":ref,"valve":kind=="valve"}
+	if not hit.is_empty():
+		var id=int(hit["id"])
+		if kind in ["vent","vent_base","vent_flow"] and int(row_for(id).get("closure",1))==0:return {"kind":"vent","id":id,"cell":-1}
+		if equipment_hit(point,hit).x>=0:return {}
+		return {"kind":"condenser" if int(nodes[id]["kind"])==4 else "vessel","id":id}
+	if equipment_hit(point,hit).x>=0 or note_hit(point).x>=0:return {}
 	var gas=pick_atmosphere(point)
 	if gas.x>=0:return {"kind":"vent" if gas.y<0 else "nearfield","id":gas.x,"cell":gas.y}
-	var id=pick(point)
-	if id>=0:return {"kind":"condenser" if int(nodes[id]["kind"])==4 else "vessel","id":id}
 	return {}
 func link_endpoints(key:String)->Vector4i:
 	var ends=key.split("-");var a=ends[0].split(":");var b=ends[1].split(":")
@@ -1927,6 +1957,9 @@ func note_hit(screen:Vector2)->Vector2i:
 		if note_edits[i].get_global_rect().has_point(pt):region=1
 		elif is_instance_valid(note_actions[i]) and note_actions[i].get_global_rect().has_point(pt):region=2
 		best=dist;result=Vector2i(i,region)
+	if result.x>=0:
+		var nearer=physical_ray_pick(screen)
+		if not nearer.is_empty() and float(nearer["distance"])<best:return Vector2i(-1,-1)
 	return result
 func move_note(pos:Vector2):
 	if note_drag<0 or note_drag>=notes.size():return
@@ -2377,8 +2410,8 @@ func handle_gesture(action:Dictionary):
 			var point:Vector2=action["position"]
 			if tool==0 and placement<0 and note_placement<0:
 				if jet_begin(point):jet_touch=true;touch_move_id=-1;return
-				if pick_valve(point)>=0:touch_move_id=-1;return
-				var v=pick_vent(point)
+				if pick_valve(point,true)>=0:touch_move_id=-1;return
+				var v=pick_vent(point,true)
 				if v>=0:begin_vent(v,point);return
 				if begin_equipment(point):touch_move_id=-1;return
 				var nh=note_hit(point)
@@ -2386,7 +2419,7 @@ func handle_gesture(action:Dictionary):
 					note_drag=nh.x if nh.y==0 else -1
 					if note_drag>=0:drag_offset=notes[note_drag]["pos"]-plane_point(point)
 					touch_move_id=-1;return
-			touch_move_id=pick(point)
+			touch_move_id=pick(point,true)
 			if touch_move_id!=selected or tool!=0 or placement>=0:touch_move_id=-1
 			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
 		"multi_begin","multi_end":
@@ -2777,6 +2810,8 @@ func card_actions_smoke():
 
 func jet_begin(point:Vector2)->bool:
 	if not is_instance_valid(jet_foil):return false
+	var surface=physical_ray_pick(point)
+	if not surface.is_empty() and str(surface.get("kind","")) not in ["jetfoil","jetpump"]:return false
 	var hit:int=jet_foil.hit(camera,point)
 	if hit==1:jet_foil.toggle(world);jet_foil.refresh(world,view_layer);return true
 	if hit==2:jet_drag=true;jet_foil.begin_drag(camera,point);return true
@@ -2804,4 +2839,31 @@ func jet_smoke():
 		var cold:Dictionary=world.jet_snapshot()
 		ok=ok and cold["foil"][40]<center and absf(cold["balance_j"])<.000001
 		print("SANDBOX_JET ",ok," center=",center," edge=",edge," cooled=",cold["foil"][40]," energy_err=",hot["balance_j"])
+	get_tree().quit(0 if ok else 2)
+
+func pick_smoke():
+	set_process(false);load_preset(5);await get_tree().process_frame;LabShell.compact_layout=false
+	var ok=true;var negatives=0;var positives=0
+	# The old tall condenser AABB includes large empty space above the glass
+	# and between the stand legs. Verify real misses inside those old bounds.
+	for id in nodes:
+		var n:Dictionary=nodes[id];var r=float(n["radius"]);var p:Vector3=n["root"].position
+		var old=AABB(p+Vector3(-r,0,-r),Vector3(2*r,float(n["height"])+.5,2*r))
+		for y in [0.35,0.65,0.9]:
+			for x in [-.94,.94]:
+				var point=camera.unproject_position(p+Vector3(x*r,y*float(n["height"]),0.))
+				if old.intersects_ray(camera.project_ray_origin(point),camera.project_ray_normal(point))!=null and physical_ray_pick(point).is_empty():
+					negatives+=1;ok=ok and molecule_target_at(point).is_empty()
+		# Physical mesh centers projected through a visible surface yield hits.
+		for m in n["hose_obstacles"]:
+			if not m.is_visible_in_tree():continue
+			var point=camera.unproject_position(m.global_transform*m.mesh.get_aabb().get_center())
+			if not physical_ray_pick(point).is_empty():positives+=1
+	var condenser=nodes[1]["root"];var before:Vector3=condenser.position
+	condenser.position+=Vector3(0.,0.,1.5);condenser.rotation.y=.35
+	var center=camera.unproject_position(condenser.to_global(PORT_GEOMETRY.CONDENSER_CENTER))
+	var moved=physical_ray_pick(center)
+	ok=ok and not moved.is_empty() and moved.get("id",-1)==1 and negatives>0 and positives>0
+	condenser.position=before;condenser.rotation.y=0.;refresh_links(true)
+	print("SANDBOX_PICK ",ok," empty_old_bounds=",negatives," visible_hits=",positives," transformed=",moved.get("id",-1))
 	get_tree().quit(0 if ok else 2)

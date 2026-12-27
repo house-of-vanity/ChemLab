@@ -2,6 +2,7 @@ extends Node3D
 ## Reusable reduced demonstration apparatus: existing glass/bench heater,
 ## electrically driven reversible ambient pump and movable thin steel foil.
 const HOSE=preload("res://lab_hose.gd")
+const PICKING=preload("res://lab_picking.gd")
 const GAS_SHADER=preload("res://shaders/jet_heat.gdshader")
 const SCALE=.045
 const HEIGHT=.07/SCALE
@@ -98,14 +99,20 @@ func point_on_height(camera:Camera3D,screen:Vector2,y:float)->Vector3:
 	return o+ray*t if t>0. else Vector3(INF,INF,INF)
 func hit(camera:Camera3D,screen:Vector2)->int:
 	if switch==null:return 0
-	var a=camera.unproject_position(switch.global_position).distance_to(screen)
-	var b=camera.unproject_position(mode_switch.global_position).distance_to(screen)
-	if minf(a,b)<22.:return 1 if a<b else 3
+	var o=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen)
+	var a=PICKING.distance(switch,o,ray);var b=PICKING.distance(mode_switch,o,ray)
+	var f=PICKING.distance(foil,o,ray)
+	var k=PICKING.distance(knob,o,ray)
+	var closest=minf(minf(a,b),minf(f,k))
+	if is_finite(closest):
+		if closest==a:return 1
+		if closest==b:return 3
+		if closest==f:return 2
+		return 4
+	# The slider track is a genuine physical surface rather than a fixed
+	# screen-space radius; keep the track clickable anywhere within it.
 	var p=source.to_local(point_on_height(camera,screen,.57))
-	if p.x>-.42 and p.x<.68 and absf(p.z+.22)<.20:return 4
-	p=point_on_height(camera,screen,plate.global_position.y)-plate.global_position
-	if absf(p.x)<=SIZE*.5+.15 and absf(p.z)<=SIZE*.5+.15:return 2
-	return 0
+	return 4 if p.x>=-.35 and p.x<=.55 and absf(p.z+.22)<=.10 else 0
 func begin_drag(camera:Camera3D,point:Vector2):
 	drag_offset=plate.global_position-point_on_height(camera,point,plate.global_position.y)
 func move_to(world,camera:Camera3D,point:Vector2):
