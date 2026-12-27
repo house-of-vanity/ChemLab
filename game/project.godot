@@ -1,7 +1,7 @@
 config_version=5
 [application]
 config/name="ChemLab | Physics sandbox"
-run/main_scene="res://acid.tscn"
+run/main_scene="res://ester.tscn"
 config/features=PackedStringArray("4.5", "Forward Plus")
 [autoload]
 LabShell="*res://lab_shell.gd"

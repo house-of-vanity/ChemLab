@@ -1,7 +1,7 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn"]
-const NAMES=["Distillation","Acid / base","Ammonia","Corrosion"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn"]
+const NAMES=["Distillation","Acid / base","Ammonia","Corrosion","Esterification"]
 var tabs:Array[Button]=[]
 var switching=false
 
@@ -18,7 +18,7 @@ func _ready():
 		b.add_theme_stylebox_override("normal",tab_style(Color("243143"),Color("34465b")))
 		b.add_theme_stylebox_override("hover",tab_style(Color("34485d"),Color("7facc7")))
 		b.add_theme_stylebox_override("pressed",tab_style(Color("21546a"),Color("78cce9")))
-		b.pressed.connect(open_tab.bind(i));row.add_child(b);tabs.append(b)
+		b.tooltip_text="Open "+NAMES[i]+" | starts a fresh experiment";b.pressed.connect(open_tab.bind(i));row.add_child(b);tabs.append(b)
 	var note=heading("Switching resets experiment",11,Color("91a6b9"));row.add_child(note)
 	get_tree().scene_changed.connect(sync_selection)
 	if "--navigation-smoke" in OS.get_cmdline_user_args():navigation_smoke.call_deferred()
@@ -66,7 +66,7 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 
 func navigation_smoke():
 	while get_tree().current_scene==null:await get_tree().process_frame
-	for i in [0,2,3,1]:
+	for i in [0,2,3,4,1]:
 		if get_tree().current_scene.scene_file_path!=PATHS[i]:
 			tabs[i].pressed.emit();await get_tree().scene_changed
 		await get_tree().process_frame

@@ -54,7 +54,7 @@ func _ready():
 		push_error("AcidWorld Rust extension missing")
 		get_tree().quit(1);return
 	world=ClassDB.instantiate("AcidWorld")
-	build_scene();build_ui();update_camera();update_visuals()
+	build_scene();build_ui();build_inspector();inspector_bounds=[AABB(CENTER+Vector3(-2.,0.,-2.),Vector3(4.,3.85,4.))];update_camera();update_visuals()
 	live_probe.refresh_samples(0.)
 	var args=OS.get_cmdline_user_args()
 	if "--acid-smoke" in args:
@@ -121,7 +121,7 @@ func build_scene():
 func label(parent:Control,t:String,size:int=16,c:Color=Color("c2d5e6"))->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",size);l.add_theme_color_override("font_color",c);parent.add_child(l);return l
 func button(parent:Control,t:String,action:Callable)->Button:
-	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,32);b.pressed.connect(action);parent.add_child(b);return b
+	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,32);b.pressed.connect(action);parent.add_child(b);b.tooltip_text={"Add virtual NaOH granules":"Introduce a virtual sodium hydroxide pellet; dissolution and neutralization are modeled.","Reset indicator position":"Return the virtual pH strip to its default location.","Pause":"Pause or resume time evolution.","1x":"Restore the normal model-time rate.","Reset experiment":"Restore the virtual beaker to its initial state."}.get(t,"");return b
 func slider(parent:Control,lo:float,hi:float,step:float,value:float)->HSlider:
 	var s=HSlider.new();s.min_value=lo;s.max_value=hi;s.step=step;s.value=value;s.size_flags_horizontal=Control.SIZE_EXPAND_FILL;s.custom_minimum_size=Vector2(0,22);parent.add_child(s);return s
 func coordinate(parent:Control,tag:String,start:float,maximum:float)->HSlider:
@@ -147,6 +147,18 @@ func build_ui():
 	label(v,"Simulation time",13);speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
 	field_mat.set_shader_parameter("display_mode",1)
+	dose.tooltip_text="Dimensioned virtual stock/water volume selected for the next addition."
+	dosing_x.tooltip_text="X grid coordinate of virtual addition point."
+	dosing_z.tooltip_text="Z grid coordinate of virtual addition point."
+	ab.tooltip_text="Introduce virtual dilute H2SO4 stock; sulfur species are counted in total sulfate."
+	wb.tooltip_text="Add virtual solvent water at the selected point."
+	stir_toggle.tooltip_text="Enable the modeled mixing transport, independent of molecular diffusion."
+	stir_level.tooltip_text="Relative strength of modeled mixing."
+	mode.tooltip_text="Choose which modeled field to color; the liquid itself need not have that color."
+	speed.tooltip_text="Target simulation speed; actual speed appears in Live readings."
+	sample_label.mouse_filter=Control.MOUSE_FILTER_PASS;sample_label.tooltip_text="Local readings of the virtual indicator; drag it to sample other grid cells."
+	stats_label.mouse_filter=Control.MOUSE_FILTER_PASS;stats_label.tooltip_text="Bulk totals and predicted well-mixed pH; use the indicator for local values."
+	time_label.mouse_filter=Control.MOUSE_FILTER_PASS;time_label.tooltip_text="Solver tick duration, achieved time acceleration and frame rate."
 func update_camera():
 	var pivot=Vector3(0.,1.9,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
@@ -172,12 +184,14 @@ func _process(delta:float):
 	if refresh>.1:refresh=0.;update_visuals()
 	live_probe.refresh_samples(frame_sim);frame_sim=0.
 	sample_label.text=live_probe.summary()
+	update_inspector()
 func update_visuals():
 	var s:PackedFloat32Array=world.stats()
 	if s.size()<8:return
 	# Mean free-surface height calculated from accepted volume / discrete beaker area.
 	surface_height=clampf(s[0]/(316.*.125)*CELL,0.,NY*CELL)
 	var base:PackedFloat32Array=world.base_stats()
+	inspector_values=["Beaker | bulk aqueous model\nH2O volume %.2f mL\nTotal sulfate %.4f mmol | Na+ %.4f mmol\nMixed pH %.3f (predicted)\nMean T %.3f C | peak %.3f C"%[s[0],s[1],base[0],s[2],s[3],s[4]]]
 	stats_label.text="Vol %.2f mL | sulfate %.4f mmol\nSodium %.4f | solid %.4f mmol\nMixed pH %.3f (pred.)\nT %.3f C | peak %.3f C\nHeat %+.4f J | SD %.5f M"%[s[0],s[1],base[0],base[1],s[2],s[3],s[4],s[6],s[7]]
 	time_label.text="CPU chemistry  %.2f ms/tick\nTime %.1f s | Actual %.2fx | %d FPS"%[tick_ms,s[5],achieved,Engine.get_frames_per_second()]
 	var fields:PackedFloat32Array=world.fields();if fields.size()!=NX*NY*NZ*4:return
@@ -208,3 +222,35 @@ func capture_diffusion():
 	var result=get_viewport().get_texture().get_image().save_png(path)
 	print("DIFFUSION_PREVIEW ",path," error=",result)
 	get_tree().quit(result)
+
+
+# Scene inspector: bounds select an apparatus, readouts describe the whole vessel.
+var inspector_panel:PanelContainer
+var inspector_text:Label
+var inspector_bounds:Array[AABB]=[]
+var inspector_values:Array[String]=[]
+func build_inspector():
+	var layer=CanvasLayer.new();layer.layer=11;add_child(layer)
+	inspector_panel=PanelContainer.new();inspector_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
+	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
+func update_inspector():
+	if inspector_panel==null:return
+	var vp=get_viewport();var mouse=vp.get_mouse_position()
+	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		inspector_panel.hide();return
+	if live_probe!=null and (live_probe.best_index(mouse)>=0 or live_probe.near_handle(mouse)):
+		inspector_panel.hide();return
+	var pick=-1;var closest=INF
+	var origin=camera.project_ray_origin(mouse);var ray=camera.project_ray_normal(mouse)
+	for i in inspector_bounds.size():
+		var hit=inspector_bounds[i].intersects_ray(origin,ray)
+		if hit is Vector3:
+			var d=origin.distance_to(hit)
+			if d<closest:closest=d;pick=i
+	if pick<0 or pick>=inspector_values.size():
+		inspector_panel.hide();return
+	inspector_text.text=inspector_values[pick]
+	inspector_panel.reset_size();inspector_panel.show()
+	var dims=vp.get_visible_rect().size
+	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))

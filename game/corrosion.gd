@@ -20,7 +20,7 @@ var rate=86400.
 var refresh=0.
 func _ready():
 	if not ClassDB.class_exists("CorrosionWorld"):push_error("CorrosionWorld missing");get_tree().quit(1);return
-	world=ClassDB.instantiate("CorrosionWorld");world.reset(false);build_scene();build_ui();update_camera();update_visuals()
+	world=ClassDB.instantiate("CorrosionWorld");world.reset(false);build_scene();build_ui();build_inspector();inspector_bounds=[AABB(Vector3(-1.25,.68,-.78),Vector3(2.5,.65,1.56)),AABB(Vector3(-2.5,.2,-2.),Vector3(5.,3.1,4.))];update_camera();update_visuals()
 	if "--corrosion-smoke" in OS.get_cmdline_user_args():
 		world.advance(YEAR);var a:PackedFloat32Array=world.stats();world.reset(true);world.advance(YEAR);var b:PackedFloat32Array=world.stats();print("CORROSION_SMOKE_OK air=",a," vacuum=",b);get_tree().quit(0 if a[1]>0. and b[1]==0. else 2)
 	if "--corrosion-preview" in OS.get_cmdline_user_args():world.advance(YEAR*.65);paused=true;update_visuals();capture_preview.call_deferred()
@@ -51,7 +51,7 @@ func build_scene():
 func label(p:Control,t:String,n:int=14,c:Color=Color("cad8e5"))->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",n);l.add_theme_color_override("font_color",c);p.add_child(l);return l
 func button(p:Control,t:String,action:Callable)->Button:
-	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);p.add_child(b);return b
+	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);p.add_child(b);b.tooltip_text={"Advance 1 day":"Advance one modeled day.","Advance 30 days":"Advance thirty modeled days.","Pause":"Pause or resume modeled aging.","Reset experiment":"Reset coupon age and the selected reference atmosphere."}.get(t,"");return b
 func build_ui():
 	var panels=LabShell.create_panels(self,"Corrosion");var v=panels[0];var readings=panels[1]
 	label(v,"Fukui rural exposure, first year",12);label(v,"Measured annual loss: 22 um/year",12)
@@ -63,6 +63,11 @@ func build_ui():
 	var r=HBoxContainer.new();v.add_child(r);button(r,"Advance 1 day",func():world.advance(SECONDS_PER_DAY);update_visuals());button(r,"Advance 30 days",func():world.advance(30.*SECONDS_PER_DAY);update_visuals())
 	pause_button=button(v,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause")
 	button(v,"Reset experiment",func():world.reset(air_selector.selected==1);update_visuals());label(v,"Color coverage is magnified for display only.",12,Color("dfb997"));label(v,"Reference average, not a universal corrosion law.",12)
+	air_selector.tooltip_text="Select the virtual atmosphere; changing atmosphere resets the reference model."
+	speed_selector.tooltip_text="Time acceleration of the reference analytic corrosion model, not a physical acceleration method."
+	atmosphere_label.mouse_filter=Control.MOUSE_FILTER_PASS;atmosphere_label.tooltip_text="Bulk modeled gas composition, pressure and reference temperature."
+	stats_label.mouse_filter=Control.MOUSE_FILTER_PASS;stats_label.tooltip_text="Cumulative modeled corrosion totals; surface color is exaggerated for display."
+	status_label.mouse_filter=Control.MOUSE_FILTER_PASS;status_label.tooltip_text="Analytic time stepping; frame rate."
 func update_camera():
 	var pivot=Vector3(0.,1.4,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
@@ -75,11 +80,46 @@ func _process(delta:float):
 	if not paused:world.advance(delta*rate)
 	refresh+=delta
 	if refresh>.10:refresh=0.;update_visuals()
+	update_inspector()
 func update_visuals():
 	var s:PackedFloat32Array=world.stats();if s.size()<10:return
+	inspector_values=["Steel coupon | bulk model\nFe remaining %.3f mg | Fe lost %.3f mg\nFeOOH %.3f mg | loss %.4f um\nReference temperature %.1f C"%[s[9],s[2],s[7],s[1],s[6]],"Sealed atmosphere | bulk model\nO2 %.3f%% | CO2 %.1f ppm\nPressure %.2f kPa | T %.1f C"%[s[3]/10000.,s[4],s[5]/1000.,s[6]]]
 	atmosphere_label.text="O2 %.3f%% | CO2 %.1f ppm\nP %.2f kPa | T %.1f C"%[s[3]/10000.,s[4],s[5]/1000.,s[6]]
 	stats_label.text="Elapsed %.2f days\nMetal loss %.4f um\nIron lost %.4f mg\nOxide %.4f mg\nIron remaining %.3f mg"%[s[0]/SECONDS_PER_DAY,s[1],s[2],s[7],s[9]]
 	status_label.text="Analytic long-step | %.0f FPS"%Engine.get_frames_per_second()
 	coupon_mat.set_shader_parameter("progress",clampf(s[1]/22.,0.,1.))
 func capture_preview():
 	await get_tree().create_timer(1.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-corrosion-preview.png");print("CORROSION_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path));get_tree().quit(0)
+
+
+# Scene inspector: bounds select an apparatus, readouts describe the whole vessel.
+var inspector_panel:PanelContainer
+var inspector_text:Label
+var inspector_bounds:Array[AABB]=[]
+var inspector_values:Array[String]=[]
+func build_inspector():
+	var layer=CanvasLayer.new();layer.layer=11;add_child(layer)
+	inspector_panel=PanelContainer.new();inspector_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
+	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
+func update_inspector():
+	if inspector_panel==null:return
+	var vp=get_viewport();var mouse=vp.get_mouse_position()
+	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		inspector_panel.hide();return
+	pass
+	var pick=-1;var closest=INF
+	var origin=camera.project_ray_origin(mouse);var ray=camera.project_ray_normal(mouse)
+	for i in inspector_bounds.size():
+		var hit=inspector_bounds[i].intersects_ray(origin,ray)
+		if hit is Vector3:
+			# Prefer the coupon inside its transparent enclosure.
+			if i==0:pick=i;break
+			var d=origin.distance_to(hit)
+			if d<closest:closest=d;pick=i
+	if pick<0 or pick>=inspector_values.size():
+		inspector_panel.hide();return
+	inspector_text.text=inspector_values[pick]
+	inspector_panel.reset_size();inspector_panel.show()
+	var dims=vp.get_visible_rect().size
+	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))

@@ -50,7 +50,7 @@ func _ready():
 	world=ClassDB.instantiate("ChemWorld")
 	profile=world.flask_profile()
 	build_scene()
-	build_ui()
+	build_ui();build_inspector();inspector_bounds=[AABB(SOURCE+Vector3(-2.1,0,-2.1),Vector3(4.2,4.,4.2)),AABB(RECEIVER+Vector3(-2.1,0,-2.1),Vector3(4.2,4.,4.2)),AABB(Vector3(-2.5,4.35,-.7),Vector3(5.,1.8,1.4))]
 	if gpu.setup():
 		world.prepare(DT,1000.,0.)
 		var a:PackedFloat32Array=world.heat_cpu(DT)
@@ -174,7 +174,7 @@ func build_scene():
 func label(parent:Control,t:String,size:int=16,color:Color=Color("c1d1e0"))->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",size);l.add_theme_color_override("font_color",color);parent.add_child(l);return l
 func button(parent:Control,t:String,action:Callable)->Button:
-	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);parent.add_child(b);return b
+	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);parent.add_child(b);b.tooltip_text={"Add 10 g water to boiler":"Adds water to the virtual boiler at the model inlet.","Real time 1x":"Restore one simulated second per real-time second.","Pause":"Pause or resume time evolution.","Reset apparatus":"Restore the initial virtual apparatus and its control settings."}.get(t,"");return b
 func slider(parent:Control,lo:float,hi:float,step:float,val:float)->HSlider:
 	var s=HSlider.new();s.min_value=lo;s.max_value=hi;s.step=step;s.value=val;s.custom_minimum_size=Vector2(245,25);parent.add_child(s);return s
 func build_ui():
@@ -192,6 +192,14 @@ func build_ui():
 	pause_button=button(v,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause")
 	button(v,"Reset apparatus",func():world.reset();heater_toggle.button_pressed=false;valve_control.button_pressed=true;speed_control.value=1.;accumulator=0.;update_visuals())
 	label(v,"Mouse drag: orbit   |   Wheel: zoom",12)
+	heater_toggle.tooltip_text="Toggle the virtual heat source."
+	heater_control.tooltip_text="Modeled heat input in watts; applied when burner is enabled."
+	cooling_control.tooltip_text="Toggle heat removal from the receiving flask and condenser."
+	valve_control.tooltip_text="Open or close the simulated vapor transfer path."
+	backend_control.tooltip_text="Heat conduction backend. CPU remains the reference and handles transport."
+	speed_control.tooltip_text="Target simulated-time / wall-time ratio; actual speed is shown in Live readings."
+	stats_label.mouse_filter=Control.MOUSE_FILTER_PASS;stats_label.tooltip_text="Whole-vessel mass and mean temperatures; not point measurements."
+	status_label.mouse_filter=Control.MOUSE_FILTER_PASS;status_label.tooltip_text="Measured solver tick duration, actual simulation speed and frame rate."
 func update_camera():
 	var pivot=Vector3(0.,2.4,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
@@ -230,6 +238,7 @@ func _process(delta:float):
 			f.last_level=f.level
 			f.liquid.mesh=lathe(float(f.level),f.liquid_material,true) if f.level>.005 else null
 	animate_flame()
+	update_inspector()
 func animate_flame():
 	var mm=flame.multimesh;var on=heater_toggle.button_pressed;var power=heater_control.value/2500.
 	mm.visible_instance_count=48 if on else 0;heater_ring.emission_energy_multiplier=power*3. if on else 0.
@@ -296,6 +305,7 @@ func update_tube():
 	mm.visible_instance_count=count;valve_material.albedo_color=Color("70b7a7") if valve_control.button_pressed else Color("de7366");cooling_jacket.albedo_color=Color(.09,.67,.97,.18) if cooling_control.button_pressed else Color(.45,.54,.63,.075)
 func update_visuals():
 	var s:PackedFloat32Array=world.stats();var r:PackedFloat32Array=world.receiver_stats();var tube:PackedFloat32Array=world.tube_stats();var flow:float=world.transfer_rate()
+	inspector_values=["Boiler | bulk H2O\nLiquid %.2f g | vapor %.3f g\nMean temperature %.2f C"%[s[0],s[1],s[2]],"Receiver | bulk H2O\nLiquid %.2f g | vapor %.3f g\nMean temperature %.2f C"%[r[0],r[1],r[2]],"Transfer tube | bulk H2O\nLiquid %.3f g | vapor %.3f g\nNet transfer %.4f g/s"%[tube[0],tube[1],flow]]
 	stats_label.text="BOILER    %6.2f g  |  %5.1f C\nSteam     %6.3f g\nRECEIVER  %6.2f g  |  %5.1f C\nSteam     %6.3f g\nTube      %6.3f g\nFlow      %6.4f g/s\nTime      %6.1f s"%[s[0],s[2],s[1],r[0],r[2],r[1],tube[0]+tube[1],flow,s[5]]
 	status_label.text=("GPU HEAT + CPU" if gpu_enabled else "CPU REFERENCE")+"  |  %.1f ms\nActual %.2fx  |  %.0f FPS"%[tick_ms,actual_rate,Engine.get_frames_per_second()]
 	update_flask(0,s,world.fields(),world.vapor());update_flask(1,r,world.receiver_fields(),world.receiver_vapor());update_tube()
@@ -319,3 +329,34 @@ func capture_hot():
 	var result=get_viewport().get_texture().get_image().save_png(path)
 	print("CHEMLAB_HOT_PREVIEW ",path," error=",result," real_rate=",actual_rate)
 	get_tree().quit(result)
+
+
+# Scene inspector: bounds select an apparatus, readouts describe the whole vessel.
+var inspector_panel:PanelContainer
+var inspector_text:Label
+var inspector_bounds:Array[AABB]=[]
+var inspector_values:Array[String]=[]
+func build_inspector():
+	var layer=CanvasLayer.new();layer.layer=11;add_child(layer)
+	inspector_panel=PanelContainer.new();inspector_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
+	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
+func update_inspector():
+	if inspector_panel==null:return
+	var vp=get_viewport();var mouse=vp.get_mouse_position()
+	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		inspector_panel.hide();return
+	pass
+	var pick=-1;var closest=INF
+	var origin=camera.project_ray_origin(mouse);var ray=camera.project_ray_normal(mouse)
+	for i in inspector_bounds.size():
+		var hit=inspector_bounds[i].intersects_ray(origin,ray)
+		if hit is Vector3:
+			var d=origin.distance_to(hit)
+			if d<closest:closest=d;pick=i
+	if pick<0 or pick>=inspector_values.size():
+		inspector_panel.hide();return
+	inspector_text.text=inspector_values[pick]
+	inspector_panel.reset_size();inspector_panel.show()
+	var dims=vp.get_visible_rect().size
+	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))

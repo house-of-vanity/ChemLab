@@ -30,7 +30,7 @@ var rate_sim=0.
 var rate=0.
 func _ready():
 	if not ClassDB.class_exists("GasWorld"):push_error("GasWorld missing");get_tree().quit(1);return
-	world=ClassDB.instantiate("GasWorld");build_scene();build_ui();update_camera();update_visuals()
+	world=ClassDB.instantiate("GasWorld");build_scene();build_ui();build_inspector();inspector_bounds=[AABB(ORIGIN+Vector3(-2.4,0,-2.4),Vector3(4.8,4.,4.8))];update_camera();update_visuals()
 	if "--gas-smoke" in OS.get_cmdline_user_args():
 		for i in 1000:world.step(DT)
 		var s:PackedFloat32Array=world.stats();print("GAS_SMOKE_OK stats=",s);get_tree().quit(0 if s[0]>0. and s[1]<5. else 2)
@@ -66,7 +66,7 @@ func build_scene():
 func label(p:Control,t:String,n:int=14,c:Color=Color("c8d7e5"))->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",n);l.add_theme_color_override("font_color",c);p.add_child(l);return l
 func button(p:Control,t:String,action:Callable)->Button:
-	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);p.add_child(b);return b
+	var b=Button.new();b.text=t;b.custom_minimum_size=Vector2(0,34);b.pressed.connect(action);p.add_child(b);b.tooltip_text={"Reset indicator":"Restore the movable indicator to its initial position.","Pause":"Pause or resume diffusion.","1x":"Restore the normal model-time rate.","Reset experiment":"Restore the fixed reference chamber and reset the indicator."}.get(t,"");return b
 func build_ui():
 	var panels=LabShell.create_panels(self,"Ammonia");var v=panels[0];var readings=panels[1]
 	label(v,"Sealed virtual chamber | 25 C",12);label(v,"Molecular diffusion",12)
@@ -76,6 +76,11 @@ func build_ui():
 	label(v,"Live damp red litmus indicator",14,Color("f3c1c6"));label(v,"Drag strip | Wheel: depth | Shift-drag: vertical",11);readings.add_child(HSeparator.new());reading_label=label(readings,"",13,Color("dae4ef"));button(v,"Reset indicator",func():probe.reset())
 	v.add_child(HSeparator.new());label(v,"Simulation time",13);speed=HSlider.new();speed.min_value=1.;speed.max_value=64.;speed.step=1.;speed.value=1.;speed.custom_minimum_size=Vector2(250,24);v.add_child(speed);var speed_l=label(v,"1x (real time)",12);speed.value_changed.connect(func(n):speed_l.text="%.0fx"%n)
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",func():world.reset();probe.reset();accumulator=0.;update_visuals())
+	overlay.tooltip_text="Color overlay represents the modeled NH3 concentration, not visible gas color."
+	speed.tooltip_text="Target simulation-time multiplier. The actual achieved rate can be lower."
+	reading_label.mouse_filter=Control.MOUSE_FILTER_PASS;reading_label.tooltip_text="Local virtual probe concentration and qualitative indicator response; no exposure calibration."
+	stats_label.mouse_filter=Control.MOUSE_FILTER_PASS;stats_label.tooltip_text="Mean and maximum NH3 concentration across the sealed volume and its model inventory."
+	status_label.mouse_filter=Control.MOUSE_FILTER_PASS;status_label.tooltip_text="Measured diffusion tick duration and achieved simulation speed."
 func update_camera():
 	var pivot=Vector3(0.,1.8,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
@@ -95,8 +100,10 @@ func _process(delta:float):
 	refresh+=delta
 	if refresh>.1:refresh=0.;update_visuals()
 	probe.refresh_samples(frame_sim);frame_sim=0.;reading_label.text=probe.summary()
+	update_inspector()
 func update_visuals():
 	var s:PackedFloat32Array=world.stats();if s.size()<4:return
+	inspector_values=["Sealed chamber | NH3 in air\nMean %.4f ppm | peak %.4f ppm\nNH3 total %.3f nmol\nReference temperature 25 C"%[s[0],s[1],s[3]*1e9]]
 	stats_label.text="Mean  %.4f ppm | Peak %.4f ppm\nGas amount %.3f nmol\nTime %.2f s"%[s[0],s[1],s[3]*1e9,s[2]]
 	status_label.text="Diffusion %.3f ms/tick | Actual %.1fx\n%d FPS"%[tick_ms,rate,Engine.get_frames_per_second()]
 	var f:PackedFloat32Array=world.fields();if f.size()!=NX*NY*NZ*4:return
@@ -107,3 +114,35 @@ func update_visuals():
 	density.update(images)
 func capture_preview():
 	await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-gas-preview.png");print("GAS_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path));get_tree().quit(0)
+
+
+# Scene inspector: bounds select an apparatus, readouts describe the whole vessel.
+var inspector_panel:PanelContainer
+var inspector_text:Label
+var inspector_bounds:Array[AABB]=[]
+var inspector_values:Array[String]=[]
+func build_inspector():
+	var layer=CanvasLayer.new();layer.layer=11;add_child(layer)
+	inspector_panel=PanelContainer.new();inspector_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
+	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
+func update_inspector():
+	if inspector_panel==null:return
+	var vp=get_viewport();var mouse=vp.get_mouse_position()
+	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		inspector_panel.hide();return
+	if probe!=null and (probe.best_index(mouse)>=0 or probe.near_handle(mouse)):
+		inspector_panel.hide();return
+	var pick=-1;var closest=INF
+	var origin=camera.project_ray_origin(mouse);var ray=camera.project_ray_normal(mouse)
+	for i in inspector_bounds.size():
+		var hit=inspector_bounds[i].intersects_ray(origin,ray)
+		if hit is Vector3:
+			var d=origin.distance_to(hit)
+			if d<closest:closest=d;pick=i
+	if pick<0 or pick>=inspector_values.size():
+		inspector_panel.hide();return
+	inspector_text.text=inspector_values[pick]
+	inspector_panel.reset_size();inspector_panel.show()
+	var dims=vp.get_visible_rect().size
+	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))

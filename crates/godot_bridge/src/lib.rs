@@ -150,8 +150,11 @@ impl AcidWorld {
     }
     #[func]
     fn add_base_pellet(&mut self, micromol: f32, x: i32, z: i32) -> f32 {
-        if x < 0 || z < 0 { return 0.; }
-        self.world.add_base_pellet(micromol as f64, x as usize, z as usize) as f32
+        if x < 0 || z < 0 {
+            return 0.;
+        }
+        self.world
+            .add_base_pellet(micromol as f64, x as usize, z as usize) as f32
     }
     #[func]
     fn sodium_fields(&self) -> PackedFloat32Array {
@@ -239,3 +242,5 @@ struct ChemLibrary;
 #[gdextension]
 unsafe impl ExtensionLibrary for ChemLibrary {}
 mod corrosion_bridge;
+
+mod reaction_bridge;
