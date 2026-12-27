@@ -16,6 +16,7 @@ const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const COMPOSITION=preload("res://lab_composition.gd")
 const SURFACE=preload("res://lab_surface_temperature.gd")
 const SOLID_STORYBOARD=preload("res://lab_solid_storyboard.gd")
+const JET_FOIL=preload("res://lab_jet_foil.gd")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
 const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases","Surface Temperature"]
@@ -33,6 +34,10 @@ const CATEGORY={
 }
 var world
 var solid_storyboard:Node3D
+var jet_foil:Node3D
+var jet_drag=false
+var jet_power_drag=false
+var jet_touch=false
 var camera:Camera3D
 var nodes:Dictionary={}
 var rows:Array=[]
@@ -221,6 +226,7 @@ func _ready():
 	elif "--sandbox-field-smoke" in args:field_smoke.call_deferred()
 	elif "--sandbox-surface-smoke" in args:surface_smoke.call_deferred()
 	elif "--sandbox-port-smoke" in args:port_smoke.call_deferred()
+	elif "--sandbox-jet-smoke" in args:jet_smoke.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -514,10 +520,12 @@ func _unhandled_input(event):
 			return
 		if event.button_index==MOUSE_BUTTON_LEFT:
 			if not event.pressed:
+				if jet_drag or jet_power_drag:jet_drag=false;jet_power_drag=false;return
 				if equipment_drag.x>=0:finish_equipment(event.position);return
 				if vent_drag>=0:finish_vent()
 				dragging=false;pan_drag=false;note_drag=-1;return
 			if tool==0 and placement<0 and note_placement<0:
+				if jet_begin(event.position):return
 				var valve=pick_valve(event.position)
 				if valve>=0:
 					toggle_valve(valve)
@@ -531,6 +539,10 @@ func _unhandled_input(event):
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_MIDDLE:
 		pivot-=camera.global_transform.basis.x*event.relative.x*.014*zoom/12.
 		var forward=camera.global_transform.basis.z;forward.y=0.;pivot+=forward.normalized()*event.relative.y*.014*zoom/12.;update_camera();return
+	if event is InputEventMouseMotion and (jet_drag or jet_power_drag) and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+		if jet_drag:jet_foil.move_to(world,camera,event.position)
+		else:jet_foil.change_power(world,camera,event.position)
+		return
 	if event is InputEventMouseMotion and vent_drag>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 		move_vent(event.position);return
 	if event is InputEventMouseMotion and equipment_drag.x>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
@@ -1048,7 +1060,7 @@ func set_layer(i:int):
 	close_layer_menu()
 	if legend!=null:
 		legend.visible=not LabShell.compact_layout or view_layer in [1,2,3,4,6,SURFACE.LAYER]
-		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C"][view_layer]
+		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C · magenta 120°C"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -1084,7 +1096,7 @@ func refresh_selection(reset:bool):
 	inventory.text=t if not t.is_empty() else "Empty (vacuum)"
 	notice.text=str(d["notice"]);notice.visible=not str(d["notice"]).begins_with("Bulk equilibrium")
 	if reset:
-		ui_loading=true;closure.select(d["closure"]);heater.set_pressed_no_signal(d["heat"]);temperature.set_value_no_signal(nodes[selected]["heater"].setpoint if nodes[selected]["heater"].built else float(d["target"]));stirrer.set_pressed_no_signal(float(d["stir"])>0.);stir_power.set_value_no_signal(nodes[selected]["heater"].stir_setting if nodes[selected]["heater"].built else maxf(.05,float(d["stir"])));reaction.set_pressed_no_signal(d["react"]);ui_loading=false
+		ui_loading=true;closure.select(d["closure"]);heater.set_pressed_no_signal(d["heat"]);temperature.max_value=float(d.get("temp_limit",95.));temperature.set_value_no_signal(nodes[selected]["heater"].setpoint if nodes[selected]["heater"].built else float(d["target"]));stirrer.set_pressed_no_signal(float(d["stir"])>0.);stir_power.set_value_no_signal(nodes[selected]["heater"].stir_setting if nodes[selected]["heater"].built else maxf(.05,float(d["stir"])));reaction.set_pressed_no_signal(d["react"]);ui_loading=false
 		destinations.clear()
 		for v in rows:
 			if int(v["id"])!=selected:destinations.add_item(v["title"],v["id"])
@@ -1093,6 +1105,7 @@ func refresh_selection(reset:bool):
 func refresh_world(rebuild=false):
 	if world==null or batch_preset:return
 	rows=world.snapshots()
+	if is_instance_valid(jet_foil):jet_foil.refresh(world,view_layer)
 	for d in rows:
 		var id=int(d["id"])
 		if not nodes.has(id):continue
@@ -1109,7 +1122,8 @@ func refresh_world(rebuild=false):
 		if visible_fill!=previous_visible or (visible_fill and absf(float(n["drawn_fill"])-f)>.00015):
 			n["liquid"].mesh=GEOM.lathe(GEOM.interval(profile,bottom,y),true,true) if visible_fill else ArrayMesh.new()
 			n["drawn_fill"]=f if visible_fill else 0.
-		if view_layer in [4,6] and int(n["kind"])!=4 and absf(float(n["gas_fill"])-f)>.00015:
+		var jet_gas=view_layer==3 and float(d.get("temp_limit",95.))>95.
+		if (view_layer in [4,6] or jet_gas) and int(n["kind"])!=4 and absf(float(n["gas_fill"])-f)>.00015:
 			n["gas_fill"]=f;n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
 		n["liquid"].visible=visible_fill
 		var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
@@ -1117,7 +1131,8 @@ func refresh_world(rebuild=false):
 		var gc=Color(.42,.73,.96).lerp(Color(.035,.12,.58),pc)
 		gc.a=.84*pow(pc,.85)
 		n["gas"].material_override.albedo_color=COMPOSITION.GAS_COLOR if view_layer==6 else gc
-		n["gas"].visible=view_layer in [4,6] and float(d["pressure"])>.001
+		if jet_gas:gc=JET_FOIL.gradient(float(d["temperature"]));gc.a=.4;n["gas"].material_override.albedo_color=gc
+		n["gas"].visible=(view_layer in [4,6] or jet_gas) and float(d["pressure"])>.001
 		n["cap"].visible=int(n["kind"])!=4
 		n["vent_base"].visible=int(n["kind"])!=4
 		n["vent"].visible=int(n["kind"])!=4
@@ -1131,7 +1146,7 @@ func refresh_world(rebuild=false):
 			# Once fitted, the hotplate stays under the vessel after both
 			# devices are switched off. Beakers/flasks have one by default.
 			board.visible=board.visible or bool(d["heat"]) or float(d["stir"])>0.
-			board.sync_state(bool(d["heat"]),float(d["target"]),float(d["stir"]))
+			board.temp_max=float(d.get("temp_limit",95.));board.sync_state(bool(d["heat"]),float(d["target"]),float(d["stir"]))
 		n["stir"].visible=float(d["stir"])>0. or float(d["swirl"])>.001
 		var color=Color(.64,.85,.91,.37)
 		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
@@ -1379,6 +1394,7 @@ func _process(delta:float):
 	if is_instance_valid(solid_storyboard):
 		if not paused:world.advance_grain_storyboard(delta*rate/12.)
 		solid_storyboard.show_progress(world.grain_storyboard_progress())
+	if is_instance_valid(jet_foil):jet_foil.sync_geometry(world);jet_foil.tick(delta,paused,rate)
 	position_notes()
 	position_context()
 	if not paused:advance_flow(delta)
@@ -1451,6 +1467,7 @@ func transit_views()->Array:
 	return result
 func molecule_snapshots()->Array:
 	var result=rows.duplicate();result.append_array(transit_views())
+	if is_instance_valid(jet_foil):result.append(jet_foil.foil_sample())
 	for d in rows:
 		var forms:Dictionary=d.get("forms",{})
 		if not forms.has("Glycine"):continue
@@ -1511,9 +1528,10 @@ func find_probe_slot(kind:String,id:int)->int:
 		if str(items[i].get("probe_kind",""))==kind and int(items[i].get("probe_id",-2))==id:return i
 	return -1
 func can_inspect()->bool:
-	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0
+	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag
 func molecule_target_at(point:Vector2)->Dictionary:
 	if not can_inspect():return {}
+	if is_instance_valid(jet_foil) and jet_foil.hit(camera,point)==2:return {"kind":"jetfoil","id":jet_foil.source_id}
 	var link=pick_valve(point)
 	if link<0 and (equipment_hit(point).x>=0 or note_hit(point).x>=0):return {}
 	if link<0:link=pick_hose(point)
@@ -1528,6 +1546,7 @@ func molecule_target_at(point:Vector2)->Dictionary:
 func molecule_sample_for(target:Dictionary)->Dictionary:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
 	if kind=="vessel":return row_for(id)
+	if kind=="jetfoil":return jet_foil.foil_sample() if is_instance_valid(jet_foil) else {}
 	if kind=="nearfield":return world.nearfield_sample(id,int(target.get("cell",-1))) if nodes.has(id) else {}
 	if kind=="link":
 		var link=str(target.get("link",""))
@@ -1538,6 +1557,7 @@ func molecule_sample_for(target:Dictionary)->Dictionary:
 	return {}
 func molecule_anchor_for(target:Dictionary)->Variant:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
+	if kind=="jetfoil":return jet_foil.plate.global_position+Vector3.UP*.15 if is_instance_valid(jet_foil) else null
 	if kind=="link":
 		var link=str(target.get("link",""))
 		if not hose_nodes.has(link):return null
@@ -1623,6 +1643,8 @@ func remove_selected():
 func reset_lab():
 	load_preset(active_preset)
 func clear_lab():
+	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
+	jet_drag=false;jet_touch=false;jet_power_drag=false
 	LabShell.hide_touch_summary()
 	if is_instance_valid(solid_storyboard):solid_storyboard.hide();solid_storyboard.queue_free();solid_storyboard=null
 	for job in flow_jobs:
@@ -1657,6 +1679,8 @@ func load_preset(index:int):
 			world.dose(id,"Water",0,float(v["water"])/world.molar_volume("Water"))
 	for a in spec.get("setup",[]):
 		perform_action(a,ids,false)
+	if spec.get("jet_foil",false) and not ids.is_empty():
+		jet_foil=JET_FOIL.new();add_child(jet_foil);jet_foil.setup(world,ids[0],nodes[ids[0]])
 	for id in ids:
 		if id>=0:world.prepare_uniform(id)
 	for link in spec.get("links",[]):
@@ -1668,7 +1692,7 @@ func load_preset(index:int):
 		if a.has("target"):a["target"]=ids[int(a["target"])]
 		notes.append(data)
 	rebuild_notes()
-	set_layer(5 if index==12 else (4 if index in [7,8] else 0))
+	set_layer(7 if spec.get("jet_foil",false) else (5 if index==12 else (4 if index in [7,8] else 0)))
 	batch_preset=false
 	refresh_world(true)
 	if not ids.is_empty():choose_vessel(ids[0])
@@ -1682,6 +1706,8 @@ func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 	if int(a.get("kind",0))==4:
 		if not is_instance_valid(solid_storyboard):return false
 		world.start_grain_storyboard();message("Illustrative playback; no experimental times or strength values.");return true
+	if int(a.get("kind",0))==8 and is_instance_valid(jet_foil):
+		var on=bool(a.get("enabled",true));world.equipment(jet_foil.source_id,on,110.,0.,false);world.jet_pump(on,1.,1.);jet_foil.refresh(world,view_layer);return true
 	var target=int(a.get("target",-1))
 	if not ids.is_empty():
 		if target<0 or target>=ids.size():return false
@@ -2289,6 +2315,7 @@ func handle_gesture(action:Dictionary):
 		"begin":
 			var point:Vector2=action["position"]
 			if tool==0 and placement<0 and note_placement<0:
+				if jet_begin(point):jet_touch=true;touch_move_id=-1;return
 				if pick_valve(point)>=0:touch_move_id=-1;return
 				var v=pick_vent(point)
 				if v>=0:begin_vent(v,point);return
@@ -2302,8 +2329,13 @@ func handle_gesture(action:Dictionary):
 			if touch_move_id!=selected or tool!=0 or placement>=0:touch_move_id=-1
 			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
 		"multi_begin","multi_end":
+			jet_drag=false;jet_touch=false;jet_power_drag=false
 			touch_move_id=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
 		"drag":
+			if jet_touch:
+				if jet_drag:jet_foil.move_to(world,camera,action["position"])
+				elif jet_power_drag:jet_foil.change_power(world,camera,action["position"])
+				return
 			if equipment_drag.x>=0:move_equipment(action["position"]);return
 			if vent_drag>=0:move_vent(action["position"]);return
 			if note_drag>=0:move_note(action["position"]);return
@@ -2315,6 +2347,7 @@ func handle_gesture(action:Dictionary):
 		"pinch":
 			pan_at(action["position"],action["delta"]);zoom_at(action["position"],action["factor"])
 		"tap":
+			if jet_touch:jet_touch=false;jet_drag=false;jet_power_drag=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
 			if vent_drag>=0:
 				finish_vent()
@@ -2324,6 +2357,7 @@ func handle_gesture(action:Dictionary):
 			world_tap(action["position"],false);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap Vessel for controls")
 		"end":
+			if jet_touch:jet_touch=false;jet_drag=false;jet_power_drag=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
 			if vent_drag>=0:finish_vent()
 			note_drag=-1;touch_move_id=-1
@@ -2378,6 +2412,8 @@ func reset_view():
 	# vertical band; fit the apparatus and the front paper in that band.
 	var vp=get_viewport().get_visible_rect().size
 	if LabShell.compact_layout and vp.x>vp.y:zoom=16.5;
+	if is_instance_valid(jet_foil):
+		pivot=Vector3(-.5,1.27,.85);zoom=18.0 if LabShell.compact_layout else 15.8
 	update_camera()
 func touch_smoke():
 	set_process(false)
@@ -2608,4 +2644,36 @@ func surface_smoke():
 	print("SURFACE_WALL ",hot," condenser=",condenser," receiver=",cold," hose=",hose," drain=",world.gravity_drain_state(1)," receiver_mL=",world.snapshots()[2]["liquid_ml"])
 	set_layer(0);ok=ok and not nodes[0].get("surface_active",true)
 	print("SANDBOX_SURFACE ",ok)
+	get_tree().quit(0 if ok else 2)
+
+
+func jet_begin(point:Vector2)->bool:
+	if not is_instance_valid(jet_foil):return false
+	var hit:int=jet_foil.hit(camera,point)
+	if hit==1:jet_foil.toggle(world);jet_foil.refresh(world,view_layer);return true
+	if hit==2:jet_drag=true;jet_foil.begin_drag(camera,point);return true
+	if hit==3:jet_foil.reverse(world);jet_foil.refresh(world,view_layer);return true
+	if hit==4:jet_power_drag=true;jet_foil.change_power(world,camera,point);return true
+	return false
+func jet_smoke():
+	set_process(false)
+	var idx=-1
+	for i in presets.size():
+		if presets[i].get("jet_foil",false):idx=i;break
+	var ok=idx>=0
+	if ok:
+		load_preset(idx);ok=is_instance_valid(jet_foil)
+		run_note(0)
+		for i in 150:world.step(.1)
+		refresh_world(false)
+		var hot:Dictionary=world.jet_snapshot()
+		var t:PackedFloat32Array=hot["foil"];var center=t[40];var edge=t[0]
+		ok=ok and center>edge+.1 and center>26. and absf(hot["balance_j"])<.000001 and jet_foil.foil.material_override==jet_foil.thermal_mat
+		world.jet_move(.2,.07,0.);world.step(.1);var outside:Dictionary=world.jet_snapshot()
+		ok=ok and absf(outside["plate_power"])<.000001
+		run_note(1)
+		for i in 300:world.step(.1)
+		var cold:Dictionary=world.jet_snapshot()
+		ok=ok and cold["foil"][40]<center and absf(cold["balance_j"])<.000001
+		print("SANDBOX_JET ",ok," center=",center," edge=",edge," cooled=",cold["foil"][40]," energy_err=",hot["balance_j"])
 	get_tree().quit(0 if ok else 2)

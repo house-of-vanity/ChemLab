@@ -13,7 +13,8 @@ vec3 palette(float c){
  // The same declared scale for every surface (not per-object auto contrast).
  if(c<25.)return mix(vec3(.08,.20,.88),vec3(.20,.70,.90),clamp((c-5.)/20.,0.,1.));
  if(c<50.)return mix(vec3(.20,.70,.90),vec3(.98,.85,.18),clamp((c-25.)/25.,0.,1.));
- return mix(vec3(.98,.85,.18),vec3(.93,.13,.06),clamp((c-50.)/30.,0.,1.));
+ if(c<80.)return mix(vec3(.98,.85,.18),vec3(.93,.13,.06),clamp((c-50.)/30.,0.,1.));
+ return mix(vec3(.93,.13,.06),vec3(.88,.16,.80),clamp((c-80.)/40.,0.,1.));
 }
 void fragment(){
  float u=clamp(by_uv ? UV.y/max(uv_extent,.0001) : dot(world_pos-origin,axis)/max(extent,.0001),0.,1.);
