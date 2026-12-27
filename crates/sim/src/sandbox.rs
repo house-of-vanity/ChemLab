@@ -1,0 +1,372 @@
+//! Composable laboratory graph. One inventory (mmol), explicit phase and ports.
+//! Analytic, reduced well-mixed kernels are reused; unmodeled materials are inert
+//! inventory entries, never invented reactions or a solved spatial velocity field.
+use std::collections::BTreeMap;
+use crate::{atmosphere::{DRY_AIR_MOLE_FRACTIONS,IDEAL_GAS_R_J_MOL_K},crystallization::{CrystalPopulation,NACL_CRYSTAL,nacl_solubility_kg_per_kg_water},gas_exchange::henry_co2_mol_kg_pa,chemistry::{organic::{FAMILIES,fractions,mean_charge,MIX_CONSTANTS},aqueous::LiquidMotion,reaction::{Reaction2x2,ESTER_K},aldol::{AldolWorldModel,BaseContext,Nucleophilicity}}};
+pub const MAX_VESSELS:usize=12;
+pub const WATER_MMOL_PER_ML:f64=1000./18.01528;
+pub const AIR:[&str;4]=["Oxygen","Nitrogen","Argon","Carbon dioxide"];
+#[derive(Clone,Copy,PartialEq,Eq,Debug)]
+#[repr(usize)]
+pub enum Phase {Liquid=0,Solid=1,Gas=2}
+impl Phase {pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Liquid),1=>Some(Self::Solid),2=>Some(Self::Gas),_=>None}}}
+#[derive(Clone,Copy,PartialEq,Eq,Debug)]
+pub enum VesselKind {Beaker,Flask,Tube,Receiver}
+impl VesselKind {
+ pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),_=>None}}
+ pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.}}
+ pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver"}}
+}
+#[derive(Clone,Copy,PartialEq,Eq,Debug)]
+pub enum Closure{Open,Sealed,Vacuum}
+#[derive(Clone,Debug,Default)]
+pub struct Inventory {pub species:BTreeMap<String,[f64;3]>}
+impl Inventory {
+ pub fn get(&self,s:&str,p:Phase)->f64{self.species.get(s).map_or(0.,|a|a[p as usize])}
+ pub fn add(&mut self,s:&str,p:Phase,n:f64){let v=&mut self.species.entry(s.into()).or_default()[p as usize];*v=(*v+n).max(0.);}
+ pub fn phase_total(&self,p:Phase)->f64{self.species.values().map(|v|v[p as usize]).sum()}
+ pub fn total(&self,s:&str)->f64{self.species.get(s).map_or(0.,|v|v.iter().sum())}
+ fn shift(&mut self,s:&str,from:Phase,to:Phase,n:f64){let n=n.min(self.get(s,from)).max(0.);self.add(s,from,-n);self.add(s,to,n);}
+}
+/// Reference condensed-phase volume in mL/mmol (rounded room-temperature data).
+/// Dissolved solutes are excluded from the reduced solvent-volume model.
+pub fn liquid_volume(s:&str)->Option<f64>{Some(match s{
+ "Water"=>1./WATER_MMOL_PER_ML,"Ethanol"=>0.0584,"Acetic acid"=>0.0573,"Ethyl acetate"=>0.0978,
+ "Acetone"=>0.0735,"Glycerol"=>0.0730,"Silicone oil"=>0.100,
+ "Benzene"=>0.089,"Toluene"=>0.106,"Benzaldehyde"=>0.102,"THF"=>0.0812,"Diethyl ether"=>0.104,
+ "Ethyl acetoacetate"=>0.127,"Bromobenzene"=>0.105,"Bromoethane"=>0.075,"Allyl bromide"=>0.087,
+ "Acetaldehyde"=>0.056,_=>return None})}
+fn solid_volume(s:&str)->Option<f64>{Some(match s{"Sodium chloride"=>0.05844277/2.165,"Sodium hydroxide"=>0.040/2.1,"Iron"=>0.055845/7.85,"Magnesium"=>0.024305/1.74,"Iodine"=>0.25381/4.93,_=>return None})}
+
+/// Coarse conservative diagnostic field in the occupied liquid. The same
+/// finite-volume scalar stencil is used by the spatial gas/diffusion demos.
+/// Bulk chemical reactions remain well mixed; fields follow their accepted
+/// species ledger. This is not a full 3D free-surface or reaction-front solver.
+pub const FIELD_N:usize=8;
+const FIELD_CELLS:usize=FIELD_N*FIELD_N*FIELD_N;
+#[derive(Clone,Debug)]
+pub struct VesselField{
+ pub values:BTreeMap<String,Vec<f32>>,pub mask:Vec<i32>,pub source:usize,
+}
+impl Default for VesselField{
+ fn default()->Self{
+ let n=FIELD_N;let mut mask=vec![0;FIELD_CELLS];for z in 0..n{for y in 0..n{for x in 0..n{
+ let xx=(x as f64+0.5)/n as f64*2.-1.;let zz=(z as f64+0.5)/n as f64*2.-1.;
+ if xx*xx+zz*zz<0.9{mask[x+n*(y+n*z)]=1;}
+ }}}
+ Self{values:BTreeMap::new(),mask,source:n/2+n*((n-1)+n*(n/2))}
+ }
+}
+impl VesselField{
+ pub fn sync(&mut self,inv:&Inventory,local:bool){
+ let initial=self.values.is_empty();let count=self.mask.iter().filter(|&&m|m!=0).count() as f32;
+ let keys:std::collections::BTreeSet<_>=self.values.keys().chain(inv.species.keys()).cloned().collect();
+ for name in keys{
+ let target=inv.get(&name,Phase::Liquid);if target<=1e-12{self.values.remove(&name);continue;}
+ let f=self.values.entry(name).or_insert_with(||vec![0.;FIELD_CELLS]);
+ let old=f.iter().map(|&v|v as f64).sum::<f64>();
+ if target<old && old>0.{for q in f.iter_mut(){*q=(*q as f64*target/old) as f32;}}
+ else if target>old{
+ let delta=(target-old) as f32;
+ if local&&!initial{f[self.source]+=delta;}else{for(i,q)in f.iter_mut().enumerate(){if self.mask[i]!=0{*q+=delta/count;}}}
+ }
+ }
+ }
+ pub fn advance(&mut self,volume:f64,dt:f64,motion:f64){
+ if volume<0.05||self.values.is_empty(){return;}
+ let count=self.mask.iter().filter(|&&m|m!=0).count() as f64;
+ let dx=(volume*1e-6/count).cbrt().max(0.001);
+ for(name,f)in &mut self.values{
+ // Reference dilute NaOH value; other modeled solutes use a stated
+ // representative aqueous tracer diffusivity, not per-molecule measurement.
+ let molecular=if name=="Sodium hydroxide"{crate::chemistry::aqueous::NAOH_DIFFUSIVITY_M2_S}else{crate::chemistry::aqueous::MOLECULAR_DIFFUSIVITY_M2_S};
+ let k=crate::diffusion::explicit_fraction(molecular+2e-4*motion.clamp(0.,1.),dt,dx);
+ let steps=(k/0.14).ceil().max(1.) as usize;
+ if let Some(next)=crate::diffusion::scalar_grid_steps([FIELD_N;3],&self.mask,f,(k/steps as f64) as f32,steps){*f=next;}
+ }
+ }
+ pub fn total(&self,name:&str)->f64{self.values.get(name).map_or(0.,|f|f.iter().map(|&q|q as f64).sum())}
+ pub fn at(&self,n:&str,i:usize)->f64{self.values.get(n).map_or(0.,|f|f[i] as f64)}
+}
+fn charge_ph(get:impl Fn(&str)->f64,ml:f64,temp:f64)->(Option<f64>,bool){
+ if ml<1e-6{return(None,false);}
+ let kw=MIX_CONSTANTS[0]*(-MIX_CONSTANTS[1]/MIX_CONSTANTS[2]*(1./(temp+273.15)-1./MIX_CONSTANTS[3])).exp();
+ let acid=get("Hydrochloric acid")/ml;let base=get("Sodium hydroxide")/ml;let sulfate=get("Sulfuric acid")/ml;
+ let carbon=get("Carbon dioxide")/ml;let acetic=get("Acetic acid")/ml;let indicator=get("Bromothymol blue")/ml;
+ let organics:Vec<_>=FAMILIES.iter().filter_map(|f|{let q=get(f.name)/ml;(q>1e-15).then_some((f,q))}).collect();
+ let ka=crate::chemistry::aqueous::KA2_REFERENCE;
+ let residual=|ph:f64|{
+ let h=10f64.powf(-ph);let k1=10f64.powf(-6.345);let k2=10f64.powf(-10.329);
+ let r1=k1/h;let r2=r1*k2/h;
+ let mut q=h-kw/h+base-acid-sulfate*(1.+ka/(h+ka))-carbon*(r1+2.*r2)/(1.+r1+r2)-acetic/(1.+h/10f64.powf(-4.76))-indicator/(1.+10f64.powf(crate::optics::BROMOTHYMOL_BLUE_PKA-ph));
+ for(f,c)in &organics{q+=c*mean_charge(f.forms,&fractions(f.forms,ph).unwrap());}q
+ };
+ let mut lo=2.5;let mut hi=14.;let outside=residual(lo)<0.||residual(hi)>0.;
+ for _ in 0..36{let mid=(lo+hi)*0.5;if residual(mid)>0.{lo=mid;}else{hi=mid;}}
+ (Some((lo+hi)*0.5),outside)
+}
+
+#[derive(Clone,Debug)]
+pub struct Vessel{
+ pub id:u32,pub kind:VesselKind,pub closure:Closure,pub inv:Inventory,
+ pub temperature:f64,pub heat_target:Option<f64>,pub stir:f64,pub motion:LiquidMotion,
+ pub salt:CrystalPopulation,pub field:VesselField,pub ph:Option<f64>,pub ph_outside:bool,
+ pub indicator:f64,pub notice:String,pub chemistry:bool,
+}
+impl Vessel{
+ fn new(id:u32,kind:VesselKind)->Self{
+ let mut v=Self{id,kind,closure:Closure::Open,inv:Inventory::default(),temperature:25.,heat_target:None,stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true};
+ let total=v.reference_air_mmol();for (s,f) in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){v.inv.add(s,Phase::Gas,total*f);}v
+ }
+ pub fn volume(&self)->f64{
+ let nominal=self.inv.species.iter().map(|(s,a)|a[0]*liquid_volume(s).unwrap_or(0.)+a[1]*solid_volume(s).unwrap_or(0.)).sum::<f64>();
+ // Isothermal linear water compressibility, K~2.2 GPa near ambient.
+ // Other material coefficients are not yet registered.
+ let pressure=self.inv.phase_total(Phase::Gas)*IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15)/(self.kind.capacity()-nominal).max(1.);
+ nominal-self.water_ml()*((pressure-101.325)/2.2e6).clamp(-0.01,0.01)
+ }
+ pub fn headspace(&self)->f64{(self.kind.capacity()-self.volume()).max(1.)}
+ pub fn gas_pressure(&self)->f64{self.inv.phase_total(Phase::Gas)*IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15)/self.headspace()}
+ fn reference_air_mmol(&self)->f64{101.325*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))}
+ pub fn liquid_ml(&self)->f64{self.inv.species.iter().map(|(s,a)|a[0]*liquid_volume(s).unwrap_or(0.)).sum()}
+ pub fn water_ml(&self)->f64{self.inv.get("Water",Phase::Liquid)/WATER_MMOL_PER_ML}
+ pub fn crystal_mass_g(&self)->f64{self.inv.get("Sodium chloride",Phase::Solid)*0.05844277}
+ fn vapor_pressure(&self)->f64{
+ let t=self.temperature+273.15;let c=MIX_CONSTANTS;let tau=1.-t/c[21];
+ c[22]*(c[21]/t*(c[23]*tau+c[24]*tau.powf(1.5)+c[25]*tau.powi(3)+c[26]*tau.powf(3.5)+c[27]*tau.powi(4)+c[28]*tau.powf(7.5))).exp()
+ }
+ fn update_ph(&mut self){
+ let (ph,outside)=charge_ph(|n|self.inv.get(n,Phase::Liquid),self.water_ml(),self.temperature);
+ self.ph=ph;self.ph_outside=outside;
+ self.indicator=ph.and_then(crate::optics::btb_fractions).map_or(0.,|f|f[1]);
+ }
+ pub fn field_preview(&self)->Vec<f32>{
+ let dominant=self.field.values.keys().filter(|s|!["Water","Oxygen","Nitrogen","Argon"].contains(&s.as_str())).max_by(|a,b|self.field.total(a).total_cmp(&self.field.total(b)));
+ let count=self.field.mask.iter().filter(|&&m|m!=0).count() as f64;
+ let mean=dominant.map_or(0.,|s|self.field.total(s)/count).max(1e-12);
+ let mut result=Vec::with_capacity(FIELD_CELLS*5);
+ for i in 0..FIELD_CELLS{
+ if self.field.mask[i]==0{continue;}
+ let n=FIELD_N;let x=i%n;let y=(i/n)%n;let z=i/(n*n);
+ let ml=self.field.at("Water",i)/WATER_MMOL_PER_ML;
+ let (ph,_)=charge_ph(|s|self.field.at(s,i),ml,self.temperature);
+ let contrast=dominant.map_or(0.,|s|self.field.at(s,i)/mean);
+ result.extend([(x as f32+0.5)/n as f32*2.-1.,(y as f32+0.5)/n as f32,(z as f32+0.5)/n as f32*2.-1.,ph.unwrap_or(-1.) as f32,contrast as f32]);
+ }
+ result
+ }
+ fn advance(&mut self,dt:f64){
+ if let Some(t)=self.heat_target{self.temperature+=(t-self.temperature)*(-(-dt/5.).exp_m1());}
+ self.motion.advance(dt,self.stir,self.temperature);
+ self.notice="Bulk equilibrium + coarse conservative mixing field".into();
+ // Conservative solid/liquid salt balance, same binary solubility relation.
+ let water=self.water_ml();
+ if let Some(r)=nacl_solubility_kg_per_kg_water(self.temperature){
+ let total=self.inv.total("Sodium chloride");
+ let dissolved=self.inv.get("Sodium chloride",Phase::Liquid);
+ let cap=water*r/0.05844277;let eq=total.min(cap);
+ let ratio=if cap>0.{dissolved/cap}else{0.};
+ let change=(eq-dissolved)*(-(-dt/2.).exp_m1());
+ if change>=0.{self.inv.shift("Sodium chloride",Phase::Solid,Phase::Liquid,change);if change>0.{self.field.source=FIELD_N/2+FIELD_N*FIELD_N*(FIELD_N/2);self.field.sync(&self.inv,true);self.field.source=FIELD_N/2+FIELD_N*((FIELD_N-1)+FIELD_N*(FIELD_N/2));}}
+ else{self.inv.shift("Sodium chloride",Phase::Liquid,Phase::Solid,-change);}
+ self.salt.sync(self.crystal_mass_g()/1000.,ratio);
+ }
+ // Existing measured-parameter reduced spherical NaOH dissolution.
+ let solid=self.inv.get("Sodium hydroxide",Phase::Solid);
+ if water>0.&&solid>0.{
+ let conc=self.inv.get("Sodium hydroxide",Phase::Liquid)/water;
+ let rate=crate::chemistry::aqueous::solid_dissolution_rate(solid/1000.,conc,self.temperature,self.motion.swirl.max(self.motion.turnover),0.)*1000.;
+ self.inv.shift("Sodium hydroxide",Phase::Solid,Phase::Liquid,(rate*dt).min((0.02*water-self.inv.get("Sodium hydroxide",Phase::Liquid)).max(0.)));
+ self.field.source=FIELD_N/2+FIELD_N*FIELD_N*(FIELD_N/2);self.field.sync(&self.inv,true);self.field.source=FIELD_N/2+FIELD_N*((FIELD_N-1)+FIELD_N*(FIELD_N/2));
+ }
+ // Henry exchange in the documented temperature domain; carbon is finite.
+ if let Some(k)=henry_co2_mol_kg_pa(self.temperature){
+ let c=self.inv.total("Carbon dioxide");let gas_cap=self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15));
+ let liquid_cap=k*water*1000.; // mmol/kPa
+ let eq=if gas_cap+liquid_cap>0.{c*liquid_cap/(gas_cap+liquid_cap)}else{0.};
+ let d=(eq-self.inv.get("Carbon dioxide",Phase::Liquid))*(-(-dt*crate::gas_exchange::MODEL_TRANSFER_PER_S).exp_m1());
+ if d>0.{self.inv.shift("Carbon dioxide",Phase::Gas,Phase::Liquid,d);}else{self.inv.shift("Carbon dioxide",Phase::Liquid,Phase::Gas,-d);}
+ }
+ // Air components partition in water via rounded NIST Henry references at 25 C.
+ if (15. ..=35.).contains(&self.temperature)&&water>0.{
+ for (name,k0,slope) in [("Oxygen",0.0013,1500.),("Nitrogen",0.00061,1300.),("Argon",0.0014,1500.)]{
+ let k=k0*1e-5*(slope*(1./(self.temperature+273.15)-1./298.15)).exp();
+ let gas_cap=self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15));let liquid_cap=k*water*1000.;
+ let eq=self.inv.total(name)*liquid_cap/(gas_cap+liquid_cap);
+ let d=(eq-self.inv.get(name,Phase::Liquid))*(-(-dt*crate::gas_exchange::MODEL_TRANSFER_PER_S).exp_m1());
+ if d>0.{self.inv.shift(name,Phase::Gas,Phase::Liquid,d);}else{self.inv.shift(name,Phase::Liquid,Phase::Gas,-d);}
+ }}
+ // Reduced equilibrium vapor exchange, finite water; heat is external reservoir.
+ let total=self.inv.total("Water");let cap=self.vapor_pressure()*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15));
+ let d=(total.min(cap)-self.inv.get("Water",Phase::Gas))*(-(-dt/2.).exp_m1());
+ if d>0.{self.inv.shift("Water",Phase::Liquid,Phase::Gas,d);}else{self.inv.shift("Water",Phase::Gas,Phase::Liquid,-d);}
+ if self.chemistry{
+ let names=["Acetic acid","Ethanol","Ethyl acetate","Water"];
+ let amounts=names.map(|s|self.inv.get(s,Phase::Liquid));
+ if amounts[0]>0.&&amounts[1]>0. || amounts[2]>0.&&amounts[3]>0.{
+ let mut model=Reaction2x2::new(amounts,ESTER_K);model.advance(dt);
+ for i in 0..4{self.inv.add(names[i],Phase::Liquid,model.amounts[i]-amounts[i]);}
+ self.notice="Ester equilibrium: illustrative dimensionless rate".into();
+ }
+ let names=["Benzaldehyde","Acetone","Benzalacetone","Dibenzalacetone","Water"];
+ let amounts=names.map(|s|self.inv.get(s,Phase::Liquid));
+ if amounts[0]>0.&&(amounts[1]>0.||amounts[2]>0.)&&self.inv.get("Sodium hydroxide",Phase::Liquid)>0.{
+ let mut model=AldolWorldModel{amounts,extent:[0.;2],time:0.};
+ model.advance(dt,BaseContext{present:true,nucleophilicity:Nucleophilicity::Unspecified,competence:1.});
+ for i in 0..5{self.inv.add(names[i],Phase::Liquid,model.amounts[i]-amounts[i]);}
+ self.notice="Virtual aldol ledger: kinetic rate not calibrated".into();
+ }
+ }
+ if self.chemistry{self.grignard(dt);}
+ self.field.sync(&self.inv,false);
+ self.field.advance(self.volume(),dt,self.motion.swirl.max(self.motion.turnover));
+ self.update_ph();
+ }
+ /// Transferable symbolic reaction graph. No operating parameters or kinetics;
+ /// a modest normalized extent only animates the explicitly assembled ledger.
+ fn grignard(&mut self,dt:f64){
+ use crate::chemistry::grignard::{BROMIDES,CARBONYLS,GrignardModel};
+ let dry=self.closure!=Closure::Open&&self.inv.total("Water")<1e-6&&self.inv.total("Oxygen")<1e-6;
+ let compatible=self.inv.get("THF",Phase::Liquid)+self.inv.get("Diethyl ether",Phase::Liquid)>0.;
+ let alpha=-(-dt/2.).exp_m1();
+ for (i,b) in BROMIDES.iter().enumerate(){
+ let intermediate=format!("{} organomagnesium",b.name);
+ if dry&&compatible{
+ let n=self.inv.get(b.name,Phase::Liquid).min(self.inv.get("Magnesium",Phase::Solid))*alpha;
+ if n>0.{self.inv.add(b.name,Phase::Liquid,-n);self.inv.add("Magnesium",Phase::Solid,-n);self.inv.add(&intermediate,Phase::Liquid,n);self.notice="Virtual organomagnesium ledger; no calibrated kinetics".into();}
+ for(j,c)in CARBONYLS.iter().enumerate(){
+ let alkoxide=format!("{} + {} alkoxide",b.name,c.name);
+ let n=self.inv.get(&intermediate,Phase::Liquid).min(self.inv.get(c.name,Phase::Liquid))*alpha;
+ if n>0.{self.inv.add(&intermediate,Phase::Liquid,-n);self.inv.add(c.name,Phase::Liquid,-n);self.inv.add(&alkoxide,Phase::Liquid,n);self.notice="Virtual carbonyl addition ledger".into();}
+ let _=(i,j);
+ }
+ }
+ // Only the water bookkeeping proxy from the existing symbolic model.
+ for(j,c)in CARBONYLS.iter().enumerate(){
+ let alkoxide=format!("{} + {} alkoxide",b.name,c.name);
+ let n=self.inv.get(&alkoxide,Phase::Liquid).min(self.inv.get("Water",Phase::Liquid))*alpha;
+ if n>0.{let mut model=GrignardModel::default();model.select(i,j,0);
+ self.inv.add(&alkoxide,Phase::Liquid,-n);self.inv.add("Water",Phase::Liquid,-n);
+ self.inv.add(model.alcohol_name(),Phase::Liquid,n);self.inv.add("MgBrOH (formal ledger)",Phase::Solid,n);self.notice="Virtual alcohol / formal salt ledger; no separation prediction".into();}
+ }
+ let n=self.inv.get(&intermediate,Phase::Liquid).min(self.inv.get("Water",Phase::Liquid))*alpha;
+ if n>0.{self.inv.add(&intermediate,Phase::Liquid,-n);self.inv.add("Water",Phase::Liquid,-n);self.inv.add(["Benzene","Ethane","Propene"][i],if i==0{Phase::Liquid}else{Phase::Gas},n);self.inv.add("MgBrOH (formal ledger)",Phase::Solid,n);self.notice="Water quenches the virtual organomagnesium ledger".into();}
+ if !dry&&compatible&&self.inv.get(b.name,Phase::Liquid)>0.&&self.inv.get("Magnesium",Phase::Solid)>0.{self.notice="Dry-compatible model blocked by air or water".into();}
+ }
+ }
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64}
+impl Link{pub fn gas(self)->bool{self.port_a<2}}
+#[derive(Clone,Debug,Default)]
+pub struct Sandbox{
+ pub vessels:BTreeMap<u32,Vessel>,pub links:Vec<Link>,pub time:f64,pub boundary:BTreeMap<String,f64>,next_id:u32,
+}
+impl Sandbox{
+ pub fn add_vessel(&mut self,kind:VesselKind)->Option<u32>{if self.vessels.len()>=MAX_VESSELS{return None;}let id=self.next_id;self.next_id+=1;let v=Vessel::new(id,kind);for s in AIR{*self.boundary.entry(s.into()).or_default()-=v.inv.get(s,Phase::Gas);}self.vessels.insert(id,v);Some(id)}
+ pub fn remove(&mut self,id:u32)->bool{
+ let Some(v)=self.vessels.remove(&id)else{return false;};
+ for(s,a)in v.inv.species{*self.boundary.entry(s).or_default()+=a.iter().sum::<f64>();}
+ self.links.retain(|l|l.a!=id&&l.b!=id);true
+ }
+ pub fn closure(&mut self,id:u32,c:Closure)->bool{
+ let Some(v)=self.vessels.get_mut(&id)else{return false;};v.closure=c;
+ if c==Closure::Vacuum{for(s,a)in &mut v.inv.species{*self.boundary.entry(s.clone()).or_default()+=a[2];a[2]=0.;}}
+ true
+ }
+ pub fn add(&mut self,id:u32,s:&str,p:Phase,n:f64)->f64{
+ if s.is_empty()||s.len()>100||!n.is_finite()||n<=0.{return 0.;}
+ let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
+ let factor=match p{Phase::Liquid=>liquid_volume(s),Phase::Solid=>solid_volume(s),Phase::Gas=>None};
+ let mut accepted=n.min(20_000.);
+ if let Some(f)=factor{accepted=accepted.min(((v.kind.capacity()*0.9-v.volume())/f).max(0.));}
+ if accepted<=0.{return 0.;}
+ v.inv.add(s,p,accepted);
+ if p==Phase::Liquid{v.field.sync(&v.inv,true);if factor.is_some(){v.motion.turnover=v.motion.turnover.max(0.45);}}
+ if s=="Sodium chloride"&&p==Phase::Solid{v.salt.add_solid(accepted*0.00005844277);}
+ *self.boundary.entry(s.into()).or_default()-=accepted;
+ v.update_ph();accepted
+ }
+ pub fn take(&mut self,id:u32,s:&str,p:Phase,n:f64)->f64{
+ if !n.is_finite()||n<=0.{return 0.;}
+ let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
+ let q=n.min(v.inv.get(s,p));v.inv.add(s,p,-q);v.field.sync(&v.inv,false);
+ if s=="Sodium chloride"&&p==Phase::Solid{v.salt.sync(v.crystal_mass_g()/1000.,0.);}
+ *self.boundary.entry(s.into()).or_default()+=q;v.update_ph();q
+ }
+ pub fn connect(&mut self,a:u32,pa:u8,b:u32,pb:u8)->bool{
+ if a==b||pa>3||pb>3||(pa<2)!=(pb<2)||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b){return false;}
+ if self.links.iter().any(|l|[(l.a,l.port_a),(l.b,l.port_b)].iter().any(|x|*x==(a,pa)||*x==(b,pb))){return false;}
+ self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.});true
+ }
+ pub fn set_pump(&mut self,i:usize,rate:f64)->bool{let Some(l)=self.links.get_mut(i)else{return false;};if l.gas()||!rate.is_finite(){return false;}l.pump_ml_s=rate.clamp(-20.,20.);true}
+ pub fn disconnect(&mut self,i:usize)->bool{if i>=self.links.len(){return false;}self.links.remove(i);true}
+ pub fn pour_open(&mut self,a:u32,b:u32,ml:f64)->f64{
+ if a==b||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b)||!ml.is_finite()||ml<=0.{return 0.;}
+ if self.vessels[&a].liquid_ml()<=0.||self.vessels[&b].volume()>=self.vessels[&b].kind.capacity()*0.9{return 0.;}
+ self.closure(a,Closure::Open);self.closure(b,Closure::Open);
+ for id in [a,b]{let v=self.vessels.get_mut(&id).unwrap();let total=v.reference_air_mmol();
+ for (s,f) in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){let d=total*f-v.inv.get(s,Phase::Gas);v.inv.add(s,Phase::Gas,d);*self.boundary.entry(s.into()).or_default()-=d;}}
+ self.transfer_liquid_inner(a,b,ml,false)
+ }
+ pub fn transfer_liquid(&mut self,a:u32,b:u32,ml:f64)->f64{
+ if !self.links.iter().any(|l|!l.gas()&&((l.a==a&&l.b==b)||(l.a==b&&l.b==a))){return 0.;}
+ self.transfer_liquid_inner(a,b,ml,true)
+ }
+ fn transfer_liquid_inner(&mut self,a:u32,b:u32,ml:f64,sweep:bool)->f64{
+ if a==b||!ml.is_finite()||ml<=0.{return 0.;}
+ let Some(src)=self.vessels.get(&a)else{return 0.;};let Some(dst)=self.vessels.get(&b)else{return 0.;};
+ let volume: f64=src.inv.species.iter().map(|(s,p)|p[0]*liquid_volume(s).unwrap_or(0.)).sum();
+ if volume<=0.{return 0.;}
+ let n=ml.min(volume).min((dst.kind.capacity()*0.9-dst.volume()).max(0.));
+ let f=n/volume;
+ let items:Vec<_>=src.inv.species.iter().map(|(s,p)|(s.clone(),p[0]*f)).collect();
+ let source_temp=src.temperature;let dst_volume=dst.volume();
+ let gas_moves:Vec<_>=if sweep{let frac=(n/src.headspace()).min(1.);src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*frac)).collect()}else{Vec::new()};
+ for (s,q) in gas_moves{self.vessels.get_mut(&a).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&b).unwrap().inv.add(&s,Phase::Gas,q);}
+ for(s,q)in items{self.vessels.get_mut(&a).unwrap().inv.add(&s,Phase::Liquid,-q);self.vessels.get_mut(&b).unwrap().inv.add(&s,Phase::Liquid,q);}
+ let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.temperature=(dst.temperature*dst_volume+source_temp*n)/(dst_volume+n).max(1e-12);
+ let src=self.vessels.get_mut(&a).unwrap();src.field.sync(&src.inv,false);src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
+ }
+ pub fn step(&mut self,dt:f64){
+ if !dt.is_finite()||dt<=0.{return;}let dt=dt.min(2.);
+ for v in self.vessels.values_mut(){v.advance(dt);}
+ for l in self.links.clone(){if l.gas(){
+ let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];let na=a.inv.phase_total(Phase::Gas);let nb=b.inv.phase_total(Phase::Gas);
+ let ca=a.headspace()/(IDEAL_GAS_R_J_MOL_K*(a.temperature+273.15));let cb=b.headspace()/(IDEAL_GAS_R_J_MOL_K*(b.temperature+273.15));
+ let delta=((na+nb)*cb/(ca+cb)-nb)*(-(-dt/0.8).exp_m1());
+ let (from,to,m)=if delta>=0.{(l.a,l.b,delta)}else{(l.b,l.a,-delta)};
+ let src=&self.vessels[&from];let total=src.inv.phase_total(Phase::Gas);
+ if total>0.{
+ let moves:Vec<_>=src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*(m/total).min(1.))).collect();
+ for(s,q)in moves{self.vessels.get_mut(&from).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&to).unwrap().inv.add(&s,Phase::Gas,q);}
+ }
+ // Equal-pressure gas exchange also diffuses composition.
+ let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];
+ let alpha=-(-dt/5.).exp_m1();
+ let names:std::collections::BTreeSet<_>=a.inv.species.keys().chain(b.inv.species.keys()).cloned().collect();
+ for s in names{let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];let na=a.inv.get(&s,Phase::Gas);let nb=b.inv.get(&s,Phase::Gas);let q=((na+nb)*cb/(ca+cb)-nb)*alpha;
+ self.vessels.get_mut(&l.a).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&l.b).unwrap().inv.add(&s,Phase::Gas,q);}
+ }else if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,l.pump_ml_s*dt);}else if l.pump_ml_s<0.{self.transfer_liquid(l.b,l.a,-l.pump_ml_s*dt);}}
+ for v in self.vessels.values_mut(){if v.closure==Closure::Open{
+ let total=v.reference_air_mmol();let vapor=v.inv.get("Water",Phase::Gas);
+ let names:std::collections::BTreeSet<_>=v.inv.species.keys().cloned().chain(AIR.map(str::to_string)).collect();
+ let alpha=-(-dt/2.).exp_m1();
+ let mut targets=BTreeMap::new();for(s,f)in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){targets.insert(s.to_string(),(total-vapor).max(0.)*f);}
+ for s in names{
+ if s=="Water"{continue;}let n=v.inv.get(&s,Phase::Gas);let change=(targets.remove(&s).unwrap_or(0.)-n)*alpha;
+ v.inv.add(&s,Phase::Gas,change);*self.boundary.entry(s).or_default()-=change;
+ }
+ // Open vessel vapor leaves the modeled room, rather than disappearing.
+ let ambient_vapor=1.58*v.headspace()/(IDEAL_GAS_R_J_MOL_K*(v.temperature+273.15));
+ let leak=(vapor-ambient_vapor)*(-(-dt/6.).exp_m1());v.inv.add("Water",Phase::Gas,-leak);*self.boundary.entry("Water".into()).or_default()+=leak;
+ // Open vessels remain at atmospheric pressure; all excess gas vented
+ // to the explicitly accounted environment in the current proportions.
+ let actual=v.inv.phase_total(Phase::Gas);
+ let target=v.reference_air_mmol();
+ if actual>target && actual>0.{let f=(actual-target)/actual;for(s,a)in &mut v.inv.species{let q=a[2]*f;a[2]-=q;*self.boundary.entry(s.clone()).or_default()+=q;}}
+ else if actual<target{for(s,f)in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){let q=(target-actual)*f;v.inv.add(s,Phase::Gas,q);*self.boundary.entry(s.into()).or_default()-=q;}}
+ }v.update_ph();}
+ self.time+=dt;
+ }
+}

@@ -1,8 +1,10 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://local_color.tscn","res://grignard.tscn","res://organic_lab.tscn"]
-const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color","Grignard","Organic"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://local_color.tscn","res://grignard.tscn","res://organic_lab.tscn","res://sandbox.tscn"]
+const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color","Grignard","Organic","Sandbox"]
 var tabs:Array[Button]=[]
+var sandbox_world
+var sandbox_positions:Dictionary={}
 var switching=false
 signal visual_mode_changed(realistic:bool)
 var realistic_view=true
@@ -39,11 +41,11 @@ func _ready():
 	var canvas=full_canvas(self)
 	var bar=PanelContainer.new();canvas.add_child(bar);bar.anchor_right=1.;bar.offset_left=12.;bar.offset_top=9.;bar.offset_right=-12.;bar.offset_bottom=55.
 	bar.add_theme_stylebox_override("panel",panel_style(8.))
-	var row=HBoxContainer.new();row.add_theme_constant_override("separation",7);bar.add_child(row)
+	var row=HBoxContainer.new();row.add_theme_constant_override("separation",4);bar.add_child(row)
 	var brand=heading("CHEMLAB",19,Color("eaf4ff"));brand.custom_minimum_size.x=87.;row.add_child(brand)
 	var group=ButtonGroup.new()
 	for i in PATHS.size():
-		var b=Button.new();b.text=NAMES[i];b.toggle_mode=true;b.button_group=group;b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.custom_minimum_size.y=34.;b.add_theme_font_size_override("font_size",12)
+		var b=Button.new();b.text=NAMES[i];b.toggle_mode=true;b.button_group=group;b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.custom_minimum_size.y=34.;b.add_theme_font_size_override("font_size",11)
 		b.add_theme_stylebox_override("normal",tab_style(Color("243143"),Color("34465b")))
 		b.add_theme_stylebox_override("hover",tab_style(Color("34485d"),Color("7facc7")))
 		b.add_theme_stylebox_override("pressed",tab_style(Color("21546a"),Color("78cce9")))
@@ -193,7 +195,7 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 
 func navigation_smoke():
 	while get_tree().current_scene==null:await get_tree().process_frame
-	for i in [0,2,3,4,5,6,7,8,9,10,11,12,1]:
+	for i in [0,2,3,4,5,6,7,8,9,10,11,12,13,1]:
 		if get_tree().current_scene.scene_file_path!=PATHS[i]:
 			tabs[i].pressed.emit();await get_tree().scene_changed
 		await get_tree().process_frame
@@ -227,10 +229,12 @@ func solver_navigation_smoke():
 		var pass_gpu=first.begins_with("GPU") and gpu.begins_with("GPU") and not first.to_lower().contains("hybrid") and not gpu.to_lower().contains("hybrid")
 		var pass_cpu=cpu.begins_with("CPU") and not cpu.contains("unregistered")
 		var preserved=time_cpu+0.001>=time_before and time_gpu+0.001>=time_cpu
-		if pass_gpu and pass_cpu and preserved:full+=1
+		if NAMES[i]=="Sandbox":
+			ok=ok and first.begins_with("CPU graph") and gpu.begins_with("CPU graph") and preserved
+		elif pass_gpu and pass_cpu and preserved:full+=1
 		else:ok=false
 		print("SOLVER_NAVIGATION ",NAMES[i]," before=",first," cpu=",cpu," after=",gpu," state_preserved=",preserved)
-	print("SOLVER_NAVIGATION_FULL ",full," / ",PATHS.size())
+	print("SOLVER_NAVIGATION_GPU ",full," / ",PATHS.size()-1," | Sandbox CPU graph checked separately")
 	get_tree().quit(0 if ok else 2)
 
 

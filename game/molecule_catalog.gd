@@ -25,3 +25,7 @@ static func card(parent:Control,name:String,caption:String="",width:float=120.,h
 	col.tooltip_text="SMILES: "+str(e.get("smiles","unavailable"))
 	return col
 
+
+static func names()->Array:
+	info("")
+	return _entries.keys()

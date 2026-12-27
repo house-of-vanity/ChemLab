@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from rdkit import Chem, rdBase
-from rdkit.Chem import Crippen, Draw, rdDepictor
+from rdkit.Chem import Crippen, Draw, rdDepictor, Descriptors, rdMolDescriptors
 from rdkit.Chem.Draw.rdMolDraw2D import MolDraw2DCairo
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/"game"/"molecules"
@@ -29,6 +29,11 @@ ENTRIES={
  "Lactic acid (stereo A)":"C[C@H](O)C(=O)O","Lactic acid (stereo B)":"C[C@@H](O)C(=O)O","Lactic acid (unassigned)":"CC(O)C(=O)O",
  "Citric acid":"O=C(O)CC(O)(CC(=O)O)C(=O)O",
  "Bicarbonate":"O=C(O)[O-]","Carbonate":"O=C([O-])[O-]",
+ "Argon":"[Ar]","Sulfuric acid":"OS(=O)(=O)O","Bisulfate":"OS(=O)(=O)[O-]",
+ "Ethane":"CC","Propene":"C=CC","2-Phenylpropan-2-ol":"CC(O)(C)c1ccccc1",
+ "1-Phenylethanol":"CC(O)c1ccccc1","Diphenylmethanol":"OC(c1ccccc1)c1ccccc1",
+ "2-Methylbutan-2-ol":"CCC(C)(C)O","Butan-2-ol":"CCC(C)O","1-Phenylpropan-1-ol":"CCC(O)c1ccccc1",
+ "2-Methylpent-4-en-2-ol":"C=CCC(C)(C)O","Pent-4-en-2-ol":"C=CCC(C)O","1-Phenylbut-3-en-1-ol":"C=CCC(O)c1ccccc1",
 }
 PATTERNS={
  "phenol":"[OX2H]c","phenolate":"[O-]c","amine":"[NX3;!$(N-C=O)]",
@@ -60,7 +65,7 @@ for name,smiles in ENTRIES.items():
     (OUT/file).write_bytes(drawer.GetDrawingText())
     charge=Chem.GetFormalCharge(m)
     groups=[g for g,p in PATTERNS.items() if m.HasSubstructMatch(Chem.MolFromSmarts(p))]
-    data[name]={"smiles":canonical,"image":file,"groups":groups,"charge":charge,
+    data[name]={"smiles":canonical,"image":file,"groups":groups,"charge":charge,"formula":rdMolDescriptors.CalcMolFormula(m),"molar_mass_g_mol":round(Descriptors.MolWt(m),4),
                 "logp_estimate":round(Crippen.MolLogP(m),3) if charge==0 and len(Chem.GetMolFrags(m))==1 and any(a.GetAtomicNum()==6 for a in m.GetAtoms()) else None}
 (OUT/"catalog.json").write_text(json.dumps({"generator":f"RDKit {rdBase.rdkitVersion}","molecules":data},indent=2),encoding="utf-8")
 # Regression: opposite specified stereoisomers are distinct, and absence stays absent.

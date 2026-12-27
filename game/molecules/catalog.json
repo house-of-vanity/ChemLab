@@ -9,6 +9,8 @@
         "aromatic ring"
       ],
       "charge": 0,
+      "formula": "C6H6O",
+      "molar_mass_g_mol": 94.113,
       "logp_estimate": 1.392
     },
     "Phenolate": {
@@ -19,6 +21,8 @@
         "aromatic ring"
       ],
       "charge": -1,
+      "formula": "C6H5O-",
+      "molar_mass_g_mol": 93.105,
       "logp_estimate": null
     },
     "EDTA": {
@@ -30,6 +34,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C10H16N2O8",
+      "molar_mass_g_mol": 292.244,
       "logp_estimate": -2.071
     },
     "Acetone": {
@@ -40,6 +46,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C3H6O",
+      "molar_mass_g_mol": 58.08,
       "logp_estimate": 0.595
     },
     "Acetone enol": {
@@ -49,6 +57,8 @@
         "alkene"
       ],
       "charge": 0,
+      "formula": "C3H6O",
+      "molar_mass_g_mol": 58.08,
       "logp_estimate": 1.078
     },
     "Acetone enolate": {
@@ -58,6 +68,8 @@
         "alkene"
       ],
       "charge": -1,
+      "formula": "C3H5O-",
+      "molar_mass_g_mol": 57.072,
       "logp_estimate": null
     },
     "Ethyl acetoacetate": {
@@ -70,6 +82,8 @@
         "ether"
       ],
       "charge": 0,
+      "formula": "C6H10O3",
+      "molar_mass_g_mol": 130.143,
       "logp_estimate": 0.529
     },
     "Ethyl acetoacetate enol": {
@@ -81,6 +95,8 @@
         "alkene"
       ],
       "charge": 0,
+      "formula": "C6H10O3",
+      "molar_mass_g_mol": 130.143,
       "logp_estimate": 1.011
     },
     "Ethyl acetoacetate enolate": {
@@ -92,6 +108,8 @@
         "alkene"
       ],
       "charge": -1,
+      "formula": "C6H9O3-",
+      "molar_mass_g_mol": 129.135,
       "logp_estimate": null
     },
     "Benzaldehyde": {
@@ -102,6 +120,8 @@
         "aromatic ring"
       ],
       "charge": 0,
+      "formula": "C7H6O",
+      "molar_mass_g_mol": 106.124,
       "logp_estimate": 1.499
     },
     "Glycine": {
@@ -113,6 +133,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C2H5NO2",
+      "molar_mass_g_mol": 75.067,
       "logp_estimate": -0.97
     },
     "Glycine cation": {
@@ -123,6 +145,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 1,
+      "formula": "C2H6NO2+",
+      "molar_mass_g_mol": 76.075,
       "logp_estimate": null
     },
     "Glycine zwitterion": {
@@ -133,6 +157,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C2H5NO2",
+      "molar_mass_g_mol": 75.067,
       "logp_estimate": -3.022
     },
     "Glycine anion": {
@@ -144,6 +170,8 @@
         "carbonyl alpha-H"
       ],
       "charge": -1,
+      "formula": "C2H4NO2-",
+      "molar_mass_g_mol": 74.059,
       "logp_estimate": null
     },
     "Water": {
@@ -151,6 +179,8 @@
       "image": "water.png",
       "groups": [],
       "charge": 0,
+      "formula": "H2O",
+      "molar_mass_g_mol": 18.015,
       "logp_estimate": null
     },
     "Acetic acid": {
@@ -161,6 +191,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C2H4O2",
+      "molar_mass_g_mol": 60.052,
       "logp_estimate": 0.091
     },
     "Ethanol": {
@@ -170,6 +202,8 @@
         "alcohol"
       ],
       "charge": 0,
+      "formula": "C2H6O",
+      "molar_mass_g_mol": 46.069,
       "logp_estimate": -0.001
     },
     "Ethyl acetate": {
@@ -181,6 +215,8 @@
         "ether"
       ],
       "charge": 0,
+      "formula": "C4H8O2",
+      "molar_mass_g_mol": 88.106,
       "logp_estimate": 0.569
     },
     "Ammonia": {
@@ -190,6 +226,8 @@
         "amine"
       ],
       "charge": 0,
+      "formula": "H3N",
+      "molar_mass_g_mol": 17.031,
       "logp_estimate": null
     },
     "Ammonium": {
@@ -197,6 +235,8 @@
       "image": "ammonium.png",
       "groups": [],
       "charge": 1,
+      "formula": "H4N+",
+      "molar_mass_g_mol": 18.039,
       "logp_estimate": null
     },
     "Carbon dioxide": {
@@ -204,6 +244,8 @@
       "image": "carbon_dioxide.png",
       "groups": [],
       "charge": 0,
+      "formula": "CO2",
+      "molar_mass_g_mol": 44.009,
       "logp_estimate": -0.584
     },
     "Hydrochloric acid": {
@@ -211,6 +253,8 @@
       "image": "hydrochloric_acid.png",
       "groups": [],
       "charge": 0,
+      "formula": "HCl",
+      "molar_mass_g_mol": 36.461,
       "logp_estimate": null
     },
     "Chloride": {
@@ -218,6 +262,8 @@
       "image": "chloride.png",
       "groups": [],
       "charge": -1,
+      "formula": "Cl-",
+      "molar_mass_g_mol": 35.453,
       "logp_estimate": null
     },
     "Sodium hydroxide": {
@@ -225,6 +271,8 @@
       "image": "sodium_hydroxide.png",
       "groups": [],
       "charge": 0,
+      "formula": "HNaO",
+      "molar_mass_g_mol": 39.997,
       "logp_estimate": null
     },
     "Sulfate": {
@@ -232,6 +280,8 @@
       "image": "sulfate.png",
       "groups": [],
       "charge": -2,
+      "formula": "O4S-2",
+      "molar_mass_g_mol": 96.063,
       "logp_estimate": null
     },
     "Sodium chloride": {
@@ -239,6 +289,8 @@
       "image": "sodium_chloride.png",
       "groups": [],
       "charge": 0,
+      "formula": "ClNa",
+      "molar_mass_g_mol": 58.443,
       "logp_estimate": null
     },
     "Sodium": {
@@ -246,6 +298,8 @@
       "image": "sodium.png",
       "groups": [],
       "charge": 1,
+      "formula": "Na+",
+      "molar_mass_g_mol": 22.99,
       "logp_estimate": null
     },
     "Hydroxide": {
@@ -253,6 +307,8 @@
       "image": "hydroxide.png",
       "groups": [],
       "charge": -1,
+      "formula": "HO-",
+      "molar_mass_g_mol": 17.007,
       "logp_estimate": null
     },
     "Oxygen": {
@@ -260,6 +316,8 @@
       "image": "oxygen.png",
       "groups": [],
       "charge": 0,
+      "formula": "O2",
+      "molar_mass_g_mol": 31.998,
       "logp_estimate": null
     },
     "Nitrogen": {
@@ -267,6 +325,8 @@
       "image": "nitrogen.png",
       "groups": [],
       "charge": 0,
+      "formula": "N2",
+      "molar_mass_g_mol": 28.014,
       "logp_estimate": null
     },
     "Iron": {
@@ -274,6 +334,8 @@
       "image": "iron.png",
       "groups": [],
       "charge": 0,
+      "formula": "Fe",
+      "molar_mass_g_mol": 55.845,
       "logp_estimate": null
     },
     "Magnesium": {
@@ -281,6 +343,8 @@
       "image": "magnesium.png",
       "groups": [],
       "charge": 0,
+      "formula": "Mg",
+      "molar_mass_g_mol": 24.305,
       "logp_estimate": null
     },
     "Iodine": {
@@ -288,6 +352,8 @@
       "image": "iodine.png",
       "groups": [],
       "charge": 0,
+      "formula": "I2",
+      "molar_mass_g_mol": 253.808,
       "logp_estimate": null
     },
     "Glycerol": {
@@ -297,6 +363,8 @@
         "alcohol"
       ],
       "charge": 0,
+      "formula": "C3H8O3",
+      "molar_mass_g_mol": 92.094,
       "logp_estimate": -1.668
     },
     "Benzene": {
@@ -306,6 +374,8 @@
         "aromatic ring"
       ],
       "charge": 0,
+      "formula": "C6H6",
+      "molar_mass_g_mol": 78.114,
       "logp_estimate": 1.687
     },
     "Toluene": {
@@ -315,6 +385,8 @@
         "aromatic ring"
       ],
       "charge": 0,
+      "formula": "C7H8",
+      "molar_mass_g_mol": 92.141,
       "logp_estimate": 1.995
     },
     "Methyl chloride": {
@@ -322,6 +394,8 @@
       "image": "methyl_chloride.png",
       "groups": [],
       "charge": 0,
+      "formula": "CH3Cl",
+      "molar_mass_g_mol": 50.488,
       "logp_estimate": 0.855
     },
     "Aluminium chloride": {
@@ -329,6 +403,8 @@
       "image": "aluminium_chloride.png",
       "groups": [],
       "charge": 0,
+      "formula": "AlCl3",
+      "molar_mass_g_mol": 133.341,
       "logp_estimate": null
     },
     "Bromobenzene": {
@@ -338,6 +414,8 @@
         "aromatic ring"
       ],
       "charge": 0,
+      "formula": "C6H5Br",
+      "molar_mass_g_mol": 157.01,
       "logp_estimate": 2.449
     },
     "Bromoethane": {
@@ -345,6 +423,8 @@
       "image": "bromoethane.png",
       "groups": [],
       "charge": 0,
+      "formula": "C2H5Br",
+      "molar_mass_g_mol": 108.966,
       "logp_estimate": 1.401
     },
     "Allyl bromide": {
@@ -354,6 +434,8 @@
         "alkene"
       ],
       "charge": 0,
+      "formula": "C3H5Br",
+      "molar_mass_g_mol": 120.977,
       "logp_estimate": 1.567
     },
     "Acetaldehyde": {
@@ -364,6 +446,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C2H4O",
+      "molar_mass_g_mol": 44.053,
       "logp_estimate": 0.205
     },
     "THF": {
@@ -373,6 +457,8 @@
         "ether"
       ],
       "charge": 0,
+      "formula": "C4H8O",
+      "molar_mass_g_mol": 72.107,
       "logp_estimate": 0.797
     },
     "Diethyl ether": {
@@ -382,6 +468,8 @@
         "ether"
       ],
       "charge": 0,
+      "formula": "C4H10O",
+      "molar_mass_g_mol": 74.123,
       "logp_estimate": 1.043
     },
     "Benzalacetone": {
@@ -394,6 +482,8 @@
         "alkene"
       ],
       "charge": 0,
+      "formula": "C10H10O",
+      "molar_mass_g_mol": 146.189,
       "logp_estimate": 2.289
     },
     "Dibenzalacetone": {
@@ -405,6 +495,8 @@
         "alkene"
       ],
       "charge": 0,
+      "formula": "C17H14O",
+      "molar_mass_g_mol": 234.298,
       "logp_estimate": 3.982
     },
     "Lactic acid (stereo A)": {
@@ -416,6 +508,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C3H6O3",
+      "molar_mass_g_mol": 90.078,
       "logp_estimate": -0.548
     },
     "Lactic acid (stereo B)": {
@@ -427,6 +521,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C3H6O3",
+      "molar_mass_g_mol": 90.078,
       "logp_estimate": -0.548
     },
     "Lactic acid (unassigned)": {
@@ -438,6 +534,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C3H6O3",
+      "molar_mass_g_mol": 90.078,
       "logp_estimate": -0.548
     },
     "Citric acid": {
@@ -449,6 +547,8 @@
         "carbonyl alpha-H"
       ],
       "charge": 0,
+      "formula": "C6H8O7",
+      "molar_mass_g_mol": 192.123,
       "logp_estimate": -1.248
     },
     "Bicarbonate": {
@@ -459,6 +559,8 @@
         "carboxylate"
       ],
       "charge": -1,
+      "formula": "CHO3-",
+      "molar_mass_g_mol": 61.016,
       "logp_estimate": null
     },
     "Carbonate": {
@@ -468,7 +570,163 @@
         "carboxylate"
       ],
       "charge": -2,
+      "formula": "CO3-2",
+      "molar_mass_g_mol": 60.008,
       "logp_estimate": null
+    },
+    "Argon": {
+      "smiles": "[Ar]",
+      "image": "argon.png",
+      "groups": [],
+      "charge": 0,
+      "formula": "Ar",
+      "molar_mass_g_mol": 39.948,
+      "logp_estimate": null
+    },
+    "Sulfuric acid": {
+      "smiles": "O=S(=O)(O)O",
+      "image": "sulfuric_acid.png",
+      "groups": [],
+      "charge": 0,
+      "formula": "H2O4S",
+      "molar_mass_g_mol": 98.079,
+      "logp_estimate": null
+    },
+    "Bisulfate": {
+      "smiles": "O=S(=O)([O-])O",
+      "image": "bisulfate.png",
+      "groups": [],
+      "charge": -1,
+      "formula": "HO4S-",
+      "molar_mass_g_mol": 97.071,
+      "logp_estimate": null
+    },
+    "Ethane": {
+      "smiles": "CC",
+      "image": "ethane.png",
+      "groups": [],
+      "charge": 0,
+      "formula": "C2H6",
+      "molar_mass_g_mol": 30.07,
+      "logp_estimate": 1.026
+    },
+    "Propene": {
+      "smiles": "C=CC",
+      "image": "propene.png",
+      "groups": [
+        "alkene"
+      ],
+      "charge": 0,
+      "formula": "C3H6",
+      "molar_mass_g_mol": 42.081,
+      "logp_estimate": 1.192
+    },
+    "2-Phenylpropan-2-ol": {
+      "smiles": "CC(C)(O)c1ccccc1",
+      "image": "2-phenylpropan-2-ol.png",
+      "groups": [
+        "alcohol",
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "formula": "C9H12O",
+      "molar_mass_g_mol": 136.194,
+      "logp_estimate": 1.914
+    },
+    "1-Phenylethanol": {
+      "smiles": "CC(O)c1ccccc1",
+      "image": "1-phenylethanol.png",
+      "groups": [
+        "alcohol",
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "formula": "C8H10O",
+      "molar_mass_g_mol": 122.167,
+      "logp_estimate": 1.74
+    },
+    "Diphenylmethanol": {
+      "smiles": "OC(c1ccccc1)c1ccccc1",
+      "image": "diphenylmethanol.png",
+      "groups": [
+        "alcohol",
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "formula": "C13H12O",
+      "molar_mass_g_mol": 184.238,
+      "logp_estimate": 2.768
+    },
+    "2-Methylbutan-2-ol": {
+      "smiles": "CCC(C)(C)O",
+      "image": "2-methylbutan-2-ol.png",
+      "groups": [
+        "alcohol"
+      ],
+      "charge": 0,
+      "formula": "C5H12O",
+      "molar_mass_g_mol": 88.15,
+      "logp_estimate": 1.167
+    },
+    "Butan-2-ol": {
+      "smiles": "CCC(C)O",
+      "image": "butan-2-ol.png",
+      "groups": [
+        "alcohol"
+      ],
+      "charge": 0,
+      "formula": "C4H10O",
+      "molar_mass_g_mol": 74.123,
+      "logp_estimate": 0.777
+    },
+    "1-Phenylpropan-1-ol": {
+      "smiles": "CCC(O)c1ccccc1",
+      "image": "1-phenylpropan-1-ol.png",
+      "groups": [
+        "alcohol",
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "formula": "C9H12O",
+      "molar_mass_g_mol": 136.194,
+      "logp_estimate": 2.13
+    },
+    "2-Methylpent-4-en-2-ol": {
+      "smiles": "C=CCC(C)(C)O",
+      "image": "2-methylpent-4-en-2-ol.png",
+      "groups": [
+        "alcohol",
+        "alkene"
+      ],
+      "charge": 0,
+      "formula": "C6H12O",
+      "molar_mass_g_mol": 100.161,
+      "logp_estimate": 1.333
+    },
+    "Pent-4-en-2-ol": {
+      "smiles": "C=CCC(C)O",
+      "image": "pent-4-en-2-ol.png",
+      "groups": [
+        "alcohol",
+        "alkene"
+      ],
+      "charge": 0,
+      "formula": "C5H10O",
+      "molar_mass_g_mol": 86.134,
+      "logp_estimate": 0.943
+    },
+    "1-Phenylbut-3-en-1-ol": {
+      "smiles": "C=CCC(O)c1ccccc1",
+      "image": "1-phenylbut-3-en-1-ol.png",
+      "groups": [
+        "alcohol",
+        "aromatic ring",
+        "alkene"
+      ],
+      "charge": 0,
+      "formula": "C10H12O",
+      "molar_mass_g_mol": 148.205,
+      "logp_estimate": 2.296
     }
   }
 }

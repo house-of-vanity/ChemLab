@@ -24,7 +24,7 @@ pub const NAOH_DIFFUSIVITY_M2_S: f64 = 2e-9;
 const NAOH_SOLUBILITY_MOL_KG: f64 = 27.25;
 const NAOH_MOLAR_VOLUME_M3: f64 = 0.040 / 2100.;
 /// Reduced spherical diffusion-limited dissolution model; not measured pellet kinetics.
-fn solid_dissolution_rate(remaining: f64, concentration: f64, temp: f64, stir: f64, y: f64) -> f64 {
+pub fn solid_dissolution_rate(remaining: f64, concentration: f64, temp: f64, stir: f64, y: f64) -> f64 {
     let radius = (3. * remaining * NAOH_MOLAR_VOLUME_M3 / (4. * std::f64::consts::PI)).cbrt();
     let mobility = water_mobility_factor(temp);
     let d = NAOH_DIFFUSIVITY_M2_S * mobility;

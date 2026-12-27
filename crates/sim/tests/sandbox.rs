@@ -1,0 +1,89 @@
+use chemlab_sim::sandbox::*;
+fn near(a:f64,b:f64,t:f64){assert!((a-b).abs()<=t,"{a} != {b}, tolerance {t}");}
+fn total(w:&Sandbox,s:&str)->f64{w.vessels.values().map(|v|v.inv.total(s)).sum::<f64>()+w.boundary.get(s).copied().unwrap_or(0.)}
+#[test]
+fn gas_ports_pressure_and_vacuum_are_conservative(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.closure(a,Closure::Sealed);w.closure(b,Closure::Vacuum);
+ assert!(!w.connect(a,0,b,2));assert!(!w.connect(a,0,a,1));assert!(w.connect(a,0,b,0));assert!(!w.connect(a,0,b,1));
+ assert_eq!(w.vessels[&b].gas_pressure(),0.);
+ for _ in 0..40{w.step(0.5);}
+ near(w.vessels[&a].gas_pressure(),w.vessels[&b].gas_pressure(),0.0001);
+ for s in AIR{near(total(&w,s),0.,1e-10);}
+ assert!(w.vessels[&b].inv.get("Nitrogen",Phase::Gas)>0.);
+}
+#[test]
+fn transfer_capacity_and_air_contamination(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Tube).unwrap();
+ w.add(a,"Water",Phase::Liquid,150.*WATER_MMOL_PER_ML);
+ w.closure(a,Closure::Sealed);w.closure(b,Closure::Vacuum);
+ assert_eq!(w.transfer_liquid(a,b,200.),0.);
+ assert!(w.connect(a,2,b,2));let moved=w.transfer_liquid(a,b,200.);
+ assert!(moved>44.9&&moved<=45.01);assert!(w.vessels[&b].volume()<50.);
+ near(w.vessels[&a].water_ml()+w.vessels[&b].water_ml(),150.,1e-9);
+ assert!(w.vessels[&b].inv.get("Oxygen",Phase::Gas)>0.);
+ near(total(&w,"Water"),0.,1e-9);near(total(&w,"Oxygen"),0.,1e-9);
+ assert_eq!(w.vessels[&a].closure,Closure::Sealed);
+}
+#[test]
+fn vacuum_transfer_stays_gas_free_and_open_pour_introduces_air(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ for id in [a,b]{w.closure(id,Closure::Vacuum);}
+ w.add(a,"Water",Phase::Liquid,40.*WATER_MMOL_PER_ML);assert!(w.connect(a,2,b,2));
+ near(w.transfer_liquid(a,b,10.),10.,1e-10);assert_eq!(w.vessels[&b].gas_pressure(),0.);
+ near(w.pour_open(a,b,5.),5.,1e-10);assert!(w.vessels[&b].gas_pressure()>0.);
+ assert_eq!(w.vessels[&b].closure,Closure::Open);
+ near(total(&w,"Water"),0.,1e-9);near(total(&w,"Nitrogen"),0.,1e-9);
+}
+#[test]
+fn local_addition_and_pump_conserve_and_spread(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();let b=w.add_vessel(VesselKind::Beaker).unwrap();
+ for id in [a,b]{w.closure(id,Closure::Vacuum);w.add(id,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);}
+ w.add(a,"Hydrochloric acid",Phase::Liquid,0.02);
+ assert!(w.connect(a,2,b,2));
+ let moved=w.transfer_liquid(a,b,20.);near(moved,20.,1e-10);
+ let before=w.vessels[&b].field.values["Hydrochloric acid"].iter().copied().fold(0.,f32::max);
+ w.vessels.get_mut(&b).unwrap().stir=1.;
+ for _ in 0..10{w.step(0.1);}
+ let v=&w.vessels[&b];let after=v.field.values["Hydrochloric acid"].iter().copied().fold(0.,f32::max);
+ assert!(after<before);
+ near(v.field.total("Hydrochloric acid"),v.inv.get("Hydrochloric acid",Phase::Liquid),1e-7);
+ near(total(&w,"Hydrochloric acid"),0.,1e-10);
+ near(total(&w,"Water"),0.,1e-8);
+}
+#[test]
+fn evaluated_salt_solubility_reused_by_any_vessel(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();
+ w.closure(a,Closure::Sealed);w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ w.add(a,"Sodium chloride",Phase::Solid,900.);
+ for _ in 0..60{w.step(1.);}
+ let v=&w.vessels[&a];let ratio=v.inv.get("Sodium chloride",Phase::Liquid)*0.05844277/v.water_ml();
+ near(100.*ratio/(1.+ratio),26.46,0.02);
+ near(v.salt.total_kg()*1000.,v.crystal_mass_g(),1e-8);
+ near(total(&w,"Sodium chloride"),0.,1e-8);
+}
+#[test]
+fn water_open_pressure_and_air_solubility(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ for _ in 0..160{w.step(1.);}
+ let v=&w.vessels[&a];near(v.gas_pressure(),101.325,0.015);
+ let p_o2_kpa=v.inv.get("Oxygen",Phase::Gas)*8.314462618*298.15/v.headspace();
+ let measured=0.0013*1e-5*v.water_ml()*1000.*p_o2_kpa;
+ near(v.inv.get("Oxygen",Phase::Liquid),measured,2e-4);
+ near(total(&w,"Oxygen"),0.,1e-9);
+ near(total(&w,"Water"),0.,1e-8);
+}
+#[test]
+fn pure_water_and_dilute_charge_balance(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();
+ w.closure(a,Closure::Vacuum);w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ near(w.vessels[&a].ph.unwrap(),7.,1e-6);
+ w.add(a,"Hydrochloric acid",Phase::Liquid,0.01);near(w.vessels[&a].ph.unwrap(),4.,1e-3);
+}
+#[test]
+fn water_bulk_modulus_is_small_and_finite(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();w.closure(a,Closure::Sealed);
+ w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ let before=w.vessels[&a].volume();w.add(a,"Nitrogen",Phase::Gas,20.);
+ let after=w.vessels[&a].volume();assert!(after<before && before-after<0.1);
+}
