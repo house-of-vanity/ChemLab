@@ -7,6 +7,8 @@ const CAT=preload("res://molecule_catalog.gd")
 const PRESETS=preload("res://sandbox_presets.gd")
 const HOSE=preload("res://lab_hose.gd")
 const LABWARE=preload("res://labware_models.gd")
+const MOTION=preload("res://lab_motion.gd")
+const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
@@ -183,6 +185,10 @@ func _ready():
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-review-smoke" in args:review_smoke.call_deferred()
 	elif "--sandbox-review-preview" in args:review_preview.call_deferred()
+	elif "--sandbox-motion-smoke" in args:motion_smoke.call_deferred()
+	elif "--sandbox-motion-preview" in args:motion_preview.call_deferred()
+	elif "--sandbox-valve-smoke" in args:valve_smoke.call_deferred()
+	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -267,13 +273,10 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var plug=cyl(root,.075,.16,Vector3(0,h+.18,0),mat(Color("c49858"),.32))
 	var plug_knob=sphere(plug,.10,Vector3(0,.085,0),mat(Color("deab65"),.33))
 	var entry_arrow=make_flow_arrow(root);entry_arrow.hide()
-	var condense_arrow=make_flow_arrow(root,Color("3aa8ff"));condense_arrow.hide()
+	var condense_arrow=make_flow_sleeve(root,Color("3aa8ff"),2.);condense_arrow.hide()
 	var condense_drip=sphere(root,.035,Vector3.ZERO,VIS.liquid(Color(.58,.8,.93,.6)));condense_drip.scale=Vector3(.65,1.3,.65);condense_drip.hide()
-	var motion_mesh=ImmediateMesh.new()
-	var motion_lines=add_mesh(root,motion_mesh,Vector3.ZERO,mat(Color("f22e32"),.35))
-	motion_lines.material_override.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	motion_lines.material_override.cull_mode=BaseMaterial3D.CULL_DISABLED
-	motion_lines.hide()
+	var motion_lines=MOTION.create_lanes(root);motion_lines.hide()
+	var motion_label=text3(root,"",Vector3(0,h+1.0,0),.0052);motion_label.modulate=Color("fdd3d0");motion_label.hide()
 	var heater_node=Node3D.new();root.add_child(heater_node)
 	box(heater_node,Vector3(r*2.30,.18,r*2.25),Vector3(0,.04,0),mat(Color("27333b"),.5))
 	cyl(heater_node,r*.96,.07,Vector3(0,.15,0),mat(Color("aba9a1"),.42))
@@ -294,12 +297,12 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	for i in range(4):
 		var port=sphere(root,.115,offsets[i],mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
 	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;var sg=SphereMesh.new();sg.radius=.5;sg.height=1.;sg.radial_segments=12;sg.rings=6;sm.mesh=sg;sm.instance_count=32;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;root.add_child(solids)
-	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.46,0),.0065)
-	var read=text3(root,"",Vector3(0,h+.22,0),.0052);read.modulate=Color("b8d6e0")
-	var ph_badge=text3(root,"",Vector3(0,h+.76,0),.0048);ph_badge.hide()
-	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+.92,0);root.add_child(ph_strip);ph_strip.hide()
-	var forms_label=text3(root,"",Vector3(0,h+1.12,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.72,0),.0062);name.no_depth_test=true
+	var read=text3(root,"",Vector3(0,h+.48,0),.0052);read.modulate=Color("b8d6e0");read.no_depth_test=true
+	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
+	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
+	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -398,6 +401,8 @@ func _unhandled_input(event):
 				if vent_drag>=0:finish_vent()
 				dragging=false;pan_drag=false;note_drag=-1;return
 			if tool==0 and placement<0 and note_placement<0:
+				var valve=pick_valve(event.position)
+				if valve>=0:toggle_valve(valve);return
 				var v=pick_vent(event.position)
 				if v>=0:begin_vent(v,event.position);return
 			world_tap(event.position,true);return
@@ -435,6 +440,8 @@ func world_tap(pos:Vector2,from_mouse=false):
 		return
 	if tool==1:connect_port(pick_port(pos));return
 	if tool==0:
+		var valve=pick_valve(pos)
+		if valve>=0:toggle_valve(valve);return
 		var nh=note_hit(pos)
 		if nh.x>=0:
 			if nh.y==1:edit_note(nh.x)
@@ -463,35 +470,73 @@ func make_flow_arrow(parent:Node3D,color:Color=Color("f52238"))->Node3D:
 	var cone=CylinderMesh.new();cone.top_radius=0.;cone.bottom_radius=.052;cone.height=.115;cone.radial_segments=12
 	add_mesh(root,cone,Vector3(0,.095,0),red)
 	return root
+func make_flow_sleeve(parent:Node3D,color:Color,count:float=3.)->MeshInstance3D:
+	var sleeve=MeshInstance3D.new();parent.add_child(sleeve)
+	var m=ShaderMaterial.new();m.shader=HOSE_FLOW;m.set_shader_parameter("flow_color",color);m.set_shader_parameter("pattern_count",count);m.render_priority=2
+	sleeve.material_override=m;sleeve.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;sleeve.hide()
+	return sleeve
+func set_flow_path(sleeve:MeshInstance3D,pts:PackedVector3Array,radius:float):
+	sleeve.mesh=HOSE.tube(pts,radius,8)
+	var length=0.
+	for i in range(1,pts.size()):length+=pts[i].distance_to(pts[i-1])
+	sleeve.material_override.set_shader_parameter("path_uv_length",length/maxf(.0001,radius*TAU))
+func make_valve(parent:Node3D)->Dictionary:
+	var root=Node3D.new();parent.add_child(root)
+	var body=mat(Color("38505b"),.35);cyl(root,.10,.26,Vector3.ZERO,body)
+	var pivot=Node3D.new();pivot.position=Vector3(0,0,.13);root.add_child(pivot)
+	var handle=box(pivot,Vector3(.10,.36,.065),Vector3.ZERO,mat(Color("73d6a7"),.3));handle.material_override.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	var label3=text3(root,"OPEN",Vector3.ZERO,.0052);label3.no_depth_test=true
+	return {"root":root,"pivot":pivot,"handle":handle,"label":label3}
+func update_valve(n:Dictionary,opened:bool):
+	var data:Dictionary=n["valve"];data["pivot"].rotation.z=0. if opened else PI*.5
+	data["handle"].material_override.albedo_color=Color("6dd99a") if opened else Color("ef6471")
+	data["label"].text="OPEN" if opened else "CLOSED";data["label"].modulate=Color("9cebc2") if opened else Color("ffc0c4")
+	data["label"].global_position=data["root"].global_position+Vector3.UP*.27
+func pick_valve(screen:Vector2)->int:
+	var closest=22.;var result=-1
+	for n in hose_nodes.values():
+		var valve:Node3D=n["valve"]["root"]
+		if camera.is_position_behind(valve.global_position):continue
+		var point=camera.unproject_position(valve.global_position)
+		var d=point.distance_to(screen)
+		if d<closest:closest=d;result=int(n["idx"])
+	return result
+func toggle_valve(idx:int):
+	var values:PackedInt32Array=world.link_valves()
+	if idx<0 or idx>=values.size():return
+	var opened=values[idx]==0
+	if world.set_valve(idx,opened):
+		refresh_links(true);update_hose_motion(0.);update_transfer_preview()
+		message("Valve opened" if opened else "Valve closed - link retained")
+func liquid_tube_exists(a:int,b:int)->bool:
+	var links:PackedFloat32Array=world.links()
+	for i in range(0,links.size(),5):
+		if links[i+1]>=2. and ((int(links[i])==a and int(links[i+2])==b) or (int(links[i])==b and int(links[i+2])==a)):return true
+	return false
 func update_hose_motion(delta:float):
-	var links:PackedFloat32Array=world.links();var rates:PackedFloat32Array=world.link_flows()
+	var links:PackedFloat32Array=world.links();var rates:PackedFloat32Array=world.link_flows();var valves:PackedInt32Array=world.link_valves()
 	for i in range(0,links.size(),5):
 		var a=int(links[i]);var pa=int(links[i+1]);var b=int(links[i+2]);var pb=int(links[i+3]);var key="%d:%d-%d:%d"%[a,pa,b,pb]
 		if not hose_nodes.has(key):continue
-		var n=hose_nodes[key];var idx=int(i/5)*2
+		var n=hose_nodes[key];var idx=int(i/5)*2;var opened=valves[int(i/5)]!=0
 		var gas=pa<2;var flow=float(rates[idx if gas else idx+1])
-		# A manual sealed transfer is shown only while actual matter was accepted.
-		if not gas:
+		if not gas and opened:
 			for j in flow_jobs:
 				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:flow+=float(j.get("accepted_rate",0.))
 				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:flow-=float(j.get("accepted_rate",0.))
-		var marker:Node3D=n["marker"]
-		marker.visible=view_layer==5 and absf(flow)>(.0001 if gas else .0003)
-		if not marker.visible:continue
-		var pts:PackedVector3Array=n["tube"].get_meta("hose_spine",PackedVector3Array())
-		if pts.size()<2:marker.hide();continue
+		var sleeve:MeshInstance3D=n["sleeve"]
+		sleeve.visible=view_layer==5 and opened and absf(flow)>(.0001 if gas else .0003)
+		if not sleeve.visible:continue
+		var relative=clampf(log(1.+absf(flow)*(20. if gas else 50.))*.45,.09,1.)
 		var speed=.11+.35*log(1.+absf(flow)*(10. if gas else 20.))
 		if not paused:n["phase"]=fposmod(float(n["phase"])+delta*rate*speed*signf(flow),1.)
-		var pos=float(n["phase"])*float(pts.size()-1);var k=clampi(int(pos),0,pts.size()-2)
-		var direction=(pts[k+1]-pts[k]).normalized()*signf(flow)
-		marker.position=pts[k].lerp(pts[k+1],pos-float(k))+Vector3.UP*.09
-		marker.scale=Vector3.ONE*clampf(.55+log(1.+absf(flow)*(10. if gas else 20.))*.3,.55,1.5)
-		if direction.length_squared()>.001:marker.basis=Basis(Quaternion(Vector3.UP,direction))
+		var sm:ShaderMaterial=sleeve.material_override
+		sm.set_shader_parameter("phase",float(n["phase"]));sm.set_shader_parameter("direction",signf(flow));sm.set_shader_parameter("strength",relative)
 func port_axis(id:int,port:int)->Vector3:
 	if int(nodes[id]["kind"])==4:return Vector3.LEFT if port in [0,2] else Vector3.RIGHT
 	return Vector3.UP if port<2 else (Vector3.LEFT if port==2 else Vector3.RIGHT)
 func refresh_links(update_ui=true):
-	var links:PackedFloat32Array=world.links()
+	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
 	var old=-1;var keep={}
 	if link_select!=null and link_select.selected>=0:old=link_select.get_item_id(link_select.selected)
 	if update_ui and link_select!=null:link_select.clear()
@@ -508,13 +553,20 @@ func refresh_links(update_ui=true):
 			var fittings=mat(Color("779199"),.28)
 			var ca=HOSE.collar(root,start,da,fittings,.065);var cb=HOSE.collar(root,end,db,fittings,.065)
 			var drain=pa>=2 and (int(nodes[a]["kind"])==4 or int(nodes[b]["kind"])==4)
-			var marker=make_flow_arrow(root,Color("3aa8ff") if drain else Color("f52238"));marker.hide()
-			hose_nodes[key]={"root":root,"tube":tube,"a":ca,"b":cb,"marker":marker,"phase":0.}
-		var n=hose_nodes[key]
+			var sleeve=make_flow_sleeve(root,Color("3aa8ff") if drain else Color("f52238"))
+			var valve=make_valve(root)
+			hose_nodes[key]={"root":root,"tube":tube,"a":ca,"b":cb,"sleeve":sleeve,"valve":valve,"phase":0.,"idx":int(i/5)}
+		var n=hose_nodes[key];n["idx"]=int(i/5)
 		if HOSE.update_hose(n["tube"],start,end,da,db,.065):
 			n["a"].position=start+da*.04;n["a"].basis=Basis(Quaternion(Vector3.UP,da))
 			n["b"].position=end+db*.04;n["b"].basis=Basis(Quaternion(Vector3.UP,db))
-		if update_ui and link_select!=null:link_select.add_item("%s %d-%d"%["Gas" if pa<2 else "Liquid",a+1,b+1],int(i/5))
+			var pts:PackedVector3Array=n["tube"].get_meta("hose_spine")
+			set_flow_path(n["sleeve"],pts,.037)
+			if pts.size()>2:
+				var k=int(pts.size()/2);var axis=(pts[k+1]-pts[k-1]).normalized()
+				n["valve"]["root"].position=pts[k];n["valve"]["root"].basis=Basis(Quaternion(Vector3.UP,axis))
+		var opened=valves[int(i/5)]!=0;update_valve(n,opened)
+		if update_ui and link_select!=null:link_select.add_item("%s %d-%d | %s"%["Gas" if pa<2 else "Liquid",a+1,b+1,"Open" if opened else "Closed"],int(i/5))
 	for key in hose_nodes.keys():
 		if not keep.has(key):hose_nodes[key]["root"].queue_free();hose_nodes.erase(key)
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
@@ -560,6 +612,8 @@ func build_ui():
 	var pump_row=HBoxContainer.new();link_controls.add_child(pump_row);pump_rate=spin(pump_row,-20.,20.,1.,5.)
 	pump_button=button(pump_row,"Set flow",func():
 		if link_select.selected>=0:message("Pump configured" if world.pump(link_select.get_selected_id(),pump_rate.value) else "Liquid tubes only"))
+	button(link_controls,"Open / close valve",func():
+		if link_select.selected>=0:toggle_valve(link_select.get_selected_id()))
 	button(link_controls,"Disconnect tube",func():
 		if link_select.selected>=0:world.disconnect_link(link_select.get_selected_id());refresh_links();message("Disconnected"))
 	gesture_help=label(parts,"Right drag: orbit · middle drag: pan",12,Color("9db7c9"))
@@ -758,7 +812,7 @@ func update_transfer_preview():
 	transfer_all=float(a.get("liquid_ml",0.))
 	open_fit=world.transfer_limit(selected,int(b.get("id",-1)),false) if not b.is_empty() else 0.
 	transfer_fit=world.transfer_limit(selected,int(b.get("id",-1)),true) if sealed and connected else open_fit
-	transfer_mode_hint.text="Sealed tube available" if connected else "No liquid tube: open pour only"
+	transfer_mode_hint.text="Sealed tube available" if connected else ("Tube valve closed: open it first" if not b.is_empty() and liquid_tube_exists(selected,int(b.get("id",-1))) else "No liquid tube: open pour only")
 	if not sealed:transfer_mode_hint.text+=". Admits room air."
 	transfer_slider.max_value=maxf(.1,transfer_all);transfer_amount.max_value=maxf(.1,transfer_all)
 	var actual=minf(transfer_amount.value,transfer_fit)
@@ -767,14 +821,14 @@ func update_transfer_preview():
 func transfer_selected(sealed:bool):
 	if selected<0 or destinations.selected<0:message("Select origin and destination");return
 	var to=destinations.get_selected_id()
-	if sealed and not world.liquid_connected(selected,to):message("Connect a liquid tube first");return
+	if sealed and not world.liquid_connected(selected,to):message("Connect an open liquid tube first");return
 	start_pour(selected,to,minf(transfer_amount.value,transfer_fit),sealed)
 func message(t:String):
 	if feedback!=null:feedback.text=t
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
 	if layer_select!=null:layer_select.select(view_layer)
-	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red arrows: relative motion; decay after stop","Gas blue · liquid cyan · solid white"][view_layer]
+	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red arrows: estimated relative motion • Low/Mid/Top, no velocity units","Gas blue · liquid cyan · solid white"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -847,9 +901,9 @@ func refresh_world(rebuild=false):
 		n["vent_base"].visible=int(n["kind"])!=4
 		n["vent"].visible=int(n["kind"])!=4
 		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
-		n["motion_lines"].visible=view_layer==5 and visible_fill and active_motion>.002 and int(n["kind"])!=4
-		if n["motion_lines"].visible and absf(float(n["motion_height"])-y)>.006:
+		if view_layer==5 and visible_fill and active_motion>0. and int(n["kind"])!=4 and absf(float(n["motion_height"])-y)>.006:
 			n["motion_height"]=y;build_motion_lines(n,profile,bottom,y)
+		update_motion_appearance(n,d,0.)
 		n["heater"].visible=d["heat"] or float(d["stir"])>0.
 		n["lamp"].visible=d["heat"]
 		n["heat_status"].text=("%.1f / %.0f C"%[d["temperature"],d["target"]]) if d["heat"] else ("STIR %.0f%%"%(float(d["stir"])*100.))
@@ -919,44 +973,64 @@ func indicator_color(ph:float)->Color:
 func ph_color(value:float)->Color:
 	return Color(.9,.22,.11).lerp(Color(.12,.72,.35),value/7.) if value<7. else Color(.12,.72,.35).lerp(Color(.1,.3,.92),clampf((value-7.)/7.,0.,1.))
 func build_motion_lines(n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
-	var motion:ImmediateMesh=n["motion_lines"].mesh
-	motion.clear_surfaces();motion.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for line in 3:
-		var y=lerpf(bottom,top,.24+float(line)*.24)
-		var radius=GEOM.radius_at(profile,y)*(.53+.09*float(line))
-		var a0=float(line)*TAU/3.;var span=1.65
-		var width=minf(.023,radius*.18)
-		for j in 20:
-			var a=a0+span*float(j)/20.;var b=a0+span*float(j+1)/20.
-			var inner=radius-width;var outer=radius+width
-			var a1=Vector3(cos(a)*inner,y,sin(a)*inner);var a2=Vector3(cos(a)*outer,y,sin(a)*outer)
-			var b1=Vector3(cos(b)*inner,y,sin(b)*inner);var b2=Vector3(cos(b)*outer,y,sin(b)*outer)
-			for v in [a1,a2,b1,b1,a2,b2]:motion.surface_add_vertex(v)
-		var at=a0+span
-		var tip=at+.23
-		motion.surface_add_vertex(Vector3(cos(at)*(radius-width*3.5),y,sin(at)*(radius-width*3.5)))
-		motion.surface_add_vertex(Vector3(cos(at)*(radius+width*3.5),y,sin(at)*(radius+width*3.5)))
-		motion.surface_add_vertex(Vector3(cos(tip)*radius,y,sin(tip)*radius))
-	motion.surface_end()
-func update_condensing(n:Dictionary,d:Dictionary,dt:float):
-	# Illustrative wall deposition direction; a bulk condensation solver is
-	# not a spatial wall-film CFD model. The real net rate controls visibility.
-	var amount=maxf(0.,float(d.get("condensing",0.)))
-	var arrow:Node3D=n["condense_arrow"];var drop:Node3D=n["condense_drip"]
-	arrow.visible=view_layer==5 and amount>.0001
-	drop.visible=view_layer==0 and amount>.0001
-	if not arrow.visible and not drop.visible:return
-	if not paused:n["condense_phase"]=fposmod(float(n["condense_phase"])+dt*rate*(.11+.42*log(1.+amount*20.)),1.)
-	var t=float(n["condense_phase"]);var p:Vector3;var direction:Vector3
+	var lanes=n["motion_lines"].get_children()
+	for i in lanes.size():
+		var y=lerpf(bottom,top,float(MOTION.HEIGHTS[i]))
+		var radius=GEOM.radius_at(profile,y)*(.55+.08*float(i))
+		MOTION.build_arc(lanes[i],y,radius,i,GEOM.radius_at(profile,y)*.96)
+func update_motion_appearance(n:Dictionary,d:Dictionary,dt:float):
+	var levels=MOTION.profile(float(d["swirl"]),float(d["turnover"]))
+	var active=view_layer==5 and float(n["drawn_fill"])>0. and int(n["kind"])!=4
+	var lanes=n["motion_lines"].get_children()
+	var any=false
+	for i in lanes.size():
+		var lane:MeshInstance3D=lanes[i];var activity=float(levels[i]);var alpha=MOTION.opacity(activity)
+		var tint=Color(1.,.13,.16,alpha);lane.material_override.albedo_color=tint
+		lane.visible=active and activity>0. and lane.mesh.get_surface_count()>0
+		any=any or lane.visible
+		if not paused and dt>0.:lane.rotation.y+=MOTION.angle_step(activity,dt*rate)
+	n["motion_lines"].visible=any
+	var readout:Label3D=n["motion_label"]
+	readout.visible=active and int(d["id"])==selected
+	if readout.visible:
+		# Display is relative to full drive, not measured metres per second.
+		readout.text="Motion estimate (relative)\nLow %.0f%%  |  Mid %.0f%%  |  Top %.0f%%"%[levels[0]*100.,levels[1]*100.,levels[2]*100.]
+		readout.position=Vector3(0,float(n["height"])+1.62 if n["ph_badge"].visible else float(n["height"])+1.02,0.)
+	if not paused and dt>0.:n["stir"].rotation.y+=MOTION.angle_step(float(d["swirl"]),dt*rate,12.)
+func build_condense_path(n:Dictionary)->PackedVector3Array:
+	var pts=PackedVector3Array()
 	if int(n["kind"])==4:
-		p=Vector3(lerpf(-1.1,1.1,t),lerpf(1.05,.77,t)-.08,0.)
-		direction=Vector3(1.,-.13,0.).normalized()
+		for i in 17:
+			var t=float(i)/16.
+			pts.append(Vector3(lerpf(-1.1,1.1,t),lerpf(1.05,.77,t)-.06,0.))
 	else:
-		var profile:PackedVector2Array=n["profile"];var y=lerpf(float(n["height"])*.84,maxf(float(n["level"]),profile[0].x)+.035,t)
-		var r=GEOM.radius_at(profile,y)*.92
-		p=Vector3(r*.65,y,r*.68);direction=Vector3.DOWN
-	arrow.position=p;arrow.basis=Basis(Quaternion(Vector3.UP,direction));drop.position=p
-	arrow.scale=Vector3.ONE*clampf(.55+log(1.+amount*30.)*.35,.55,1.6)
+		var profile:PackedVector2Array=n["profile"]
+		var hi=profile[-1].x-.035;var lo=maxf(float(n["level"]),profile[0].x)+.035
+		if hi-lo<.03:return pts
+		for i in 25:
+			var y=lerpf(hi,lo,float(i)/24.)
+			var r=maxf(0.,GEOM.radius_at(profile,y)-.036)
+			pts.append(Vector3(r*.65,y,r*.76))
+	return pts
+func update_condensing(n:Dictionary,d:Dictionary,dt:float):
+	# A wall-following visual proxy for the actual bulk net deposition.
+	# No wall/CFD solver is implied by these paths.
+	var amount=maxf(0.,float(d.get("condensing",0.)))
+	var sleeve:MeshInstance3D=n["condense_arrow"];var drop:Node3D=n["condense_drip"]
+	sleeve.visible=view_layer==5 and amount>.0001
+	drop.visible=view_layer==0 and amount>.0001
+	if not sleeve.visible and not drop.visible:return
+	if absf(float(n["condense_path_y"])-float(n["level"]))>.008 or n["condense_path"].is_empty():
+		n["condense_path_y"]=n["level"];n["condense_path"]=build_condense_path(n)
+		set_flow_path(sleeve,n["condense_path"],.012)
+	var pts:PackedVector3Array=n["condense_path"]
+	if pts.size()<2:sleeve.hide();drop.hide();return
+	if not paused:n["condense_phase"]=fposmod(float(n["condense_phase"])+dt*rate*(.11+.42*log(1.+amount*20.)),1.)
+	var t=float(n["condense_phase"]);var sm:ShaderMaterial=sleeve.material_override
+	sm.set_shader_parameter("phase",t);sm.set_shader_parameter("direction",1.)
+	sm.set_shader_parameter("strength",clampf(log(1.+amount*40.)*.55,0.,1.))
+	var kf=clampf(t,.05,.95)*float(pts.size()-1);var k=clampi(int(kf),0,pts.size()-2)
+	drop.position=pts[k].lerp(pts[k+1],kf-float(k))
 func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
 	var ph=float(d.get("ph",-1.))
 	var show=ph>=0. and (keys.has("Bromothymol blue") or keys.has("Glycine") or view_layer==2)
@@ -1021,9 +1095,7 @@ func _process(delta:float):
 		var d=row_for(id)
 		if not d.is_empty():
 			var n=nodes[id]
-			if not paused:
-				n["stir"].rotation.y+=delta*rate*float(d["swirl"])*12.
-				n["motion_lines"].rotation.y-=delta*rate*maxf(float(d["swirl"]),float(d["turnover"]))*2.2
+			update_motion_appearance(n,d,delta)
 			if id!=vent_drag:
 				var pos:Vector3=n["vent"].position
 				var target=Vector3(.32,float(n["height"])+.22,0.) if int(d["closure"])==0 else Vector3(0,float(n["height"])+.18,0.)
@@ -1307,7 +1379,7 @@ func start_dose(id:int,name:String,p:int,q:float)->bool:
 	message("Adding "+name+"…")
 	return true
 func start_pour(from:int,to:int,ml:float,sealed:bool):
-	if sealed and not world.liquid_connected(from,to):message("Connect a liquid tube first");return
+	if sealed and not world.liquid_connected(from,to):message("Connect an open liquid tube first");return
 	var limit:float=world.transfer_limit(from,to,sealed)
 	var q=minf(ml,limit)
 	if q<=0.:message("No transfer available — check capacity or connection");return
@@ -1366,6 +1438,88 @@ func preset_smoke():
 		for n in notes:ok=ok and not n["done"]
 	print("SANDBOX_PRESETS ",ok," count=",presets.size())
 	get_tree().quit(0 if ok else 2)
+func valve_smoke():
+	set_process(false);load_preset(5);set_layer(5)
+	var key="0:1-1:0";var n:Dictionary=hose_nodes[key];var vals:PackedInt32Array=world.link_valves()
+	var ok=vals.size()==2 and vals[0]==1
+	var click=camera.unproject_position(n["valve"]["root"].global_position)
+	ok=ok and pick_valve(click)==0
+	world_tap(click,false);vals=world.link_valves();ok=ok and vals[0]==0 and world.links().size()==10
+	var tip=n["valve"]["pivot"].rotation.z
+	ok=ok and absf(tip-PI*.5)<.00001
+	for _i in 10:world.step(.1)
+	update_hose_motion(.1);ok=ok and not n["sleeve"].visible and world.link_flows()[0]==0.
+	world_tap(click,false);vals=world.link_valves();ok=ok and vals[0]==1 and absf(n["valve"]["pivot"].rotation.z)<.00001
+	# Sleeves use the identical spine and a strictly smaller radius.
+	ok=ok and n["sleeve"].mesh.get_surface_count()==1
+	for kind in [0,1,2,3,4]:
+		load_preset(0);var id=place_vessel(kind,Vector3.ZERO)
+		world.dose(id,"Water",0,10./world.molar_volume("Water"));refresh_world(true)
+		var v=nodes[id];var pts=build_condense_path(v)
+		if kind!=4:
+			for pt in pts:
+				var rp=Vector2(pt.x,pt.z).length();ok=ok and rp<=GEOM.radius_at(v["profile"],pt.y)
+		ok=ok and pts.size()>1
+	print("SANDBOX_VALVE ",ok)
+	get_tree().quit(0 if ok else 2)
+func valve_preview():
+	set_process(false);load_preset(5);run_note(0);set_layer(5)
+	for _i in 80:world.step(.25)
+	refresh_world(true);update_hose_motion(.25)
+	for d in rows:update_condensing(nodes[int(d["id"])],d,.25)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-valve-open.png"))
+	toggle_valve(0);refresh_world(true)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-valve-closed.png"))
+	get_tree().quit(0)
+func motion_smoke():
+	set_process(false);load_preset(12);run_note(0)
+	for _i in 40:world.step(.1)
+	refresh_world(true)
+	var n=nodes[0];var d=row_for(0);var lanes=n["motion_lines"].get_children()
+	var before=MOTION.profile(d["swirl"],d["turnover"])
+	var ok=before[0]>before[1] and before[1]>before[2] and before[2]>0.
+	var start_rot=lanes[0].rotation.y;var bar_start=n["stir"].rotation.y
+	update_motion_appearance(n,d,.5)
+	ok=ok and lanes[0].rotation.y<start_rot and n["stir"].rotation.y<bar_start and absf(lanes[0].rotation.y)>absf(lanes[2].rotation.y)
+	var full_alpha=float(lanes[0].material_override.albedo_color.a)
+	var full_speed=MOTION.angle_step(before[0],.5)
+	world.equipment(0,false,25.,0.,true)
+	for _i in 40:world.step(.1)
+	refresh_world(true);d=row_for(0)
+	var slowing=MOTION.profile(d["swirl"],d["turnover"])
+	var slow_alpha=float(lanes[0].material_override.albedo_color.a)
+	var slow_speed=MOTION.angle_step(slowing[0],.5)
+	ok=ok and slowing[0]>0. and slowing[0]<before[0] and absf(slow_speed)<absf(full_speed) and slow_alpha<full_alpha
+	# Near-rest opacity approaches zero even before numeric inactivity.
+	for _i in 80:world.step(.2)
+	refresh_world(true)
+	var faint_alpha=float(lanes[0].material_override.albedo_color.a)
+	ok=ok and faint_alpha<full_alpha
+	for _i in 40:world.step(2.)
+	refresh_world(true)
+	for line in lanes:ok=ok and not line.visible and line.material_override.albedo_color.a==0.
+	ok=ok and not n["motion_lines"].visible and n["motion_label"].visible
+	print("MOTION_PROFILE ",before," -> ",slowing," Full/slow rotation ",full_speed,"/",slow_speed," alpha ",full_alpha,"/",slow_alpha,"/",faint_alpha)
+	print("SANDBOX_MOTION ",ok)
+	get_tree().quit(0 if ok else 2)
+func motion_preview():
+	set_process(false);load_preset(12);run_note(0)
+	for _i in 40:world.step(.1)
+	refresh_world(true)
+	zoom=9.;update_camera()
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-motion-on.png"))
+	world.equipment(0,false,25.,0.,true)
+	for _i in 40:world.step(.1);refresh_world(false);update_motion_appearance(nodes[0],row_for(0),.1)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-motion-slow.png"))
+	for _i in 40:world.step(2.)
+	refresh_world(true)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-motion-stop.png"))
+	get_tree().quit(0)
 func review_smoke():
 	set_process(false)
 	var ok=true
@@ -1516,6 +1670,7 @@ func handle_gesture(action:Dictionary):
 		"begin":
 			var point:Vector2=action["position"]
 			if tool==0 and placement<0 and note_placement<0:
+				if pick_valve(point)>=0:touch_move_id=-1;return
 				var v=pick_vent(point)
 				if v>=0:begin_vent(v,point);return
 				var nh=note_hit(point)

@@ -172,3 +172,34 @@ fn condensing_reports_actual_water_vapor_loss(){
  near(v.condensing_mmol_s*0.1,before-v.inv.get("Water",Phase::Gas),1e-10);
  near(total(&w,"Water"),0.,1e-9);
 }
+
+#[test]
+fn closing_gas_valve_blocks_flow_without_disconnect_and_reopening_resumes(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.add(a,"Nitrogen",Phase::Gas,1.);assert!(w.connect(a,0,b,0));assert!(w.links[0].open);
+ assert!(w.set_valve(0,false));assert!(!w.connect(a,0,b,1));assert_eq!(w.links.len(),1);
+ for _ in 0..10{w.step(0.2);}
+ assert_eq!(w.vessels[&b].inv.get("Nitrogen",Phase::Gas),0.);assert_eq!(w.links[0].last_gas_mmol_s,0.);
+ assert!(w.set_valve(0,true));w.step(0.1);
+ assert!(w.links[0].last_gas_mmol_s>0.);assert!(w.vessels[&b].inv.get("Nitrogen",Phase::Gas)>0.);
+ near(total(&w,"Nitrogen"),0.,1e-10);
+}
+#[test]
+fn closing_liquid_valve_blocks_pump_and_manual_sealed_transfer(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);assert!(w.connect(a,2,b,2));assert!(w.set_pump(0,10.));
+ assert!(w.set_valve(0,false));assert_eq!(w.transfer_limit(a,b,true),0.);assert_eq!(w.transfer_liquid(a,b,5.),0.);
+ for _ in 0..10{w.step(0.2);}
+ assert_eq!(w.vessels[&b].inv.total("Water"),0.);assert_eq!(w.links[0].last_liquid_ml_s,0.);
+ assert!(w.set_valve(0,true));w.step(0.1);assert!(w.links[0].last_liquid_ml_s>0.);assert!(w.vessels[&b].inv.total("Water")>0.);
+ let held=w.vessels[&b].inv.total("Water");assert!(w.set_valve(0,false));assert_eq!(w.links[0].last_liquid_ml_s,0.);
+ w.step(0.5);near(w.vessels[&b].inv.total("Water"),held,1e-9);near(total(&w,"Water"),0.,1e-8);
+}
+#[test]
+fn condenser_drains_only_through_open_valve(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Condenser).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.add(a,"Water",Phase::Liquid,2.*WATER_MMOL_PER_ML);assert!(w.connect(a,3,b,2));
+ assert!(w.set_valve(0,false));w.step(0.5);assert_eq!(w.vessels[&b].inv.total("Water"),0.);
+ assert!(w.set_valve(0,true));w.step(0.5);assert!(w.links[0].last_liquid_ml_s>0.);assert!(w.vessels[&b].inv.total("Water")>0.);
+ near(total(&w,"Water"),0.,1e-8);
+}

@@ -14,7 +14,9 @@ impl SandboxWorld{
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
  v.field.initialize_uniform(&v.inv);v.motion=Default::default();true
  }
- #[func]fn liquid_connected(&self,a:i32,b:i32)->bool{self.world.links.iter().any(|l|!l.gas()&&((l.a==a as u32&&l.b==b as u32)||(l.a==b as u32&&l.b==a as u32)))}
+ #[func]fn liquid_connected(&self,a:i32,b:i32)->bool{self.world.liquid_link_open(a as u32,b as u32)}
+ #[func]fn set_valve(&mut self,index:i32,open:bool)->bool{index>=0&&self.world.set_valve(index as usize,open)}
+ #[func]fn link_valves(&self)->PackedInt32Array{let f:Vec<_>=self.world.links.iter().map(|l|i32::from(l.open)).collect();PackedInt32Array::from(f.as_slice())}
  #[func]fn remove_vessel(&mut self,id:i32)->bool{self.world.remove(id as u32)}
  #[func]fn closure(&mut self,id:i32,c:i32)->bool{let c=match c{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return false};self.world.closure(id as u32,c)}
  #[func]fn dose(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{Phase::from_index(phase as usize).map_or(0.,|p|self.world.add(id as u32,&name.to_string(),p,mmol))}
