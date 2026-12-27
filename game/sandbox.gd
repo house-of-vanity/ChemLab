@@ -1707,7 +1707,7 @@ func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 		if not is_instance_valid(solid_storyboard):return false
 		world.start_grain_storyboard();message("Illustrative playback; no experimental times or strength values.");return true
 	if int(a.get("kind",0))==8 and is_instance_valid(jet_foil):
-		var on=bool(a.get("enabled",true));world.equipment(jet_foil.source_id,on,110.,0.,false);world.jet_pump(on,1.,1.);jet_foil.refresh(world,view_layer);return true
+		var on=bool(a.get("enabled",true));world.equipment(jet_foil.source_id,on,110.,0.,false);world.jet_pump(on,1.,1.);jet_foil.refresh(world,view_layer);print("LAB_JET_NOTE ",on);return true
 	var target=int(a.get("target",-1))
 	if not ids.is_empty():
 		if target<0 or target>=ids.size():return false
