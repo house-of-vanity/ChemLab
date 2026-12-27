@@ -105,3 +105,47 @@ previous GPU-transport/CPU-chemistry path until the solid disappears, and
 the stirrer and special settled-time-lapse remain CPU. GPU resident mode is
 not a general organic kinetics model. The isolated benchmarks are not
 blanket speedup estimates for every scene.
+
+
+## Complete aqueous GPU backend: stirring and solid phase
+
+Color and Acid/base now run the entire resolved aqueous simulation on the
+GPU when compute is enabled: gravity, leveling, ring circulation, vertical
+circulation plaquettes, solute and heat diffusion, particle movement,
+dissolution, and local chemical equilibrium. The CPU reference uses the same
+nonoverlapping turn colors. Each ring/plaquette owns a disjoint closed path;
+the equal parcel exchange is conservative. A small ordered device particle
+kernel handles shared destination cells without races. Fixed particle slots
+stay device-resident; snapshots contain the solid and dissolved sodium
+ledgers, which are validated together. The signed reference enthalpy check
+accounts for cancellation of positive and negative local sensible/chemical
+energy, with a 1 pJ absolute floor for pure numerical roundoff.
+
+The CPU no longer takes over during mixing, dissolution or time-lapse when
+GPU mode is enabled. Input events, validation/readout, UI and rendering are
+CPU control only. Backend failure replays pending ticks from the last
+accepted checkpoint using the CPU reference and disables GPU, rather than
+silently alternating solvers within a tick. The preceding section's hybrid
+limitations are superseded for the two aqueous scenes.
+
+RTX 4070 Ti, 240 batches / 12 simulated seconds with two pellets, dilute
+acid and 75% stirring: CPU 4550.383 ms vs GPU 355.391 ms (12.80x).
+Volume and total sodium errors 0.0 mL and 0.0 mmol; local max pH error
+0.0001476, concentration 3.40e-7 M, temperature 0.000103 C.
+Live integrated stress test with stirring and dissolution at target 16x:
+933 model ticks / 28 readbacks in 3 s, measured 15.98x and 186 FPS,
+~0.747 ms/tick. The 2x run measured 189 FPS and 1.998x.
+Transition test validates addition, GPU movement and manual CPU fallback.
+
+### Backend architecture rule
+
+New spatial simulation components should have independent CPU-reference
+and device-resident GPU implementations of the same physical rules, with
+explicit capability/quality and conservation checks. GPU mode should not
+perform per-step CPU physics or bounce fields through the host. A GPU
+failure must select CPU reference for the whole affected simulation and
+make the fallback visible. Quality profiles may differ in resolution, but
+not silently change physical constants. Other existing scenes are not all
+ported yet (distillation is still hybrid, some lumped reaction demos CPU);
+they need the same migration and verification before being labeled fully
+GPU-supported.

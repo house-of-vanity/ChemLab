@@ -162,6 +162,11 @@ impl AcidWorld {
     fn apply_resident(&mut self,values:PackedFloat32Array,dt:f32)->bool {self.world.apply_resident(values.as_slice(),dt as f64)}
     #[func]
     fn has_solid(&self)->bool {self.world.solid_base_mol()>0.}
+    #[func]
+    fn transport_pellets(&self)->PackedFloat32Array {PackedFloat32Array::from(self.world.transport_pellets().as_slice())}
+    #[func]
+    fn apply_full_resident(&mut self,values:PackedFloat32Array,particles:PackedFloat32Array,dt:f32)->bool {self.world.apply_full_resident(values.as_slice(),particles.as_slice(),dt as f64)}
+
 
     #[func]
     fn reset(&mut self) {

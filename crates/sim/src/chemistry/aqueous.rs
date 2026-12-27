@@ -798,9 +798,13 @@ impl AqueousWorld {
                 let f = (0.08 * dt / CELL_EDGE_M * stir * attenuation).min(0.40);
                 rotate_aliquots(&mut self.cells, ring, f, scratch);
             }
-            for (ring, attenuation) in &self.geometry.turns {
-                let f = (0.025 * dt / CELL_EDGE_M * stir * attenuation).min(0.15);
-                rotate_aliquots(&mut self.cells, ring, f, scratch);
+            for parity in 0..2 {
+                for (ring, attenuation) in &self.geometry.turns {
+                    let y=ring.iter().map(|&i|(i/NX)%NY).min().unwrap();
+                    if y%2!=parity {continue;}
+                    let f = (0.025 * dt / CELL_EDGE_M * stir * attenuation).min(0.15);
+                    rotate_aliquots(&mut self.cells, ring, f, scratch);
+                }
             }
         }
         for pass in 0..6 {
@@ -832,7 +836,7 @@ impl AqueousWorld {
     /// events and change this bound before the next batch.
     pub fn transport_height(&self)->usize {
         self.geometry.active.iter().copied().filter(|&i|self.cells[i].solvent_kg>0.)
-            .map(|i|(i/NX)%NY+1).max().unwrap_or(1)
+            .map(|i|(i/NX)%NY+1).chain(self.pellets.iter().map(|p|p.y.floor() as usize+1)).max().unwrap_or(1)
     }
     pub fn transport_fields(&self,height:usize)->Vec<f32> {
         if height==0 || height>NY {return Vec::new();}
@@ -847,10 +851,10 @@ impl AqueousWorld {
         packed
     }
     pub fn mobility_table()->Vec<f32> {(0..=100).map(|t| water_mobility_factor(t as f64) as f32).collect()}
-    pub fn transport_constants()->[f32;15] {
+    pub fn transport_constants()->[f32;18] {
         [CELL_EDGE_M as f32,CELL_WATER_KG as f32,LIQUID_FALL_TIME as f32,
             REFINEMENT as f32,SECOND_DISSOCIATION_ENTHALPY_J_MOL as f32,
-            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32,KA2_REFERENCE as f32,KW_REFERENCE as f32,GAS_CONSTANT as f32,REF_K as f32,REFERENCE_TEMP_C as f32]
+            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32,KA2_REFERENCE as f32,KW_REFERENCE as f32,GAS_CONSTANT as f32,REF_K as f32,REFERENCE_TEMP_C as f32,MAX_STIR_EFFECTIVE_DIFFUSIVITY as f32,PELLET_DISSOLUTION_RATE_S as f32,MAX_SODIUM_MOL_L as f32]
     }
     pub fn transport_step_limit()->f64 {MAX_DT}
     pub fn transport_plan(dt:f64)->Option<(usize,f64)> {
@@ -861,22 +865,57 @@ impl AqueousWorld {
     /// boundaries, positivity, capacity and all six extensive ledgers.
     /// Correct only roundoff-sized residuals, before local chemical equilibrium.
     pub fn apply_transport(&mut self,values:&[f32],dt:f64)->bool {
-        self.accept_backend(values,dt,false)
+        self.accept_backend(values,dt,false,None)
+    }
+    /// Fixed-size stable particle slots for the resident device. Moles are
+    /// normalized by cell solvent capacity; geometric coordinates are grid units.
+    pub fn transport_pellets(&self)->Vec<f32> {
+        let mut out=vec![0.;256*8];
+        for (i,p) in self.pellets.iter().enumerate() {
+            let f=1./CELL_WATER_KG;
+            out[i*8..i*8+5].copy_from_slice(&[p.x as f32,p.y as f32,p.z as f32,(p.initial_mol*f) as f32,(p.remaining_mol*f) as f32]);
+        }
+        out
     }
     /// Read-only-to-GPU snapshot: transport and chemical equilibrium have
     /// already run on the device. CPU only validates the extensive budgets,
     /// reconstructs local display pH, and updates the recoverable checkpoint.
     pub fn apply_resident(&mut self,values:&[f32],dt:f64)->bool {
         if !self.pellets.is_empty(){return false;}
-        self.accept_backend(values,dt,true)
+        self.accept_backend(values,dt,true,Some(Vec::new()))
     }
-    fn accept_backend(&mut self,values:&[f32],dt:f64,resident:bool)->bool {
+    /// Full device checkpoint including remaining solid sodium inventory.
+    pub fn apply_full_resident(&mut self,values:&[f32],particles:&[f32],dt:f64)->bool {
+        if particles.len()!=256*8{return false;}
+        let mut next=Vec::new();
+        let mut old_cursor=0;
+        for p in particles.chunks_exact(8) {
+            if p[..5].iter().any(|q|!q.is_finite()) || p[4]<0. || p[3]<0. || p[4]>p[3] {return false;}
+            if p[4]==0. {continue;}
+            if p[0].fract()!=0. || p[2].fract()!=0. || p[0]<0. || p[2]<0. || p[1]<0. {return false;}
+            let (x,z)=(p[0] as usize,p[2] as usize);
+            if x>=NX || z>=NZ || p[1]>=NY as f32 || !self.is_active(ix(x,0,z)) {return false;}
+            let init=p[3] as f64*CELL_WATER_KG;let rem=p[4] as f64*CELL_WATER_KG;
+            let mut found=false;
+            while old_cursor<self.pellets.len(){
+                let old=&self.pellets[old_cursor];old_cursor+=1;
+                if old.x==x && old.z==z && (init-old.initial_mol).abs()<=1e-6*old.initial_mol &&
+                    rem<=old.remaining_mol*(1.+1e-6) && p[1] as f64<=old.y+1e-5 {
+                    next.push(BasePellet{x,y:p[1] as f64,z,initial_mol:old.initial_mol,remaining_mol:rem.min(old.remaining_mol)});
+                    found=true;break;
+                }
+            }
+            if !found{eprintln!("GPU particle identity rejected {:?}",p);return false;}
+        }
+        self.accept_backend(values,dt,true,Some(next))
+    }
+    fn accept_backend(&mut self,values:&[f32],dt:f64,resident:bool,mut next_pellets:Option<Vec<BasePellet>>)->bool {
         let layer=NX*NZ*8;
         if values.is_empty() || values.len()%layer!=0 || !dt.is_finite() || dt<=0. || dt>(if resident {5.} else {0.05000001}) {return false;}
         let height=values.len()/layer;
         if height>NY || height<self.transport_height(){return false;}
         let mut next=Vec::with_capacity(values.len()/8);
-        let mut old_sum=[0.;6];let mut new_sum=[0.;6];let mut abs_sum=[0.;6];
+        let mut old_sum=[0.;6];let mut new_sum=[0.;6];let mut abs_sum=[0.;6];let mut new_abs_sum=[0.;6];
         for (j,p) in values.chunks_exact(8).enumerate() {
             let i=ix(j%NX,(j/NX)%height,j/(NX*height));
             if p.iter().any(|q| !q.is_finite()) || p[7] != if self.geometry.mask[i]{1.}else{0.} {return false;}
@@ -884,13 +923,28 @@ impl AqueousWorld {
             if p[0]<0. || p[0]>1.000002 || p[1]<0. || p[2]<0. || p[3]<0. || p[5]<0. {return false;}
             let old=self.cells[i];let a=[old.solvent_kg,old.sulfate_mol,old.sodium_mol,old.neutralized_mol,old.enthalpy_j,old.dissociated_mol];
             let b=std::array::from_fn::<f64,6,_>(|j|p[j] as f64*CELL_WATER_KG);
-            for j in 0..6 {old_sum[j]+=a[j];new_sum[j]+=b[j];abs_sum[j]+=a[j].abs();}
+            for j in 0..6 {old_sum[j]+=a[j];new_sum[j]+=b[j];abs_sum[j]+=a[j].abs();new_abs_sum[j]+=b[j].abs();}
             next.push(AqueousCell{solvent_kg:b[0].min(CELL_WATER_KG),sulfate_mol:b[1],sodium_mol:b[2],neutralized_mol:b[3],
                 enthalpy_j:b[4],dissociated_mol:b[5],temperature_c:old.temperature_c,ph:old.ph});
         }
+        let before_chem=SECOND_DISSOCIATION_ENTHALPY_J_MOL*old_sum[5]+NAOH_DISSOLUTION_ENTHALPY_J_MOL*old_sum[2]-WATER_IONIZATION_ENTHALPY_J_MOL*old_sum[3];
+        if let Some(ref mut particles)=next_pellets {
+            let total=old_sum[2]+self.solid_base_mol();
+            let solid=particles.iter().map(|p|p.remaining_mol).sum::<f64>();
+            if (new_sum[2]+solid-total).abs()>2e-5*total.max(1e-12){eprintln!("GPU solid ledger {} vs {}",new_sum[2]+solid,total);return false;}
+            // Restore tiny f32 particle rounding in a wholly undissolved state.
+            if new_sum[2]==0. && solid>0. {
+                for p in particles.iter_mut(){p.remaining_mol*=total/solid;}
+                old_sum[2]=0.;
+            } else {
+                old_sum[2]=(total-solid).max(0.);
+            }
+            abs_sum[2]=total;
+        }
         for j in 0..6 {
             if resident && (j==3 || j==5){continue;}
-            if (new_sum[j]-old_sum[j]).abs()>2e-5*abs_sum[j].max(1e-12) {return false;}
+            let tolerance=if j==4 {2e-5*abs_sum[j].max(new_abs_sum[j])+1e-12} else {2e-5*abs_sum[j].max(1e-12)};
+            if (new_sum[j]-old_sum[j]).abs()>tolerance {eprintln!("GPU ledger {} expected {} got {} scale {}",j,old_sum[j],new_sum[j],abs_sum[j]);return false;}
         }
         // Rescale positive inventories to the reference sum. Water capacity is
         // restored by distributing its tiny residual across wet spare volume.
@@ -918,18 +972,18 @@ impl AqueousWorld {
         if resident {
             // Validate completed chemistry; changes of the two reaction
             // tracers are expected, but no elemental or energy change is.
-            let before=SECOND_DISSOCIATION_ENTHALPY_J_MOL*old_sum[5]+NAOH_DISSOLUTION_ENTHALPY_J_MOL*old_sum[2]-WATER_IONIZATION_ENTHALPY_J_MOL*old_sum[3];
+            let before=before_chem;
             let mut after=0.;
             for c in &mut next {
                 if c.wet() {
-                    if c.dissociated_mol>c.sulfate_mol+1e-12 || c.neutralized_mol>c.sodium_mol+1e-12 {return false;}
+                    if c.dissociated_mol>c.sulfate_mol+1e-12 || c.neutralized_mol>c.sodium_mol+1e-12 {eprintln!("GPU reaction inventory {:?}",c);return false;}
                     c.temperature_c=temperature_c(c.enthalpy_j,c.chemical_enthalpy_j(),c.solvent_kg*CP,REFERENCE_TEMP_C);
                     if !c.temperature_c.is_finite() || !(0. ..=100.).contains(&c.temperature_c){return false;}
                     let eq=speciate_solution(c.concentration_mol_l(),c.sodium_concentration_mol_l(),c.temperature_c);
                     let q=eq.sulfate_mol_l*c.solvent_kg;
                     let neutral=c.neutralized_at(eq);
                     if (q-c.dissociated_mol).abs()>1e-6*c.solvent_kg+1e-14 ||
-                        (neutral-c.neutralized_mol).abs()>1e-6*c.solvent_kg+1e-14 {return false;}
+                        (neutral-c.neutralized_mol).abs()>1e-6*c.solvent_kg+1e-14 {eprintln!("GPU equilibrium delta {} {}",q-c.dissociated_mol,neutral-c.neutralized_mol);return false;}
                     c.ph=eq.ph;
                 }
                 after+=c.chemical_enthalpy_j();
@@ -937,6 +991,7 @@ impl AqueousWorld {
             self.chemical_heat_j+=before-after;
         }
         for (j,c) in next.into_iter().enumerate(){self.cells[ix(j%NX,(j/NX)%height,j/(NX*height))]=c;}
+        if let Some(particles)=next_pellets {self.pellets=particles;}
         if !resident {self.finish_transport(dt);}
         self.elapsed_s+=dt;
         true

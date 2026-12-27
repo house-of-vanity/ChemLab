@@ -202,3 +202,22 @@ fn btb_color_responds_to_local_acid_and_base_in_opposite_directions() {
     assert!(base.iter().zip(&acid).any(|(a, b)| *a - *b > 0.3));
     check_budget(&w);
 }
+
+#[test]
+fn full_gpu_particle_checkpoint_rejects_creation_and_rewind() {
+    let mut w=AqueousWorld::new();
+    w.add_base_pellet(25.,NX/2,NZ/2);
+    w.add_base_pellet(25.,NX/2,NZ/2);
+    let initial=w.transport_pellets();
+    let field=w.transport_fields(w.transport_height());
+    let mut invalid=initial.clone();invalid[4]=invalid[3]*1.01;
+    assert!(!w.apply_full_resident(&field,&invalid,0.05));
+    invalid=initial.clone();invalid[1]+=1.;
+    assert!(!w.apply_full_resident(&field,&invalid,0.05));
+    invalid=initial.clone();invalid[8*2..8*3].copy_from_slice(&initial[..8]);
+    assert!(!w.apply_full_resident(&field,&invalid,0.05));
+    assert_eq!(w.elapsed_s,0.);
+    assert!(w.apply_full_resident(&field,&initial,0.05));
+    check_budget(&w);
+    assert_eq!(w.elapsed_s,0.05);
+}

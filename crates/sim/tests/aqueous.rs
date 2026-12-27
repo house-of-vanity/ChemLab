@@ -413,3 +413,17 @@ fn resident_snapshot_checks_conserved_inputs_and_chemical_state() {
     w.add_base_pellet(25.,NX/2,NZ/2);
     assert!(!w.apply_resident(&initial,0.4));
 }
+
+#[test]
+fn zero_reference_enthalpy_accepts_roundoff_but_not_energy_creation() {
+    let mut w=AqueousWorld::new();
+    let height=w.transport_height();
+    let before=totals(&w);
+    let mut field=w.transport_fields(height);
+    let wet=field.chunks_exact(8).position(|p|p[0]>0.5).unwrap();
+    field[8*wet+4]=0.1;
+    assert!(!w.apply_full_resident(&field,&w.transport_pellets(),0.05));
+    field[8*wet+4]=1e-9;
+    assert!(w.apply_full_resident(&field,&w.transport_pellets(),0.05));
+    assert_conserved(before,totals(&w),0.,0.,0.);
+}
