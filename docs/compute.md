@@ -39,7 +39,39 @@ the same physical elapsed time at different resolutions: explicit diffusion
 requires dt proportional to dx² for a fixed coefficient. 48×40×48 (2.5 mm in
 the original fixed-size domain) is a reasonable next resolution to evaluate,
 not a blanket 39× speedup for coupled aqueous chemistry or all scenes.
-Aqueous transport currently remains CPU; its solute/heat/flow coupling needs
-a common conservative field engine before migration. No per-demo GPU fork.
+Aqueous transport now shares a conservative face-colored CPU/GPU schedule. See the following live integration results.
 
 Run grid benchmark with Godot Forward+ and `res://grid_bench.tscn`.
+
+
+## Aqueous liquid field integration
+
+48x40x48 cells (92,160; 2.5 mm), unchanged physical vessel dimensions.
+CPU/GPU share disjoint face colors for vertical gravity, lateral leveling,
+solute exchange and heat conduction. In-place compute has no overlapping
+writers per color; barriers separate dependent colors. The non-stirred
+50-ms coupling interval batches four 12.5-ms field substeps and 48 compute
+dispatches in one upload/readback. Local dissolution and thermochemical
+equilibrium remain CPU. The moving stirrer and settled long time-lapse
+still use CPU (same transport rules; not yet GPU ring kernels).
+
+Only occupied vertical layers are packed; this is valid because gravity and
+lateral leveling cannot move material above the highest occupied layer.
+User pours are independent CPU source events before the next field batch.
+CPU accepts GPU results transactionally only when all six extensive ledgers,
+geometry mask, capacity and nonnegativity agree. Roundoff-size differences
+are corrected before CPU equilibrium; otherwise CPU fallback runs.
+
+RTX 4070 Ti / Forward+ measured 240 frames of 50 ms model time with dilute
+aqueous chemistry, 12 s modeled time: CPU 1454.144 ms, GPU + CPU chemistry
+1287.681 ms (1.13x full-solver speedup, ~11.4% less compute time).
+Volume difference 0.0 mL; mixed pH equal at float32 output.
+Max fill-fraction error 4.17e-7; concentration 1.05e-6 mol/L,
+temperature 3.82e-6 C. The live GPU scene completed 120 batches in 3 s
+at requested 2x, achieved 1.988x, measured 165 FPS and 5.812 ms/tick.
+145 Rust tests green, CPU Compatibility color smoke and GPU parity passed.
+These are measured end-to-end hybrid timings on this PC, not a 39x
+whole-scene claim. Selection is exposed explicitly for A/B measurement.
+
+Visual weighted voxel fields are packed in Rust rather than in script
+loops; shaders raymarch 96 samples for the finer geometry.

@@ -371,3 +371,24 @@ fn pure_solvent_fast_path_matches_temperature_dependent_equilibrium() {
         assert_eq!(c.enthalpy_j,w.enthalpy_j);
     }
 }
+
+#[test]
+fn cropped_compute_boundary_is_transactional_and_preserves_ledgers() {
+    let mut w=AqueousWorld::new();
+    let height=w.transport_height();
+    assert!(height<NY && height>1);
+    let initial=totals(&w);
+    let packed=w.transport_fields(height);
+    assert_eq!(packed.len(),NX*NZ*height*8);
+    assert!(!w.apply_transport(&w.transport_fields(height-1),0.05));
+    let mut bad=packed.clone();bad[0]=0.5;
+    assert!(!w.apply_transport(&bad,0.05));
+    let mut bad=packed.clone();
+    for q in bad.chunks_exact_mut(8){q[0]=0.;}
+    assert!(!w.apply_transport(&bad,0.05));
+    assert_eq!(w.elapsed_s,0.);
+    assert!(w.apply_transport(&packed,0.05));
+    assert_conserved(initial,totals(&w),0.,0.,0.);
+    assert_valid(&w);
+    assert_eq!(w.elapsed_s,0.05);
+}

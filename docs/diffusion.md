@@ -19,7 +19,7 @@ The aqueous solver uses a reference effective dilute-solute D=1e-9 m²/s
 with a relative water T/viscosity correction. This is a reduced model,
 not independent ionic diffusivities. At 60 s the reference one-axis RMS
 is 0.346 mm (3-D radial RMS 0.6 mm). Neither the shader nor the clock changes D.
-The 36×30×36 aqueous mesh resolves 3.33 mm rather than 5 mm while retaining
+The 48×40×48 aqueous mesh resolves 2.5 mm rather than 5 mm while retaining
 the physical chamber size. Distillation/gas grids remain at 5 mm for now.
 An optional still-liquid wait advances actual model time, with two-second
 stable thermal and molecular steps only when granules are dissolved and the

@@ -20,9 +20,9 @@ void fragment(){
  vec3 ray=normalize(box_position-local_camera);vec3 safe_ray=sign(ray)*max(abs(ray),vec3(.00001));
  vec3 t1=(-vec3(.5)-local_camera)/safe_ray;vec3 t2=(vec3(.5)-local_camera)/safe_ray;
  vec3 lo=min(t1,t2);vec3 hi=max(t1,t2);float near=max(max(lo.x,lo.y),max(lo.z,0.));float far=min(min(hi.x,hi.y),hi.z);
- float len=max(0.,far-near)/64.;float alpha=0.;vec3 rgb=vec3(0.);
+ float len=max(0.,far-near)/96.;float alpha=0.;vec3 rgb=vec3(0.);
  vec3 dims=grid_dims;
- for(int i=0;i<64;i++){
+ for(int i=0;i<96;i++){
   vec3 p=local_camera+ray*(near+(float(i)+.5)*len)+vec3(.5);
   if(p.x<0. || p.x>=1. || p.y<0. || p.y>=1. || p.z<0. || p.z>=1.)continue;
   // Occupancy uses the exact solver cell, not a smoothed volume texture.

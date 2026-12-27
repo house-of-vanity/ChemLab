@@ -1,12 +1,19 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
-const NX=36
-const NY=30
-const NZ=36
-const CELL=.2/1.5
+const NX=48
+const NY=40
+const NZ=48
+const CELL=.1
 const DT=.05
 const STOCK=.02
 const CENTER=Vector3(.3,.5,0)
+const GPU_TRANSPORT=preload("res://gpu_liquid_transport.gd")
+var gpu=GPU_TRANSPORT.new()
+var gpu_enabled=false
+var gpu_available=false
+var gpu_batches=0
+var backend_label="CPU reference"
+var backend_toggle:CheckButton
 const VOLUME_SHADER=preload("res://shaders/lab_chemistry_volume.gdshader")
 const SPATIAL_PROBE=preload("res://spatial_probe.gd")
 var world
@@ -61,16 +68,25 @@ func _ready():
 	build_scene();build_ui();build_inspector();inspector_bounds=[AABB(CENTER+Vector3(-2.,0.,-2.),Vector3(4.,3.85,4.))];update_camera();update_visuals()
 	live_probe.refresh_samples(0.)
 	var args=OS.get_cmdline_user_args()
+	if "--acid-smoke" not in args and "--base-smoke" not in args and "--local-color-smoke" not in args and "--navigation-smoke" not in args:
+		gpu_available=gpu.setup(Vector3i(NX,NY,NZ),world.transport_constants(),world.mobility_table())
+		gpu_enabled=gpu_available
+	backend_toggle.button_pressed=gpu_enabled;backend_toggle.disabled=not gpu_available
+	if "--liquid-gpu-smoke" in args:
+		run_gpu_comparison()
+		return
+	if "--liquid-live-smoke" in args:
+		world.add_acid(10.,15,24);speed.value=2.;live_gpu_smoke.call_deferred()
 	if "--acid-smoke" in args:
-		var accepted:float=world.add_acid(20.,11,18)
+		var accepted:float=world.add_acid(20.,15,24)
 		for i in 1200:world.step(DT,.85)
 		var s:PackedFloat32Array=world.stats()
 		print("ACID_SMOKE_OK accepted_ml=",accepted," stats=",s)
 		get_tree().quit(0 if accepted>0. and s[1]>0. and s[2]<7. and s[3]>24.9 else 2)
 	if "--base-smoke" in args:
-		world.add_acid(1.,18,18)
+		world.add_acid(1.,24,24)
 		var initial:float=world.stats()[2]
-		var accepted:float=world.add_base_pellet(100.,18,18)
+		var accepted:float=world.add_base_pellet(100.,24,24)
 		for i in 800:world.step(DT,1.)
 		var s:PackedFloat32Array=world.stats()
 		var bs:PackedFloat32Array=world.base_stats()
@@ -78,19 +94,19 @@ func _ready():
 		print("BASE_SMOKE initial=",initial," accepted=",accepted," stats=",s," base=",bs," probe=",live_probe.summary())
 		get_tree().quit(0 if accepted>0. and s[2]>7. and bs[0]>0. else 2)
 	if "--acid-preview" in args:
-		world.add_acid(20.,11,18);stir_toggle.button_pressed=true;speed.value=4.;capture_preview.call_deferred()
+		world.add_acid(20.,15,24);stir_toggle.button_pressed=true;speed.value=4.;capture_preview.call_deferred()
 	if "--acid-diffusion-preview" in args:
-		world.add_acid(10.,11,18);capture_diffusion.call_deferred()
+		world.add_acid(10.,15,24);capture_diffusion.call_deferred()
 	if "--local-color-smoke" in args:
-		var before:PackedFloat32Array=world.btb_fields();world.add_base_pellet(100.,18,18)
+		var before:PackedFloat32Array=world.btb_fields();world.add_base_pellet(100.,24,24)
 		for i in 12:world.step(DT,0.)
 		var after:PackedFloat32Array=world.btb_fields();var max_change=0.;var far_change=0.
-		for y in NY:max_change=maxf(max_change,after[18+NX*(y+NY*18)]-before[18+NX*(y+NY*18)])
-		for y in NY:far_change=maxf(far_change,absf(after[11+NX*(y+NY*11)]-before[11+NX*(y+NY*11)]))
+		for y in NY:max_change=maxf(max_change,after[24+NX*(y+NY*24)]-before[24+NX*(y+NY*24)])
+		for y in NY:far_change=maxf(far_change,absf(after[15+NX*(y+NY*15)]-before[15+NX*(y+NY*15)]))
 		var ok=max_change>.3 and far_change<.03;print("LOCAL_COLOR_SMOKE ",ok," near=",max_change," far=",far_change);get_tree().quit(0 if ok else 2)
 	if "--local-color-preview" in args or "--local-color-debug-preview" in args:
 		if "--local-color-debug-preview" in args:mode.select(1);mode.item_selected.emit(1)
-		world.add_base_pellet(100.,17,24);for i in 90:world.step(DT,0.)
+		world.add_base_pellet(100.,23,32);for i in 90:world.step(DT,0.)
 		paused=true;pause_button.text="Resume";update_visuals();capture_local_color.call_deferred()
 func mat(c:Color,rough:float=.5)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -150,8 +166,8 @@ func build_ui():
 	stats_label=label(readings,"Starting...",15,Color("e1edf7"));time_label=label(readings,"CPU chemistry",12,Color("79cbb0"));v.add_child(HSeparator.new())
 	label(v,"Dose: virtual 0.020 M stock",13);dose=slider(v,1.,30.,1.,10.);var d=label(v,"10 mL",12);dose.value_changed.connect(func(n):d.text="%.0f mL"%n)
 	var doses=HBoxContainer.new();v.add_child(doses)
-	var dl=VBoxContainer.new();dl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dl);dosing_x=coordinate(dl,"X",17 if indicator_demo else 11,NX-1)
-	var dr=VBoxContainer.new();dr.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dr);dosing_z=coordinate(dr,"Z",24 if indicator_demo else 18,NZ-1)
+	var dl=VBoxContainer.new();dl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dl);dosing_x=coordinate(dl,"X",23 if indicator_demo else 15,NX-1)
+	var dr=VBoxContainer.new();dr.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dr);dosing_z=coordinate(dr,"Z",32 if indicator_demo else 24,NZ-1)
 	var adds=HBoxContainer.new();v.add_child(adds)
 	var ab=button(adds,"Add acid",func():world.add_acid(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());ab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var wb=button(adds,"Add water",func():world.add_water(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());wb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -162,6 +178,7 @@ func build_ui():
 	label(v,"Left drag: move | Wheel: depth | Shift-drag: vertical",11)
 	button(v,"Reset indicator position",func():live_probe.reset())
 	readings.add_child(HSeparator.new());sample_label=label(readings,"Live indicator",13,Color("e5edf3"));v.add_child(HSeparator.new())
+	backend_toggle=CheckButton.new();backend_toggle.text="GPU field transport";backend_toggle.tooltip_text="GPU for nonstirred field; CPU chemistry and stirring. Toggle off for CPU reference.";backend_toggle.toggled.connect(func(on):gpu_enabled=on and gpu_available);v.add_child(backend_toggle)
 	label(v,"Simulation time",13);speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
 	var wait_button=button(v,"Wait 10 min (still)",func():wait_remaining=600. if wait_remaining<=0. else 0.;stir_toggle.button_pressed=false;paused=false;pause_button.text="Pause");wait_button.tooltip_text="Advance actual simulated time using larger stable steps after the liquid settles; click again to cancel."
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
@@ -198,12 +215,13 @@ func _process(delta:float):
 		var begin=Time.get_ticks_usec()
 		while wait_remaining>0. and Time.get_ticks_usec()-begin<8500:
 			var advanced:float=world.passive_step(wait_remaining)
-			if advanced<=0.:world.step(DT,0.);advanced=DT
+			if advanced<=0.:step_world(DT,0.);advanced=DT
+			else:backend_label="CPU settled time-lapse"
 			wait_remaining=maxf(0.,wait_remaining-advanced);sim_elapsed+=advanced;rate_steps+=advanced;frame_sim+=advanced
 	elif not paused:
 		accumulator=minf(accumulator+delta*speed.value,1.5);var count=0;var begin=Time.get_ticks_usec()
 		while accumulator>=DT and count<24 and Time.get_ticks_usec()-begin<8500:
-			var started=Time.get_ticks_usec();world.step(DT,stirring);tick_ms=float(Time.get_ticks_usec()-started)/1000.;accumulator-=DT;sim_elapsed+=DT;rate_steps+=DT;frame_sim+=DT;count+=1
+			var started=Time.get_ticks_usec();step_world(DT,stirring);tick_ms=float(Time.get_ticks_usec()-started)/1000.;accumulator-=DT;sim_elapsed+=DT;rate_steps+=DT;frame_sim+=DT;count+=1
 		stir_bar.rotation.y+=delta*speed.value*stirring*16.
 	if rate_window>.5:achieved=rate_steps/rate_window;rate_window=0.;rate_steps=0.
 	stir_lamp.emission_energy_multiplier=stirring*4.
@@ -217,31 +235,25 @@ func update_visuals():
 	if s.size()<8:return
 	surface_mesh.visible=mode.selected==0
 	# Mean free-surface height calculated from accepted volume / discrete beaker area.
-	surface_height=clampf(s[0]/(716.*pow(0.5/1.5,3.))*CELL,0.,NY*CELL)
+	surface_height=clampf(s[0]/(1264.*pow(.25,3.))*CELL,0.,NY*CELL)
 	var base:PackedFloat32Array=world.base_stats()
 	inspector_values=["Beaker | bulk aqueous model\nH2O volume %.2f mL\nTotal sulfate %.4f mmol | Na+ %.4f mmol\nMixed pH %.3f (predicted)\nMean T %.3f C | peak %.3f C"%[s[0],s[1],base[0],s[2],s[3],s[4]]]
 	stats_label.text="Vol %.2f mL | sulfate %.4f mmol\nSodium %.4f | solid %.4f mmol\nMixed pH %.3f (pred.)\nT %.3f C | peak %.3f C\nHeat %+.4f J | SD %.5f M"%[s[0],s[1],base[0],base[1],s[2],s[3],s[4],s[6],s[7]]
-	time_label.text="CPU chemistry  %.2f ms/tick\n3.33 mm cells | Time %.1f s\nActual %.2fx | %d FPS"%[tick_ms,s[5],achieved,Engine.get_frames_per_second()]
+	time_label.text="%s | %.2f ms/tick\n2.50 mm cells | Time %.1f s\nActual %.2fx | %d FPS"%[backend_label,tick_ms,s[5],achieved,Engine.get_frames_per_second()]
 	if wait_remaining>0.:time_label.text+="\nWaiting: %.0f model s remaining"%wait_remaining
-	var fields:PackedFloat32Array=world.fields();if fields.size()!=NX*NY*NZ*4:return
-	var images:Array[Image]=[];var slice=PackedFloat32Array();slice.resize(NX*NY*4)
+	var show_btb:bool=mode.selected==4
+	var fields:PackedFloat32Array=world.visual_fields(show_btb)
+	var n:int=NX*NY*NZ
+	if fields.size()!=n*(6 if show_btb else 5):return
+	var images:Array[Image]=[];var sodium_images:Array[Image]=[];var btb_images:Array[Image]=[]
+	var stride:int=NX*NY
 	for z in NZ:
-		for y in NY:
-			for x in NX:
-				var off=4*(x+NX*(y+NY*z));var pixel=4*(x+NX*y);var fill=clampf(fields[off],0.,1.);slice[pixel]=fill;slice[pixel+1]=fields[off+1]*fill;slice[pixel+2]=fields[off+2]*fill;slice[pixel+3]=fields[off+3]*fill
-		images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RGBAF,slice.to_byte_array()))
-	grid_texture.update(images)
-	var sodium:PackedFloat32Array=world.sodium_fields();var sodium_images:Array[Image]=[];var sodium_slice=PackedFloat32Array();sodium_slice.resize(NX*NY)
-	for z in NZ:
-		for i in NX*NY:var index=i+z*NX*NY;sodium_slice[i]=sodium[index]*clampf(fields[index*4],0.,1.)
-		sodium_images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,sodium_slice.to_byte_array()))
-	sodium_texture.update(sodium_images)
-	if mode.selected==4:
-		var btb:PackedFloat32Array=world.btb_fields();var btb_images:Array[Image]=[];var btb_slice=PackedFloat32Array();btb_slice.resize(NX*NY)
-		for z in NZ:
-			for i in NX*NY:var index=i+z*NX*NY;btb_slice[i]=btb[index]*clampf(fields[index*4],0.,1.)
-			btb_images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,btb_slice.to_byte_array()))
-		indicator_texture.update(btb_images)
+		var offset:int=z*stride
+		images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RGBAF,fields.slice(offset*4,(offset+stride)*4).to_byte_array()))
+		sodium_images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,fields.slice(4*n+offset,4*n+offset+stride).to_byte_array()))
+		if show_btb:btb_images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,fields.slice(5*n+offset,5*n+offset+stride).to_byte_array()))
+	grid_texture.update(images);sodium_texture.update(sodium_images)
+	if show_btb:indicator_texture.update(btb_images)
 	var solid:PackedFloat32Array=world.pellet_fields();var count=mini(400,solid.size()/4);pellets.multimesh.visible_instance_count=count
 	for i in count:
 		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-NX*.5)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-NX*.5)*CELL);var size=.075+.17*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
@@ -292,3 +304,44 @@ func update_inspector():
 
 func capture_local_color():
 	await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-local-color-debug-preview.png" if "--local-color-debug-preview" in OS.get_cmdline_user_args() else "user://chemlab-local-color-preview.png");print("LOCAL_COLOR_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path));get_tree().quit(0)
+
+func gpu_step(w,dt:float)->bool:
+	var plan:PackedFloat32Array=w.transport_plan(dt)
+	if plan.size()!=2:return false
+	var height:int=w.transport_height()
+	var result:PackedFloat32Array=gpu.solve(w.transport_fields(height),plan[1],int(plan[0]),height)
+	return w.apply_transport(result,dt)
+func step_world(dt:float,stir:float):
+	if gpu_enabled and stir==0.:
+		if gpu_step(world,dt):
+			gpu_batches+=1;backend_label="GPU fields + CPU chemistry";return
+		gpu_enabled=false;backend_toggle.set_pressed_no_signal(false);backend_label="CPU fallback"
+	else:backend_label="CPU stirring" if stir>0. else "CPU reference"
+	world.step(dt,stir)
+func run_gpu_comparison():
+	if not gpu_available:print("LIQUID_GPU_UNAVAILABLE");get_tree().quit(2);return
+	var cpu=ClassDB.instantiate("AcidWorld")
+	var device=ClassDB.instantiate("AcidWorld")
+	for w in [cpu,device]:w.add_acid(10.,15,24);w.add_base_pellet(25.,24,24)
+	var start=Time.get_ticks_usec()
+	for i in 240:cpu.step(DT,0.)
+	var cpu_ms=float(Time.get_ticks_usec()-start)/1000.
+	start=Time.get_ticks_usec()
+	for i in 240:
+		if not gpu_step(device,DT):print("LIQUID_GPU_REJECT step=",i);get_tree().quit(2);return
+	var gpu_ms=float(Time.get_ticks_usec()-start)/1000.
+	var a:PackedFloat32Array=cpu.fields();var b:PackedFloat32Array=device.fields()
+	var sa:PackedFloat32Array=cpu.stats();var sb:PackedFloat32Array=device.stats()
+	var max_fill=0.;var max_conc=0.;var max_temp=0.
+	for i in range(0,a.size(),4):
+		max_fill=maxf(max_fill,absf(a[i]-b[i]))
+		if a[i]>.01 and b[i]>.01:
+			max_conc=maxf(max_conc,absf(a[i+1]-b[i+1]));max_temp=maxf(max_temp,absf(a[i+3]-b[i+3]))
+	var err=absf(sa[0]-sb[0]);var ok=err<.0005 and max_fill<.0005 and max_conc<.0001 and max_temp<.01 and absf(sa[1]-sb[1])<.000001
+	print("LIQUID_GPU_PARITY ",ok," batches=240"," CPU_ms=",cpu_ms," GPU_ms=",gpu_ms," mass_ml_error=",err," fill_error=",max_fill," conc_M_error=",max_conc," temp_C_error=",max_temp," CPU=",sa," GPU=",sb)
+	get_tree().quit(0 if ok else 2)
+func live_gpu_smoke():
+	await get_tree().create_timer(3.).timeout
+	print("LIQUID_GPU_LIVE batches=",gpu_batches," rate=",achieved," tick_ms=",tick_ms," fps=",Engine.get_frames_per_second())
+	get_tree().quit(0 if gpu_batches>0 and gpu_enabled else 2)
+func _exit_tree():gpu.cleanup()

@@ -131,6 +131,35 @@ impl IRefCounted for AcidWorld {
 #[godot_api]
 impl AcidWorld {
     #[func]
+    fn transport_height(&self)->i32 {self.world.transport_height() as i32}
+    #[func]
+    fn transport_fields(&self,height:i32)->PackedFloat32Array {PackedFloat32Array::from(self.world.transport_fields(height as usize).as_slice())}
+    #[func]
+    fn visual_fields(&self,indicator:bool)->PackedFloat32Array {
+        let n=self.world.cells.len();
+        let mut f=vec![0.0f32;n*(if indicator {6}else{5})];
+        for (i,c) in self.world.cells.iter().enumerate() {
+            if !self.world.is_active(i) || !c.wet(){continue;}
+            let fill=(c.solvent_kg/chemlab_sim::chemistry::aqueous::CELL_WATER_KG).clamp(0.,1.) as f32;
+            f[4*i]=fill;f[4*i+1]=c.concentration_mol_l() as f32*fill;
+            f[4*i+2]=c.ph as f32*fill;f[4*i+3]=c.temperature_c as f32*fill;
+            f[4*n+i]=c.sodium_concentration_mol_l() as f32*fill;
+            if indicator {f[5*n+i]=chemlab_sim::optics::btb_fractions(c.ph).map_or(0.,|q|q[1] as f32)*fill;}
+        }
+        PackedFloat32Array::from(f.as_slice())
+    }
+    #[func]
+    fn mobility_table(&self)->PackedFloat32Array {PackedFloat32Array::from(AqueousWorld::mobility_table().as_slice())}
+    #[func]
+    fn transport_constants(&self)->PackedFloat32Array {PackedFloat32Array::from(AqueousWorld::transport_constants().as_slice())}
+    #[func]
+    fn transport_step_limit(&self)->f32 {AqueousWorld::transport_step_limit() as f32}
+    #[func]
+    fn transport_plan(&self,dt:f32)->PackedFloat32Array {AqueousWorld::transport_plan(dt as f64).map_or_else(PackedFloat32Array::new,|(n,sub)|PackedFloat32Array::from([n as f32,sub as f32].as_slice()))}
+    #[func]
+    fn apply_transport(&mut self,values:PackedFloat32Array,dt:f32)->bool {self.world.apply_transport(values.as_slice(),dt as f64)}
+
+    #[func]
     fn reset(&mut self) {
         self.world = AqueousWorld::new();
     }

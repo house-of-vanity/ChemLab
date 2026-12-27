@@ -2,13 +2,13 @@
 //! No concentrated-acid preparation, reaction recipes, or pressure model.
 use crate::thermal::{temperature_c, total_enthalpy_j};
 // Aqueous scenes can refine their grid independently of GPU distillation.
-pub const NX: usize = 36;
-pub const NY: usize = 30;
-pub const NZ: usize = 36;
+pub const NX: usize = 48;
+pub const NY: usize = 40;
+pub const NZ: usize = 48;
 pub const N: usize = NX * NY * NZ;
 pub const fn ix(x: usize, y: usize, z: usize) -> usize { x + NX * (y + NY * z) }
-const REFINEMENT: f64 = 1.5;
-const LIQUID_FALL_TIME: f64 = 0.02607; // sqrt(2 * cell edge / g)
+const REFINEMENT: f64 = 2.;
+const LIQUID_FALL_TIME: f64 = 0.02258; // sqrt(2 * cell edge / g)
 
 
 pub const STOCK_CONCENTRATION_MOL_L: f64 = 0.02;
@@ -426,6 +426,7 @@ struct BeakerGeometry {
     active: Vec<usize>,
     vertical: Vec<(usize, usize)>,
     horizontal: Vec<(usize, usize)>,
+    passes: [Vec<(usize, usize)>; 6],
     rings: Vec<(Vec<usize>, f64)>,
     turns: Vec<([usize; 4], f64)>,
 }
@@ -446,6 +447,7 @@ impl BeakerGeometry {
             active: Vec::new(),
             vertical: Vec::new(),
             horizontal: Vec::new(),
+            passes: std::array::from_fn(|_| Vec::new()),
             rings: Vec::new(),
             turns: Vec::new(),
         };
@@ -459,6 +461,7 @@ impl BeakerGeometry {
                     g.active.push(i);
                     if y + 1 < NY && g.mask[ix(x, y + 1, z)] {
                         g.vertical.push((i, ix(x, y + 1, z)));
+                        g.passes[2+y%2].push((i,ix(x,y+1,z)));
                     }
                     for j in [
                         if x + 1 < NX {
@@ -477,6 +480,8 @@ impl BeakerGeometry {
                     {
                         if g.mask[j] {
                             g.horizontal.push((i, j));
+                            let pass=if j==i+1 {x%2} else {4+z%2};
+                            g.passes[pass].push((i,j));
                         }
                     }
                 }
@@ -487,7 +492,7 @@ impl BeakerGeometry {
         // toroidal return circulation. This is not a solved velocity field.
         for y in 0..NY {
             let attenuation = 1. / (1. + (y as f64 / (5. * REFINEMENT)).powi(2));
-            for r in 1..=10 {
+            for r in 1..=14 {
                 let lo = NX / 2 - r;
                 let hi = NX / 2 + r - 1;
                 let mut ring = vec![];
@@ -627,8 +632,8 @@ impl AqueousWorld {
         let mut remaining = ml / 1000.;
         let mut accepted = 0.;
         let mut columns = vec![];
-        for zz in z.saturating_sub(3)..=(z + 3).min(NZ - 1) {
-            for xx in x.saturating_sub(3)..=(x + 3).min(NX - 1) {
+        for zz in z.saturating_sub(4)..=(z + 4).min(NZ - 1) {
+            for xx in x.saturating_sub(4)..=(x + 4).min(NX - 1) {
                 if self.is_active(ix(xx, 0, zz)) {
                     columns.push((xx, zz));
                 }
@@ -770,20 +775,22 @@ impl AqueousWorld {
         }
         self.pellets.retain(|p| p.remaining_mol > 0.);
     }
-    fn substep(&mut self, dt: f64, stir: f64, scratch: &mut Vec<Parcel>) {
-        let fall = (dt / LIQUID_FALL_TIME as f64).min(1.);
-        for &(a, b) in &self.geometry.vertical {
-            let (a, b) = two_mut(&mut self.cells, a, b);
-            liquid_move(b, a, b.solvent_kg * fall);
+    /// Same disjoint-face schedule on CPU and GPU. Each color is a batch
+    /// of non-overlapping pairs; gravity first, lateral leveling second.
+    fn transport_cpu(&mut self, dt: f64, stir: f64, scratch: &mut Vec<Parcel>) {
+        let fall=(dt/LIQUID_FALL_TIME).min(1.);
+        for pass in 2..4 {
+            for &(a,b) in &self.geometry.passes[pass] {
+                let (a,b)=two_mut(&mut self.cells,a,b);
+                liquid_move(b,a,b.solvent_kg*fall);
+            }
         }
-        let level = (4. * REFINEMENT * REFINEMENT * dt).min(0.15);
-        for &(a, b) in &self.geometry.horizontal {
-            let (a, b) = two_mut(&mut self.cells, a, b);
-            let dm = level * (a.solvent_kg - b.solvent_kg);
-            if dm > 0. {
-                liquid_move(a, b, dm)
-            } else {
-                liquid_move(b, a, -dm)
+        let level=(4.*REFINEMENT*REFINEMENT*dt).min(0.15);
+        for pass in [0,1,4,5] {
+            for &(a,b) in &self.geometry.passes[pass] {
+                let (a,b)=two_mut(&mut self.cells,a,b);
+                let dm=level*(a.solvent_kg-b.solvent_kg);
+                if dm>0. {liquid_move(a,b,dm);} else {liquid_move(b,a,-dm);}
             }
         }
         if stir > 0. {
@@ -796,15 +803,14 @@ impl AqueousWorld {
                 rotate_aliquots(&mut self.cells, ring, f, scratch);
             }
         }
-        for &(a, b) in self
-            .geometry
-            .horizontal
-            .iter()
-            .chain(&self.geometry.vertical)
-        {
-            let (a, b) = two_mut(&mut self.cells, a, b);
-            diffuse_and_conduct(a, b, dt, stir);
+        for pass in 0..6 {
+            for &(a,b) in &self.geometry.passes[pass] {
+                let (a,b)=two_mut(&mut self.cells,a,b);
+                diffuse_and_conduct(a,b,dt,stir);
+            }
         }
+    }
+    fn finish_transport(&mut self,dt:f64) {
         self.dissolve_pellets(dt);
         for &i in &self.geometry.active {
             if self.cells[i].wet() {
@@ -815,6 +821,93 @@ impl AqueousWorld {
             }
         }
     }
+    fn substep(&mut self,dt:f64,stir:f64,scratch:&mut Vec<Parcel>) {
+        self.transport_cpu(dt,stir,scratch);
+        self.finish_transport(dt);
+    }
+    /// Export conserved extensive fields scaled by voxel solvent capacity.
+    /// Two vec4s: fill,sulfate,sodium,neutralized; enthalpy,dissociated,T,mask.
+    /// Only upload layers containing liquid. Gravity cannot move volume
+    /// above the current uppermost occupied layer; external pours are CPU
+    /// events and change this bound before the next batch.
+    pub fn transport_height(&self)->usize {
+        self.geometry.active.iter().copied().filter(|&i|self.cells[i].solvent_kg>0.)
+            .map(|i|(i/NX)%NY+1).max().unwrap_or(1)
+    }
+    pub fn transport_fields(&self,height:usize)->Vec<f32> {
+        if height==0 || height>NY {return Vec::new();}
+        let mut packed=Vec::with_capacity(NX*height*NZ*8);
+        let f=1./CELL_WATER_KG;
+        for z in 0..NZ {for y in 0..height {for x in 0..NX {
+            let i=ix(x,y,z);let c=self.cells[i];
+            packed.extend_from_slice(&[(c.solvent_kg*f) as f32,(c.sulfate_mol*f) as f32,(c.sodium_mol*f) as f32,
+            (c.neutralized_mol*f) as f32,(c.enthalpy_j*f) as f32,(c.dissociated_mol*f) as f32,
+            c.temperature_c as f32,if self.geometry.mask[i]{1.}else{0.}]);
+        }}}
+        packed
+    }
+    pub fn mobility_table()->Vec<f32> {(0..=100).map(|t| water_mobility_factor(t as f64) as f32).collect()}
+    pub fn transport_constants()->[f32;10] {
+        [CELL_EDGE_M as f32,CELL_WATER_KG as f32,LIQUID_FALL_TIME as f32,
+            REFINEMENT as f32,SECOND_DISSOCIATION_ENTHALPY_J_MOL as f32,
+            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32]
+    }
+    pub fn transport_step_limit()->f64 {MAX_DT}
+    pub fn transport_plan(dt:f64)->Option<(usize,f64)> {
+        if !dt.is_finite() || dt<=0. || dt>0.05000001{return None;}
+        let n=(dt/MAX_DT-1e-6).ceil().max(1.) as usize;Some((n,dt/n as f64))
+    }
+    /// Transactional acceptance of f32 external transport. Enforce closed
+    /// boundaries, positivity, capacity and all six extensive ledgers.
+    /// Correct only roundoff-sized residuals, before local chemical equilibrium.
+    pub fn apply_transport(&mut self,values:&[f32],dt:f64)->bool {
+        let layer=NX*NZ*8;
+        if values.is_empty() || values.len()%layer!=0 || !dt.is_finite() || dt<=0. || dt>0.05000001 {return false;}
+        let height=values.len()/layer;
+        if height>NY || height<self.transport_height(){return false;}
+        let mut next=Vec::with_capacity(values.len()/8);
+        let mut old_sum=[0.;6];let mut new_sum=[0.;6];let mut abs_sum=[0.;6];
+        for (j,p) in values.chunks_exact(8).enumerate() {
+            let i=ix(j%NX,(j/NX)%height,j/(NX*height));
+            if p.iter().any(|q| !q.is_finite()) || p[7] != if self.geometry.mask[i]{1.}else{0.} {return false;}
+            if !self.geometry.mask[i] && p[..6].iter().any(|&q|q!=0.) {return false;}
+            if p[0]<0. || p[0]>1.000002 || p[1]<0. || p[2]<0. || p[3]<0. || p[5]<0. {return false;}
+            let old=self.cells[i];let a=[old.solvent_kg,old.sulfate_mol,old.sodium_mol,old.neutralized_mol,old.enthalpy_j,old.dissociated_mol];
+            let b=std::array::from_fn::<f64,6,_>(|j|p[j] as f64*CELL_WATER_KG);
+            for j in 0..6 {old_sum[j]+=a[j];new_sum[j]+=b[j];abs_sum[j]+=a[j].abs();}
+            next.push(AqueousCell{solvent_kg:b[0].min(CELL_WATER_KG),sulfate_mol:b[1],sodium_mol:b[2],neutralized_mol:b[3],
+                enthalpy_j:b[4],dissociated_mol:b[5],temperature_c:old.temperature_c,ph:old.ph});
+        }
+        for j in 0..6 {
+            if (new_sum[j]-old_sum[j]).abs()>2e-5*abs_sum[j].max(1e-12) {return false;}
+        }
+        // Rescale positive inventories to the reference sum. Water capacity is
+        // restored by distributing its tiny residual across wet spare volume.
+        let sum_water=next.iter().map(|c|c.solvent_kg).sum::<f64>();
+        let residual=old_sum[0]-sum_water;
+        if residual<0. && sum_water>0. {
+            for c in &mut next {c.solvent_kg*=old_sum[0]/sum_water;}
+        } else if residual>0. {
+            let mut left=residual;
+            for c in &mut next {
+                if c.wet() {let q=left.min((CELL_WATER_KG-c.solvent_kg).max(0.));c.solvent_kg+=q;left-=q;if left<=1e-16{break;}}
+            }
+            if left>1e-12{return false;}
+        }
+        let mut scale=[1.;6];
+        for j in [1,2,3,5] {
+            if old_sum[j]>0. && new_sum[j]<=0. {return false;}
+            if new_sum[j]>0. {scale[j]=old_sum[j]/new_sum[j];}
+        }
+        for c in &mut next {
+            c.sulfate_mol*=scale[1];c.sodium_mol*=scale[2];c.neutralized_mol*=scale[3];c.dissociated_mol*=scale[5];
+            if old_sum[0]>0. {c.enthalpy_j+=(old_sum[4]-new_sum[4])*c.solvent_kg/old_sum[0];}
+        }
+        for (j,c) in next.into_iter().enumerate(){self.cells[ix(j%NX,(j/NX)%height,j/(NX*height))]=c;}
+        self.finish_transport(dt);
+        self.elapsed_s+=dt;
+        true
+    }
     pub fn step(&mut self, dt: f64, stir: f64) {
         if !dt.is_finite() || !stir.is_finite() {
             return;
@@ -824,7 +917,16 @@ impl AqueousWorld {
             return;
         }
         let stir = stir.clamp(0., 1.);
-        let n = (dt / MAX_DT).ceil() as usize;
+        // Batch nonstirred field substeps and equilibrate at the 50-ms
+        // coupling boundary. GPU and CPU reference use identical split.
+        if stir==0. {
+            if let Some((count,sub))=Self::transport_plan(dt) {
+                let mut scratch=Vec::with_capacity(64);
+                for _ in 0..count {self.transport_cpu(sub,0.,&mut scratch);}
+                self.finish_transport(dt);self.elapsed_s+=dt;return;
+            }
+        }
+        let n = (dt / MAX_DT - 1e-6).ceil().max(1.) as usize;
         let sub = dt / n as f64;
         let mut scratch = Vec::with_capacity(64);
         for _ in 0..n {

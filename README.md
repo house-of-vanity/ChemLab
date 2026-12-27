@@ -26,5 +26,7 @@ The Viscosity experiment now uses a conservative local bottom-driven stirring ac
 
 Color now defaults to a spatial indicator reaction: liquid and solid reagent additions use the conservative aqueous solver, and local BTB fractions are read from each wet cell. The uniform optical reference is available via its button. The spatial optical appearance is qualitative.
 
-- [Common diffusion and refined aqueous grid](docs/diffusion.md): 3.33 mm, still-liquid time lapse and conserved species transport.
+- [Common diffusion and refined aqueous grid](docs/diffusion.md): 2.5 mm, still-liquid time lapse and conserved species transport.
 - [Grignard molecular diagram](docs/grignard.md): three vessels and reaction ledger; no calibrated kinetics or phase partition.
+
+- [GPU/CPU compute benchmarks](docs/compute.md): batched conservative aqueous transport at 2.5 mm plus scalar diffusion.
