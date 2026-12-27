@@ -66,8 +66,22 @@ var toolbar_panel:PanelContainer
 var footer_panel:PanelContainer
 var mobile_dock:PanelContainer
 var mobile_drawer=-1
+var drawer_buttons:Array[Button]=[]
+var workbench_toggle:Button
+var workbench_header_close:Button
+var left_scroll:ScrollContainer
+var parts_panel:VBoxContainer
+var chem_panel:VBoxContainer
+var desktop_sections:VBoxContainer
+var drawer_tween:Tween
+var workspace_open=false
+var right_press=Vector2.ZERO
+var right_armed=false
+var right_dragged=false
+var rate_slider:HSlider
+var tool_cancel:Button
 var reset_button:Button
-var rate_box:OptionButton
+var rate_box:SpinBox
 var open_fit=0.
 var zoom=12.0
 var yaw=.05
@@ -81,7 +95,6 @@ var refresh=0.
 var last_tick=0.
 var view_layer=0
 var ui_loading=false
-var tool_buttons:Array[Button]=[]
 var layer_rail:PanelContainer
 var layer_grid:GridContainer
 var layer_rows:Array[Button]=[]
@@ -123,13 +136,27 @@ var feedback:Label
 var play_button:Button
 var legend:Label
 var selected_material="Water"
-var reset_dialog:ConfirmationDialog
 var pump_button:Button
 var inspector_tabs:TabContainer
 var selected_badge:Label
 var add_target:Label
 var presets:Array=PRESETS.all()
 var preset_select:OptionButton
+var preset_label:Label
+# Persistence supplies the connection; the layout owns the save control.
+signal save_requested
+var save_button:Button
+var save_pulse:Tween
+func set_save_state(dirty:bool):
+	if not is_instance_valid(save_button):return
+	save_button.show();save_button.disabled=false
+	if is_instance_valid(save_pulse):save_pulse.kill()
+	save_button.modulate=Color.WHITE
+	if dirty:
+		save_pulse=create_tween().set_loops().set_trans(Tween.TRANS_SINE)
+		save_pulse.tween_property(save_button,"modulate",Color("83e5a5"),.55)
+		save_pulse.tween_property(save_button,"modulate",Color.WHITE,.55)
+	position_mode_rail.call_deferred()
 var sticky_layer:Control
 var notes:Array=[]
 var note_cards:Array=[]
@@ -222,6 +249,7 @@ func _ready():
 	elif "--sandbox-flow-inspector-smoke" in args:flow_inspector_smoke.call_deferred()
 	elif "--sandbox-layer-smoke" in args:layer_smoke.call_deferred()
 	elif "--sandbox-card-actions-smoke" in args:card_actions_smoke.call_deferred()
+	elif "--sandbox-workspace-smoke" in args:workspace_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
 	elif "--sandbox-bench-smoke" in args:bench_smoke.call_deferred()
 	elif "--sandbox-field-smoke" in args:field_smoke.call_deferred()
@@ -513,18 +541,18 @@ func pick_port(screen:Vector2,touch=false)->Vector2i:
 func set_tool(value:int):
 	port_hover_tick=1.;port_hover_id=Vector2i(-1,-1)
 	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
-	if LabShell.compact_layout and value!=0:show_drawer(-1)
+	if value!=0:show_drawer(-1)
 	if grid_lines!=null:grid_lines.hide()
 	dragging=false
-	for i in tool_buttons.size():tool_buttons[i].set_pressed_no_signal(i==tool)
+	if is_instance_valid(tool_cancel):tool_cancel.visible=tool!=0
 	for id in nodes:
 		for p in nodes[id]["ports"]:p.visible=tool==1
 	if tool==1:message("G = gas · L = liquid. Click two matching ports.")
 	elif tool==2:message("Click the source vessel, then the destination.")
 	else:message("Click vessel to inspect · drag to move")
 func begin_place(kind:int):
-	if LabShell.compact_layout:show_drawer(-1)
-	set_tool(0);placement=kind;ghost.scale=Vector3.ONE*dimensions(kind).x;ghost.show();grid_lines.show();message("Click a free bench position · Esc cancels")
+	show_drawer(-1)
+	set_tool(0);placement=kind;tool_cancel.show();ghost.scale=Vector3.ONE*dimensions(kind).x;ghost.show();grid_lines.show();message("Click a free bench position · Esc cancels")
 func connect_port(p:Vector2i):
 	if p.x<0:return
 	if first_port.x<0:
@@ -547,8 +575,14 @@ func _unhandled_input(event):
 	if event is InputEventMouseButton:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP and event.pressed:zoom_at(event.position,exp(.09*maxf(.01,event.factor)));return
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN and event.pressed:zoom_at(event.position,exp(-.09*maxf(.01,event.factor)));return
-		if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
-			if placement>=0 or tool==1:set_tool(0)
+		if event.button_index==MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				right_armed=false;right_dragged=false
+				if placement>=0 or tool!=0 or note_placement>=0:set_tool(0);return
+				right_press=event.position;right_armed=world_area(event.position)
+			elif right_armed:
+				if not right_dragged and event.position.distance_to(right_press)<=5. and world_area(event.position):LabShell.context_at(self,event.position)
+				right_armed=false
 			return
 		if event.button_index==MOUSE_BUTTON_LEFT:
 			if not event.pressed:
@@ -567,7 +601,9 @@ func _unhandled_input(event):
 				if begin_equipment(event.position):return
 			world_tap(event.position,true);return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_RIGHT and tool==0:
-		orbit_delta(event.relative);return
+		if right_armed and (right_dragged or event.position.distance_to(right_press)>5.):
+			orbit_delta(event.position-right_press if not right_dragged else event.relative);right_dragged=true
+		return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_MIDDLE:
 		pivot-=camera.global_transform.basis.x*event.relative.x*.014*zoom/12.
 		var forward=camera.global_transform.basis.z;forward.y=0.;pivot+=forward.normalized()*event.relative.y*.014*zoom/12.;update_camera();return
@@ -796,21 +832,25 @@ func build_ui():
 	var ui=CanvasLayer.new();add_child(ui);var canvas=LabShell.full_canvas(ui)
 	sticky_layer=Control.new();sticky_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);sticky_layer.mouse_filter=Control.MOUSE_FILTER_IGNORE;canvas.add_child(sticky_layer)
 	var left=panel(canvas,Vector4(10,66,266,-12));left_panel=left
-	var left_scroll=ScrollContainer.new();left_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;left.add_child(left_scroll)
+	left_scroll=ScrollContainer.new();left_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;left.add_child(left_scroll)
 	var leftcol=VBoxContainer.new();leftcol.size_flags_horizontal=Control.SIZE_EXPAND_FILL;leftcol.size_flags_vertical=Control.SIZE_EXPAND_FILL;left_scroll.add_child(leftcol)
-	label(leftcol,"WORKBENCH",11,Color("92d3da"))
+	var workbench_header=HBoxContainer.new();leftcol.add_child(workbench_header)
+	var workbench_title=label(workbench_header,"WORKBENCH",11,Color("92d3da"));workbench_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workbench_header_close=button(workbench_header,"×",func():show_drawer(-1));workbench_header_close.size_flags_horizontal=Control.SIZE_SHRINK_END;workbench_header_close.tooltip_text="Close workbench"
+	workbench_toggle=button(canvas,"›",func():show_drawer(-1 if workspace_open else 0));workbench_toggle.custom_minimum_size=Vector2(34.,34.);workbench_toggle.size=workbench_toggle.custom_minimum_size;workbench_toggle.tooltip_text="Expand workbench";workbench_toggle.z_index=1
 	preset_select=option(leftcol,[])
 	for i in presets.size():preset_select.add_item(presets[i]["name"],i)
 	preset_select.tooltip_text="Load an editable prepared experiment"
 	preset_select.item_selected.connect(load_preset)
 	preset_select.select(active_preset)
 	palette_tabs=TabContainer.new();palette_tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL;leftcol.add_child(palette_tabs)
-	var parts=VBoxContainer.new();parts.name="Parts";palette_tabs.add_child(parts)
+	var parts=VBoxContainer.new();parts.name="Parts";palette_tabs.add_child(parts);parts_panel=parts
+	label(parts,"EQUIPMENT",11,Color("92d3da"))
 	var part_grid=GridContainer.new();part_grid.columns=2;parts.add_child(part_grid)
 	for i in TYPES.size():
 		var b=button(part_grid,TYPES[i],begin_place.bind(i));b.icon=ICON.icon(PART_ICONS[i]);b.custom_minimum_size=Vector2(0,42.);b.tooltip_text="Place "+TYPES[i]+" on the bench"
 	parts.add_child(HSeparator.new())
-	button(parts,"+ Note",func():set_tool(0);note_placement=notes.size();show_drawer(-1);message("Tap a free place for the note"))
+	button(parts,"+ Note",func():set_tool(0);note_placement=notes.size();tool_cancel.show();show_drawer(-1);message("Tap a free place for the note"))
 	button(parts,"Reset view",reset_view).icon=ICON.icon("reset")
 	button(parts,"Connect",func():set_tool(1)).icon=ICON.icon("connect")
 	link_controls=VBoxContainer.new();parts.add_child(link_controls)
@@ -823,7 +863,9 @@ func build_ui():
 	button(link_controls,"Disconnect tube",func():
 		if link_select.selected>=0:world.disconnect_link(link_select.get_selected_id());refresh_links();message("Disconnected"))
 	gesture_help=label(parts,"Right drag: orbit · middle drag: pan",12,Color("9db7c9"))
-	var substances=VBoxContainer.new();substances.name="Materials";palette_tabs.add_child(substances)
+	var substances=VBoxContainer.new();substances.name="Materials";palette_tabs.add_child(substances);chem_panel=substances
+	desktop_sections=VBoxContainer.new();desktop_sections.add_theme_constant_override("separation",7);leftcol.add_child(desktop_sections);desktop_sections.hide()
+	substances.add_child(HSeparator.new());label(substances,"CHEMICALS",11,Color("92d3da"))
 	search=LineEdit.new();search.placeholder_text="Search substances";substances.add_child(search)
 	categories=option(substances,["All"]+CATEGORY.keys())
 	materials=ItemList.new();materials.fixed_icon_size=Vector2i(46,26);materials.custom_minimum_size=Vector2(0,135);materials.size_flags_vertical=Control.SIZE_EXPAND_FILL;substances.add_child(materials)
@@ -839,7 +881,10 @@ func build_ui():
 	var right=panel(canvas,Vector4(-282,66,-10,-12),true);right_panel=right
 	var scroll=ScrollContainer.new();right.add_child(scroll);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	var r=VBoxContainer.new();r.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(r)
-	selection_title=label(r,"Select glassware",18,GREEN);summary=label(r,"",13);summary.tooltip_text="Usable fill is 90% of nominal glassware volume; remaining headspace is required by this reduced model."
+	var settings_header=HBoxContainer.new();r.add_child(settings_header)
+	selection_title=label(settings_header,"Select glassware",16,GREEN);selection_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var close_settings=button(settings_header,"×",func():show_drawer(-1));close_settings.size_flags_horizontal=Control.SIZE_SHRINK_END;close_settings.tooltip_text="Close vessel controls"
+	summary=label(r,"",13);summary.tooltip_text="Usable fill is 90% of nominal glassware volume; remaining headspace is required by this reduced model."
 	inspector_tabs=TabContainer.new();inspector_tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL;r.add_child(inspector_tabs)
 	var vessel_tab=VBoxContainer.new();vessel_tab.name="Vessel";inspector_tabs.add_child(vessel_tab)
 	var contents_tab=VBoxContainer.new();contents_tab.name="Contents";inspector_tabs.add_child(contents_tab)
@@ -885,20 +930,20 @@ func build_ui():
 	
 	var top=PanelContainer.new();toolbar_panel=top;canvas.add_child(top);top.offset_left=274.;top.anchor_right=1.;top.offset_right=-290.;top.offset_top=66.;top.offset_bottom=108.;top.add_theme_stylebox_override("panel",LabShell.panel_style(5.))
 	var tools=HBoxContainer.new();top.add_child(tools)
-	for i in range(3):
-		var b=button(tools,["Move","Connect","Pour"][i],set_tool.bind(i));b.icon=ICON.icon(["move","connect","transfer"][i]);b.toggle_mode=true;tool_buttons.append(b)
-	play_button=button(tools,"",func():paused=not paused;play_button.icon=ICON.icon("play" if paused else "pause"));play_button.icon=ICON.icon("pause");play_button.tooltip_text="Pause / resume simulation"
-	var rates=option(tools,["1x","4x","8x"]);rate_box=rates;rates.item_selected.connect(func(i):rate=[1.,4.,8.][i])
-	var reset=button(tools,"Reset",func():reset_dialog.popup_centered());reset_button=reset;reset.icon=ICON.icon("reset")
-	reset.tooltip_text="Clear the whole workbench"
+	play_button=button(tools,"",func():paused=not paused;play_button.icon=ICON.icon("play" if paused else "pause"));play_button.icon=ICON.icon("pause");play_button.tooltip_text="Pause / resume simulation";play_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;play_button.custom_minimum_size=Vector2(38.,35.)
+	rate_slider=HSlider.new();rate_slider.min_value=1.;rate_slider.max_value=8.;rate_slider.step=.25;rate_slider.tick_count=8;rate_slider.ticks_on_borders=true;rate_slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rate_slider.tooltip_text="Model time speed, 1× to 8×";tools.add_child(rate_slider)
+	rate_box=spin(tools,1.,8.,.25,1.);rate_box.suffix="x";rate_box.custom_minimum_size.x=76.;rate_box.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;rate_box.tooltip_text="Enter simulation speed (1 to 8)"
+	rate_slider.value_changed.connect(set_rate);rate_box.value_changed.connect(set_rate);set_rate(1.)
+	reset_button=button(tools,"",reset_lab);reset_button.icon=ICON.icon("reset");reset_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;reset_button.custom_minimum_size=Vector2(38.,35.);reset_button.tooltip_text="Restore this experiment to its starting state"
+	tool_cancel=button(tools,"×",func():set_tool(0));tool_cancel.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;tool_cancel.custom_minimum_size=Vector2(32.,35.);tool_cancel.tooltip_text="Cancel current tool";tool_cancel.hide()
 	build_layer_rail(canvas)
-	reset_dialog=ConfirmationDialog.new();reset_dialog.title="Reset laboratory?";reset_dialog.dialog_text="Restore this experiment to its starting state?";reset_dialog.confirmed.connect(reset_lab);add_child(reset_dialog)
-	var status=PanelContainer.new();footer_panel=status;canvas.add_child(status);status.anchor_left=.5;status.anchor_right=.5;status.anchor_top=1.;status.anchor_bottom=1.;status.offset_left=-300.;status.offset_right=300.;status.offset_top=-145.;status.offset_bottom=-100.;status.add_theme_stylebox_override("panel",LabShell.panel_style(6.))
-	var footer=VBoxContainer.new();status.add_child(footer);feedback=label(footer,"",12,GREEN);legend=label(footer,"",11,Color("b6cada"))
+	var status=PanelContainer.new();footer_panel=status;canvas.add_child(status);status.anchor_left=1.;status.anchor_right=1.;status.anchor_top=1.;status.anchor_bottom=1.;status.offset_left=-265.;status.offset_right=-8.;status.offset_top=-148.;status.offset_bottom=-82.;LabShell.style_technical_hud(status)
+	var footer=VBoxContainer.new();status.add_child(footer);feedback=label(footer,"",10,GREEN);legend=label(footer,"",10,Color("b6cada"))
 	mobile_dock=PanelContainer.new();canvas.add_child(mobile_dock);mobile_dock.anchor_right=1.;mobile_dock.anchor_top=1.;mobile_dock.anchor_bottom=1.;mobile_dock.offset_left=8.;mobile_dock.offset_right=-8.;mobile_dock.offset_top=-55.;mobile_dock.offset_bottom=-7.;mobile_dock.add_theme_stylebox_override("panel",LabShell.panel_style(4.))
 	var dock=HBoxContainer.new();mobile_dock.add_child(dock)
 	for i in range(3):
 		var b=button(dock,["Parts","Chem","Vessel"][i],toggle_drawer.bind(i));b.icon=ICON.icon(["flask","molecule","beaker"][i]);b.custom_minimum_size.y=38.
+		b.toggle_mode=true;drawer_buttons.append(b)
 	mobile_dock.hide()
 	set_tool(0);set_layer(0);update_link_controls();build_note_dialog()
 func filter_materials():
@@ -956,6 +1001,8 @@ func molecule_actions_for(target:Dictionary)->Array:
 		if not hose_nodes.has(key):return actions
 		var opened=world.link_valves()[int(hose_nodes[key]["idx"]) ]!=0
 		actions.append(action_spec("valve","Close valve" if opened else "Open valve","seal" if opened else "open"))
+		var link_idx=int(hose_nodes[key]["idx"]);var links:PackedFloat32Array=world.links()
+		if link_idx>=0 and link_idx*5+4<links.size() and links[link_idx*5+1]>=2.:actions.append(action_spec("flow","Set flow","motion","Control the signed liquid pump rate"))
 		actions.append(action_spec("disconnect","Disconnect","connect","Remove this connection"));return actions
 	if kind not in ["vessel","condenser","vent"] or not nodes.has(id):return actions
 	var d=row_for(id)
@@ -966,6 +1013,8 @@ func molecule_actions_for(target:Dictionary)->Array:
 		if float(d["liquid_ml"])>.000001 and nodes.size()>1:actions.append(action_spec("pour","Pour","transfer","Choose a destination vessel"))
 	if nodes.size()>1:actions.append(action_spec("connect","Connect","connect","Choose compatible mounting ports"))
 	if kind=="vessel":actions.append(action_spec("air","Seal" if int(d["closure"])==0 else "Admit air","seal" if int(d["closure"])==0 else "open"))
+	# Less frequent settings are available from the model, not an always-open side panel.
+	actions.append(action_spec("controls","Controls","beaker","Temperature, agitation, reactions, atmosphere and removal"))
 	var physical=active_preset!=0 and nodes[id]["heater"].visible
 	if not physical:
 		var heat_label="Cool" if kind=="condenser" else "Heat"
@@ -979,14 +1028,20 @@ func molecule_action(target:Dictionary,action:String):
 		if not hose_nodes.has(key):return
 		var idx=int(hose_nodes[key]["idx"])
 		if action=="valve":toggle_valve(idx)
+		elif action=="flow":
+			LabShell.hide_touch_summary();show_drawer(0)
+			for j in link_select.item_count:
+				if link_select.get_item_id(j)==idx:link_select.select(j);break
+			update_link_controls()
 		elif action=="disconnect":world.disconnect_link(idx);LabShell.hide_touch_summary();refresh_links();message("Disconnected")
 		return
 	if kind not in ["vessel","condenser","vent"] or not nodes.has(id):return
 	choose_vessel(id);var d=row_for(id)
 	match action:
 		"pour":LabShell.hide_touch_summary();begin_pour()
-		"add":LabShell.hide_touch_summary();palette_tabs.current_tab=1;show_drawer(1);message("Select a material and quantity")
+		"add":LabShell.hide_touch_summary();show_drawer(1);message("Select a material and quantity")
 		"connect":LabShell.hide_touch_summary();set_tool(1)
+		"controls":LabShell.hide_touch_summary();inspector_tabs.current_tab=0;show_drawer(2)
 		"air":set_atmosphere(1 if int(d["closure"])==0 else 0)
 		"heat":
 			var target_temp=float(d["target"]) if d["heat"] else (15. if kind=="condenser" else 75.)
@@ -1029,12 +1084,19 @@ func transfer_selected(sealed:bool):
 	var to=destinations.get_selected_id()
 	if sealed and not world.liquid_connected(selected,to):message("Connect an open liquid tube first");return
 	start_pour(selected,to,minf(transfer_amount.value,transfer_fit),sealed)
+func set_rate(value:float):
+	rate=clampf(value,1.,8.)
+	if is_instance_valid(rate_slider):rate_slider.set_value_no_signal(rate)
+	if is_instance_valid(rate_box):rate_box.set_value_no_signal(rate)
 func message(t:String):
 	if feedback!=null:feedback.text=t
 func build_layer_rail(_canvas:Control):
 	var hud=CanvasLayer.new();hud.layer=21;add_child(hud)
 	# The old left-panel selector is now the sole direct experiment dropdown.
 	preset_select.reparent(hud);preset_select.clip_text=true;preset_select.add_theme_font_size_override("font_size",13)
+	preset_label=LabShell.heading("Experiment",11,Color("9db7c9"));hud.add_child(preset_label)
+	save_button=Button.new();hud.add_child(save_button);save_button.focus_mode=Control.FOCUS_NONE;save_button.custom_minimum_size=Vector2(36.,36.);save_button.tooltip_text="Save experiment";save_button.pressed.connect(func():save_requested.emit())
+	var save_svg=Image.new();save_svg.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="#a9e1ed" stroke-width="1.7" stroke-linejoin="round"><path d="M4 3h13l4 4v14H3V3zm3 0v7h10V3M7 21v-7h10v7"/></g></svg>');save_button.icon=ImageTexture.create_from_image(save_svg);save_button.hide()
 	preset_select.get_popup().add_theme_constant_override("v_separation",10)
 	preset_select.get_popup().add_theme_font_size_override("font_size",14)
 	preset_select.get_popup().add_theme_stylebox_override("panel",LabShell.panel_style(4.))
@@ -1054,10 +1116,13 @@ func build_layer_rail(_canvas:Control):
 func position_mode_rail():
 	if layer_rail==null or preset_select==null:return
 	var dims=get_viewport().get_visible_rect().size;var compact=LabShell.compact_layout
-	var width=minf(232.,dims.x-115.) if compact else 278.
-	preset_select.custom_minimum_size=Vector2(width,36.);preset_select.size=Vector2(width,36.);preset_select.position=Vector2(dims.x-width-16.,14.)
+	var save_space=40. if is_instance_valid(save_button) and save_button.visible else 0.
+	var width=minf(232.,maxf(104.,dims.x-135.-save_space)) if compact else 250.
+	preset_select.custom_minimum_size=Vector2(width,36.);preset_select.size=Vector2(width,36.);preset_select.position=Vector2(dims.x-width-12.-save_space,11.)
+	if is_instance_valid(save_button):save_button.position=Vector2(dims.x-48.,11.);save_button.size=Vector2(36.,36.)
+	if is_instance_valid(preset_label):preset_label.visible=not compact;preset_label.position=Vector2(preset_select.position.x-70.,22.)
 	preset_select.get_popup().max_size=Vector2i(320,roundi(maxf(120.,dims.y-72.)))
-	var top=maxf(114.,toolbar_panel.get_global_rect().end.y+6.);var bottom=dims.y-108. if compact else dims.y-150.
+	var top=maxf(108. if compact else 60.,toolbar_panel.get_global_rect().end.y+6.);var bottom=dims.y-108. if compact else dims.y-150.
 	if compact and dims.x<650. and mobile_drawer>=0:bottom=minf(bottom,dims.y*.52-5.)
 	var columns=2 if compact and bottom-top<8.*38. else 1
 	layer_grid.columns=columns
@@ -1065,8 +1130,8 @@ func position_mode_rail():
 	for i in layer_rows.size():
 		var b=layer_rows[i];b.text="" if compact else LAYER_SHORT[i];b.alignment=HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(item_width,hit)
 	var rail_width=item_width*columns+2.*(columns-1)+6.;var rail_height=ceilf(float(layer_rows.size())/float(columns))*(hit+2.)+4.
-	var right=toolbar_panel.get_global_rect().end.x-5.
-	if compact and dims.x>=650. and mobile_drawer==2:right=right_panel.get_global_rect().position.x-8.
+	var right=dims.x-12. if not compact else toolbar_panel.get_global_rect().end.x-5.
+	if dims.x>=650. and mobile_drawer==2:right=right_panel.get_global_rect().position.x-8.
 	layer_rail.size=Vector2(rail_width,rail_height);layer_rail.position=Vector2(maxf(8.,right-rail_width),top)
 func inspector_exclusion_rect()->Rect2:
 	return layer_rail.get_global_rect() if is_instance_valid(layer_rail) and layer_rail.visible else Rect2()
@@ -1090,7 +1155,7 @@ func refresh_selection(reset:bool):
 	if d.is_empty():
 		selection_title.text="Select glassware";summary.text="";inventory.text="";notice.text="";add_button.disabled=true;take_button.disabled=true;add_target.text="Select a vessel";return
 	add_button.disabled=false;take_button.disabled=false;add_target.text="To: "+str(d["title"])
-	selection_title.text="SELECTED · "+str(d["title"])
+	selection_title.text=str(d["title"])+" · Controls"
 	atmosphere_badge.text="OPEN · room air" if int(d["closure"])==0 else ("SEALED · evacuated" if float(d["pressure"])<.01 else "SEALED · internal gas")
 	heater.text="Cool" if int(d["kind"])==4 else "Heat"
 	var physical=active_preset!=0 and nodes[selected]["heater"].visible
@@ -1715,7 +1780,7 @@ func smoke():
 	print("SANDBOX_SMOKE ",ok," moved=",moved," receiver_kPa=",db["pressure"]," vessels=",rows.size()," links=",world.links().size()/5)
 	get_tree().quit(0 if ok else 2)
 func preview():
-	choose_vessel(int(nodes.keys()[0]));palette_tabs.current_tab=1
+	choose_vessel(int(nodes.keys()[0]));show_drawer(1)
 	await get_tree().create_timer(1.).timeout;await RenderingServer.frame_post_draw
 	var file=ProjectSettings.globalize_path("user://chemlab-sandbox-preview.png")
 	print("SANDBOX_PREVIEW ",file," error=",get_viewport().get_texture().get_image().save_png(file))
@@ -1732,7 +1797,7 @@ func update_link_controls():
 	pump_button.tooltip_text="Set signed mL/s through liquid tube" if liquid else "Gas flows by pressure automatically; choose a liquid connection"
 func remove_selected():
 	if selected<0:return
-	var id=selected;world.remove_vessel(id);nodes[id]["root"].queue_free();nodes.erase(id);positions.erase(id);selected=-1;refresh_world(true);message("Vessel removed")
+	var id=selected;world.remove_vessel(id);nodes[id]["root"].queue_free();nodes.erase(id);positions.erase(id);selected=-1;refresh_world(true);show_drawer(-1);message("Vessel removed")
 func reset_lab():
 	load_preset(active_preset)
 func clear_lab():
@@ -1749,7 +1814,7 @@ func clear_lab():
 	for id in nodes:nodes[id]["root"].queue_free()
 	nodes.clear();positions.clear();rows.clear();selected=-1
 	world=ClassDB.instantiate("SandboxWorld");LabShell.sandbox_world=world;LabShell.sandbox_initialized=true
-	paused=false;play_button.icon=ICON.icon("pause");accumulator=0.;rate=1.;set_tool(0)
+	paused=false;play_button.icon=ICON.icon("pause");accumulator=0.;set_rate(1.);set_tool(0)
 	refresh_world(true);show_drawer(-1);message("Workbench cleared. Choose an item under Parts.")
 
 func load_preset(index:int):
@@ -2385,9 +2450,9 @@ func world_area(pos:Vector2)->bool:
 	if note_dialog!=null and note_dialog.visible:return false
 	if transfer_dialog!=null and transfer_dialog.visible:return false
 	if is_instance_valid(preset_select) and preset_select.get_popup().visible:return false
-	for p in [left_panel,right_panel,toolbar_panel,layer_rail,footer_panel,mobile_dock,reset_dialog]:
+	for p in [left_panel,right_panel,toolbar_panel,layer_rail,footer_panel,mobile_dock,workbench_toggle,preset_select,save_button]:
 		if p is Control and p.visible and p.get_global_rect().has_point(pos):return false
-	return not reset_dialog.visible
+	return true
 func _input(event):
 	if camera==null or world==null or event.device==InputEvent.DEVICE_ID_EMULATION:return
 	var action:Dictionary={}
@@ -2452,7 +2517,7 @@ func handle_gesture(action:Dictionary):
 				return
 			note_drag=-1
 			world_tap(action["position"],false);touch_move_id=-1
-			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap Vessel for controls")
+			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap its card for controls")
 		"end":
 			if jet_touch:jet_touch=false;jet_drag=false;jet_power_drag=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
@@ -2463,43 +2528,62 @@ func toggle_drawer(which:int):
 func show_drawer(which:int):
 	mobile_drawer=which
 	if which>=0 and LabShell.inspector_mode!=2:LabShell.hide_touch_summary()
-	if not LabShell.compact_layout:return
-	left_panel.visible=which in [0,1]
+	if is_instance_valid(drawer_tween):drawer_tween.kill()
+	var compact=LabShell.compact_layout
+	var opening=which in [0,1]
+	if compact:
+		workspace_open=opening;left_panel.visible=opening
+		if opening:palette_tabs.current_tab=which
+	else:
+		var was_open=workspace_open;workspace_open=opening
+		workbench_toggle.text="‹" if opening else "›";workbench_toggle.tooltip_text="Collapse workbench" if opening else "Expand workbench"
+		if opening or was_open:
+			left_panel.show();drawer_tween=create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			drawer_tween.tween_property(left_panel,"offset_left",0. if opening else -254.,.16)
+			drawer_tween.tween_property(left_panel,"offset_right",254. if opening else 0.,.16)
+			drawer_tween.tween_property(workbench_toggle,"position:x",220. if opening else 0.,.16)
+			drawer_tween.finished.connect(func():
+				if not workspace_open:left_panel.hide()
+				elif mobile_drawer==1:left_scroll.ensure_control_visible(chem_panel))
+		elif not opening:left_panel.hide()
+		if opening and which==1:left_scroll.ensure_control_visible.call_deferred(chem_panel)
 	right_panel.visible=which==2
-	footer_panel.visible=which<0
-	if which in [0,1]:palette_tabs.current_tab=which
+	if which==2:refresh_selection(true)
+	footer_panel.visible=which<0 or not compact
+	for i in drawer_buttons.size():drawer_buttons[i].set_pressed_no_signal(i==which)
 	position_mode_rail.call_deferred()
 func apply_compact(on:bool):
 	if left_panel==null:return
-	mobile_dock.visible=on;footer_panel.show()
-	gesture_help.text="1 finger: pan · 2 fingers: pan / pinch" if on else "Right drag: orbit · middle drag: pan"
+	if is_instance_valid(drawer_tween):drawer_tween.kill()
+	mobile_dock.visible=on;workbench_toggle.visible=not on;workbench_header_close.visible=on;footer_panel.show()
+	drawer_buttons[2].visible=on
+	gesture_help.text="1 finger: pan · 2 fingers: pan / pinch" if on else "Right drag: orbit · right click: actions"
 	if on:
+		if parts_panel.get_parent()!=palette_tabs:
+			parts_panel.reparent(palette_tabs);chem_panel.reparent(palette_tabs)
+		palette_tabs.show();desktop_sections.hide()
+		mobile_dock.anchor_left=0.;mobile_dock.anchor_right=1.;mobile_dock.anchor_top=1.;mobile_dock.anchor_bottom=1.
+		mobile_dock.offset_left=8.;mobile_dock.offset_right=-8.;mobile_dock.offset_top=-55.;mobile_dock.offset_bottom=-7.
 		left_panel.anchor_left=0.;left_panel.anchor_right=1.;left_panel.anchor_top=.52;left_panel.offset_left=8.;left_panel.offset_right=-8.;left_panel.offset_top=0.;left_panel.offset_bottom=-60.
-		right_panel.anchor_left=0.;right_panel.anchor_right=1.;right_panel.anchor_top=.52;right_panel.offset_left=8.;right_panel.offset_right=-8.;right_panel.offset_top=0.;right_panel.offset_bottom=-60.
+		right_panel.anchor_left=0.;right_panel.anchor_right=1.;right_panel.anchor_top=.52;right_panel.anchor_bottom=1.;right_panel.offset_left=8.;right_panel.offset_right=-8.;right_panel.offset_top=0.;right_panel.offset_bottom=-60.
 		if get_viewport().get_visible_rect().size.x>=650.:
 			left_panel.anchor_right=0.;left_panel.offset_right=298.;left_panel.anchor_top=0.;left_panel.offset_top=115.
 			right_panel.anchor_left=1.;right_panel.offset_left=-304.;right_panel.anchor_top=0.;right_panel.offset_top=115.
-		toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=109.
-		footer_panel.anchor_left=0.;footer_panel.anchor_right=1.;footer_panel.offset_left=8.;footer_panel.offset_right=-8.;footer_panel.offset_top=-101.;footer_panel.offset_bottom=-60.
+		toolbar_panel.anchor_left=0.;toolbar_panel.anchor_right=1.;toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=55.;toolbar_panel.offset_bottom=98.
+		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-250.;footer_panel.offset_right=-8.;footer_panel.offset_top=-118.;footer_panel.offset_bottom=-60.
 		legend.visible=view_layer in [1,2,3,4,6,SURFACE.LAYER]
-		for i in tool_buttons.size():
-			var b=tool_buttons[i];b.text=["Move","Connect","Pour"][i] if get_viewport().get_visible_rect().size.x>=650. else "";b.custom_minimum_size=Vector2(36,35)
-		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
-		reset_button.text="";reset_button.custom_minimum_size=Vector2(36,35)
-		position_mode_rail.call_deferred()
-		if get_viewport().get_visible_rect().size.x<370.:
-			for b in tool_buttons:b.custom_minimum_size.x=30.
-			reset_button.custom_minimum_size.x=30.;play_button.custom_minimum_size.x=30.
 		show_drawer(mobile_drawer)
 	else:
-		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.offset_left=10.;left_panel.offset_right=266.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
-		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.anchor_top=0.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=66.;right_panel.offset_bottom=-12.
-		toolbar_panel.offset_left=274.;toolbar_panel.offset_right=-290.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=108.
-		footer_panel.anchor_left=.5;footer_panel.anchor_right=.5;footer_panel.offset_left=-300.;footer_panel.offset_right=300.;footer_panel.offset_top=-145.;footer_panel.offset_bottom=-100.
-		legend.show()
-		for i in tool_buttons.size():tool_buttons[i].text=["Move","Connect","Pour"][i]
-		reset_button.text="Reset";position_mode_rail.call_deferred()
-		left_panel.show();right_panel.show()
+		if parts_panel.get_parent()!=desktop_sections:
+			parts_panel.reparent(desktop_sections);chem_panel.reparent(desktop_sections)
+		desktop_sections.show();palette_tabs.hide()
+		workspace_open=false;left_panel.hide()
+		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.offset_left=-254.;left_panel.offset_right=0.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
+		workbench_toggle.position=Vector2(0.,66.);workbench_toggle.text="›"
+		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.anchor_top=0.;right_panel.anchor_bottom=0.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=118.;right_panel.offset_bottom=540.
+		toolbar_panel.anchor_left=.5;toolbar_panel.anchor_right=.5;toolbar_panel.offset_left=-175.;toolbar_panel.offset_right=175.;toolbar_panel.offset_top=9.;toolbar_panel.offset_bottom=51.
+		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-265.;footer_panel.offset_right=-8.;footer_panel.offset_top=-148.;footer_panel.offset_bottom=-82.
+		legend.show();show_drawer(-1)
 
 func reset_view():
 	yaw=.05;pitch=.55;zoom=12.8; pivot=Vector3(0,-.32,1.35)
@@ -2788,17 +2872,17 @@ func flow_inspector_smoke():
 func card_actions_smoke():
 	set_process(false);load_preset(1);await get_tree().process_frame
 	var card=LabShell.molecule_hover;var target={"kind":"vessel","id":0};var pt=camera.unproject_position(nodes[0]["root"].position+Vector3.UP)
-	LabShell.inspect_target(self,target,pt)
+	LabShell.inspect_target(self,target,pt,true)
 	var ok=LabShell.inspector_mode==1 and card.action_buttons.has("add") and card.action_buttons.has("air") and not card.action_buttons.has("heat")
 	var old=int(row_for(0)["closure"]);card.action_buttons["air"].pressed.emit();refresh_world(true)
 	ok=ok and int(row_for(0)["closure"])!=old and LabShell.inspector_mode==1
-	card.action_buttons["add"].pressed.emit();ok=ok and LabShell.inspector_mode==0 and palette_tabs.current_tab==1
-	load_preset(11);LabShell.inspect_target(self,target,pt)
+	card.action_buttons["add"].pressed.emit();ok=ok and LabShell.inspector_mode==0 and mobile_drawer==1 and left_panel.visible
+	load_preset(11);LabShell.inspect_target(self,target,pt,true)
 	ok=ok and card.action_buttons.has("pour") and card.action_buttons.has("connect")
 	card.action_buttons["pour"].pressed.emit();ok=ok and tool==2 and pour_source==0 and LabShell.inspector_mode==0
-	set_tool(0);LabShell.inspect_target(self,target,pt);card.action_buttons["connect"].pressed.emit();ok=ok and tool==1 and LabShell.inspector_mode==0
+	set_tool(0);LabShell.inspect_target(self,target,pt,true);card.action_buttons["connect"].pressed.emit();ok=ok and tool==1 and LabShell.inspector_mode==0
 	load_preset(5);var link={"kind":"link","link":"0:1-1:0","ref":0,"valve":true}
-	LabShell.inspect_target(self,link,pt);var open=world.link_valves()[0]
+	LabShell.inspect_target(self,link,pt,true);var open=world.link_valves()[0]
 	ok=ok and card.action_buttons.has("valve") and card.action_buttons.has("disconnect")
 	card.action_buttons["valve"].pressed.emit();ok=ok and world.link_valves()[0]!=open and LabShell.inspector_mode==1
 	card.action_buttons["disconnect"].pressed.emit();ok=ok and not hose_nodes.has("0:1-1:0") and LabShell.inspector_mode==0
@@ -2866,4 +2950,37 @@ func pick_smoke():
 	ok=ok and not moved.is_empty() and moved.get("id",-1)==1 and negatives>0 and positives>0
 	condenser.position=before;condenser.rotation.y=0.;refresh_links(true)
 	print("SANDBOX_PICK ",ok," empty_old_bounds=",negatives," visible_hits=",positives," transformed=",moved.get("id",-1))
+	get_tree().quit(0 if ok else 2)
+
+
+func workspace_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(1);LabShell.compact_layout=false;apply_compact(false);await get_tree().process_frame
+	var ok=not left_panel.visible and not right_panel.visible and workbench_toggle.visible and not mobile_dock.visible
+	var target={"kind":"vessel","id":0};var pt=camera.unproject_position(nodes[0]["root"].position+Vector3.UP)
+	LabShell.inspect_target(self,target,pt)
+	var card=LabShell.molecule_hover
+	ok=ok and not card.action_grid.visible and card.edit_button.visible
+	LabShell.toggle_inspector_actions();ok=ok and card.action_buttons.has("controls") and card.action_buttons.has("add")
+	card.action_buttons["controls"].pressed.emit();ok=ok and right_panel.visible and not left_panel.visible and inspector_tabs.current_tab==0
+	var original=bool(row_for(0)["react"]);reaction.set_pressed(not original);ok=ok and bool(row_for(0)["react"])!=original
+	show_drawer(-1);ok=ok and not right_panel.visible
+	LabShell.inspect_target(self,target,pt,true);card.action_buttons["add"].pressed.emit();ok=ok and left_panel.visible and not right_panel.visible and mobile_drawer==1
+	workbench_toggle.pressed.emit()
+	if is_instance_valid(drawer_tween) and drawer_tween.is_running():await drawer_tween.finished
+	ok=ok and not left_panel.visible
+	workbench_toggle.pressed.emit()
+	if is_instance_valid(drawer_tween) and drawer_tween.is_running():await drawer_tween.finished
+	ok=ok and left_panel.visible and workspace_open
+	begin_place(0)
+	if is_instance_valid(drawer_tween) and drawer_tween.is_running():await drawer_tween.finished
+	ok=ok and not left_panel.visible and placement==0 and tool_cancel.visible
+	tool_cancel.pressed.emit();ok=ok and placement<0 and not tool_cancel.visible
+	set_rate(3.25);ok=ok and is_equal_approx(rate,3.25) and is_equal_approx(rate_slider.value,3.25) and is_equal_approx(rate_box.value,3.25)
+	set_rate(99.);ok=ok and rate==8.;reset_button.pressed.emit();ok=ok and rate==1.
+	load_preset(11);LabShell.inspect_target(self,target,pt,true);ok=ok and card.action_buttons.has("pour") and card.action_buttons.has("connect")
+	card.action_buttons["pour"].pressed.emit();ok=ok and tool==2 and not right_panel.visible and not left_panel.visible
+	set_tool(0);LabShell.inspect_target(self,target,pt,true);card.action_buttons["controls"].pressed.emit();remove_selected();ok=ok and not nodes.has(0)
+	load_preset(1);LabShell.compact_layout=true;apply_compact(true);await get_tree().process_frame
+	ok=ok and drawer_buttons[2].visible and mobile_dock.visible and not workbench_toggle.visible and not left_panel.visible and not right_panel.visible
+	print("SANDBOX_WORKSPACE ",ok)
 	get_tree().quit(0 if ok else 2)

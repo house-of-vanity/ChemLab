@@ -15,6 +15,7 @@ var scroll:ScrollContainer
 var close_button:Button
 var pin_button:Button
 var detail_button:Button
+var edit_button:Button
 var action_grid:GridContainer
 var action_buttons:Dictionary={}
 var entries:Dictionary={}
@@ -36,6 +37,7 @@ func _ready():
 	# Short independent header controls never alter row layout when pinning.
 	pin_button=header_button(top,"","Attach to object",func():LabShell.toggle_world_inspector())
 	var pin_img=Image.new();pin_img.load_svg_from_string('<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M6 2h7v2h-1v4l2 2H8l-1 1-3 3 3-4H3l2-2V4H4V2z" fill="#b8dce8"/></svg>');pin_button.icon=ImageTexture.create_from_image(pin_img)
+	edit_button=header_button(top,"⚙","Object actions",func():LabShell.toggle_inspector_actions());edit_button.hide()
 	detail_button=header_button(top,"...","Full structural details",func():LabShell.open_touch_details())
 	close_button=header_button(top,char(215),"Close",func():LabShell.hide_touch_summary())
 	meta=tip_label(c,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
@@ -55,7 +57,7 @@ func set_mode(value:int):
 	mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if scroll==null:return
 	scroll.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
-	for b in [pin_button,detail_button,close_button]:
+	for b in [pin_button,edit_button,detail_button,close_button]:
 		# Retain blank width in hover mode, so freezing never shifts the card.
 		b.modulate.a=1. if active else 0.
 		b.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
@@ -65,6 +67,10 @@ func set_mode(value:int):
 	if mode!=2:scale=Vector2.ONE
 	if action_grid!=null:action_grid.visible=active and not action_buttons.is_empty();last_height=-1.
 	for e in entries.values():e["formula"].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
+func set_edit_available(available:bool,editing:bool):
+	if edit_button==null:return
+	edit_button.visible=mode>0 and available;edit_button.self_modulate=Color("80c5df") if editing else Color.WHITE
+	edit_button.tooltip_text="Hide object actions" if editing else "Object actions"
 func set_actions(actions:Array):
 	if action_grid==null:return
 	var needed={};var order=0

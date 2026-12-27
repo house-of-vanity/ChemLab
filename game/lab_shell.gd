@@ -11,6 +11,7 @@ var inspector_target:Dictionary={}
 var hover_target:Dictionary={}
 var dismissed_target:Dictionary={}
 var inspector_mode=0
+var inspector_actions_open=false
 var hover_tick=0.
 var sample_tick=0.
 var mouse_inspect_press:Dictionary={}
@@ -59,10 +60,13 @@ var solver_measured_rate=0.
 func _ready():
 	layer=20
 	var canvas=full_canvas(self)
-	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.anchor_right=1.;bar.offset_left=12.;bar.offset_top=9.;bar.offset_right=-12.;bar.offset_bottom=55.
-	bar.add_theme_stylebox_override("panel",panel_style(8.))
-	var row=HBoxContainer.new();row.add_theme_constant_override("separation",4);bar.add_child(row)
-	var brand=heading("CHEMLAB",19,Color("eaf4ff"));brand.custom_minimum_size.x=87.;row.add_child(brand)
+	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.offset_left=9.;bar.offset_top=11.;bar.offset_right=125.;bar.offset_bottom=45.;bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	bar.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
+	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",5);bar.add_child(row)
+	# A small structural-formula mark: one six-membered carbon ring, alternating bonds.
+	var ring=TextureRect.new();ring.mouse_filter=Control.MOUSE_FILTER_IGNORE;ring.custom_minimum_size=Vector2(26.,26.);ring.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;ring.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var ring_svg=Image.new();ring_svg.load_svg_from_string('<svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><g fill="none" stroke="#9bdad4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3 27 9.5V22.5L16 29 5 22.5V9.5Z M8.7 11.6l7.3-4.3m7.4 4.3v8.7m-14.7 0 7.3 4.3"/></g></svg>');ring.texture=ImageTexture.create_from_image(ring_svg);row.add_child(ring)
+	var brand=heading("ChemLab",16,Color("eaf4ff"));row.add_child(brand)
 	build_compute_overlay(canvas)
 	update_layout_for_device()
 	get_tree().scene_changed.connect(func():
@@ -76,23 +80,25 @@ func build_compute_overlay(canvas:Control):
 	var config=ConfigFile.new();config.load(COMPUTE_CONFIG)
 	compute_requested_gpu=compute_device_available and bool(config.get_value("compute","prefer_gpu",true))
 	var panel=PanelContainer.new();compute_panel=panel;canvas.add_child(panel)
-	panel.anchor_left=.5;panel.anchor_right=.5;panel.anchor_top=1.;panel.anchor_bottom=1.
-	panel.offset_left=-290.;panel.offset_right=290.;panel.offset_top=-95.;panel.offset_bottom=-12.
-	panel.add_theme_stylebox_override("panel",panel_style(7.))
+	panel.anchor_left=1.;panel.anchor_right=1.;panel.anchor_top=1.;panel.anchor_bottom=1.
+	panel.offset_left=-265.;panel.offset_right=-8.;panel.offset_top=-80.;panel.offset_bottom=-8.
+	style_technical_hud(panel)
 	var column=VBoxContainer.new();column.add_theme_constant_override("separation",1);panel.add_child(column)
-	var row=HBoxContainer.new();row.add_theme_constant_override("separation",12);column.add_child(row)
-	compute_toggle=CheckButton.new();compute_toggle.text="GPU solver (F9)";compute_toggle.button_pressed=compute_requested_gpu;compute_toggle.disabled=not compute_device_available
-	compute_toggle.tooltip_text="Global simulation backend preference (not the graphics renderer). Supported scenes checkpoint before switching. Actual backend is shown here."
+	var row=HBoxContainer.new();row.add_theme_constant_override("separation",4);column.add_child(row)
+	compute_toggle=CheckButton.new();compute_toggle.text="GPU";compute_toggle.button_pressed=compute_requested_gpu;compute_toggle.disabled=not compute_device_available
+	compute_toggle.tooltip_text="GPU solver preference (F9), not graphics renderer. Actual backend is shown below.";compute_toggle.add_theme_font_size_override("font_size",10)
 	compute_toggle.toggled.connect(user_compute_choice);row.add_child(compute_toggle)
-	var inspect=Button.new();inspect.text="Molecules";inspect.tooltip_text="Open the shared structural composition inspector (M).";inspect.pressed.connect(toggle_molecules);row.add_child(inspect)
+	var inspect=Button.new();inspect.text="Molecules";inspect.add_theme_font_size_override("font_size",10);inspect.tooltip_text="Open the shared structural composition inspector (M).";inspect.pressed.connect(toggle_molecules);row.add_child(inspect)
 	molecule_inspector=MOLECULE_INSPECTOR.new();canvas.add_child(molecule_inspector)
 	molecule_inspector.anchor_left=.5;molecule_inspector.anchor_right=.5;molecule_inspector.anchor_top=.5;molecule_inspector.anchor_bottom=.5
 	molecule_inspector.offset_left=-260.;molecule_inspector.offset_right=260.;molecule_inspector.offset_top=-215.;molecule_inspector.offset_bottom=215.
 	molecule_inspector.hide()
 	molecule_hover=MOLECULE_HOVER.new();canvas.add_child(molecule_hover)
-	solver_title=heading("",14,Color("d9edf9"));row.add_child(solver_title)
-	solver_details=heading("",12,Color("a7cbd4"));column.add_child(solver_details)
-	solver_metrics=heading("",12,Color("a7cbd4"));column.add_child(solver_metrics)
+	solver_title=heading("",10,Color("d9edf9"));column.add_child(solver_title)
+	solver_details=heading("",10,Color("a7cbd4"));solver_details.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;column.add_child(solver_details);solver_details.hide()
+	solver_metrics=heading("",10,Color("a7cbd4"));solver_metrics.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;column.add_child(solver_metrics)
+	panel.mouse_entered.connect(func():solver_details.show())
+	panel.mouse_exited.connect(func():solver_details.hide())
 	refresh_solver_overlay()
 
 func user_compute_choice(want_gpu:bool):
@@ -171,6 +177,12 @@ func full_canvas(parent:Node)->Control:
 func panel_style(padding:float=12.)->StyleBoxFlat:
 	var s=StyleBoxFlat.new();s.bg_color=Color(.035,.06,.095,.94);s.set_corner_radius_all(10);s.set_border_width_all(1);s.border_color=Color("3f5368");s.content_margin_left=padding;s.content_margin_right=padding;s.content_margin_top=padding;s.content_margin_bottom=padding;return s
 
+func style_technical_hud(panel:PanelContainer):
+	var style=panel_style(4.);style.bg_color=Color(.035,.06,.095,.46);style.border_color=Color(.24,.33,.41,.42);style.set_corner_radius_all(5)
+	panel.add_theme_stylebox_override("panel",style)
+	panel.mouse_entered.connect(func():style.bg_color=Color(.035,.06,.095,.95))
+	panel.mouse_exited.connect(func():style.bg_color=Color(.035,.06,.095,.46))
+
 func tab_style(bg:Color,border:Color)->StyleBoxFlat:
 	var s=panel_style(6.);s.bg_color=bg;s.border_color=border;s.set_corner_radius_all(6);return s
 
@@ -218,7 +230,19 @@ func refresh_card(scene:Node,target:Dictionary):
 		else:molecule_hover.hide()
 		return
 	molecule_hover.set_sample(s)
-	molecule_hover.set_actions(scene.call("molecule_actions_for",target) if inspector_mode>0 and scene.has_method("molecule_actions_for") else [])
+	var actions:Array=scene.call("molecule_actions_for",target) if inspector_mode>0 and scene.has_method("molecule_actions_for") else []
+	molecule_hover.set_edit_available(not actions.is_empty(),inspector_actions_open)
+	molecule_hover.set_actions(actions if inspector_actions_open else [])
+func toggle_inspector_actions():
+	if inspector_mode==0 or touch_owner==null:return
+	var scene=touch_owner.get_ref()
+	if scene==null:return
+	inspector_actions_open=not inspector_actions_open;refresh_card(scene,inspector_target);avoid_scene_overlay(scene)
+func context_at(owner:Node,point:Vector2):
+	if not is_instance_valid(owner) or owner!=get_tree().current_scene:return
+	var target=pick_target(owner,point)
+	if target.is_empty():return
+	inspect_target(owner,target,point,true)
 func invoke_inspector_action(action:String):
 	if inspector_mode==0 or touch_owner==null:return
 	var scene=touch_owner.get_ref()
@@ -277,13 +301,13 @@ func toggle_world_inspector():
 	if inspector_mode==2:inspector_mode=1;molecule_hover.set_mode(1);return
 	if world_anchor(scene,inspector_target)==null:return
 	inspector_mode=2;molecule_hover.set_mode(2)
-func inspect_target(owner:Node,target:Dictionary,point:Vector2):
-	if inspector_mode==2:return # anchored card survives other world clicks
-	if target.is_empty() or (inspector_mode==1 and inspector_target==target and touch_owner!=null and touch_owner.get_ref()==owner):
+func inspect_target(owner:Node,target:Dictionary,point:Vector2,editing=false):
+	if inspector_mode==2 and not editing:return # anchored card survives other world clicks
+	if target.is_empty() or (not editing and inspector_mode==1 and inspector_target==target and touch_owner!=null and touch_owner.get_ref()==owner):
 		hide_touch_summary();return
 	dismissed_target.clear()
 	var preserve=molecule_hover.visible and hover_target==target
-	inspector_mode=1;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(1)
+	inspector_mode=1;inspector_actions_open=editing;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(1)
 	sample_tick=0.;refresh_card(owner,inspector_target)
 	if not preserve:
 		if compact_layout:molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
@@ -342,7 +366,7 @@ func pointer_over_shell(p:Vector2)->bool:
 
 func hide_touch_summary():
 	if inspector_mode>0:dismissed_target=inspector_target.duplicate()
-	touch_owner=null;touch_slot=-1;inspector_target.clear();hover_target.clear();inspector_mode=0
+	touch_owner=null;touch_slot=-1;inspector_target.clear();hover_target.clear();inspector_mode=0;inspector_actions_open=false
 	if molecule_hover!=null:molecule_hover.set_mode(0);molecule_hover.set_actions([]);molecule_hover.hide()
 func show_touch_summary(owner:Node,slot:int):
 	inspect_target(owner,target_for_slot(owner,slot),get_viewport().get_mouse_position())
