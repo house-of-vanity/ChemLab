@@ -32,7 +32,7 @@ func _ready():
 	# Short independent header controls never alter row layout when pinning.
 	pin_button=header_button(top,"","Attach to object",func():LabShell.toggle_world_inspector())
 	var pin_img=Image.new();pin_img.load_svg_from_string('<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M6 2h7v2h-1v4l2 2H8l-1 1-3 3 3-4H3l2-2V4H4V2z" fill="#b8dce8"/></svg>');pin_button.icon=ImageTexture.create_from_image(pin_img)
-	detail_button=header_button(top,char(8943),"Full structural details",func():LabShell.open_touch_details())
+	detail_button=header_button(top,"...","Full structural details",func():LabShell.open_touch_details())
 	close_button=header_button(top,char(215),"Close",func():LabShell.hide_touch_summary())
 	meta=tip_label(c,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
 	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;c.add_child(scroll)
@@ -68,7 +68,8 @@ static func formula_for(key:String)->String:
 	# polydisperse polymer, so use its repeat-unit notation rather than inventing a formula.
 	if key in ["Bromothymol blue","BTB (indicator)"]:entry={"formula":"C27H28Br2O5S","charge":0}
 	if key=="Silicone oil":return "[Si(CH"+char(8323)+")"+char(8322)+"O]n"
-	var raw=str(entry.get("formula",""))
+	var conventional={"Sodium hydroxide":"NaOH","Sodium chloride":"NaCl","Hydroxide":"OH-","Ammonia":"NH3","Ammonium":"NH4+","Sulfate":"SO4-2","Bicarbonate":"HCO3-","Carbonate":"CO3-2","Sulfuric acid":"H2SO4","Hydrochloric acid":"HCl"}
+	var raw=str(conventional.get(key,entry.get("formula","")))
 	if raw.is_empty():return char(8212)
 	var charge=int(entry.get("charge",0))
 	# RDKit writes charge suffix as -2, +, etc.; composition digits are lower.

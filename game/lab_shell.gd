@@ -16,6 +16,7 @@ var touch_press:Dictionary={}
 # index which changes when another link is removed or a gas cell is hovered.
 var inspector_target:Dictionary={}
 var hover_target:Dictionary={}
+var dismissed_target:Dictionary={}
 var inspector_mode=0
 var hover_tick=0.
 var sample_tick=0.
@@ -404,6 +405,9 @@ func update_inspector(delta:float):
 	if hover_tick>=PICK_INTERVAL:
 		hover_tick=0.;hover_previous=Rect2()
 		var next=hover_pick(scene,cursor)
+		if not dismissed_target.is_empty():
+			if next==dismissed_target:next={}
+			else:dismissed_target.clear()
 		if next!=hover_target:
 			hover_target=next;sample_tick=SAMPLE_INTERVAL
 		if hover_target.is_empty():molecule_hover.hide();return
@@ -429,6 +433,7 @@ func inspect_target(owner:Node,target:Dictionary,point:Vector2):
 	if inspector_mode==2:return # anchored card survives other world clicks
 	if target.is_empty() or (inspector_mode==1 and inspector_target==target and touch_owner!=null and touch_owner.get_ref()==owner):
 		hide_touch_summary();return
+	dismissed_target.clear()
 	var preserve=molecule_hover.visible and hover_target==target
 	inspector_mode=1;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(1)
 	sample_tick=0.;refresh_card(owner,inspector_target)
@@ -492,6 +497,7 @@ func pointer_over_shell(p:Vector2)->bool:
 	return false
 
 func hide_touch_summary():
+	if inspector_mode>0:dismissed_target=inspector_target.duplicate()
 	touch_owner=null;touch_slot=-1;inspector_target.clear();hover_target.clear();inspector_mode=0
 	if molecule_hover!=null:molecule_hover.set_mode(0);molecule_hover.hide()
 func show_touch_summary(owner:Node,slot:int):

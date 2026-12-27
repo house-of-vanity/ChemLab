@@ -1279,7 +1279,7 @@ func molecule_anchor_for(target:Dictionary)->Variant:
 		if cell<0:return null
 		return p+Vector3((cell%NEAR_SIZE+.5)*step-NEAR_EXTENT*.5,float(n["height"])+.22+(int(cell/NEAR_SIZE)%NEAR_SIZE+.5)*step,(int(cell/(NEAR_SIZE*NEAR_SIZE))+.5)*step-NEAR_EXTENT*.5)
 	if kind=="vent":return p+Vector3.UP*(float(n["height"])+.55)
-	return p+Vector3.UP*(float(n["height"])*.72)+camera.global_transform.basis.x*(float(n["radius"])*.85)
+	return p+Vector3.UP*(float(n["height"])*.72)+Vector3.RIGHT*(float(n["radius"])*.85)
 func molecule_slot_for_target(target:Dictionary)->int:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
 	if kind=="vessel":
