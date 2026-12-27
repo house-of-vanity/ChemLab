@@ -411,9 +411,9 @@ func _unhandled_input(event):
 			if tool==0 and placement<0 and note_placement<0:
 				var valve=pick_valve(event.position)
 				if valve>=0:
-			toggle_valve(valve)
-			if LabShell.compact_layout:show_probe_touch(pos)
-			return
+					toggle_valve(valve)
+					if LabShell.compact_layout:show_probe_touch(event.position)
+					return
 				var v=pick_vent(event.position)
 				if v>=0:begin_vent(v,event.position);return
 			world_tap(event.position,true);return
