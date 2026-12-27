@@ -1,9 +1,9 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
-const NX=24
-const NY=20
-const NZ=24
-const CELL=.2
+const NX=36
+const NY=30
+const NZ=36
+const CELL=.2/1.5
 const DT=.05
 const STOCK=.02
 const CENTER=Vector3(.3,.5,0)
@@ -13,6 +13,8 @@ var world
 var camera:Camera3D
 var grid_texture:ImageTexture3D
 var sodium_texture:ImageTexture3D
+var indicator_texture:ImageTexture3D
+var indicator_demo=false
 var pellets:MultiMeshInstance3D
 var field_mat:ShaderMaterial
 var stir_bar:MeshInstance3D
@@ -34,6 +36,7 @@ var pause_button:Button
 var surface_mesh:MeshInstance3D
 var surface_mat:StandardMaterial3D
 var paused=false
+var wait_remaining=0.
 var yaw=.36
 var pitch=.40
 var distance=11.8
@@ -59,15 +62,15 @@ func _ready():
 	live_probe.refresh_samples(0.)
 	var args=OS.get_cmdline_user_args()
 	if "--acid-smoke" in args:
-		var accepted:float=world.add_acid(20.,7,12)
+		var accepted:float=world.add_acid(20.,11,18)
 		for i in 1200:world.step(DT,.85)
 		var s:PackedFloat32Array=world.stats()
 		print("ACID_SMOKE_OK accepted_ml=",accepted," stats=",s)
 		get_tree().quit(0 if accepted>0. and s[1]>0. and s[2]<7. and s[3]>24.9 else 2)
 	if "--base-smoke" in args:
-		world.add_acid(1.,12,12)
+		world.add_acid(1.,18,18)
 		var initial:float=world.stats()[2]
-		var accepted:float=world.add_base_pellet(100.,12,12)
+		var accepted:float=world.add_base_pellet(100.,18,18)
 		for i in 800:world.step(DT,1.)
 		var s:PackedFloat32Array=world.stats()
 		var bs:PackedFloat32Array=world.base_stats()
@@ -75,9 +78,20 @@ func _ready():
 		print("BASE_SMOKE initial=",initial," accepted=",accepted," stats=",s," base=",bs," probe=",live_probe.summary())
 		get_tree().quit(0 if accepted>0. and s[2]>7. and bs[0]>0. else 2)
 	if "--acid-preview" in args:
-		world.add_acid(20.,7,12);stir_toggle.button_pressed=true;speed.value=4.;capture_preview.call_deferred()
+		world.add_acid(20.,11,18);stir_toggle.button_pressed=true;speed.value=4.;capture_preview.call_deferred()
 	if "--acid-diffusion-preview" in args:
-		world.add_acid(10.,7,12);capture_diffusion.call_deferred()
+		world.add_acid(10.,11,18);capture_diffusion.call_deferred()
+	if "--local-color-smoke" in args:
+		var before:PackedFloat32Array=world.btb_fields();world.add_base_pellet(100.,18,18)
+		for i in 12:world.step(DT,0.)
+		var after:PackedFloat32Array=world.btb_fields();var max_change=0.;var far_change=0.
+		for y in NY:max_change=maxf(max_change,after[18+NX*(y+NY*18)]-before[18+NX*(y+NY*18)])
+		for y in NY:far_change=maxf(far_change,absf(after[11+NX*(y+NY*11)]-before[11+NX*(y+NY*11)]))
+		var ok=max_change>.3 and far_change<.03;print("LOCAL_COLOR_SMOKE ",ok," near=",max_change," far=",far_change);get_tree().quit(0 if ok else 2)
+	if "--local-color-preview" in args or "--local-color-debug-preview" in args:
+		if "--local-color-debug-preview" in args:mode.select(1);mode.item_selected.emit(1)
+		world.add_base_pellet(100.,17,24);for i in 90:world.step(DT,0.)
+		paused=true;pause_button.text="Resume";update_visuals();capture_local_color.call_deferred()
 func mat(c:Color,rough:float=.5)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(size:Vector3,pos:Vector3,m:Material)->MeshInstance3D:
@@ -114,11 +128,12 @@ func build_scene():
 	sodium_texture=ImageTexture3D.new();var empty=PackedFloat32Array();empty.resize(NX*NY);var sodium_images:Array[Image]=[]
 	for z in NZ:sodium_images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,empty.to_byte_array()))
 	sodium_texture.create(Image.FORMAT_RF,NX,NY,NZ,false,sodium_images)
-	field_mat=ShaderMaterial.new();field_mat.shader=VOLUME_SHADER;field_mat.set_shader_parameter("chemistry_tex",grid_texture);field_mat.set_shader_parameter("sodium_tex",sodium_texture);field_mat.set_shader_parameter("stock_concentration",STOCK);field_mat.render_priority=1
+	indicator_texture=ImageTexture3D.new();indicator_texture.create(Image.FORMAT_RF,NX,NY,NZ,false,sodium_images)
+	field_mat=ShaderMaterial.new();field_mat.shader=VOLUME_SHADER;field_mat.set_shader_parameter("chemistry_tex",grid_texture);field_mat.set_shader_parameter("sodium_tex",sodium_texture);field_mat.set_shader_parameter("indicator_tex",indicator_texture);field_mat.set_shader_parameter("stock_concentration",STOCK);field_mat.set_shader_parameter("grid_dims",Vector3(NX,NY,NZ));field_mat.render_priority=1
 	var mesh=BoxMesh.new();mesh.size=Vector3.ONE;var vol=MeshInstance3D.new();vol.mesh=mesh;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=CENTER+Vector3.UP*(NY*CELL*.5);vol.material_override=field_mat;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol)
 	var stir_m=mat(Color("f5f0e4"),.14);var capsule=CapsuleMesh.new();capsule.radius=.13;capsule.height=1.3;stir_bar=MeshInstance3D.new();stir_bar.mesh=capsule;stir_bar.material_override=stir_m;stir_bar.rotation.z=PI*.5;stir_bar.position=CENTER+Vector3.UP*.18;add_child(stir_bar)
 	var mm=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;var pellet_mesh=SphereMesh.new();pellet_mesh.radial_segments=12;pellet_mesh.rings=6;pellet_mesh.radius=.5;pellet_mesh.height=1.;mm.mesh=pellet_mesh;mm.instance_count=400;mm.visible_instance_count=0;pellets=MultiMeshInstance3D.new();pellets.multimesh=mm;pellets.material_override=mat(Color("f1eee0"),.53);add_child(pellets)
-	live_probe=SPATIAL_PROBE.new();add_child(live_probe);live_probe.configure(camera,func(x,y,z):return world.probe(x,y,z),"pH",CENTER,CENTER+Vector3(-.9,.25,0),true,2.)
+	live_probe=SPATIAL_PROBE.new();add_child(live_probe);live_probe.configure(camera,func(x,y,z):return world.btb_probe(x,y,z) if indicator_demo else world.probe(x,y,z),"pH",CENTER,CENTER+Vector3(-.9,.25,0),true,2.,Vector3i(NX,NY,NZ),CELL)
 func label(parent:Control,t:String,size:int=16,c:Color=Color("c2d5e6"))->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",size);l.add_theme_color_override("font_color",c);parent.add_child(l);return l
 func button(parent:Control,t:String,action:Callable)->Button:
@@ -128,27 +143,30 @@ func slider(parent:Control,lo:float,hi:float,step:float,value:float)->HSlider:
 func coordinate(parent:Control,tag:String,start:float,maximum:float)->HSlider:
 	var row=HBoxContainer.new();parent.add_child(row);label(row,tag,12);var a=slider(row,0,maximum,1.,start);var v=label(row,"%02d"%start,12);a.value_changed.connect(func(n):v.text="%02d"%n);return a
 func build_ui():
-	var panels=LabShell.create_panels(self,"Acid / base");var v=panels[0];var readings=panels[1]
+	var panels=LabShell.create_panels(self,"Local indicator reaction" if indicator_demo else "Acid / base");var v=panels[0];var readings=panels[1]
 	label(v,"Virtual dilute aqueous model | 25 C reference",12)
+	if indicator_demo:
+		label(v,"BTB: local yellow / green / blue",12,Color("9ecddc"));button(v,"Uniform optical reference",func():get_tree().change_scene_to_file("res://optics.tscn"))
 	stats_label=label(readings,"Starting...",15,Color("e1edf7"));time_label=label(readings,"CPU chemistry",12,Color("79cbb0"));v.add_child(HSeparator.new())
 	label(v,"Dose: virtual 0.020 M stock",13);dose=slider(v,1.,30.,1.,10.);var d=label(v,"10 mL",12);dose.value_changed.connect(func(n):d.text="%.0f mL"%n)
 	var doses=HBoxContainer.new();v.add_child(doses)
-	var dl=VBoxContainer.new();dl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dl);dosing_x=coordinate(dl,"X",7,23)
-	var dr=VBoxContainer.new();dr.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dr);dosing_z=coordinate(dr,"Z",12,23)
+	var dl=VBoxContainer.new();dl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dl);dosing_x=coordinate(dl,"X",17 if indicator_demo else 11,NX-1)
+	var dr=VBoxContainer.new();dr.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dr);dosing_z=coordinate(dr,"Z",24 if indicator_demo else 18,NZ-1)
 	var adds=HBoxContainer.new();v.add_child(adds)
 	var ab=button(adds,"Add acid",func():world.add_acid(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());ab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var wb=button(adds,"Add water",func():world.add_water(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());wb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	button(v,"Add virtual NaOH granules",func():world.add_base_pellet(100.,int(dosing_x.value),int(dosing_z.value));update_visuals())
 	stir_toggle=CheckButton.new();stir_toggle.text="Magnetic stirrer";v.add_child(stir_toggle);stir_level=slider(v,0.,1.,.05,.75)
-	mode=OptionButton.new();mode.add_item("Clear solution",0);mode.add_item("Composition overlay",1);mode.add_item("pH overlay",2);mode.add_item("Temperature overlay",3);mode.select(0 if LAB_VISUALS.realistic() else 1);v.add_child(mode);var legend=label(v,"Clear liquid" if LAB_VISUALS.realistic() else "Blue: water | warm: sulfate | green: sodium",11,Color("e7c48f"));mode.item_selected.connect(func(i):field_mat.set_shader_parameter("display_mode",i);legend.text=["Clear liquid","Blue: water | warm: sulfate | green: sodium","Red: acidic | green: near neutral","Blue: cool | red: warmer (scaled)"][i])
+	mode=OptionButton.new();mode.add_item("Clear solution",0);mode.add_item("Composition overlay",1);mode.add_item("pH overlay",2);mode.add_item("Temperature overlay",3);mode.add_item("BTB indicator (local)",4);mode.select((4 if indicator_demo else 0) if LAB_VISUALS.realistic() else 1);v.add_child(mode);var legend=label(v,"BTB: local qualitative color" if indicator_demo and LAB_VISUALS.realistic() else ("Clear liquid" if LAB_VISUALS.realistic() else "Blue: water | warm: sulfate | green: sodium"),11,Color("e7c48f"));mode.item_selected.connect(func(i):field_mat.set_shader_parameter("display_mode",i);legend.text=["Clear liquid","Blue: water | warm: sulfate | green: sodium","Red: acidic | green: near neutral","Blue: cool | red: warmer (scaled)","BTB: local qualitative color"][i])
 	label(v,"Move indicator directly in 3D",13)
 	label(v,"Left drag: move | Wheel: depth | Shift-drag: vertical",11)
 	button(v,"Reset indicator position",func():live_probe.reset())
 	readings.add_child(HSeparator.new());sample_label=label(readings,"Live indicator",13,Color("e5edf3"));v.add_child(HSeparator.new())
 	label(v,"Simulation time",13);speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
+	var wait_button=button(v,"Wait 10 min (still)",func():wait_remaining=600. if wait_remaining<=0. else 0.;stir_toggle.button_pressed=false;paused=false;pause_button.text="Pause");wait_button.tooltip_text="Advance actual simulated time using larger stable steps after the liquid settles; click again to cancel."
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
 	field_mat.set_shader_parameter("display_mode",mode.selected)
-	LAB_VISUALS.watch_mode(self,func(realistic):mode.select(0 if realistic else 1);mode.item_selected.emit(mode.selected))
+	LAB_VISUALS.watch_mode(self,func(realistic):mode.select((4 if indicator_demo else 0) if realistic else 1);mode.item_selected.emit(mode.selected))
 	dose.tooltip_text="Dimensioned virtual stock/water volume selected for the next addition."
 	dosing_x.tooltip_text="X grid coordinate of virtual addition point."
 	dosing_z.tooltip_text="Z grid coordinate of virtual addition point."
@@ -175,7 +193,14 @@ func _process(delta:float):
 	frame_clock+=delta;rate_window+=delta
 	smooth_height=lerpf(smooth_height,surface_height,1.-exp(-15.*delta));surface_mesh.position=CENTER+Vector3.UP*smooth_height
 	var stirring=stir_level.value if stir_toggle.button_pressed else 0.
-	if not paused:
+	if stirring>0.:wait_remaining=0.
+	if not paused and wait_remaining>0. and stirring==0.:
+		var begin=Time.get_ticks_usec()
+		while wait_remaining>0. and Time.get_ticks_usec()-begin<8500:
+			var advanced:float=world.passive_step(wait_remaining)
+			if advanced<=0.:world.step(DT,0.);advanced=DT
+			wait_remaining=maxf(0.,wait_remaining-advanced);sim_elapsed+=advanced;rate_steps+=advanced;frame_sim+=advanced
+	elif not paused:
 		accumulator=minf(accumulator+delta*speed.value,1.5);var count=0;var begin=Time.get_ticks_usec()
 		while accumulator>=DT and count<24 and Time.get_ticks_usec()-begin<8500:
 			var started=Time.get_ticks_usec();world.step(DT,stirring);tick_ms=float(Time.get_ticks_usec()-started)/1000.;accumulator-=DT;sim_elapsed+=DT;rate_steps+=DT;frame_sim+=DT;count+=1
@@ -190,12 +215,14 @@ func _process(delta:float):
 func update_visuals():
 	var s:PackedFloat32Array=world.stats()
 	if s.size()<8:return
+	surface_mesh.visible=mode.selected==0
 	# Mean free-surface height calculated from accepted volume / discrete beaker area.
-	surface_height=clampf(s[0]/(316.*.125)*CELL,0.,NY*CELL)
+	surface_height=clampf(s[0]/(716.*pow(0.5/1.5,3.))*CELL,0.,NY*CELL)
 	var base:PackedFloat32Array=world.base_stats()
 	inspector_values=["Beaker | bulk aqueous model\nH2O volume %.2f mL\nTotal sulfate %.4f mmol | Na+ %.4f mmol\nMixed pH %.3f (predicted)\nMean T %.3f C | peak %.3f C"%[s[0],s[1],base[0],s[2],s[3],s[4]]]
 	stats_label.text="Vol %.2f mL | sulfate %.4f mmol\nSodium %.4f | solid %.4f mmol\nMixed pH %.3f (pred.)\nT %.3f C | peak %.3f C\nHeat %+.4f J | SD %.5f M"%[s[0],s[1],base[0],base[1],s[2],s[3],s[4],s[6],s[7]]
-	time_label.text="CPU chemistry  %.2f ms/tick\nTime %.1f s | Actual %.2fx | %d FPS"%[tick_ms,s[5],achieved,Engine.get_frames_per_second()]
+	time_label.text="CPU chemistry  %.2f ms/tick\n3.33 mm cells | Time %.1f s\nActual %.2fx | %d FPS"%[tick_ms,s[5],achieved,Engine.get_frames_per_second()]
+	if wait_remaining>0.:time_label.text+="\nWaiting: %.0f model s remaining"%wait_remaining
 	var fields:PackedFloat32Array=world.fields();if fields.size()!=NX*NY*NZ*4:return
 	var images:Array[Image]=[];var slice=PackedFloat32Array();slice.resize(NX*NY*4)
 	for z in NZ:
@@ -209,11 +236,17 @@ func update_visuals():
 		for i in NX*NY:var index=i+z*NX*NY;sodium_slice[i]=sodium[index]*clampf(fields[index*4],0.,1.)
 		sodium_images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,sodium_slice.to_byte_array()))
 	sodium_texture.update(sodium_images)
+	if mode.selected==4:
+		var btb:PackedFloat32Array=world.btb_fields();var btb_images:Array[Image]=[];var btb_slice=PackedFloat32Array();btb_slice.resize(NX*NY)
+		for z in NZ:
+			for i in NX*NY:var index=i+z*NX*NY;btb_slice[i]=btb[index]*clampf(fields[index*4],0.,1.)
+			btb_images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,btb_slice.to_byte_array()))
+		indicator_texture.update(btb_images)
 	var solid:PackedFloat32Array=world.pellet_fields();var count=mini(400,solid.size()/4);pellets.multimesh.visible_instance_count=count
 	for i in count:
-		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-12.)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-12.)*CELL);var size=.075+.17*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
+		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-NX*.5)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-NX*.5)*CELL);var size=.075+.17*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
 func reset_experiment():
-	world.reset();sim_elapsed=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
+	world.reset();sim_elapsed=0.;wait_remaining=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
 func capture_preview():
 	await get_tree().create_timer(3.0).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-acid-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("ACID_PREVIEW ",path," error=",result);get_tree().quit(result)
 
@@ -256,3 +289,6 @@ func update_inspector():
 	inspector_panel.reset_size();inspector_panel.show()
 	var dims=vp.get_visible_rect().size
 	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))
+
+func capture_local_color():
+	await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-local-color-debug-preview.png" if "--local-color-debug-preview" in OS.get_cmdline_user_args() else "user://chemlab-local-color-preview.png");print("LOCAL_COLOR_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path));get_tree().quit(0)

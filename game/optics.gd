@@ -71,6 +71,7 @@ func slider(v:Control,lo:float,hi:float,step:float,value:float,tip:String)->HSli
 	var h=HSlider.new();h.min_value=lo;h.max_value=hi;h.step=step;h.value=value;h.custom_minimum_size.y=22.;h.tooltip_text=tip;v.add_child(h);return h
 func build_ui():
 	var panels=LabShell.create_panels(self,"Indicator color / optics");var v=panels[0];var r=panels[1]
+	button(v,"Local reaction / diffusion","Open the spatial indicator experiment.",func():get_tree().change_scene_to_file("res://local_color.tscn"))
 	label(v,"Bromothymol blue (BTB)",15,Color("dcecf9"),"A virtual acid-base indicator; not a laboratory preparation procedure.")
 	label(v,"HIn <-> H+ + In-",13)
 	label(v,"Acid and base forms absorb different wavelengths.",12,Color("92b8ce")).autowrap_mode=TextServer.AUTOWRAP_WORD_SMART

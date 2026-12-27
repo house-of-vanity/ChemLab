@@ -1,7 +1,7 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://optics.tscn"]
-const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://local_color.tscn","res://grignard.tscn"]
+const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color","Grignard"]
 var tabs:Array[Button]=[]
 var switching=false
 signal visual_mode_changed(realistic:bool)
@@ -40,7 +40,7 @@ func heading(t:String,font_size:int,color:Color)->Label:
 func sync_selection():
 	var scene=get_tree().current_scene
 	if scene==null:return
-	var i=PATHS.find(scene.scene_file_path)
+	var i=10 if scene.scene_file_path=="res://optics.tscn" else PATHS.find(scene.scene_file_path)
 	if i>=0:tabs[i].set_pressed_no_signal(true)
 	switching=false
 
@@ -62,13 +62,13 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 	var right=PanelContainer.new();canvas.add_child(right);right.anchor_left=1.;right.anchor_right=1.;right.offset_left=-318.;right.offset_right=-12.;right.offset_top=66.;right.add_theme_stylebox_override("panel",panel_style())
 	var readings=VBoxContainer.new();readings.add_theme_constant_override("separation",7);right.add_child(readings);readings.add_child(heading("LIVE READINGS",12,Color("78cce9")));readings.add_child(HSeparator.new())
 	# Called on initial scene load as well as transitions.
-	var ix=PATHS.find(owner.scene_file_path)
+	var ix=10 if owner.scene_file_path=="res://optics.tscn" else PATHS.find(owner.scene_file_path)
 	if ix>=0 and ix<tabs.size():tabs[ix].set_pressed_no_signal(true)
 	return [controls,readings]
 
 func navigation_smoke():
 	while get_tree().current_scene==null:await get_tree().process_frame
-	for i in [0,2,3,4,5,6,7,8,9,10,1]:
+	for i in [0,2,3,4,5,6,7,8,9,10,11,1]:
 		if get_tree().current_scene.scene_file_path!=PATHS[i]:
 			tabs[i].pressed.emit();await get_tree().scene_changed
 		await get_tree().process_frame

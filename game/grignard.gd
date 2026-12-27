@@ -1,0 +1,181 @@
+extends Node3D
+## Virtual molecular diagrams: no process parameters or lab workflow.
+const VIS=preload("res://lab_visuals.gd")
+const BROMIDES=["Bromobenzene | C6H5Br","Bromoethane | C2H5Br","Allyl bromide | C3H5Br"]
+const CARBONYLS=["Acetone | C3H6O","Acetaldehyde | C2H4O","Benzaldehyde | C7H6O"]
+const SOLVENTS=["THF | C4H8O","Diethyl ether | C4H10O"]
+const STAGES=["Reactant identities","Organomagnesium structure","Intermediate ledger transfer","Carbonyl addition","Protonated alcohol","Conceptual phase ledger"]
+const EXPLANATIONS=["Compare the carbon-bearing reactant and carbonyl structures. The Mg and solvent symbols are catalog context.",
+	"The organomagnesium formula contains the carbon fragment and magnesium bromide. This is a structure diagram, not a formation recipe.",
+	"The same intermediate token is represented in the second vessel. No isolation or purification operation is modeled.",
+	"The carbonyl carbon gains a new C–C bond. The oxygen is represented as a magnesium alkoxide.",
+	"The alkoxide oxygen is protonated in the formal equation. No reagent addition, acidity or operational conditions are simulated.",
+	"The alcohol and formal inorganic ledger are represented separately. Actual phase partition, solubility, recovery and layer order are not calculated."]
+var world
+var camera:Camera3D
+var bromide:OptionButton
+var carbonyl:OptionButton
+var solvent:OptionButton
+var board:Label
+var status:Label
+var explanation:Label
+var product:Label
+var atoms:Label
+var next_button:Button
+var marker_labels:Array[Label3D]=[]
+var fluids:Array[MeshInstance3D]=[]
+var fluid_materials:Array[StandardMaterial3D]=[]
+var chips:Array[MeshInstance3D]=[]
+var yaw:=0.
+var pitch:=.25
+var distance:=11.8
+
+func _ready():
+	if not ClassDB.class_exists("GrignardWorld"):
+		push_error("Missing GrignardWorld extension")
+		get_tree().quit(1)
+		return
+	world=ClassDB.instantiate("GrignardWorld")
+	build_scene()
+	build_ui()
+	update_camera()
+	update_state()
+	VIS.watch_mode(self,func(_realistic):update_state())
+	if "--grignard-smoke" in OS.get_cmdline_user_args():run_smoke()
+	if "--grignard-preview" in OS.get_cmdline_user_args():
+		for i in 5:world.next()
+		update_state()
+		capture_preview.call_deferred()
+
+func mat(color:Color,roughness:float=.4)->StandardMaterial3D:
+	var m=StandardMaterial3D.new();m.albedo_color=color;m.roughness=roughness;return m
+func mesh(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
+	var node=MeshInstance3D.new();node.mesh=g;node.position=p;node.material_override=m;add_child(node);return node
+func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
+	var g=BoxMesh.new();g.size=size;return mesh(g,p,m)
+func cylinder(r:float,h:float,p:Vector3,m:Material,open_top:bool=false)->MeshInstance3D:
+	var g=CylinderMesh.new();g.top_radius=r;g.bottom_radius=r;g.height=h;g.radial_segments=64;g.cap_top=not open_top
+	return mesh(g,p,m)
+func text3d(t:String,p:Vector3)->Label3D:
+	var l=Label3D.new();l.text=t;l.position=p;l.font_size=42;l.pixel_size=.007;l.billboard=BaseMaterial3D.BILLBOARD_ENABLED;l.modulate=Color("dfecf8");l.outline_modulate=Color("162333");l.outline_size=8
+	add_child(l);return l
+
+func build_scene():
+	var environment=WorldEnvironment.new()
+	var env=Environment.new();env.background_mode=Environment.BG_COLOR;env.background_color=Color("152230");VIS.studio(env);environment.environment=env;add_child(environment)
+	var key=DirectionalLight3D.new();key.rotation_degrees=Vector3(-50.,-22.,0.);key.light_energy=1.6;key.shadow_enabled=true;add_child(key)
+	var fill=OmniLight3D.new();fill.position=Vector3(-3.,4.,5.);fill.light_energy=1.3;fill.omni_range=14.;add_child(fill)
+	camera=Camera3D.new();camera.current=true;camera.fov=43.;add_child(camera)
+	box(Vector3(8.5,.18,4.5),Vector3(0.,-.18,0.),mat(Color("314153")))
+	var glass=VIS.glass()
+	var rim=mat(Color("9eacba"),.2);rim.metallic=.25
+	for i in 3:
+		var x:float=(float(i)-1.)*2.35
+		cylinder(.94,.15,Vector3(x,.045,0.),mat(Color("4a5b70"),.26))
+		var vessel=cylinder(.85,1.9,Vector3(x,1.1,0.),glass,true);vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var ring=TorusMesh.new();ring.inner_radius=.82;ring.outer_radius=.89
+		mesh(ring,Vector3(x,2.05,0.),rim)
+		mesh(ring,Vector3(x,.18,0.),rim)
+		for j in 3:
+			box(Vector3(.23,.018,.02),Vector3(x,.65+float(j)*.42,.84),rim)
+		var liquid_mat=VIS.liquid()
+		var liquid=cylinder(.79,1.05,Vector3(x,.72,0.),liquid_mat);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fluids.append(liquid);fluid_materials.append(liquid_mat)
+		marker_labels.append(text3d(["A · reagent","B · addition","C · formal byproduct"][i],Vector3(x,2.25,0.)))
+	for i in 3:
+		var chip=box(Vector3(.22,.08,.15),Vector3(-2.35+float(i-1)*.26,.24,.25*float(i-1)),rim);chip.rotation.y=float(i)*.7;chips.append(chip)
+
+func label(parent:Control,t:String,size:int=13,color:Color=Color("d9e8f4"))->Label:
+	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",size);l.add_theme_color_override("font_color",color);l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;parent.add_child(l);return l
+func option(parent:Control,items:Array,tip:String)->OptionButton:
+	var o=OptionButton.new();o.tooltip_text=tip
+	for item in items:o.add_item(item)
+	o.item_selected.connect(func(_i):update_selection())
+	parent.add_child(o);return o
+func button(parent:Control,t:String,tip:String,action:Callable)->Button:
+	var b=Button.new();b.text=t;b.tooltip_text=tip;b.custom_minimum_size.y=34.;b.pressed.connect(action);parent.add_child(b);return b
+func build_ui():
+	var panels=LabShell.create_panels(self,"Grignard · molecular map")
+	var controls=panels[0];var readings=panels[1]
+	label(controls,"Catalog selection",15)
+	label(controls,"Carbon-bearing halide")
+	bromide=option(controls,BROMIDES,"Molecular identities, not experimental doses.")
+	label(controls,"Carbonyl partner")
+	carbonyl=option(controls,CARBONYLS,"Ketone vs aldehyde changes the alcohol class.")
+	label(controls,"Carrier identity")
+	solvent=option(controls,SOLVENTS,"Catalog reference only; solvent interactions and process conditions are not modeled.")
+	label(controls,"Mg · elemental metal | I₂ · iodine (catalog only)",12,Color("98b4bf"))
+	controls.add_child(HSeparator.new())
+	next_button=button(controls,"Next molecular diagram","Inspect a symbolic transformation. No operational steps, kinetics or physical conditions.",func():world.next();update_state())
+	button(controls,"Reset diagram","Return to identities and choose a different partner.",reset_diagram)
+	label(controls,"Virtual structure and atom ledger only.
+No physical yields, rates, solvent handling or purification method.",12,Color("91a6b9"))
+	label(controls,"Real = neutral liquid illustration.
+Debug = diagnostic stage colors.",12,Color("91a6b9"))
+	status=label(readings,"",17,Color("83c9ff"))
+	explanation=label(readings,"",13)
+	readings.add_child(HSeparator.new());label(readings,"Predicted ideal product",12,Color("86cde9"))
+	product=label(readings,"",15,Color("a8e7c1"))
+	atoms=label(readings,"",13,Color("f1d5a5"))
+	label(readings,"Stoichiometry only • atoms conserved.
+No calibrated phase equilibrium, density or kinetic model.",12,Color("91a6b9"))
+	# Fixed whiteboard sits above the 3D diagram and remains legible while orbiting.
+	var layer=CanvasLayer.new();add_child(layer);layer.layer=10
+	var panel=PanelContainer.new();layer.add_child(panel);panel.anchor_left=.5;panel.anchor_right=.5;panel.offset_left=-283.;panel.offset_right=283.;panel.offset_top=70.;panel.offset_bottom=195.;panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var style=StyleBoxFlat.new();style.bg_color=Color("f1f5ef");style.border_color=Color("8da5a2");style.set_border_width_all(3);style.set_corner_radius_all(7)
+	style.content_margin_left=12.;style.content_margin_right=12.;style.content_margin_top=8.;style.content_margin_bottom=8.;panel.add_theme_stylebox_override("panel",style)
+	board=label(panel,"",14,Color("243d40"));board.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;board.mouse_filter=Control.MOUSE_FILTER_IGNORE
+
+func update_selection():
+	if world==null or bromide==null or carbonyl==null or solvent==null:return
+	world.select(bromide.selected,carbonyl.selected,solvent.selected)
+	update_state()
+func reset_diagram():
+	var bs=bromide.selected;var cs=carbonyl.selected;var ss=solvent.selected
+	world.reset();world.select(bs,cs,ss);update_state()
+func update_state():
+	var stage:int=world.stage()
+	board.text=world.board()
+	status.text="%d / %d · %s"%[stage+1,STAGES.size(),STAGES[stage]]
+	explanation.text=EXPLANATIONS[stage]
+	product.text=world.product()
+	var ledger:PackedInt32Array=world.atom_ledger()
+	atoms.text="Conserved atomic inventory
+C %d   H %d   O %d   Mg %d   Br %d"%[ledger[0],ledger[1],ledger[2],ledger[3],ledger[4]]
+	bromide.disabled=stage!=0;carbonyl.disabled=stage!=0;solvent.disabled=stage!=0
+	next_button.disabled=stage==5
+	next_button.text="End of molecular map" if stage==5 else "Next: "+STAGES[stage+1]
+	for i in 3:
+		var active:bool=(i==0 and stage<=1) or (i==1 and stage>=2) or (i==2 and stage==5)
+		fluids[i].visible=active
+		fluid_materials[i].albedo_color=VIS.neutral_liquid(.43) if VIS.realistic() else [Color("83c9ff88"),Color("c0a3ff88"),Color("eed09d88")][i]
+	for chip in chips:chip.visible=stage==0
+	marker_labels[0].text=("A · "+BROMIDES[bromide.selected].split(" | ")[1]) if stage==0 else ("A · "+world.organomagnesium_formula() if stage==1 else "A · empty ledger")
+	marker_labels[1].text="B · carbonyl" if stage<=1 else ("B · "+world.alkoxide_formula() if stage==3 else ("B · alcohol" if stage>=4 else "B · intermediate"))
+	marker_labels[2].text="C · inorganic ledger" if stage==5 else "C · empty ledger"
+func update_camera():
+	var pivot=Vector3(0.,1.5,0.)
+	camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance
+	camera.look_at(pivot,Vector3.UP)
+func _unhandled_input(event):
+	if event is InputEventMouseMotion and (event.button_mask&MOUSE_BUTTON_MASK_RIGHT or event.button_mask&MOUSE_BUTTON_MASK_LEFT):
+		yaw-=event.relative.x*.008;pitch=clampf(pitch+event.relative.y*.008,.06,1.2);update_camera()
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(8.,distance-.5);update_camera()
+		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(22.,distance+.5);update_camera()
+func run_smoke():
+	var ledger:PackedInt32Array=world.atom_ledger()
+	var ok:bool=world.product().contains("2-Phenylpropan-2-ol")
+	for i in 5:
+		ok=world.next() and ok
+		update_state()
+		ok=ok and world.atom_ledger()==ledger
+	ok=ok and world.stage()==5 and not world.next()
+	print("GRIGNARD_SMOKE ",ok)
+	get_tree().quit(0 if ok else 2)
+func capture_preview():
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var result=get_viewport().get_texture().get_image().save_png("user://chemlab-grignard-preview.png")
+	print("GRIGNARD_PREVIEW ",result)
+	get_tree().quit(result)

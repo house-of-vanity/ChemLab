@@ -23,3 +23,8 @@ The Viscosity tab now presents a round flask with water, glycerol and a defined 
 The Alkylation tab is a symbolic, conserved Friedel-Crafts teaching model with a mixed-condensate receiver and explicit hydrogen chloride inventory. It is not a calibrated laboratory reaction or purification model; see docs/alkylation.md.
 
 The Viscosity experiment now uses a conservative local bottom-driven stirring activity field and strictly local composition exchange, not whole-volume instantaneous mixing. The high-viscosity/oil preset and optional flow overlay show its extent. `Aldol` illustrates enolizable carbonyls, compatibility vs nucleophilicity and two condensation pathways. `Color` illustrates indicator speciation and measured fixed-condition absorbance references. The optical module is a reusable separate state/readout concept; current display hue is qualitative unless full spectral inputs are available. The global Real/Debug toggle separates neutral or observed approximate material appearance from diagnostic composition color; shared materials use procedural studio radiance and Fresnel glass. See docs/layers.md, docs/aldol.md, docs/optics.md, docs/visuals.md.
+
+Color now defaults to a spatial indicator reaction: liquid and solid reagent additions use the conservative aqueous solver, and local BTB fractions are read from each wet cell. The uniform optical reference is available via its button. The spatial optical appearance is qualitative.
+
+- [Common diffusion and refined aqueous grid](docs/diffusion.md): 3.33 mm, still-liquid time lapse and conserved species transport.
+- [Grignard molecular diagram](docs/grignard.md): three vessels and reaction ledger; no calibrated kinetics or phase partition.

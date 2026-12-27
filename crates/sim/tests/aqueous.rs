@@ -2,7 +2,7 @@
 //! bounded conservative transport and geometry. Not a concentrated-acid model.
 mod common;
 use chemlab_sim::chemistry::aqueous::*;
-use chemlab_sim::{N, NX, NY, NZ, ix, thermal};
+use chemlab_sim::thermal;
 use common::close;
 #[derive(Clone, Copy, Debug)]
 struct Totals {
@@ -208,8 +208,8 @@ fn beaker_mask_and_local_injection_no_wall_leak() {
     assert_eq!(w.add_acid(10., 0, 0), 0.);
     assert_eq!(w.add_water(10., NX, NZ), 0.);
     assert!(w.probe(0, 0, 0).is_none());
-    assert!(w.probe(12, NY - 1, 12).is_none());
-    let actual = w.add_acid(10., 12, 12);
+    assert!(w.probe(NX / 2, NY - 1, NZ / 2).is_none());
+    let actual = w.add_acid(10., NX / 2, NZ / 2);
     close("accepted pour [mL]", actual, 10., 1e-8, 0.);
     let after = totals(&w);
     assert_conserved(
@@ -227,7 +227,7 @@ fn beaker_mask_and_local_injection_no_wall_leak() {
         0.,
     );
     assert!((0..N).all(|i| w.is_active(i)
-        == (((i % NX) as f64 - 11.5).powi(2) + ((i / (NX * NY)) as f64 - 11.5).powi(2) <= 100.)));
+        == (((i % NX) as f64 - (NX as f64 - 1.) / 2.).powi(2) + ((i / (NX * NY)) as f64 - (NX as f64 - 1.) / 2.).powi(2) <= BEAKER_RADIUS_CELLS.powi(2))));
     assert_valid(&w);
     let far = ix(3, 6, 11);
     assert_eq!(w.cells[far].sulfate_mol, 0.);
@@ -240,7 +240,7 @@ fn beaker_mask_and_local_injection_no_wall_leak() {
 fn diluted_stock_is_metered_not_counted_as_fresh_reaction_heat() {
     let mut w = AqueousWorld::empty();
     let a = totals(&w);
-    let accepted = w.add_acid(1., 12, 12);
+    let accepted = w.add_acid(1., NX / 2, NZ / 2);
     close("pour [mL]", accepted, 1., 1e-9, 0.);
     w.step(0.05, 0.);
     assert_conserved(
@@ -256,8 +256,8 @@ fn diluted_stock_is_metered_not_counted_as_fresh_reaction_heat() {
 #[test]
 fn molecular_diffusion_is_slow_and_local_with_no_stir() {
     let mut w = AqueousWorld::empty();
-    let a = ix(12, 0, 12);
-    let b = ix(13, 0, 12);
+    let a = ix(NX / 2, 0, NZ / 2);
+    let b = ix(NX / 2 + 1, 0, NZ / 2);
     w.cells[a] = AqueousCell::at(CELL_WATER_KG, 0.02, 25.);
     w.cells[b] = AqueousCell::at(CELL_WATER_KG, 0., 25.);
     let before = totals(&w);
@@ -273,7 +273,7 @@ fn molecular_diffusion_is_slow_and_local_with_no_stir() {
 #[test]
 fn magnetic_stirring_reduces_concentration_variance_while_preserving_enthalpy() {
     let mut unstirred = AqueousWorld::new();
-    unstirred.add_acid(10., 12, 12);
+    unstirred.add_acid(10., NX / 2, NZ / 2);
     let start = totals(&unstirred);
     let mut stirred = unstirred.clone();
     let clock = std::time::Instant::now();
@@ -315,20 +315,20 @@ fn replay_determinism_and_readback_consistency() {
     let mut b = a.clone();
     for i in 0..12 {
         if i == 0 {
-            a.add_acid(3., 11, 11);
-            b.add_acid(3., 11, 11);
+            a.add_acid(3., NX / 2 - 1, NZ / 2 - 1);
+            b.add_acid(3., NX / 2 - 1, NZ / 2 - 1);
         }
         if i == 4 {
-            a.add_water(2., 11, 11);
-            b.add_water(2., 11, 11);
+            a.add_water(2., NX / 2 - 1, NZ / 2 - 1);
+            b.add_water(2., NX / 2 - 1, NZ / 2 - 1);
         }
         a.step(0.05, 0.8);
         b.step(0.05, 0.8);
     }
     assert_eq!(a.fields(), b.fields());
     assert_eq!(a.stats(), b.stats());
-    let i = ix(11, 1, 11);
-    let p = a.probe(11, 1, 11).unwrap();
+    let i = ix(NX / 2 - 1, 1, NZ / 2 - 1);
+    let p = a.probe(NX / 2 - 1, 1, NZ / 2 - 1).unwrap();
     let f = a.fields();
     assert_eq!(p, [f[4 * i + 2], f[4 * i + 3], f[4 * i + 1]]);
     assert_valid(&a);
@@ -336,4 +336,26 @@ fn replay_determinism_and_readback_consistency() {
     a.step(f64::NAN, 1.);
     a.step(0., 1.);
     assert_eq!(before, a.fields());
+}
+
+#[test]
+fn passive_time_lapse_spreads_local_solute_in_still_refined_beaker() {
+    let mut world = AqueousWorld::new();
+    let a = ix(NX/2, 0, NZ/2);
+    let b = ix(NX/2+1, 0, NZ/2);
+    world.cells[a] = AqueousCell::at(CELL_WATER_KG, 0.002, 25.);
+    let start = totals(&world);
+    let mut advanced = 0.;
+    let initial = world.cells[a].concentration_mol_l();
+    for _ in 0..60 {
+        advanced += world.passive_step(2.);
+    }
+    assert_eq!(advanced,120.);
+    assert!(world.cells[b].concentration_mol_l() > 0.00001);
+    assert!(world.cells[a].concentration_mol_l() < 0.95 * initial);
+    assert_conserved(start, totals(&world), 0., 0., 0.);
+    assert_valid(&world);
+    assert!((NX as f64 * CELL_EDGE_M - 0.12).abs()<1e-12);
+    assert!((BEAKER_RADIUS_CELLS*CELL_EDGE_M-0.05).abs()<1e-12);
+    println!("Still diffusion {} s, source {:.6} M, neighbor {:.6} M", advanced, world.cells[a].concentration_mol_l(), world.cells[b].concentration_mol_l());
 }

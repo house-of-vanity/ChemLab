@@ -362,7 +362,7 @@ impl LayerModel {
                     let w = 0.5
                         * (a.aqueous_glycerol_w(self.rho_ref) + b.aqueous_glycerol_w(self.rho_ref));
                     let diff = aqueous_diffusivity(self.temp_c, w).unwrap();
-                    let fd = -(-2. * h * diff / (DZ_M * DZ_M)).exp_m1() * 0.5;
+                    let fd = crate::diffusion::pair_fraction(diff, h, DZ_M);
                     let delta = (conv + n * fd * (x - y)).clamp(
                         -a.amounts[0].min(b.amounts[1]),
                         a.amounts[1].min(b.amounts[0]),

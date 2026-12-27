@@ -1,10 +1,10 @@
 extends Node3D
 # Shared sampling geometry for any passive, non-invasive virtual strip.
 # All samples use solver coordinates; the display is deliberately not a calibrated instrument.
-const CELL=.2
-const NX=24
-const NY=20
-const NZ=24
+var CELL=.2
+var NX=24
+var NY=20
+var NZ=24
 const COUNT=16
 const LENGTH=1.56
 const SEG=LENGTH/COUNT
@@ -27,8 +27,8 @@ var exposure:PackedFloat32Array
 var tooltip:PanelContainer
 var tooltip_text:Label
 var selected_index=-1
-func configure(cam:Camera3D,source:Callable,mode:String,base:Vector3,initial:Vector3,round_container:bool=true,r:float=2.):
-	camera=cam;sampler=source;kind=mode;origin=base;home=initial;circular=round_container;radius=r
+func configure(cam:Camera3D,source:Callable,mode:String,base:Vector3,initial:Vector3,round_container:bool=true,r:float=2.,dims:Vector3i=Vector3i(24,20,24),cell_size:float=.2):
+	NX=dims.x;NY=dims.y;NZ=dims.z;CELL=cell_size;camera=cam;sampler=source;kind=mode;origin=base;home=initial;circular=round_container;radius=r
 	exposure.resize(COUNT);exposure.fill(0.)
 	for i in COUNT:
 		var m=StandardMaterial3D.new();m.albedo_color=Color("f1e4d4" if kind=="pH" else "ef8e98");m.roughness=.55;m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.render_priority=5
@@ -90,7 +90,10 @@ func reading_text(i:int)->String:
 	if i<0 or i>=COUNT:return "Drag the strip or yellow handle to position it."
 	var r=readings[i]
 	if r.is_empty():return "Point %d  |  %s"%[i+1,"not in liquid" if kind=="pH" else "outside chamber"]
-	if kind=="pH":return "Point %d\nStrip ~pH %.0f  |  model %.3f\nTemperature %.3f C\nConcentration %.5f M"%[i+1,roundf(r[0]),r[0],r[1],r[2]]
+	if kind=="pH":
+		var result="Point %d\nStrip ~pH %.0f  |  model %.3f\nTemperature %.3f C\nConcentration %.5f M"%[i+1,roundf(r[0]),r[0],r[1],r[2]]
+		if r.size()>=4:result+="\nBTB base form %.1f%%"%(100.*r[3])
+		return result
 	return "Point %d\nNH3: %.4f ppm (virtual)\nTemperature %.1f C\nLitmus: %s"%[i+1,r[0],r[1],"blue response" if exposure[i]>.5 else "red / developing"]
 func summary()->String:
 	var i=selected_index

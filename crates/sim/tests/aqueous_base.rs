@@ -1,6 +1,6 @@
 mod common;
 use chemlab_sim::chemistry::aqueous::*;
-use chemlab_sim::{N, NX, NZ, ix};
+
 use common::close;
 
 fn sodium(w: &AqueousWorld) -> f64 {
@@ -149,4 +149,56 @@ fn pellet_geometry_and_dilute_budgets_are_enforced() {
         AqueousWorld::empty().add_base_pellet(10., NX / 2, NZ / 2),
         0.
     );
+}
+
+#[test]
+fn btb_color_field_changes_locally_from_dissolving_solid_and_not_at_distance() {
+    let mut w = AqueousWorld::new();
+    let before = w.btb_fields();
+    let center_x = NX / 2;
+    let center_z = NZ / 2;
+    let far = ix(NX / 2 - 5, 0, NZ / 2 - 5);
+    assert!(w.add_base_pellet(25., NX / 2, NZ / 2) > 0.);
+    assert_eq!(before, w.btb_fields()); // undissolved solid cannot color a remote cell
+    w.step(0.2, 0.);
+    let after = w.btb_fields();
+    assert_eq!(after.len(), N);
+    let local_change = (0..NY)
+        .map(|y| {
+            let i = ix(center_x, y, center_z);
+            after[i] - before[i]
+        })
+        .fold(0., f32::max);
+    assert!(
+        local_change > 0.3,
+        "near falling pellet change {local_change}"
+    );
+    assert!(
+        (after[far] - before[far]).abs() < 0.01,
+        "remote {} -> {}",
+        before[far],
+        after[far]
+    );
+    for (i, c) in w.cells.iter().enumerate() {
+        if !w.is_active(i) || !c.wet() {
+            assert_eq!(after[i], 0.);
+        }
+    }
+    check_budget(&w);
+}
+#[test]
+fn btb_color_responds_to_local_acid_and_base_in_opposite_directions() {
+    let mut w = AqueousWorld::new();
+    let neutral = w.btb_fields();
+    w.add_acid(1., NX / 2, NZ / 2);
+    w.step(0.1, 0.);
+    let acid = w.btb_fields();
+    assert!(acid.iter().zip(&neutral).any(|(a, b)| *b - *a > 0.1));
+    w.add_base_pellet(100., NX / 2, NZ / 2);
+    for _ in 0..80 {
+        w.step(0.1, 1.);
+    }
+    let base = w.btb_fields();
+    assert!(base.iter().zip(&acid).any(|(a, b)| *a - *b > 0.3));
+    check_budget(&w);
 }

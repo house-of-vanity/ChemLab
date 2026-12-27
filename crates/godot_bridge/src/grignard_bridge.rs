@@ -1,0 +1,66 @@
+use chemlab_sim::chemistry::grignard::GrignardModel;
+use godot::classes::{IRefCounted, RefCounted};
+use godot::prelude::*;
+#[derive(GodotClass)]
+#[class(base=RefCounted)]
+struct GrignardWorld {
+    base: Base<RefCounted>,
+    model: GrignardModel,
+}
+#[godot_api]
+impl IRefCounted for GrignardWorld {
+    fn init(base: Base<RefCounted>) -> Self {
+        Self {
+            base,
+            model: GrignardModel::default(),
+        }
+    }
+}
+#[godot_api]
+impl GrignardWorld {
+    #[func]
+    fn reset(&mut self) {
+        self.model = GrignardModel::default();
+    }
+    #[func]
+    fn select(&mut self, bromide: i32, carbonyl: i32, solvent: i32) -> bool {
+        self.model
+            .select(bromide as usize, carbonyl as usize, solvent as usize)
+    }
+    #[func]
+    fn next(&mut self) -> bool {
+        self.model.next()
+    }
+    #[func]
+    fn stage(&self) -> i32 {
+        self.model.stage as i32
+    }
+    #[func]
+    fn board(&self) -> GString {
+        GString::from(self.model.board().as_str())
+    }
+    #[func]
+    fn product(&self) -> GString {
+        GString::from(
+            format!(
+                "{} | {} | {}",
+                self.model.alcohol_name(),
+                GrignardModel::formula(self.model.alcohol()),
+                self.model.alcohol_class()
+            )
+            .as_str(),
+        )
+    }
+    #[func]
+    fn atom_ledger(&self) -> PackedInt32Array {
+        PackedInt32Array::from(self.model.total_atoms().0.map(|x| x as i32).as_slice())
+    }
+    #[func]
+    fn organomagnesium_formula(&self) -> GString {
+        GString::from(GrignardModel::formula(self.model.organomagnesium()).as_str())
+    }
+    #[func]
+    fn alkoxide_formula(&self) -> GString {
+        GString::from(GrignardModel::formula(self.model.alkoxide()).as_str())
+    }
+}

@@ -6,3 +6,5 @@ pub mod reaction;
 pub mod alkylation;
 
 pub mod aldol;
+
+pub mod grignard;

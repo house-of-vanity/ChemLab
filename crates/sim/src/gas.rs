@@ -156,11 +156,11 @@ impl GasDiffusionWorld {
             .min(TARGET_DT_S);
         let count = (dt / stable_dt).ceil() as usize;
         let sub = dt / count as f64;
-        let coefficient = self.species.diffusivity_m2_s * sub / (GAS_CELL_EDGE_M * GAS_CELL_EDGE_M);
+        let coefficient = crate::diffusion::explicit_fraction(self.species.diffusivity_m2_s, sub, GAS_CELL_EDGE_M);
         for _ in 0..count {
             self.next.copy_from_slice(&self.moles);
             for &(a, b) in &self.faces {
-                let flux = coefficient * (self.moles[a] - self.moles[b]);
+                let flux = crate::diffusion::face_flux(coefficient, 1., self.moles[a], self.moles[b]);
                 self.next[a] -= flux;
                 self.next[b] += flux;
             }

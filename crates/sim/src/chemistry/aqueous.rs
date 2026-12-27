@@ -1,7 +1,15 @@
 //! Educational virtual dilute aqueous sulfate solution. Ideal activities only.
 //! No concentrated-acid preparation, reaction recipes, or pressure model.
 use crate::thermal::{temperature_c, total_enthalpy_j};
-use crate::{ix, LIQUID_FALL_TIME, N, NX, NY, NZ};
+// Aqueous scenes can refine their grid independently of GPU distillation.
+pub const NX: usize = 36;
+pub const NY: usize = 30;
+pub const NZ: usize = 36;
+pub const N: usize = NX * NY * NZ;
+pub const fn ix(x: usize, y: usize, z: usize) -> usize { x + NX * (y + NY * z) }
+const REFINEMENT: f64 = 1.5;
+const LIQUID_FALL_TIME: f64 = 0.02607; // sqrt(2 * cell edge / g)
+
 
 pub const STOCK_CONCENTRATION_MOL_L: f64 = 0.02;
 pub const MAX_SODIUM_MOL_L: f64 = 0.02;
@@ -19,13 +27,13 @@ const WATER_IONIZATION_ENTHALPY_J_MOL: f64 = 55_800.; // approximate local van't
 const GAS_CONSTANT: f64 = 8.314462618;
 const CP: f64 = 4180.;
 const REF_K: f64 = 298.15;
-pub const CELL_EDGE_M: f64 = 0.005;
+pub const CELL_EDGE_M: f64 = 0.005 / REFINEMENT;
 pub const CELL_WATER_KG: f64 = 1000. * CELL_EDGE_M * CELL_EDGE_M * CELL_EDGE_M;
 pub const MOLECULAR_DIFFUSIVITY_M2_S: f64 = 1e-9;
 const MAX_STIR_EFFECTIVE_DIFFUSIVITY: f64 = 2e-4; // explicitly heuristic
 const WET_EPS: f64 = 1e-14;
-const MAX_DT: f64 = 0.025;
-pub const BEAKER_RADIUS_CELLS: f64 = 10.;
+const MAX_DT: f64 = 0.0125;
+pub const BEAKER_RADIUS_CELLS: f64 = 10. * REFINEMENT;
 pub const INITIAL_WATER_ML: f64 = 200.;
 
 /// Analytic sulfate speciation at given total dissolved sulfate (mol/L).
@@ -383,14 +391,14 @@ fn diffuse_and_conduct(a: &mut AqueousCell, b: &mut AqueousCell, dt: f64, stir: 
     let accessible = a.solvent_kg.min(b.solvent_kg);
     let mobility = water_mobility_factor((a.temperature_c + b.temperature_c) * 0.5);
     let d = MOLECULAR_DIFFUSIVITY_M2_S * mobility + MAX_STIR_EFFECTIVE_DIFFUSIVITY * stir;
-    let k = (d * dt / (CELL_EDGE_M * CELL_EDGE_M)).min(0.15);
-    let dn = k * accessible * (a.concentration_mol_l() - b.concentration_mol_l());
+    let k = crate::diffusion::explicit_fraction(d, dt, CELL_EDGE_M).min(0.15);
+    let dn = crate::diffusion::face_flux(k, accessible, a.concentration_mol_l(), b.concentration_mol_l());
     if dn >= 0. {
         sulfate_move(a, b, dn)
     } else {
         sulfate_move(b, a, -dn)
     }
-    let dn = k * accessible * (a.sodium_concentration_mol_l() - b.sodium_concentration_mol_l());
+    let dn = crate::diffusion::face_flux(k, accessible, a.sodium_concentration_mol_l(), b.sodium_concentration_mol_l());
     if dn >= 0. {
         sodium_move(a, b, dn);
     } else {
@@ -469,8 +477,8 @@ impl BeakerGeometry {
         // crosses the curved wall. Additional vertical plaquettes approximate
         // toroidal return circulation. This is not a solved velocity field.
         for y in 0..NY {
-            let attenuation = 1. / (1. + (y as f64 / 5.).powi(2));
-            for r in 1..=7 {
+            let attenuation = 1. / (1. + (y as f64 / (5. * REFINEMENT)).powi(2));
+            for r in 1..=10 {
                 let lo = NX / 2 - r;
                 let hi = NX / 2 + r - 1;
                 let mut ring = vec![];
@@ -610,8 +618,8 @@ impl AqueousWorld {
         let mut remaining = ml / 1000.;
         let mut accepted = 0.;
         let mut columns = vec![];
-        for zz in z.saturating_sub(2)..=(z + 2).min(NZ - 1) {
-            for xx in x.saturating_sub(2)..=(x + 2).min(NX - 1) {
+        for zz in z.saturating_sub(3)..=(z + 3).min(NZ - 1) {
+            for xx in x.saturating_sub(3)..=(x + 3).min(NX - 1) {
                 if self.is_active(ix(xx, 0, zz)) {
                     columns.push((xx, zz));
                 }
@@ -735,7 +743,7 @@ impl AqueousWorld {
     fn dissolve_pellets(&mut self, dt: f64) {
         for p in &mut self.pellets {
             let i = ix(p.x, p.y.floor() as usize, p.z);
-            let speed = if self.cells[i].wet() { 3. } else { 30. };
+            let speed = REFINEMENT * if self.cells[i].wet() { 3. } else { 30. };
             p.y = (p.y - speed * dt).max(0.);
             let i = ix(p.x, p.y.floor() as usize, p.z);
             let c = &mut self.cells[i];
@@ -759,7 +767,7 @@ impl AqueousWorld {
             let (a, b) = two_mut(&mut self.cells, a, b);
             liquid_move(b, a, b.solvent_kg * fall);
         }
-        let level = (4. * dt).min(0.15);
+        let level = (4. * REFINEMENT * REFINEMENT * dt).min(0.15);
         for &(a, b) in &self.geometry.horizontal {
             let (a, b) = two_mut(&mut self.cells, a, b);
             let dm = level * (a.solvent_kg - b.solvent_kg);
@@ -814,6 +822,45 @@ impl AqueousWorld {
             self.substep(sub, stir, &mut scratch)
         }
         self.elapsed_s += dt;
+    }
+    /// Advance quiescent transport at a larger stable step. Only when
+    /// particles are dissolved, gravity has settled and neighboring
+    /// horizontal fill levels agree to within 0.1% of a cell.
+    /// No stirring, no skipped chemistry; zero indicates callers must
+    /// continue ordinary time stepping until the vessel settles.
+    pub fn passive_step(&mut self, requested_s: f64) -> f64 {
+        if !requested_s.is_finite() || requested_s <= 0. || !self.pellets.is_empty() {
+            return 0.;
+        }
+        let tolerance = CELL_WATER_KG * 0.001;
+        if self.geometry.vertical.iter().any(|&(a,b)|
+            self.cells[b].solvent_kg.min((CELL_WATER_KG - self.cells[a].solvent_kg).max(0.)) > tolerance)
+            || self.geometry.horizontal.iter().any(|&(a,b)|
+                (self.cells[a].solvent_kg - self.cells[b].solvent_kg).abs() > tolerance) {
+            return 0.;
+        }
+        // Heat conduction imposes a more restrictive stability limit than
+        // molecular diffusion. At 2 s the per-face thermal fraction is < 0.027.
+        let dt = requested_s.min(2.);
+        self.substep(dt, 0., &mut Vec::with_capacity(64));
+        self.elapsed_s += dt;
+        dt
+    }
+    /// Local dilute BTB base-form fraction. The indicator is a nonperturbing
+    /// optical tracer at fixed reference concentration; pH comes exclusively
+    /// from this cell's conserved chemical inventory, never bulk averaging.
+    pub fn btb_fields(&self) -> Vec<f32> {
+        self.cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if self.is_active(i) && c.wet() {
+                    crate::optics::btb_fractions(c.ph).map_or(0., |f| f[1] as f32)
+                } else {
+                    0.
+                }
+            })
+            .collect()
     }
     pub fn fields(&self) -> Vec<f32> {
         self.cells

@@ -1,4 +1,4 @@
-use chemlab_sim::{FlaskPair, flask_profile};
+use chemlab_sim::{flask_profile, FlaskPair};
 use godot::prelude::*;
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
@@ -157,6 +157,26 @@ impl AcidWorld {
             .add_base_pellet(micromol as f64, x as usize, z as usize) as f32
     }
     #[func]
+    fn passive_step(&mut self, requested_s: f32) -> f32 {
+        self.world.passive_step(requested_s as f64) as f32
+    }
+    #[func]
+    fn btb_fields(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.btb_fields().as_slice())
+    }
+    #[func]
+    fn btb_probe(&self, x: i32, y: i32, z: i32) -> PackedFloat32Array {
+        if x < 0 || y < 0 || z < 0 {
+            return PackedFloat32Array::new();
+        }
+        self.world
+            .probe(x as usize, y as usize, z as usize)
+            .map_or_else(PackedFloat32Array::new, |v| {
+                let b = chemlab_sim::optics::btb_fractions(v[0] as f64).map_or(0., |f| f[1] as f32);
+                PackedFloat32Array::from([v[0], v[1], v[2], b].as_slice())
+            })
+    }
+    #[func]
     fn sodium_fields(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.sodium_fields().as_slice())
     }
@@ -258,3 +278,5 @@ mod alkylation_bridge;
 mod aldol_bridge;
 
 mod optics_bridge;
+
+mod grignard_bridge;

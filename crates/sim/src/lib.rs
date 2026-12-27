@@ -1,5 +1,6 @@
 //! Conservative reduced-order lab model. SI units, no Godot dependency.
 pub mod atmosphere;
+pub mod diffusion;
 pub mod chemistry;
 pub mod corrosion;
 pub mod gas;
@@ -421,7 +422,7 @@ impl World {
         // smaller apertures reduce flux, and donor limiting preserves positivity.
         let fa = self.cells[a].gas_fraction();
         let fb = self.cells[b].gas_fraction();
-        let dm = VAPOR_DIFFUSIVITY * dt / (DX * DX)
+        let dm = diffusion::explicit_fraction(VAPOR_DIFFUSIVITY as f64, dt as f64, DX as f64) as f32
             * fa.min(fb)
             * (self.cells[a].vapor / fa - self.cells[b].vapor / fb);
         if dm > 0. {
@@ -695,7 +696,7 @@ fn connector_face(
     let fb = b.gas_fraction_for(vb);
     let ma = a.vapor / (va / VOLUME) / fa;
     let mb = b.vapor / (vb / VOLUME) / fb;
-    let diff = VAPOR_DIFFUSIVITY * dt / (DX * DX) * area * fa.min(fb) * (ma - mb);
+    let diff = diffusion::explicit_fraction(VAPOR_DIFFUSIVITY as f64, dt as f64, DX as f64) as f32 * area * fa.min(fb) * (ma - mb);
     let adv = drift * dt / DX * area * fa.min(fb) * if drift >= 0. { ma } else { mb };
     let dm = diff + adv;
     let net = if dm > 0. {
