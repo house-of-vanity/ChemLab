@@ -137,3 +137,22 @@ The compatibility-rendered visual test `--sandbox-review-preview` opens the
 3D note action and transfer sheet; it writes before/after screenshots to
 Godot user data. The older scene-specific physical models remain available;
 the Sandbox reuses its reduced shared kernels, not all of their detailed solvers.
+
+
+Motion now has three independently rotating low/middle/high streamlines. Their
+0–100% readouts are reduced relative activity estimates from the existing
+dimensionless swirl and turnover fields: stirred motion is bottom-driven and
+a surface transfer impulse is top-weighted. These are visualization profiles,
+not resolved local velocity in metres per second. Rotor and arrows share the
+same signed rotation; the actual inertial decay controls angular motion and a
+smooth opacity ramp down to zero. See `--sandbox-motion-smoke` for drive,
+height-profile, direction and stop regression.
+
+
+Every link has an independent normally-open valve. A closed valve leaves
+its ports occupied but prevents all gas transfer, liquid pumping, passive
+condenser drainage and manual sealed pouring through it. Reopening retains
+the original topology and pump settings. Motion chevrons move on thin inner
+tubes made from the same cached curved hose spine, using signed accepted
+flows; condensation paths follow the vessel's actual inner radius profile.
+The animated masks are shader parameters, not per-frame rebuilt hose meshes.

@@ -293,7 +293,7 @@ impl Vessel{
  }
 }
 #[derive(Clone,Copy,Debug,PartialEq)]
-pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64}
+pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64}
 impl Link{pub fn gas(self)->bool{self.port_a<2}}
 #[derive(Clone,Debug,Default)]
 pub struct Sandbox{
@@ -338,9 +338,17 @@ impl Sandbox{
  pub fn connect(&mut self,a:u32,pa:u8,b:u32,pb:u8)->bool{
  if a==b||pa>3||pb>3||(pa<2)!=(pb<2)||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b){return false;}
  if self.links.iter().any(|l|[(l.a,l.port_a),(l.b,l.port_b)].iter().any(|x|*x==(a,pa)||*x==(b,pb))){return false;}
- self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,last_gas_mmol_s:0.,last_liquid_ml_s:0.});true
+ self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.});true
  }
  pub fn set_pump(&mut self,i:usize,rate:f64)->bool{let Some(l)=self.links.get_mut(i)else{return false;};if l.gas()||!rate.is_finite(){return false;}l.pump_ml_s=rate.clamp(-20.,20.);true}
+ pub fn set_valve(&mut self,i:usize,open:bool)->bool{
+ let Some(l)=self.links.get_mut(i)else{return false;};l.open=open;
+ if !open{l.last_gas_mmol_s=0.;l.last_liquid_ml_s=0.;}
+ true
+ }
+ pub fn liquid_link_open(&self,a:u32,b:u32)->bool{
+ self.links.iter().any(|l|l.open&&!l.gas()&&((l.a==a&&l.b==b)||(l.a==b&&l.b==a)))
+ }
  pub fn disconnect(&mut self,i:usize)->bool{if i>=self.links.len(){return false;}self.links.remove(i);true}
  pub fn pour_open(&mut self,a:u32,b:u32,ml:f64)->f64{
  if a==b||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b)||!ml.is_finite()||ml<=0.{return 0.;}
@@ -349,11 +357,11 @@ impl Sandbox{
  self.transfer_liquid_inner(a,b,ml,false)
  }
  pub fn transfer_liquid(&mut self,a:u32,b:u32,ml:f64)->f64{
- if !self.links.iter().any(|l|!l.gas()&&((l.a==a&&l.b==b)||(l.a==b&&l.b==a))){return 0.;}
+ if !self.liquid_link_open(a,b){return 0.;}
  self.transfer_liquid_inner(a,b,ml,true)
  }
  pub fn transfer_limit(&self,a:u32,b:u32,sealed:bool)->f64{
- if a==b{return 0.;}
+ if a==b||(sealed&&!self.liquid_link_open(a,b)){return 0.;}
  let Some(src)=self.vessels.get(&a)else{return 0.;};let Some(dst)=self.vessels.get(&b)else{return 0.;};
  let available=src.liquid_ml().min((dst.kind.capacity()*0.9-dst.volume()).max(0.));
  if !sealed||dst.closure==Closure::Open{return available;}
@@ -388,6 +396,7 @@ impl Sandbox{
  for v in self.vessels.values_mut(){v.advance(dt);}
  for (i,l) in self.links.clone().into_iter().enumerate(){
  self.links[i].last_gas_mmol_s=0.;self.links[i].last_liquid_ml_s=0.;
+ if !l.open{continue;}
  if l.gas(){
  let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];let na=a.inv.phase_total(Phase::Gas);let nb=b.inv.phase_total(Phase::Gas);
  let ca=a.headspace()/(IDEAL_GAS_R_J_MOL_K*(a.temperature+273.15));let cb=b.headspace()/(IDEAL_GAS_R_J_MOL_K*(b.temperature+273.15));
