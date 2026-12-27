@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 # Generic molecular families and finite-headspace mixture. Catalog stays on GPU.
 const CODE="""
 #version 450
@@ -70,7 +71,7 @@ void main(){
  outbuf.v[i*8u+7u]=charge;
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var catalog:RID
@@ -85,20 +86,20 @@ func setup(coefficients:PackedFloat32Array, constants:PackedFloat32Array=PackedF
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
 	family_count=coefficients.size()/22;mix_constants=constants
 	if family_count<1:return false
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var sp=rd.shader_compile_spirv_from_source(source)
 	if sp==null:return false
-	var err=sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
+	var err=sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute())
 	if not err.is_empty():push_error(err);cleanup();return false
 	shader=rd.shader_create_from_spirv(sp);pipeline=rd.compute_pipeline_create(shader)
 	catalog=rd.storage_buffer_create(coefficients.size()*4,coefficients.to_byte_array())
 	inputs=rd.storage_buffer_create((capacity+9+family_count+29)*4)
 	output=rd.storage_buffer_create((capacity*family_count*8+15)*4)
-	var us:Array[RDUniform]=[]
+	var us=COMPUTE_ACCESS.uniforms()
 	for i in 3:
-		var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=i;u.add_id([catalog,inputs,output][i]);us.append(u)
+		var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=i;u.add_id([catalog,inputs,output][i]);us.append(u)
 	uniforms=rd.uniform_set_create(us,shader,0)
 	available=pipeline.is_valid() and uniforms.is_valid();return available
 func evaluate(phs:PackedFloat32Array)->PackedFloat32Array:
@@ -123,4 +124,3 @@ func cleanup():
 		for rid in [uniforms,pipeline,shader,catalog,inputs,output]:
 			if rid.is_valid():rd.free_rid(rid)
 		rd.free();rd=null
-

@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 ## Complete resident finite-volume backend for the water/vapor apparatus.
 ## No CPU time integration; a checkpoint is read only for display/control.
 const NX=24
@@ -189,7 +190,7 @@ void main(){
  if(op==9){if(i==0)meta.m.z=meta.m.y*1000.0/dt;return;}
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var state:RID
@@ -200,12 +201,12 @@ var available=false
 var reason="CPU"
 func setup()->bool:
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":reason="Compatibility renderer";return false
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:reason="No compute device";return false
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var sp=rd.shader_compile_spirv_from_source(source)
 	if sp==null:reason="Shader unavailable";cleanup();return false
-	var error=sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
+	var error=sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute())
 	if not error.is_empty():print("DISTILL_GPU_COMPILE ",error);reason="Shader compile failed";cleanup();return false
 	shader=rd.shader_create_from_spirv(sp)
 	if not shader.is_valid():reason="Shader unavailable";cleanup();return false
@@ -213,9 +214,9 @@ func setup()->bool:
 	state=rd.storage_buffer_create(TOTAL*32)
 	meter=rd.storage_buffer_create(16)
 	reductions=rd.storage_buffer_create(GROUPS*8)
-	var us:Array[RDUniform]=[]
+	var us=COMPUTE_ACCESS.uniforms()
 	for i in 3:
-		var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=i;u.add_id([state,meter,reductions][i]);us.append(u)
+		var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=i;u.add_id([state,meter,reductions][i]);us.append(u)
 	uniforms=rd.uniform_set_create(us,shader,0)
 	available=pipeline.is_valid() and uniforms.is_valid()
 	reason="GPU resident" if available else "Compute unavailable"

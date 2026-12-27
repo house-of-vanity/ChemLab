@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 ## A shared resident backend for the two existing virtual homogeneous
 ## reaction ledgers. Inputs are exact CPU-model parameters, not lab kinetics.
 const CODE = """
@@ -55,7 +56,7 @@ void main(){
  if(p.a.y<0.5)ester(dt);else aldol(dt,p.a.z);
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var state:RID
@@ -74,19 +75,19 @@ var last_ms := 0.
 func setup(kind:int,world)->bool:
 	model=kind
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var sp=rd.shader_compile_spirv_from_source(source)
 	if sp==null:cleanup();return false
-	var error=sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
+	var error=sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute())
 	if not error.is_empty():print("REACTION_GPU_COMPILE ",error);cleanup();return false
 	shader=rd.shader_create_from_spirv(sp)
 	if not shader.is_valid():cleanup();return false
 	pipeline=rd.compute_pipeline_create(shader)
 	state=rd.storage_buffer_create(32)
-	var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=0;u.add_id(state)
-	var uniforms:Array[RDUniform]=[u]
+	var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=0;u.add_id(state)
+	var uniforms=COMPUTE_ACCESS.uniforms([u])
 	uniform_set=rd.uniform_set_create(uniforms,shader,0)
 	available=pipeline.is_valid() and uniform_set.is_valid()
 	if model==1:

@@ -15,7 +15,26 @@ pub const STOCK_CONCENTRATION_MOL_L: f64 = 0.02;
 pub const MAX_SODIUM_MOL_L: f64 = 0.02;
 pub const NAOH_DISSOLUTION_ENTHALPY_J_MOL: f64 = -44_510.;
 const MAX_PELLET_MICROMOL: f64 = 100.;
-const PELLET_DISSOLUTION_RATE_S: f64 = 0.12; // educational effective surface-rate, not calibrated
+/// Local numerical limit, not saturation: concentrated activities are not modeled.
+pub const MAX_LOCAL_SODIUM_MOL_L: f64 = 3.0;
+/// Reference dilute binary NaOH diffusivity, rounded to 2e-9 m^2/s at 25  degrees C
+/// (Noulty & Leaist, J Solution Chem 1984, DOI 10.1007/BF00647692).
+pub const NAOH_DIFFUSIVITY_M2_S: f64 = 2e-9;
+/// ICSC 0360: 109 g per 100 mL water at 20  degrees C, density 2.1 g/cm^3.
+const NAOH_SOLUBILITY_MOL_KG: f64 = 27.25;
+const NAOH_MOLAR_VOLUME_M3: f64 = 0.040 / 2100.;
+/// Reduced spherical diffusion-limited dissolution model; not measured pellet kinetics.
+fn solid_dissolution_rate(remaining: f64, concentration: f64, temp: f64, stir: f64, y: f64) -> f64 {
+    let radius = (3. * remaining * NAOH_MOLAR_VOLUME_M3 / (4. * std::f64::consts::PI)).cbrt();
+    let mobility = water_mobility_factor(temp);
+    let d = NAOH_DIFFUSIVITY_M2_S * mobility;
+    let viscosity = 0.00089 * (temp + 273.15) / (REF_K * mobility);
+    let velocity = 0.08 * stir / (1. + (y / (5. * REFINEMENT)).powi(2));
+    let re = 1000. * velocity * 2. * radius / viscosity;
+    let sc = viscosity / (1000. * d);
+    let enhancement = 1. + 0.3 * re.sqrt() * sc.cbrt();
+    4. * std::f64::consts::PI * radius * d * 1000. * (NAOH_SOLUBILITY_MOL_KG - concentration).max(0.) * enhancement
+}
 
 pub const REFERENCE_TEMP_C: f64 = 25.;
 pub const KA2_REFERENCE: f64 = 0.012;
@@ -407,7 +426,8 @@ fn diffuse_and_conduct(a: &mut AqueousCell, b: &mut AqueousCell, dt: f64, stir: 
     } else {
         sulfate_move(b, a, -dn)
     }
-    let dn = crate::diffusion::face_flux(k, accessible, a.sodium_concentration_mol_l(), b.sodium_concentration_mol_l());
+    let k_na = crate::diffusion::explicit_fraction(NAOH_DIFFUSIVITY_M2_S * mobility + MAX_STIR_EFFECTIVE_DIFFUSIVITY * stir, dt, CELL_EDGE_M).min(0.15);
+    let dn = crate::diffusion::face_flux(k_na, accessible, a.sodium_concentration_mol_l(), b.sodium_concentration_mol_l());
     if dn >= 0. {
         sodium_move(a, b, dn);
     } else {
@@ -754,18 +774,20 @@ impl AqueousWorld {
             })
             .collect()
     }
-    fn dissolve_pellets(&mut self, dt: f64) {
+    fn dissolve_pellets(&mut self, dt: f64, stir: f64) {
         for p in &mut self.pellets {
-            let i = ix(p.x, p.y.floor() as usize, p.z);
+            let i = ix(p.x, (p.y + 1e-5).floor() as usize, p.z);
             let speed = REFINEMENT * if self.cells[i].wet() { 3. } else { 30. };
-            p.y = (p.y - speed * dt).max(0.);
-            let i = ix(p.x, p.y.floor() as usize, p.z);
+            // Quantize fall position to 0.25 um so f32 and f64 select the same contact cell.
+            p.y = ((p.y - speed * dt).max(0.) * 10000.).round() / 10000.;
+            let i = ix(p.x, (p.y + 1e-5).floor() as usize, p.z);
             let c = &mut self.cells[i];
             if !self.geometry.mask[i] || !c.wet() {
                 continue;
             }
-            let capacity = (MAX_SODIUM_MOL_L * c.solvent_kg - c.sodium_mol).max(0.);
-            let n = (p.initial_mol * PELLET_DISSOLUTION_RATE_S * dt)
+            let capacity = (MAX_LOCAL_SODIUM_MOL_L * c.solvent_kg - c.sodium_mol).max(0.);
+            let contact = (c.solvent_kg / CELL_WATER_KG).clamp(0., 1.);
+            let n = (solid_dissolution_rate(p.remaining_mol, c.sodium_concentration_mol_l(), c.temperature_c, stir, p.y) * contact * dt)
                 .min(capacity)
                 .min(p.remaining_mol);
             c.sodium_mol += n;
@@ -814,8 +836,8 @@ impl AqueousWorld {
             }
         }
     }
-    fn finish_transport(&mut self,dt:f64) {
-        self.dissolve_pellets(dt);
+    fn finish_transport(&mut self,dt:f64,stir:f64) {
+        self.dissolve_pellets(dt,stir);
         for &i in &self.geometry.active {
             if self.cells[i].wet() {
                 self.chemical_heat_j += self.cells[i].equilibrate();
@@ -827,7 +849,7 @@ impl AqueousWorld {
     }
     fn substep(&mut self,dt:f64,stir:f64,scratch:&mut Vec<Parcel>) {
         self.transport_cpu(dt,stir,scratch);
-        self.finish_transport(dt);
+        self.finish_transport(dt,stir);
     }
     /// Export conserved extensive fields scaled by voxel solvent capacity.
     /// Two vec4s: fill,sulfate,sodium,neutralized; enthalpy,dissociated,T,mask.
@@ -851,10 +873,10 @@ impl AqueousWorld {
         packed
     }
     pub fn mobility_table()->Vec<f32> {(0..=100).map(|t| water_mobility_factor(t as f64) as f32).collect()}
-    pub fn transport_constants()->[f32;18] {
+    pub fn transport_constants()->[f32;20] {
         [CELL_EDGE_M as f32,CELL_WATER_KG as f32,LIQUID_FALL_TIME as f32,
             REFINEMENT as f32,SECOND_DISSOCIATION_ENTHALPY_J_MOL as f32,
-            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32,KA2_REFERENCE as f32,KW_REFERENCE as f32,GAS_CONSTANT as f32,REF_K as f32,REFERENCE_TEMP_C as f32,MAX_STIR_EFFECTIVE_DIFFUSIVITY as f32,PELLET_DISSOLUTION_RATE_S as f32,MAX_SODIUM_MOL_L as f32]
+            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32,KA2_REFERENCE as f32,KW_REFERENCE as f32,GAS_CONSTANT as f32,REF_K as f32,REFERENCE_TEMP_C as f32,MAX_STIR_EFFECTIVE_DIFFUSIVITY as f32,NAOH_MOLAR_VOLUME_M3 as f32,MAX_LOCAL_SODIUM_MOL_L as f32,NAOH_DIFFUSIVITY_M2_S as f32,NAOH_SOLUBILITY_MOL_KG as f32]
     }
     pub fn transport_step_limit()->f64 {MAX_DT}
     pub fn transport_plan(dt:f64)->Option<(usize,f64)> {
@@ -992,7 +1014,7 @@ impl AqueousWorld {
         }
         for (j,c) in next.into_iter().enumerate(){self.cells[ix(j%NX,(j/NX)%height,j/(NX*height))]=c;}
         if let Some(particles)=next_pellets {self.pellets=particles;}
-        if !resident {self.finish_transport(dt);}
+        if !resident {self.finish_transport(dt,0.);}
         self.elapsed_s+=dt;
         true
     }
@@ -1011,7 +1033,7 @@ impl AqueousWorld {
             if let Some((count,sub))=Self::transport_plan(dt) {
                 let mut scratch=Vec::with_capacity(64);
                 for _ in 0..count {self.transport_cpu(sub,0.,&mut scratch);}
-                self.finish_transport(dt);self.elapsed_s+=dt;return;
+                self.finish_transport(dt,0.);self.elapsed_s+=dt;return;
             }
         }
         let n = (dt / MAX_DT - 1e-6).ceil().max(1.) as usize;

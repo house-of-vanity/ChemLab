@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 # Compact GPU-resident educational ledger. CPU supplies model selection and
 # immutable stoichiometry only; ticks execute on the device.
 const SOURCE="""
@@ -42,7 +43,7 @@ void main() {
  }
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var state_buffer:RID
@@ -58,21 +59,21 @@ func setup(mode:int,state:PackedFloat32Array,catalog:PackedFloat32Array)->bool:
 	if count!=(10 if mode==0 else 47):return false
 	if mode==1 and catalog.size()!=340:return false
 	if catalog.is_empty():catalog=PackedFloat32Array([0.])
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
-	var source=RDShaderSource.new();source.source_compute=SOURCE
+	var source=COMPUTE_ACCESS.source();source.source_compute=SOURCE
 	var sp=rd.shader_compile_spirv_from_source(source)
 	if sp==null:cleanup();return false
-	var error=sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
+	var error=sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute())
 	if not error.is_empty():print("ORGANIC_GPU_COMPILE ",error);cleanup();return false
 	shader=rd.shader_create_from_spirv(sp)
 	if not shader.is_valid():cleanup();return false
 	pipeline=rd.compute_pipeline_create(shader)
 	state_buffer=rd.storage_buffer_create(count*4,state.to_byte_array())
 	catalog_buffer=rd.storage_buffer_create(catalog.size()*4,catalog.to_byte_array())
-	var us:Array[RDUniform]=[]
+	var us=COMPUTE_ACCESS.uniforms()
 	for i in 2:
-		var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=i;u.add_id([state_buffer,catalog_buffer][i]);us.append(u)
+		var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=i;u.add_id([state_buffer,catalog_buffer][i]);us.append(u)
 	uniforms=rd.uniform_set_create(us,shader,0)
 	available=pipeline.is_valid() and uniforms.is_valid()
 	if not available:cleanup()

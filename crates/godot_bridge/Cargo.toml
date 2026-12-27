@@ -6,4 +6,8 @@ edition = "2024"
 crate-type = ["cdylib"]
 [dependencies]
 chemlab-sim = { path = "../sim" }
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
 godot = { version = "=0.5.6", default-features = false, features = ["api-4-5"] }
+
+[target.'cfg(target_os = "emscripten")'.dependencies]
+godot = { version = "=0.5.6", default-features = false, features = ["api-custom", "experimental-wasm", "experimental-wasm-nothreads", "lazy-function-tables", "__variant-ffi-marshal"] }

@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 ## Generic masked scalar diffusion, double-buffered on the compute device.
 ## Scalar units are supplied by the caller; the kernel only knows D*dt/dx².
 const CODE="""
@@ -21,7 +22,7 @@ void main(){
  dst.values[i]=max(0.0,src.values[i]+p.k*v);
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var buffers:Array[RID]=[]
@@ -39,20 +40,20 @@ func setup(size:Vector3i,mask:PackedInt32Array)->bool:
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
 	dims=size;n=size.x*size.y*size.z
 	if n<=0 or mask.size()!=n:return false
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var spirv=rd.shader_compile_spirv_from_source(source)
-	if spirv==null or not spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE).is_empty():cleanup();return false
+	if spirv==null or not spirv.get_stage_compile_error(COMPUTE_ACCESS.stage_compute()).is_empty():cleanup();return false
 	shader=rd.shader_create_from_spirv(spirv)
 	if not shader.is_valid():cleanup();return false
 	pipeline=rd.compute_pipeline_create(shader)
 	for i in 2:buffers.append(rd.storage_buffer_create(n*4))
 	mask_buffer=rd.storage_buffer_create(n*4,mask.to_byte_array())
 	for i in 2:
-		var uniforms:Array[RDUniform]=[]
+		var uniforms=COMPUTE_ACCESS.uniforms()
 		for j in 3:
-			var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=j
+			var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=j
 			u.add_id([buffers[i],buffers[1-i],mask_buffer][j]);uniforms.append(u)
 		sets.append(rd.uniform_set_create(uniforms,shader,0))
 	available=pipeline.is_valid() and sets[0].is_valid() and sets[1].is_valid()

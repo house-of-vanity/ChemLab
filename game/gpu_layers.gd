@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 ## Device-resident spherical-column reference model. Settling follows the
 ## reference's ordered face sweep; a single invocation owns the 40-layer
 ## column, preserving dependencies instead of replacing its physics.
@@ -62,7 +63,7 @@ void stir_field(int parity){
     float f=.5*decay_fraction(2.0*p.h*.06/params.c[14]*strength);
     float volume=min(va,vb)*f,qa=volume/va,qb=volume/vb;
     vec3 aa=a.a.xyz,bb=b.a.xyz;
-    a.a.xyz=aa*(1.0-qa)+bb*qb;b.a.xyz=bb*(1.0-qb)+aa*qa;
+    vec3 flux=bb*qb-aa*qa; a.a.xyz=aa+flux; b.a.xyz=bb-flux;
     field.cells[i]=a;field.cells[i+1]=b;
   }
   memoryBarrierBuffer();
@@ -109,7 +110,7 @@ void main(){
  field.cells[0].b.y=float(parity);
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var state_buffer:RID
@@ -118,21 +119,21 @@ var uniform_set:RID
 var available:=false
 func setup()->bool:
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var sp=rd.shader_compile_spirv_from_source(source)
 	if sp==null:cleanup();return false
-	var error=sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
+	var error=sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute())
 	if not error.is_empty():print("LAYERS_GPU_COMPILE ",error);cleanup();return false
 	shader=rd.shader_create_from_spirv(sp)
 	if not shader.is_valid():cleanup();return false
 	pipeline=rd.compute_pipeline_create(shader)
 	state_buffer=rd.storage_buffer_create(40*8*4)
 	constants_buffer=rd.storage_buffer_create(18*4)
-	var uniforms:Array[RDUniform]=[]
+	var uniforms=COMPUTE_ACCESS.uniforms()
 	for i in 2:
-		var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=i;u.add_id([state_buffer,constants_buffer][i]);uniforms.append(u)
+		var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=i;u.add_id([state_buffer,constants_buffer][i]);uniforms.append(u)
 	uniform_set=rd.uniform_set_create(uniforms,shader,0)
 	available=pipeline.is_valid() and uniform_set.is_valid()
 	return available
@@ -158,3 +159,12 @@ func cleanup():
 		for rid in [uniform_set,pipeline,shader,state_buffer,constants_buffer]:
 			if rid.is_valid():rd.free_rid(rid)
 		rd.free();rd=null
+
+
+
+# Rebase from an already validated, host-normalized UI checkpoint only.
+# No extra GPU readback and no CPU physics; a 1280-byte state upload.
+func rebase(columns:PackedFloat32Array)->bool:
+	if not available or columns.size()!=320:return false
+	var bytes=columns.to_byte_array()
+	return rd.buffer_update(state_buffer,0,bytes.size(),bytes)==OK

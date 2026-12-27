@@ -57,6 +57,7 @@ func _ready():
 		run_smoke()
 	elif "--crystal-preview" in args:
 		capture_preview.call_deferred()
+	elif "--crystal-hover-layout-smoke" in args:crystal_hover_layout_smoke.call_deferred()
 
 func mat(c: Color, roughness: float = .4) -> StandardMaterial3D:
 	var m = StandardMaterial3D.new()
@@ -233,6 +234,7 @@ func build_ui():
 	hover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(hover)
 	hover_label = label(hover,"",12)
+	hover_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	hover.hide()
 
 func toggle_pause():
@@ -344,8 +346,7 @@ func update_hover():
 		hover.hide()
 		return
 	hover_label.text = "Virtual bulk vessel\nWater %.2f g | Dissolved NaCl %.2f g\nSolid NaCl %.2f g | T %.1f C\nSaturation %.1f%%" % [last_stats[0],last_stats[1],last_stats[2],last_stats[3],100.*last_stats[5]]
-	hover.position = Vector2(minf(cursor.x+15.,area.x-340.),minf(cursor.y+16.,area.y-105.))
-	hover.show()
+	LabShell.place_text_tip(hover, cursor)
 
 func run_smoke():
 	var before: PackedFloat32Array = world.stats()
@@ -380,3 +381,15 @@ func _exit_tree():
 func molecule_snapshots()->Array:
 	if last_stats.size()<3:return []
 	return [{"title":"Vessel inventory (all phases)","names":["Water","Dissolved NaCl","Solid NaCl"],"keys":["Water","Sodium chloride","Sodium chloride"],"amounts":last_stats.slice(0,3),"basis":"g · mass %; ionic/solid forms not discrete molecules"}]
+
+
+func crystal_hover_layout_smoke():
+	set_process(false)
+	hover_label.text="Virtual bulk vessel\nWater 100.00 g | Dissolved NaCl 35.12 g\nSolid NaCl 20.00 g | T 25.0 C\nSaturation 100.0%"
+	LabShell.place_text_tip(hover,Vector2(1270,780))
+	await get_tree().process_frame;await get_tree().process_frame
+	LabShell.place_text_tip(hover,Vector2(1270,780))
+	var r=hover.get_rect()
+	var ok=r.size.x>200. and r.size.x<380. and r.size.y<125. and r.end.x<=1280. and r.end.y<=800.
+	print("CRYSTAL_HOVER_LAYOUT ",r," ok=",ok)
+	get_tree().quit(0 if ok else 2)

@@ -84,8 +84,8 @@ func _ready():
 	if "--liquid-gpu-smoke" in args:
 		run_gpu_comparison()
 		return
-	if "--liquid-full-gpu-smoke" in args:
-		run_full_gpu_comparison()
+	if "--liquid-full-gpu-smoke" in args or "--liquid-still-pellet-smoke" in args:
+		run_full_gpu_comparison("--liquid-still-pellet-smoke" in args)
 		return
 	if "--solver-overlay-preview" in args:
 		world.add_acid(1.,24,24);capture_solver_overlay.call_deferred()
@@ -292,7 +292,7 @@ func update_visuals():
 	if show_btb:indicator_texture.update(btb_images)
 	var solid:PackedFloat32Array=world.pellet_fields();var count=mini(400,solid.size()/4);pellets.multimesh.visible_instance_count=count
 	for i in count:
-		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-NX*.5)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-NX*.5)*CELL);var size=.075+.17*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
+		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-NX*.5)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-NX*.5)*CELL);var size=.245*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
 func reset_experiment():
 	resident_active=false;resident_steps=0;resident_replay.clear();world.reset();sim_elapsed=0.;wait_remaining=0.;accumulator=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
 func capture_preview():
@@ -462,35 +462,40 @@ func resident_transition_smoke():
 	print("LIQUID_RESIDENT_TRANSITION ",ok," total_ml=",world.stats()[0]," time=",world.stats()[5])
 	get_tree().quit(0 if ok else 2)
 
-func run_full_gpu_comparison():
+func run_full_gpu_comparison(still:bool=false):
 	if not gpu_available:print("LIQUID_GPU_UNAVAILABLE");get_tree().quit(2);return
 	var cpu=ClassDB.instantiate("AcidWorld")
 	var device=ClassDB.instantiate("AcidWorld")
 	for w in [cpu,device]:
-		w.add_acid(10.,15,24);w.add_base_pellet(25.,24,24);w.add_base_pellet(25.,24,24)
+		if still:w.add_base_pellet(100.,24,24)
+		else:w.add_acid(10.,15,24);w.add_base_pellet(25.,24,24);w.add_base_pellet(25.,24,24)
+	var drive=0. if still else .75
 	var start=Time.get_ticks_usec()
-	for i in 240:cpu.step(DT,.75)
+	for i in 240:cpu.step(DT,drive)
 	var cpu_ms=float(Time.get_ticks_usec()-start)/1000.
 	start=Time.get_ticks_usec()
 	var h:int=device.transport_height()
 	var plan:PackedFloat32Array=device.transport_plan(DT)
 	if not gpu.upload(device.transport_fields(h),h,device.transport_pellets()):get_tree().quit(2);return
 	for i in 30:
-		gpu.advance(plan[1],int(plan[0]),h,8,true,.75)
+		gpu.advance(plan[1],int(plan[0]),h,8,true,drive)
 		if not device.apply_full_resident(gpu.readback(h),gpu.readback_pellets(),DT*8.):
 			print("LIQUID_FULL_GPU_REJECT batch=",i);get_tree().quit(2);return
 	var gpu_ms=float(Time.get_ticks_usec()-start)/1000.
 	var a:PackedFloat32Array=cpu.fields();var b:PackedFloat32Array=device.fields()
 	var sa:PackedFloat32Array=cpu.stats();var sb:PackedFloat32Array=device.stats()
 	var base_a:PackedFloat32Array=cpu.base_stats();var base_b:PackedFloat32Array=device.base_stats()
-	var max_fill=0.;var max_conc=0.;var max_temp=0.;var max_ph=0.
+	var max_fill=0.;var max_conc=0.;var max_temp=0.;var max_ph=0.;var worst=0
 	for i in range(0,a.size(),4):
 		max_fill=maxf(max_fill,absf(a[i]-b[i]))
 		if a[i]>.01 and b[i]>.01:
-			max_conc=maxf(max_conc,absf(a[i+1]-b[i+1]));max_temp=maxf(max_temp,absf(a[i+3]-b[i+3]));max_ph=maxf(max_ph,absf(a[i+2]-b[i+2]))
+			max_conc=maxf(max_conc,absf(a[i+1]-b[i+1]));max_temp=maxf(max_temp,absf(a[i+3]-b[i+3]))
+			if absf(a[i+2]-b[i+2])>max_ph:max_ph=absf(a[i+2]-b[i+2]);worst=i/4
+	var na:PackedFloat32Array=cpu.sodium_fields();var nb:PackedFloat32Array=device.sodium_fields();print("worst pH cell=",worst," CPU=",a.slice(worst*4,worst*4+4)," GPU=",b.slice(worst*4,worst*4+4)," Na=",na[worst],"/",nb[worst]);
 	var err=absf(sa[0]-sb[0]);var base_error=absf(base_a[0]+base_a[1]-base_b[0]-base_b[1])
 	var ok=err<.0005 and max_fill<.002 and max_conc<.0002 and max_temp<.025 and max_ph<.05 and base_error<.000001 and absf(sa[1]-sb[1])<.000001
-	print("LIQUID_FULL_GPU_PARITY ",ok," CPU_ms=",cpu_ms," GPU_ms=",gpu_ms," volume_error=",err," fill_error=",max_fill," conc_M_error=",max_conc," temp_C_error=",max_temp," pH_error=",max_ph," sodium_mmol_error=",base_error," base_CPU=",base_a," base_GPU=",base_b)
+	if still:ok=ok and base_a[0]>.002 and absf(base_a[0]-base_b[0])<.00001
+	print("LIQUID_FULL_GPU_PARITY still=",still," ",ok," CPU_ms=",cpu_ms," GPU_ms=",gpu_ms," volume_error=",err," fill_error=",max_fill," conc_M_error=",max_conc," temp_C_error=",max_temp," pH_error=",max_ph," sodium_mmol_error=",base_error," base_CPU=",base_a," base_GPU=",base_b)
 	get_tree().quit(0 if ok else 2)
 
 func set_compute_backend(want_gpu:bool):

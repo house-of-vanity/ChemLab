@@ -56,7 +56,7 @@ func _ready():
 	if "--molecule-inspector-smoke" in OS.get_cmdline_user_args():molecule_inspector_smoke.call_deferred()
 
 func build_compute_overlay(canvas:Control):
-	compute_device_available=RenderingServer.get_current_rendering_method()!="gl_compatibility"
+	compute_device_available=not OS.has_feature("web") and RenderingServer.get_current_rendering_method()!="gl_compatibility"
 	var config=ConfigFile.new();config.load(COMPUTE_CONFIG)
 	compute_requested_gpu=compute_device_available and bool(config.get_value("compute","prefer_gpu",true))
 	var panel=PanelContainer.new();canvas.add_child(panel)
@@ -283,3 +283,14 @@ func update_molecule_hover():
 	var cursor=get_viewport().get_mouse_position()
 	molecule_hover.position_near(cursor,dims,old.get_rect() if old!=null else Rect2())
 
+
+# Text tooltips use their actual non-wrapping minimum size and remain in the viewport.
+func place_text_tip(panel:PanelContainer,cursor:Vector2):
+	panel.reset_size()
+	panel.show()
+	var extent=panel.get_combined_minimum_size()
+	var dims=get_viewport().get_visible_rect().size
+	var p=cursor+Vector2(14.,14.)
+	if p.x+extent.x>dims.x-8.:p.x=cursor.x-extent.x-14.
+	if p.y+extent.y>dims.y-8.:p.y=cursor.y-extent.y-14.
+	panel.position=Vector2(clampf(p.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(p.y,60.,maxf(60.,dims.y-extent.y-8.)))

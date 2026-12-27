@@ -6,3 +6,4 @@ reloadable = false
 windows.x86_64 = "res://bin/chemlab_godot.dll"
 linux.x86_64 = "res://bin/libchemlab_godot.so"
 macos = "res://bin/libchemlab_godot.dylib"
+web.wasm32 = "res://bin/chemlab_godot.wasm"

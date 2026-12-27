@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 ## Conservative disjoint-face field transport shared by aqueous scenes.
 ## A single upload and readback bracket batched dependent compute dispatches.
 const CODE="""
@@ -28,7 +29,7 @@ void move_sodium(inout Cell a,inout Cell b,float want){
 }
 float mobility(float t){
  t=clamp(t,0.0,100.0);int lo=int(floor(t)),hi=min(lo+1,100);
- return mix(params.c[18+lo],params.c[18+hi],fract(t));
+ return mix(params.c[20+lo],params.c[20+hi],fract(t));
 }
 void diffuse(inout Cell a,inout Cell b,float dt){
  if(a.a.x<=params.c[9]||b.a.x<=params.c[9])return;
@@ -36,7 +37,8 @@ void diffuse(inout Cell a,inout Cell b,float dt){
  float k=min((params.c[8]*mobility((a.b.z+b.b.z)*.5)+params.c[15]*p.pass.w)*dt/(dx*dx),.15);
  float dn=k*access*(a.a.y/a.a.x-b.a.y/b.a.x);
  if(dn>=0.0)move_sulfate(a,b,dn);else move_sulfate(b,a,-dn);
- dn=k*access*(a.a.z/a.a.x-b.a.z/b.a.x);
+ float kna=min((params.c[18]*mobility((a.b.z+b.b.z)*.5)+params.c[15]*p.pass.w)*dt/(dx*dx),.15);
+ dn=kna*access*(a.a.z/a.a.x-b.a.z/b.a.x);
  if(dn>=0.0)move_sodium(a,b,dn);else move_sodium(b,a,-dn);
  float conduct=min(.60*dx*dt*access/cap,.12*cp*access);
  float q=conduct*(a.b.z-b.b.z);a.b.x-=q;b.b.x+=q;
@@ -135,18 +137,26 @@ void turn_motion(int i,int nx,int ny,int nz,float dt,float s,int parity){
 }
 // Small particle buffer is intentionally one ordered GPU invocation:
  // grains may dissolve into the same cell. No cross-workgroup atomics/races.
-void dissolve_grains(int nx,int ny,int nz,float dt){
+void dissolve_grains(int nx,int ny,int nz,float dt,float stir){
  for(int i=0;i<256;i++){
   Pellet p=solids.grains[i];if(p.b.x<=0.0)continue;
-  int x=int(p.a.x),y=int(floor(p.a.y)),z=int(p.a.z);
+  int x=int(p.a.x),y=int(floor(p.a.y+1e-5)),z=int(p.a.z);
   if(x<0||x>=nx||y<0||y>=ny||z<0||z>=nz)continue;
   Cell a=field.cells[index3(x,y,z,nx,ny)];
   float speed=params.c[3]*(a.a.x>params.c[9]?3.0:30.0);
-  p.a.y=max(0.0,p.a.y-speed*dt);y=int(floor(p.a.y));
+  p.a.y=round(max(0.0,p.a.y-speed*dt)*10000.0)/10000.0;y=int(floor(p.a.y+1e-5));
   int j=index3(x,y,z,nx,ny);a=field.cells[j];
   if(a.b.w>.5&&a.a.x>params.c[9]){
    float capacity=max(0.0,params.c[17]*a.a.x-a.a.z);
-   float mol=min(p.b.x,min(p.a.w*params.c[16]*dt,capacity));
+   float radius=pow(3.0*p.b.x*params.c[1]*params.c[16]/(4.0*3.141592653589793),1.0/3.0);
+   float mob=mobility(a.b.z),d=params.c[18]*mob;
+   float viscosity=.00089*(a.b.z+273.15)/(params.c[13]*mob);
+   float height=p.a.y/(5.0*params.c[3]);
+   float velocity=.08*stir/(1.0+height*height);
+   float re=1000.0*velocity*2.0*radius/viscosity,sc=viscosity/(1000.0*d);
+   float enhancement=1.0+.3*sqrt(re)*pow(sc,1.0/3.0);
+   float rate=4.0*3.141592653589793*radius*d*1000.0*max(0.0,params.c[19]-a.a.z/a.a.x)*enhancement;
+   float mol=min(p.b.x,min(rate*clamp(a.a.x,0.0,1.0)*dt/params.c[1],capacity));
    a.a.z+=mol;p.b.x=max(0.0,p.b.x-mol);field.cells[j]=a;
   }
   solids.grains[i]=p;
@@ -158,7 +168,7 @@ void main(){
  if(int(p.pass.y)==3){Cell a=field.cells[i];if(a.b.w>.5){equilibrium(a);field.cells[i]=a;}return;}
  if(int(p.pass.y)==4){ring_motion(i,nx,ny,p.pass.z,p.pass.w);return;}
  if(int(p.pass.y)==5){turn_motion(i,nx,ny,nz,p.pass.z,p.pass.w,int(p.pass.x));return;}
- if(int(p.pass.y)==6){if(i==0)dissolve_grains(nx,ny,nz,p.pass.z);return;}
+ if(int(p.pass.y)==6){if(i==0)dissolve_grains(nx,ny,nz,p.pass.z,p.pass.w);return;}
 
  int x=i%nx,y=(i/nx)%ny,z=i/(nx*ny);
  int coord=axis==0?x:axis==1?y:z,sz=axis==0?nx:axis==1?ny:nz;
@@ -173,7 +183,7 @@ void main(){
  field.cells[i]=a;field.cells[j]=b;
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var state:RID
@@ -187,13 +197,13 @@ var available=false
 func setup(size:Vector3i,constants:PackedFloat32Array,mobility:PackedFloat32Array)->bool:
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
 	dims=size;n=size.x*size.y*size.z;ring_count=int(7.*constants[3])
-	if constants.size()!=18 or mobility.size()!=101 or n<=0:return false
-	rd=RenderingServer.create_local_rendering_device()
+	if constants.size()!=20 or mobility.size()!=101 or n<=0:return false
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var sp=rd.shader_compile_spirv_from_source(source)
 	if sp==null:cleanup();return false
-	var error=sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
+	var error=sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute())
 	if not error.is_empty():print("LIQUID_GPU_COMPILE ",error);cleanup();return false
 	shader=rd.shader_create_from_spirv(sp)
 	if not shader.is_valid():cleanup();return false
@@ -203,9 +213,9 @@ func setup(size:Vector3i,constants:PackedFloat32Array,mobility:PackedFloat32Arra
 	parameters=rd.storage_buffer_create(args.size()*4,args.to_byte_array())
 	var blank=PackedFloat32Array();blank.resize(256*8);blank.fill(0.)
 	particle_buffer=rd.storage_buffer_create(blank.size()*4,blank.to_byte_array())
-	var us:Array[RDUniform]=[]
+	var us=COMPUTE_ACCESS.uniforms()
 	for i in 3:
-		var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=i;u.add_id([state,parameters,particle_buffer][i]);us.append(u)
+		var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=i;u.add_id([state,parameters,particle_buffer][i]);us.append(u)
 	uniforms=rd.uniform_set_create(us,shader,0)
 	available=pipeline.is_valid() and uniforms.is_valid()
 	return available

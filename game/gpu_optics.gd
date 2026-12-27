@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 ## Stateless GPU counterpart of the uniform optical reference. Inputs are
 ## model controls/validated constants; only readout is copied on a change.
 const CODE="""
@@ -17,7 +18,7 @@ void main(){
  result.v[7]=p.b.z;result.v[8]=p.b.w;result.v[9]=p.c.x;result.v[10]=p.c.y;
 }
 """
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var output:RID
@@ -25,14 +26,14 @@ var uniforms:RID
 var available=false
 func setup()->bool:
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var sp=rd.shader_compile_spirv_from_source(source)
-	if sp==null or not sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE).is_empty():cleanup();return false
+	if sp==null or not sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute()).is_empty():cleanup();return false
 	shader=rd.shader_create_from_spirv(sp);pipeline=rd.compute_pipeline_create(shader);output=rd.storage_buffer_create(44)
-	var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=0;u.add_id(output)
-	uniforms=rd.uniform_set_create([u],shader,0)
+	var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=0;u.add_id(output)
+	uniforms=rd.uniform_set_create(COMPUTE_ACCESS.uniforms([u]),shader,0)
 	available=pipeline.is_valid() and uniforms.is_valid();return available
 func evaluate(input:PackedFloat32Array)->PackedFloat32Array:
 	if not available or input.size()!=12:return PackedFloat32Array()

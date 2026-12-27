@@ -13,6 +13,7 @@ var achieved:=0.
 var actual_backend:="CPU"
 var gpu_dispatches:=0
 var readbacks:=0
+var rebases:=0
 ## A rounded flask whose color comes only from the solver's vertical composition.
 const CX = Vector3(0.,2.28,0.)
 const RADIUS = 1.86
@@ -69,7 +70,8 @@ func _ready():
 	set_backend(bool(LabShell.get("compute_requested_gpu")))
 	update_readings()
 	var args=OS.get_cmdline_user_args()
-	if "--layers-gpu-smoke" in args:run_gpu_smoke()
+	if "--layers-endurance-smoke" in args:endurance_smoke()
+	elif "--layers-gpu-smoke" in args:run_gpu_smoke()
 	elif "--layers-smoke" in args:run_smoke()
 	elif "--layers-preview" in args:capture_preview.call_deferred()
 	elif "--layers-debug-preview" in args:LabShell.realistic_view=false;LabShell.visual_mode_changed.emit(false);capture_preview.call_deferred()
@@ -314,10 +316,14 @@ func flush_checkpoint(release:bool):
 	if resident and pending_time>0.:
 		var checkpoint=gpu.readback();readbacks+=1
 		if not world.apply_gpu_state(checkpoint,pending_time):
-			print("LAYERS_GPU_FALLBACK checkpoint rejected; replay ",pending_ticks.size()," ticks")
+			print("LAYERS_GPU_FALLBACK checkpoint rejected; replay ",pending_ticks.size()," ticks | ",checkpoint_diagnostics(world.gpu_state(),checkpoint))
 			for job in pending_ticks:world.advance(job.x,job.y)
 			gpu_enabled=false;actual_backend="CPU fallback (GPU checkpoint rejected)";release=true
-		else:actual_backend="GPU resident"
+		else:
+			actual_backend="GPU resident"
+			if not release and requires_rebase(checkpoint,world.gpu_state(),readbacks):
+				if gpu.rebase(world.gpu_state()):rebases+=1
+				else:gpu_enabled=false;actual_backend="CPU fallback (rebase upload failed)";release=true
 		pending_ticks.clear();pending_time=0.
 	if release:resident=false
 func _exit_tree():
@@ -369,3 +375,58 @@ func run_gpu_smoke():
 func molecule_snapshots()->Array:
 	if state.size()<3:return []
 	return [{"title":"Liquid vessel","names":["Water","Glycerol","Silicone oil (polymer mixture)"],"amounts":state.slice(0,3),"basis":"mL · volume fraction; oil is not a single molecule"}]
+
+
+func checkpoint_diagnostics(before:PackedFloat32Array,raw:PackedFloat32Array):
+	if raw.size()!=320:return "invalid size"
+	var old_total=Vector3.ZERO;var new_total=Vector3.ZERO;var max_row=0.;var min_amount=INF;var max_activity=0.;var max_phase=0.;var max_i=0
+	for i in 40:
+		var a=Vector3(before[i*8],before[i*8+1],before[i*8+2]);var b=Vector3(raw[i*8],raw[i*8+1],raw[i*8+2])
+		old_total+=a;new_total+=b
+		var v=absf(a.x+a.y+a.z-b.x-b.y-b.z)
+		if v>max_row:max_row=v;max_i=i
+		min_amount=minf(min_amount,minf(b.x,minf(b.y,b.z)))
+		max_activity=maxf(max_activity,raw[i*8+3]);max_phase=maxf(max_phase,raw[i*8+4])
+	return "row drift=%.8f at %d, species drift=%s, min=%.9f, activity=%.5f, phase=%.5f"%[max_row,max_i,str(new_total-old_total),min_amount,max_activity,max_phase]
+
+func endurance_smoke():
+	if not gpu.available and not gpu.setup():get_tree().quit(2);return
+	var ok=true
+	for scenario in 3:
+		var m=ClassDB.instantiate("LayerWorld")
+		if scenario==1:
+			m.reset_empty();m.add_liquid(2,840.);m.add_liquid(0,35.)
+		elif scenario==2:
+			m.reset_empty();m.add_liquid(1,5.);m.add_liquid(0,100.);m.add_liquid(2,60.)
+		if not gpu.upload(m.gpu_state(),m.gpu_constants()):ok=false;break
+		for i in 1200:
+			var dt=.006 if scenario==0 else .06
+			var s=1. if (i/100)%2==0 else 0.
+			var prior:PackedFloat32Array=m.gpu_state()
+			for j in 17:
+				if not gpu.advance(dt,s):ok=false;break
+			var raw=gpu.readback()
+			if not m.apply_gpu_state(raw,dt*17.):
+				print("LAYERS_ENDURANCE_REJECT scenario=",scenario," index=",i," time=",m.stats()[4]," ",checkpoint_diagnostics(prior,raw));ok=false;break
+			if requires_rebase(raw,m.gpu_state(),i+1):
+				if not gpu.rebase(m.gpu_state()):ok=false;break
+				rebases+=1
+		print("LAYERS_ENDURANCE scenario=",scenario," time=",m.stats()[4]," ok=",ok," rebases=",rebases)
+		if not ok:break
+	get_tree().quit(0 if ok else 2)
+
+
+
+
+# A persistent f32 field can drift over thousands of very short ticks. The
+# Rust gate already validates and conservatively normalizes each UI snapshot.
+# Feed the accepted correction back periodically, before reaching its gate.
+func requires_rebase(raw:PackedFloat32Array,normalized:PackedFloat32Array,index:int)->bool:
+	if index%32==0:return true
+	if raw.size()!=320 or normalized.size()!=320:return false
+	for i in 40:
+		var b=i*8
+		var row=normalized[b]+normalized[b+1]+normalized[b+2]
+		for j in 3:
+			if absf(raw[b+j]-normalized[b+j])>maxf(.000001,row*.000008):return true
+	return false

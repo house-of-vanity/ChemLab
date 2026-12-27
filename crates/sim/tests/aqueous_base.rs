@@ -20,7 +20,7 @@ fn check_budget(w: &AqueousWorld) {
     close("enthalpy [J]", enthalpy(w), w.added_enthalpy_j, 1e-10, 1e-9);
     for (i, c) in w.cells.iter().enumerate() {
         assert!(c.sodium_mol >= 0.);
-        assert!(c.sodium_concentration_mol_l() <= MAX_SODIUM_MOL_L + 1e-12);
+        assert!(c.sodium_concentration_mol_l() <= MAX_LOCAL_SODIUM_MOL_L + 1e-12);
         if !w.is_active(i) {
             assert_eq!(c.sodium_mol, 0.);
         }
@@ -220,4 +220,19 @@ fn full_gpu_particle_checkpoint_rejects_creation_and_rewind() {
     assert!(w.apply_full_resident(&field,&initial,0.05));
     check_budget(&w);
     assert_eq!(w.elapsed_s,0.05);
+}
+
+
+#[test]
+fn still_water_continues_dissolving_and_diffusing_a_grain() {
+    let mut w=AqueousWorld::new();
+    w.add_base_pellet(100.,NX/2,NZ/2);
+    for _ in 0..20 {w.step(0.05,0.);}
+    let first=sodium(&w);
+    for _ in 0..240 {w.step(0.05,0.);}
+    let second=sodium(&w);
+    eprintln!("still water: dissolved at 1 s = {} umol; at 13 s = {} umol",first*1e6,second*1e6);
+    assert!(first>0. && second-first>2e-6 && second<100e-6);
+    assert!(w.cells.iter().filter(|c|c.sodium_mol>1e-9).count()>1);
+    check_budget(&w);
 }

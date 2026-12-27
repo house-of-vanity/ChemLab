@@ -1,4 +1,5 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 ## Analytic lumped physics models use the same material constants as Rust.
 ## State lives in a storage buffer and is read only at display/input boundaries.
 const CODE="""
@@ -35,7 +36,7 @@ void main(){
 """
 var core
 var kind:int
-var rd:RenderingDevice
+var rd
 var shader:RID
 var pipeline:RID
 var buffer:RID
@@ -58,20 +59,20 @@ func select_backend(want:bool):
 	if not want:cleanup();backend_reason="CPU reference";return
 	if enabled:return
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":backend_reason="CPU (GPU unavailable)";return
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:backend_reason="CPU (GPU unavailable)";return
-	var source=RDShaderSource.new();source.source_compute=CODE
+	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
 	var sp=rd.shader_compile_spirv_from_source(source)
 	if sp==null:cleanup();backend_reason="CPU (shader unavailable)";return
-	var err=sp.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
+	var err=sp.get_stage_compile_error(COMPUTE_ACCESS.stage_compute())
 	if not err.is_empty():print("SMALL_GPU_COMPILE ",err);cleanup();backend_reason="CPU (shader failed)";return
 	shader=rd.shader_create_from_spirv(sp)
 	if not shader.is_valid():cleanup();backend_reason="CPU (shader failed)";return
 	pipeline=rd.compute_pipeline_create(shader)
 	var initial:PackedFloat32Array=core.gpu_state()
 	buffer=rd.storage_buffer_create(initial.size()*4,initial.to_byte_array())
-	var u=RDUniform.new();u.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER;u.binding=0;u.add_id(buffer)
-	uniform_set=rd.uniform_set_create([u],shader,0)
+	var u=COMPUTE_ACCESS.uniform();u.uniform_type=COMPUTE_ACCESS.storage_buffer();u.binding=0;u.add_id(buffer)
+	uniform_set=rd.uniform_set_create(COMPUTE_ACCESS.uniforms([u]),shader,0)
 	enabled=pipeline.is_valid() and uniform_set.is_valid()
 	if not enabled:cleanup();backend_reason="CPU (compute unavailable)";return
 	uploads+=1;backend_reason="GPU ready | checkpoint pending"

@@ -1,0 +1,43 @@
+--- a/build.rs
++++ b/build.rs
+@@ -18,6 +18,21 @@
+     godot_bindings::clear_dir(gen_path, &mut watch);
+ 
+     godot_codegen::generate_sys_files(gen_path, &mut watch);
++    // On wasm32, Godot's Variant still stores 64-bit values with 8-byte alignment.
++    // Keep the normal 32-bit opaque types intact; only Variant needs this alignment.
++    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
++        let path = gen_path.join("central.rs");
++        let src = std::fs::read_to_string(&path).unwrap();
++        let mut count = 0usize;
++        let patched = src.lines().map(|line| {
++            if line.contains("pub type OpaqueVariant") && line.contains("crate::opaque::Opaque") {
++                count += 1;
++                line.replace("crate::opaque::Opaque", "crate::opaque::AlignedOpaque")
++            } else { line.to_owned() }
++        }).collect::<Vec<_>>().join("\n");
++        assert_eq!(count, 2, "unexpected codegen format, check godot-ffi version");
++        std::fs::write(path, patched).unwrap();
++    }
+ 
+     watch.write_stats_to(&gen_path.join("ffi-stats.txt"));
+     println!("cargo:rerun-if-changed=build.rs");
+@@ -26,3 +41,4 @@
+     godot_bindings::emit_wasm_nothreads_cfg();
+     godot_bindings::emit_safeguard_levels();
+ }
++
+--- a/src/opaque.rs
++++ b/src/opaque.rs
+@@ -26,3 +26,11 @@
+     storage: [u8; N],
+     marker: std::marker::PhantomData<*const u8>, // disable Send/Sync
+ }
++
++/// Opaque Godot Variant storage has 8-byte alignment on wasm32 as well as 64-bit targets.
++#[repr(C, align(8))]
++#[derive(Copy, Clone)]
++pub struct AlignedOpaque<const N: usize> {
++    storage: [u8; N],
++    marker: std::marker::PhantomData<*const u8>,
++}

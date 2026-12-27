@@ -1,6 +1,7 @@
 extends RefCounted
+const COMPUTE_ACCESS=preload("res://compute_access.gd")
 const N=24*20*24
-var rd: RenderingDevice
+var rd
 var shader: RID
 var pipeline: RID
 var source: RID
@@ -12,16 +13,16 @@ func setup() -> bool:
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		reason="Compatibility renderer: CPU"
 		return false
-	rd=RenderingServer.create_local_rendering_device()
+	rd=COMPUTE_ACCESS.device()
 	if rd==null:
 		reason="No compute device"
 		return false
-	var sf=load("res://shaders/heat.glsl") as RDShaderFile
+	var sf=load("res://shaders/heat.glsl")
 	if sf==null:
 		reason="Shader unavailable"
 		return false
 	var spirv=sf.get_spirv()
-	if spirv==null or not spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE).is_empty():
+	if spirv==null or not spirv.get_stage_compile_error(COMPUTE_ACCESS.stage_compute()).is_empty():
 		reason="Compute shader failed to compile"
 		return false
 	shader=rd.shader_create_from_spirv(spirv)
@@ -29,15 +30,15 @@ func setup() -> bool:
 	pipeline=rd.compute_pipeline_create(shader)
 	source=rd.storage_buffer_create(N*16)
 	target=rd.storage_buffer_create(N*4)
-	var a=RDUniform.new()
-	a.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	var a=COMPUTE_ACCESS.uniform()
+	a.uniform_type=COMPUTE_ACCESS.storage_buffer()
 	a.binding=0
 	a.add_id(source)
-	var b=RDUniform.new()
-	b.uniform_type=RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	var b=COMPUTE_ACCESS.uniform()
+	b.uniform_type=COMPUTE_ACCESS.storage_buffer()
 	b.binding=1
 	b.add_id(target)
-	uniform_set=rd.uniform_set_create([a,b],shader,0)
+	uniform_set=rd.uniform_set_create(COMPUTE_ACCESS.uniforms([a,b]),shader,0)
 	available=pipeline.is_valid() and uniform_set.is_valid()
 	reason="GPU heat / CPU transport" if available else "Compute unavailable"
 	return available
