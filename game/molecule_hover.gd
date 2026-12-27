@@ -169,39 +169,47 @@ func set_sample(s:Dictionary):
 func fit_card(dims:Vector2):
 	var width=minf(WIDTH,maxf(220.,dims.x-16.))
 	var action_height=ceilf(float(action_buttons.size())/3.)*35. if action_grid.visible else 0.
-	var limit=maxf(52.,minf(dims.y*.57,dims.y-126.-action_height))
+	# Keep the entire card between the toolbar and bottom controls, including
+	# landscape phones. Long inventories/fluxes stay accessible by scrolling.
+	var available=maxf(100.,dims.y-114.-bottom_reserve(dims))
+	var limit=maxf(48.,minf(dims.y*.57,available-68.-action_height))
 	var height=minf(limit,row_count*ROW_HEIGHT+phase_headers.size()*18.+maxi(0,row_count+phase_headers.size()-1))
 	if width==last_width and height==last_height:return
 	last_width=width;last_height=height
 	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=row_count>0 or not phase_headers.is_empty()
 	size=Vector2(width,0.)
+func bottom_reserve(dims:Vector2)->float:
+	return 62. if dims.x<940. or dims.y<590. else 96.
+func keep_screen_visible(dims:Vector2):
+	var extent=size*scale;var lower=114.;var high=maxf(lower,dims.y-extent.y-bottom_reserve(dims))
+	position=Vector2(clampf(position.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(position.y,lower,high))
 func position_near(point:Vector2,dims:Vector2,previous:Rect2=Rect2()):
 	fit_card(dims)
 	var extent=Vector2(maxf(size.x,custom_minimum_size.x),maxf(size.y,20.));var p=point+Vector2(12.,12.)
 	if previous.size.x>0.:p=Vector2(previous.position.x,previous.end.y+4.)
 	if p.x+extent.x>dims.x-8.:p.x=point.x-extent.x-12.
-	if p.y+extent.y>dims.y-8.:p.y=(previous.position.y if previous.size.x>0. else point.y)-extent.y-8.
-	position=Vector2(clampf(p.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(p.y,60.,maxf(60.,dims.y-extent.y-8.)))
+	if p.y+extent.y>dims.y-bottom_reserve(dims):p.y=(previous.position.y if previous.size.x>0. else point.y)-extent.y-8.
+	position=p;keep_screen_visible(dims)
 func position_pinned(dims:Vector2):
 	fit_card(dims)
 	var extent=Vector2(maxf(size.x,custom_minimum_size.x),maxf(size.y,20.))
-	position=Vector2(maxf(8.,dims.x-extent.x-8.),maxf(68.,dims.y-extent.y-62.))
+	position=Vector2(maxf(8.,dims.x-extent.x-8.),maxf(114.,dims.y-extent.y-bottom_reserve(dims)));keep_screen_visible(dims)
 func position_world(point:Vector2,pixels_per_unit:float):
 	# Perspective-projected billboard: one real GUI surface, no render-to-texture,
 	# naturally changes scale and screen position as camera approaches or orbits.
 	var dims=get_viewport().get_visible_rect().size
 	# Avoid inaccessible close/pin controls when a nearby vessel is enlarged.
 	# Keep the world projection whenever the card fits; clamp only at the HUD edge.
-	var cap=maxf(.35,minf(1.9,minf((dims.x-16.)/maxf(1.,size.x),(dims.y-124.)/maxf(1.,size.y))))
+	var cap=maxf(.35,minf(1.9,minf((dims.x-16.)/maxf(1.,size.x),(dims.y-114.-bottom_reserve(dims))/maxf(1.,size.y))))
 	var factor=clampf(pixels_per_unit/82.,.35,cap)
 	scale=Vector2.ONE*factor
 	var extent=size*factor;var wanted=point+Vector2(12.,-extent.y*.5)
-	position=Vector2(clampf(wanted.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(wanted.y,114.,maxf(114.,dims.y-extent.y-8.)))
+	position=wanted;keep_screen_visible(dims)
 
 func avoid_overlay(rect:Rect2):
 	if not visible or rect.size.x<=0. or not get_global_rect().intersects(rect):return
 	var dims=get_viewport().get_visible_rect().size;var extent=size*scale
 	var left=rect.position.x-extent.x-8.
 	if left>=8.:position.x=minf(position.x,left)
-	elif rect.end.y+extent.y+8.<dims.y:position.y=rect.end.y+8.
-	elif rect.position.y-extent.y-8.>=60.:position.y=rect.position.y-extent.y-8.
+	elif rect.end.y+extent.y+8.<dims.y-bottom_reserve(dims):position.y=rect.end.y+8.
+	elif rect.position.y-extent.y-8.>=114.:position.y=rect.position.y-extent.y-8.

@@ -251,8 +251,7 @@ func update_inspector(delta:float):
 		else:
 			# Frozen screen position never follows the mouse; only clamp on resize.
 			molecule_hover.fit_card(dims)
-			var pos=molecule_hover.position;var extent=molecule_hover.size
-			molecule_hover.position=Vector2(clampf(pos.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(pos.y,60.,maxf(60.,dims.y-extent.y-8.)));avoid_scene_overlay(scene)
+			molecule_hover.keep_screen_visible(dims);avoid_scene_overlay(scene)
 		return
 	if hover_tick>=PICK_INTERVAL:
 		hover_tick=0.
