@@ -14,11 +14,12 @@ const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const COMPOSITION=preload("res://lab_composition.gd")
+const SURFACE=preload("res://lab_surface_temperature.gd")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
-const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases"]
-const LAYER_SHORT=["NORMAL","COMP.","pH","TEMP.","GAS P.","MOTION","PHASES"]
-const LAYER_ICONS=["normal","composition","ph","temperature","pressure","motion","phases"]
+const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases","Surface Temperature"]
+const LAYER_SHORT=["NORMAL","COMP.","pH","TEMP.","GAS P.","MOTION","PHASES","SURF. °C"]
+const LAYER_ICONS=["normal","composition","ph","temperature","pressure","motion","phases","surface_temperature"]
 const GAS=Color("70c7e6")
 const LIQUID=Color("e9b36b")
 const GREEN=Color("78d7b0")
@@ -215,6 +216,7 @@ func _ready():
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
 	elif "--sandbox-bench-smoke" in args:bench_smoke.call_deferred()
 	elif "--sandbox-field-smoke" in args:field_smoke.call_deferred()
+	elif "--sandbox-surface-smoke" in args:surface_smoke.call_deferred()
 	elif "--sandbox-port-smoke" in args:port_smoke.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
@@ -723,6 +725,17 @@ func refresh_links(update_ui=true):
 		if not keep.has(key):hose_nodes[key]["root"].queue_free();hose_nodes.erase(key)
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
 	if update_ui:update_link_controls()
+	sync_surface_geometry()
+func sync_surface_geometry():
+	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
+	for i in range(0,links.size(),5):
+		var a=int(links[i]);var pa=int(links[i+1]);var b=int(links[i+2]);var pb=int(links[i+3]);var key="%d:%d-%d:%d"%[a,pa,b,pb]
+		if not nodes.has(a) or not nodes.has(b) or not hose_nodes.has(key):continue
+		SURFACE.geometry(world,hose_nodes[key],int(i/5),nodes[a],pa,nodes[b],pb)
+		var n:Dictionary=hose_nodes[key];var state:int=world.gravity_drain_state(int(i/5))
+		if state<0 and valves[int(i/5)]!=0:
+			n["valve"]["label"].text="DRAIN HELD";n["valve"]["label"].modulate=Color("f7c77b")
+		elif n["valve"]["label"].text=="DRAIN HELD":update_valve(n,valves[int(i/5)]!=0)
 func label(parent:Control,t:String,n=13,color=Color("dae8f1"))->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",n);l.add_theme_color_override("font_color",color);l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;parent.add_child(l);return l
 func button(parent:Control,t:String,cb:Callable)->Button:
@@ -992,8 +1005,9 @@ func build_layer_menu(_canvas:Control):
 	layer_menu=PanelContainer.new();menu_layer.add_child(layer_menu);layer_menu.z_index=9;layer_menu.add_theme_stylebox_override("panel",LabShell.panel_style(4.));layer_menu.hide()
 	layer_scroll=ScrollContainer.new();layer_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;layer_menu.add_child(layer_scroll)
 	var list=VBoxContainer.new();list.add_theme_constant_override("separation",2);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layer_scroll.add_child(list)
-	for i in LAYERS.size():
-		var b=button(list,LAYERS[i],choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(158.,36.);b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",13);layer_rows.append(b)
+	layer_rows.resize(LAYERS.size())
+	for i in [0,1,2,3,7,4,5,6]:
+		var b=button(list,LAYERS[i],choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(158.,36.);b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",13);layer_rows[i]=b
 func position_layer_button():
 	if layer_select==null:return
 	var dims=get_viewport().get_visible_rect().size
@@ -1008,7 +1022,7 @@ func close_layer_menu():
 func toggle_layer_menu():
 	if layer_menu.visible:close_layer_menu();return
 	var dims=get_viewport().get_visible_rect().size;var b=layer_select.get_global_rect()
-	var width=182.;var height=minf(7.*38.+8.,maxf(80.,dims.y-b.end.y-12.))
+	var width=182.;var height=minf(float(LAYERS.size())*38.+8.,maxf(80.,dims.y-b.end.y-12.))
 	layer_scroll.custom_minimum_size=Vector2(width-8.,height-8.)
 	layer_menu.size=Vector2(width,height)
 	var dest=Vector2(clampf(b.end.x-width,8.,dims.x-width-8.),b.end.y+4.)
@@ -1026,8 +1040,8 @@ func set_layer(i:int):
 		for j in layer_rows.size():layer_rows[j].modulate=Color("80c5df") if j==view_layer else Color.WHITE
 	close_layer_menu()
 	if legend!=null:
-		legend.visible=not LabShell.compact_layout or view_layer in [1,2,3,4,6]
-		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)"][view_layer]
+		legend.visible=not LabShell.compact_layout or view_layer in [1,2,3,4,6,SURFACE.LAYER]
+		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -1158,8 +1172,13 @@ func refresh_world(rebuild=false):
 		var grains:PackedFloat32Array=d["grains"];var mm:MultiMesh=n["crystals"]
 		COMPOSITION.fill_crystals(mm,grains,profile)
 		if int(n["kind"])==4:mm.visible_instance_count=0
+		SURFACE.apply_vessel(n,world,id,view_layer==SURFACE.LAYER)
+		if view_layer==SURFACE.LAYER:
+			var surface:PackedFloat32Array=world.surface_wall(id)
+			n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
 	refresh_selection(rebuild)
 	if rebuild:refresh_links()
+	for hose in hose_nodes.values():SURFACE.apply_hose(hose,world,int(hose["idx"]),view_layer==SURFACE.LAYER)
 	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | 8^3 local tracer grids"%nodes.size(),last_tick,0. if paused else rate,world.time())
 func indicator_color(ph:float)->Color:
 	var v=1./(1.+pow(10.,7.1-ph))
@@ -1365,7 +1384,7 @@ func _process(delta:float):
 	if not paused:
 		accumulator=minf(accumulator+delta*rate,1.)
 		if accumulator>=.10:
-			var start=Time.get_ticks_usec();world.step(accumulator);last_tick=float(Time.get_ticks_usec()-start)/1000.;accumulator=0.
+			sync_surface_geometry();var start=Time.get_ticks_usec();world.step(accumulator);last_tick=float(Time.get_ticks_usec()-start)/1000.;accumulator=0.
 	for id in nodes:
 		var d=row_for(id)
 		if not d.is_empty():
@@ -2288,7 +2307,7 @@ func apply_compact(on:bool):
 			right_panel.anchor_left=1.;right_panel.offset_left=-304.;right_panel.anchor_top=0.;right_panel.offset_top=115.
 		toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=109.
 		footer_panel.anchor_left=0.;footer_panel.anchor_right=1.;footer_panel.offset_left=8.;footer_panel.offset_right=-8.;footer_panel.offset_top=-101.;footer_panel.offset_bottom=-60.
-		legend.visible=view_layer in [1,2,3,4,6]
+		legend.visible=view_layer in [1,2,3,4,6,SURFACE.LAYER]
 		for i in tool_buttons.size():
 			var b=tool_buttons[i];b.text=["Move","Connect","Pour"][i] if get_viewport().get_visible_rect().size.x>=650. else "";b.custom_minimum_size=Vector2(36,35)
 		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
@@ -2422,7 +2441,7 @@ func bench_smoke():
 
 func layer_smoke():
 	set_process(false);await get_tree().process_frame
-	var ok=layer_rows.size()==7
+	var ok=layer_rows.size()==LAYERS.size()
 	for i in LAYERS.size():
 		toggle_layer_menu();ok=ok and layer_menu.visible
 		layer_rows[i].pressed.emit();ok=ok and not layer_menu.visible and view_layer==i and layer_select.icon==ICON.icon(LAYER_ICONS[i])
@@ -2531,3 +2550,19 @@ func port_smoke():
 	ok=ok and err<.0001
 	print("SANDBOX_PORTS ",ok," max_error=",err," all five models, rotation, exact axes, cached sleeves/fittings")
 	get_tree().quit(0 if ok else 1)
+
+func surface_smoke():
+	set_process(false);load_preset(5);set_layer(SURFACE.LAYER)
+	var ok=world.gravity_drain_state(1)==1 and layer_rows.size()==8
+	world.equipment(0,true,80.,.3,true)
+	for i in 320:world.step(.5)
+	refresh_world(true)
+	var hot:PackedFloat32Array=world.surface_wall(0);var condenser:PackedFloat32Array=world.surface_wall(1);var cold:PackedFloat32Array=world.surface_wall(2)
+	var hose:PackedFloat32Array=world.surface_hose(0)
+	ok=ok and Array(hot).max()>40. and Array(hot).max()>Array(cold).max() and condenser[0]>condenser[7] and world.snapshots()[2]["liquid_ml"]>0.
+	ok=ok and nodes[0].get("surface_active",false) and nodes[1].get("surface_active",false)
+	for h in hose_nodes.values():ok=ok and h.get("surface_active",false)
+	print("SURFACE_WALL ",hot," condenser=",condenser," receiver=",cold," hose=",hose," drain=",world.gravity_drain_state(1)," receiver_mL=",world.snapshots()[2]["liquid_ml"])
+	set_layer(0);ok=ok and not nodes[0].get("surface_active",true)
+	print("SANDBOX_SURFACE ",ok)
+	get_tree().quit(0 if ok else 2)

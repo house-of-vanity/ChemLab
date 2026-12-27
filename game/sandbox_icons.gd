@@ -8,6 +8,7 @@ static func icon(key:String)->Texture2D:
 	"composition":'<circle cx="14" cy="14" r="5"/><circle cx="34" cy="14" r="5"/><circle cx="14" cy="34" r="5"/><circle cx="34" cy="34" r="5"/><path d="M19 14h10m-15 5v10m20-10v10M19 34h10"/>',
 	"ph":'<path d="M5 8h38v10q0 12-19 25Q5 30 5 18zM12 17v12m8-16v19m8-16v12m8-10v8"/>',
 	"temperature":'<path d="M19 28V9a5 5 0 0 1 10 0v19a9 9 0 1 1-10 0zm5-13v19m9-17h6m-6 7h6"/><circle cx="24" cy="35" r="3"/>',
+	"surface_temperature":'<path d="M8 5h32v38H8zM13 14h22M13 22h22M13 30h22M13 38h22M13 9v32"/>',
 	"pressure":'<path d="M7 36a20 20 0 1 1 34 0zM24 27l11-12m-25 6 4 2m10-15v5m14 8-4 2"/><circle cx="24" cy="27" r="3"/>',
 	"motion":'<path d="M4 14h37m-9-8 9 8-9 8M44 34H7m9-8-9 8 9 8"/>',
 	"phases":'<path d="M5 8h38v32H5zM5 19q9-5 19 0t19 0M5 31h38M12 35h5m8 0h5m7 0h3"/>',

@@ -434,16 +434,17 @@ impl Sandbox{
    let rate=if l.gas(){l.last_gas_mmol_s}else{l.last_liquid_ml_s};
    let (source,dest,port)=if rate>=0.{(l.a,l.b,l.port_b)}else{(l.b,l.a,l.port_a)};
    let inlet=self.vessels[&source].temperature;
-   let _fluid=self.surface.update_hose((l.a,l.port_a,l.b,l.port_b),inlet,rate,l.gas(),l.path_length_m,l.open,dt);
+   let fluid=self.surface.update_hose((l.a,l.port_a,l.b,l.port_b),inlet,rate,l.gas(),l.path_length_m,l.open,dt);
    // A conservative sensible estimate: the bulk model currently gives no separate
    // gas temperature. Use actual entering flow and source bulk, not a fictional stream.
-   if l.open&&l.gas()&&rate.abs()>1e-8&&self.vessels[&dest].kind==VesselKind::Condenser{
-    let x=incoming.entry(dest).or_insert((0.,0.,port==0));x.0+=rate.abs();x.1+=inlet*rate.abs();
+   if l.open&&l.gas()&&rate.abs()>1e-8&&l.path_length_m>0.{
+    let arriving=fluid[if rate>=0.{crate::surface_thermal::BANDS-1}else{0}];
+    let x=incoming.entry(dest).or_insert((0.,0.,port==0));x.0+=rate.abs();x.1+=arriving*rate.abs();
    }
   }
   for v in self.vessels.values(){
    if v.kind==VesselKind::Condenser{let (rate,heat,left)=incoming.get(&v.id).copied().unwrap_or((0.,0.,true)); self.surface.update_condenser(v.id,if rate>0.{heat/rate}else{crate::surface_thermal::ROOM_C},rate,left,v.heat_target,dt);}
-   else{self.surface.update_wall(v.id,v.thermal.temperatures,v.liquid_ml()/v.kind.capacity(),v.temperature,v.gas_pressure()>0.1,v.heat_target,dt);}
+   else{let gas_temp=incoming.get(&v.id).filter(|x|x.0>1e-8).map_or(v.temperature,|x|x.1/x.0);self.surface.update_wall(v.id,v.thermal.temperatures,v.liquid_ml()/v.kind.capacity(),gas_temp,v.gas_pressure()>0.1,v.heat_target,dt);}
   }
  }
  pub fn step(&mut self,dt:f64){

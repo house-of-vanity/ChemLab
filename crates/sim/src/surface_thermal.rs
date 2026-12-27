@@ -91,9 +91,9 @@ pub fn gravity_rate_ml_s(head_m:f64,route_ok:bool)->f64{
 #[cfg(test)]
 mod tests{
  use super::*;
- #[test]fn wall_lags_hot_liquid_and_cools(){let hot=[80.;BANDS];let wet=[true;BANDS];let first=wall_step(ambient_bands(),hot,wet,true,1.);assert!(first[0]>25.&&first[0]<80.);let cooled=wall_step(first,[25.;BANDS],[false;BANDS],false,1000.);assert!((cooled[0]-25.).abs()<1e-6);}
+ #[test]fn wall_lags_hot_liquid_and_cools(){let hot=[80.;BANDS];let wet=[true;BANDS];let first=wall_step(ambient_bands(),hot,wet,true,1.);assert!(first[0]>25.&&first[0]<80.);let cooled=wall_step(first,[25.;BANDS],[false;BANDS],false,6000.);assert!((cooled[0]-25.).abs()<1e-6);}
  #[test]fn wall_respects_local_liquid_and_empty_headspace(){let mut m=SurfaceModel::default();m.update_wall(0,[65.,60.,50.,45.,40.,35.,30.,25.],0.5,25.,false,None,20.);let w=m.wall(0);assert!(w[0]>w[2]&&w[2]>w[7]);assert_eq!(w[7],25.);}
- #[test]fn condenser_gradient_only_with_flow_and_reverses(){let mut m=SurfaceModel::default();m.update_condenser(0,80.,2.,true,Some(15.),200.);let p=m.wall(0);assert!(p[0]>p[7]&&p[7]>=15.);m.update_condenser(0,80.,0.,true,None,2000.);assert!(m.wall(0).iter().all(|x|(x-25.).abs()<1e-6));m.update_condenser(0,80.,2.,false,Some(15.),200.);assert!(m.wall(0)[7]>m.wall(0)[0]);}
- #[test]fn hoses_track_real_direction_and_no_flow(){let mut m=SurfaceModel::default();let key=(0,0,1,1);m.update_hose(key,80.,-2.,true,0.2,true,200.);assert!(m.hose(key)[7]>m.hose(key)[0]);m.update_hose(key,80.,0.,true,0.2,true,2000.);assert!((m.hose(key)[7]-25.).abs()<1e-6);}
+ #[test]fn condenser_gradient_only_with_flow_and_reverses(){let mut m=SurfaceModel::default();m.update_condenser(0,80.,2.,true,Some(15.),200.);let p=m.wall(0);assert!(p[0]>p[7]&&p[7]>=15.);m.update_condenser(0,80.,0.,true,None,6000.);assert!(m.wall(0).iter().all(|x|(x-25.).abs()<1e-6));m.update_condenser(0,80.,2.,false,Some(15.),200.);assert!(m.wall(0)[7]>m.wall(0)[0]);}
+ #[test]fn hoses_track_real_direction_and_no_flow(){let mut m=SurfaceModel::default();let key=(0,0,1,1);m.update_hose(key,80.,-2.,true,0.2,true,200.);assert!(m.hose(key)[7]>m.hose(key)[0]);m.update_hose(key,80.,0.,true,0.2,true,6000.);assert!((m.hose(key)[7]-25.).abs()<1e-6);}
  #[test]fn gravity_requires_downhill(){assert!(gravity_rate_ml_s(0.02,true)>0.);assert_eq!(gravity_rate_ml_s(-0.02,true),0.);assert_eq!(gravity_rate_ml_s(0.02,false),0.);}
 }

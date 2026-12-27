@@ -20,6 +20,7 @@ var heat_on=false
 var stir_on=false
 var setpoint=25.
 var stir_setting=.60
+var surface_plate:MeshInstance3D
 var heat_button:MeshInstance3D
 var stir_button:MeshInstance3D
 var heat_knob:MeshInstance3D
@@ -84,7 +85,7 @@ func build(r:float):
 	var rubber=material(Color("172027"),.66)
 	var knob=material(Color("bfc8c9"),.39);knob.metallic=.3
 	box(Vector3(face_width,.18,r*2.+face_depth+.16),Vector3(0,.04,.5*(face_z+face_depth*.5-r)),body)
-	mesh(ASSETS.cylinder(r*.96,.07,32),Vector3(0,.15,0),steel)
+	surface_plate=mesh(ASSETS.cylinder(r*.96,.07,32),Vector3(0,.15,0),steel)
 	box(Vector3(face_width,.052,face_depth),Vector3(0,FACE_Y-.028,face_z),body)
 	# Top surface front ledge, with a genuine panel face oriented along the bench.
 	display=SubViewport.new();display.size=Vector2i(int(W),int(H));display.transparent_bg=false;display.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(display)
