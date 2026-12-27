@@ -148,7 +148,7 @@ func refresh(world,layer:int):
 	pump_on=bool(snapshot["on"]);pump_dir=float(snapshot["direction"]);pump_power=float(snapshot["power"])
 	var temps:PackedFloat32Array=snapshot["foil"];var gas:PackedFloat32Array=snapshot["gas"]
 	switch_mat.albedo_color=Color("5bbf72") if pump_on else Color("944643")
-	source_read.text="PUMP %s | %s %d%%"%["ON" if pump_on else "OFF","BLOW" if pump_dir>0. else "SUCTION",roundi(pump_power*100.)]
+	source_read.text="PUMP %s | %s %d%%\nOutlet %.1f°C"%["ON" if pump_on else "OFF","BLOW" if pump_dir>0. else "SUCTION",roundi(pump_power*100.),snapshot["outlet_c"]]
 	if not bool(snapshot["valid"]):source_read.text+="\nOnly open empty air flask"
 	read.text="Thin steel foil | center %.1f°C"%temps[40]
 	if layer in [3,7]:
