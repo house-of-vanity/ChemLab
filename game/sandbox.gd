@@ -691,7 +691,11 @@ func refresh_links(update_ui=true):
 		if not hose_nodes.has(key):
 			var root=Node3D.new();pipes.add_child(root)
 			var tube=MeshInstance3D.new();root.add_child(tube)
-			var tint=GAS if pa<2 else LIQUID;tint.a=.22;tube.material_override=RENDER_ROOM.glass(tint,.45)
+			# Translucent silicone, not the thin glass-wall shader (whose
+			# face alpha makes flexible hoses almost invisible in WebGL).
+			var tint=(GAS if pa<2 else LIQUID).lerp(Color(.62,.67,.67),.4);tint.a=.48
+			var silicone=VIS.liquid(tint);silicone.roughness=.42;silicone.cull_mode=BaseMaterial3D.CULL_BACK
+			tube.material_override=silicone;tube.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			var fittings=mat(Color("779199"),.28)
 			var ca=HOSE.collar(root,start,da,fittings,PORT_GEOMETRY.HOSE_RADIUS,ra);var cb=HOSE.collar(root,end,db,fittings,PORT_GEOMETRY.HOSE_RADIUS,rb)
 			var drain=pa>=2 and (int(nodes[a]["kind"])==4 or int(nodes[b]["kind"])==4)
