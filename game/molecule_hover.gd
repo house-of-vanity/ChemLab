@@ -3,6 +3,7 @@ extends PanelContainer
 ## snapshots at a bounded cadence; mouse and billboard positioning stay cheap.
 const CATALOG=preload("res://molecule_catalog.gd")
 const SUMMARY=preload("res://molecule_summary.gd")
+const ICON=preload("res://sandbox_icons.gd")
 const SUB_CODES=[8320,8321,8322,8323,8324,8325,8326,8327,8328,8329]
 const SUP_CODES=[8304,185,178,179,8308,8309,8310,8311,8312,8313]
 const WIDTH=284.
@@ -14,8 +15,11 @@ var scroll:ScrollContainer
 var close_button:Button
 var pin_button:Button
 var detail_button:Button
+var action_grid:GridContainer
+var action_buttons:Dictionary={}
 var entries:Dictionary={}
 var phase_headers:Dictionary={}
+var direction_icons:Dictionary={}
 var current_sample:Dictionary={}
 var mode=0 # 0 hover, 1 frozen screen, 2 anchored world billboard
 var row_count=0
@@ -35,6 +39,7 @@ func _ready():
 	detail_button=header_button(top,"...","Full structural details",func():LabShell.open_touch_details())
 	close_button=header_button(top,char(215),"Close",func():LabShell.hide_touch_summary())
 	meta=tip_label(c,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
+	action_grid=GridContainer.new();action_grid.columns=3;action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("h_separation",3);action_grid.add_theme_constant_override("v_separation",3);c.add_child(action_grid);action_grid.hide()
 	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;c.add_child(scroll)
 	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);scroll.add_child(rows)
 	set_mode(0)
@@ -58,7 +63,23 @@ func set_mode(value:int):
 	pin_button.self_modulate=Color("80c5df") if mode==2 else Color.WHITE
 	pin_button.tooltip_text="Detach from object" if mode==2 else "Attach to object"
 	if mode!=2:scale=Vector2.ONE
+	if action_grid!=null:action_grid.visible=active and not action_buttons.is_empty();last_height=-1.
 	for e in entries.values():e["formula"].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
+func set_actions(actions:Array):
+	if action_grid==null:return
+	var needed={};var order=0
+	for action in actions:
+		var id=str(action["id"]);needed[id]=true
+		if not action_buttons.has(id):
+			var b=Button.new();b.focus_mode=Control.FOCUS_NONE;b.custom_minimum_size=Vector2(0,32);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.add_theme_font_size_override("font_size",11);b.add_theme_constant_override("icon_max_width",16);b.clip_text=true;b.pressed.connect(LabShell.invoke_inspector_action.bind(id));action_grid.add_child(b);action_buttons[id]=b
+		var b:Button=action_buttons[id];b.text=str(action["label"]);b.icon=ICON.icon(str(action["icon"]));b.tooltip_text=str(action.get("hint",action["label"]));b.disabled=bool(action.get("disabled",false))
+		if b.get_index()!=order:action_grid.move_child(b,order)
+		order+=1
+	for id in action_buttons.keys():
+		if not needed.has(id):action_grid.remove_child(action_buttons[id]);action_buttons[id].queue_free();action_buttons.erase(id)
+	var visible_now=mode>0 and not action_buttons.is_empty()
+	if action_grid.visible!=visible_now:action_grid.visible=visible_now;last_height=-1.
+	fit_card(get_viewport().get_visible_rect().size)
 func tip_label(parent:Control,font:int,tint:Color)->Label:
 	var l=Label.new();l.add_theme_font_size_override("font_size",font);l.add_theme_color_override("font_color",tint);l.mouse_filter=Control.MOUSE_FILTER_IGNORE;l.clip_text=true;l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;l.autowrap_mode=TextServer.AUTOWRAP_OFF;parent.add_child(l);return l
 static func formula_for(key:String)->String:
@@ -94,51 +115,65 @@ func create_row(key:String)->Dictionary:
 	var col=VBoxContainer.new();col.mouse_filter=Control.MOUSE_FILTER_IGNORE;col.size_flags_horizontal=Control.SIZE_EXPAND_FILL;col.add_theme_constant_override("separation",0);row.add_child(col)
 	var name=tip_label(col,12,Color("e1edf0"));var qty=tip_label(col,11,Color("a9c6d5"));builds+=1
 	return {"row":row,"formula":formula,"name":name,"qty":qty}
+func direction_icon(d:String)->Texture2D:
+	if direction_icons.has(d):return direction_icons[d]
+	var path="M8 2v11m-5-5 5 5 5-5" if d=="IN" else ("M8 14V3m-5 5 5-5 5 5" if d=="OUT" else "M2 8h11m-5-5 5 5-5 5")
+	var svg='<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="'+path+'" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+	var im=Image.new();im.load_svg_from_string(svg);var tex=ImageTexture.create_from_image(im);direction_icons[d]=tex;return tex
+func make_section_header(d:String)->Dictionary:
+	var root=HBoxContainer.new();root.mouse_filter=Control.MOUSE_FILTER_IGNORE;root.add_theme_constant_override("separation",4);rows.add_child(root)
+	var icon=TextureRect.new();icon.mouse_filter=Control.MOUSE_FILTER_IGNORE;icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;icon.custom_minimum_size=Vector2(15,15);root.add_child(icon)
+	icon.visible=not d.is_empty()
+	if icon.visible:icon.texture=direction_icon(d)
+	var text=tip_label(root,11,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	return {"root":root,"text":text,"icon":icon}
 func set_sample(s:Dictionary):
 	updates+=1;current_sample=s
-	var names=s.get("names",[]);var ids=s.get("keys",names);var amounts=s.get("amounts",[]);var directions=s.get("directions",[])
-	var groups=SUMMARY.groups(s);var needed={};var needed_phases={};var order=0;row_count=0
-	var basis=str(s.get("basis","Model equivalents"))
-	for g in groups:
-		var phase=int(g["phase"]);needed_phases[phase]=true
-		if not phase_headers.has(phase):
-			phase_headers[phase]=tip_label(rows,11,Color("80c5df"))
-		var title:Label=phase_headers[phase]
-		set_text(title,SUMMARY.phase_name(phase)+" | "+SUMMARY.amount(g["total"],basis))
-		if title.get_index()!=order:rows.move_child(title,order)
+	var sections=SUMMARY.sections(s);var needed={};var needed_phases={};var order=0;row_count=0
+	for section in sections:
+		var section_key=str(section["key"]);needed_phases[section_key]=true;var direction=str(section["direction"]);var tint:Color=section["tint"]
+		if not phase_headers.has(section_key):phase_headers[section_key]=make_section_header(direction)
+		var h=phase_headers[section_key];set_text(h["text"],str(section["title"]));h["text"].add_theme_color_override("font_color",tint);h["icon"].modulate=tint
+		if h["root"].get_index()!=order:rows.move_child(h["root"],order)
 		order+=1
-		for i in g["ids"]:
-			var substance=str(ids[i]);var direction=str(directions[i]) if i<directions.size() else ""
-			var identity=str(phase)+"|"+substance+"|"+direction+"|"+str(names[i])
-			# A condenser can report the same named species on several links.
+		if section["ids"].is_empty():continue
+		var sample:Dictionary=section["sample"];var names=sample.get("names",[]);var ids=sample.get("keys",names);var amounts=sample.get("amounts",[]);var phases=sample.get("phases",[]);var dirs=sample.get("directions",[])
+		var basis=str(sample.get("basis","Model equivalents"));var rate=bool(section.get("rate",false))
+		for i in section["ids"]:
+			var substance=str(ids[i]);var phase=int(phases[i]) if i<phases.size() else -1;var raw_direction=str(dirs[i]) if i<dirs.size() else ""
+			var identity=section_key+"|"+str(phase)+"|"+substance+"|"+raw_direction+"|"+str(names[i])
 			var unique=identity;var occurrence=2
 			while needed.has(unique):unique=identity+"|"+str(occurrence);occurrence+=1
 			needed[unique]=true
 			if not entries.has(unique):entries[unique]=create_row(substance)
 			var e=entries[unique]
-			set_text(e["name"],SUMMARY.display_name(s,i));e["name"].tooltip_text=e["name"].text
-			set_text(e["qty"],SUMMARY.amount(float(amounts[i]),basis)+" "+char(183)+" "+SUMMARY.share(float(amounts[i]),float(g["total"])))
+			var caption=SUMMARY.display_name(sample,i,not rate or direction=="UNKNOWN")
+			if rate:caption=SUMMARY.phase_short(phase)+" | "+caption
+			set_text(e["name"],caption);e["name"].tooltip_text=caption
+			set_text(e["qty"],SUMMARY.amount(float(amounts[i]),basis)+" "+char(183)+" "+SUMMARY.share(float(amounts[i]),float(section["total"])))
+			e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24) if rate else Color("a9c6d5"))
 			if e["row"].get_index()!=order:rows.move_child(e["row"],order)
 			order+=1;row_count+=1
 	for k in entries.keys():
 		if not needed.has(k):rows.remove_child(entries[k]["row"]);entries[k]["row"].queue_free();entries.erase(k)
 	for k in phase_headers.keys():
-		if not needed_phases.has(k):rows.remove_child(phase_headers[k]);phase_headers[k].queue_free();phase_headers.erase(k)
+		if not needed_phases.has(k):rows.remove_child(phase_headers[k]["root"]);phase_headers[k]["root"].queue_free();phase_headers.erase(k)
 	var title_text=str(s.get("title","Sample"))
-	if groups.is_empty():title_text+=(" | no flow" if s.get("basis","")=="mmol/s" else " | empty")
+	if sections.is_empty():title_text+=" | empty"
 	set_text(heading,title_text)
 	var description=SUMMARY.meta(s)
-	if description.is_empty():description=basis
-	if not groups.is_empty() and not s.has("summary"):description+=" | "+("phase share" if s.has("phases") else "share")
+	if description.is_empty():description=str(s.get("basis","Model equivalents"))
+	if not sections.is_empty() and not s.has("summary"):description+=" | "+("phase share" if s.has("phases") else "share")
 	set_text(meta,description)
 	fit_card(get_viewport().get_visible_rect().size);show()
 func fit_card(dims:Vector2):
 	var width=minf(WIDTH,maxf(220.,dims.x-16.))
-	var limit=maxf(52.,minf(dims.y*.57,dims.y-126.))
+	var action_height=ceilf(float(action_buttons.size())/3.)*35. if action_grid.visible else 0.
+	var limit=maxf(52.,minf(dims.y*.57,dims.y-126.-action_height))
 	var height=minf(limit,row_count*ROW_HEIGHT+phase_headers.size()*18.+maxi(0,row_count+phase_headers.size()-1))
 	if width==last_width and height==last_height:return
 	last_width=width;last_height=height
-	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=row_count>0
+	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=row_count>0 or not phase_headers.is_empty()
 	size=Vector2(width,0.)
 func position_near(point:Vector2,dims:Vector2,previous:Rect2=Rect2()):
 	fit_card(dims)
@@ -162,3 +197,11 @@ func position_world(point:Vector2,pixels_per_unit:float):
 	scale=Vector2.ONE*factor
 	var extent=size*factor;var wanted=point+Vector2(12.,-extent.y*.5)
 	position=Vector2(clampf(wanted.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(wanted.y,114.,maxf(114.,dims.y-extent.y-8.)))
+
+func avoid_overlay(rect:Rect2):
+	if not visible or rect.size.x<=0. or not get_global_rect().intersects(rect):return
+	var dims=get_viewport().get_visible_rect().size;var extent=size*scale
+	var left=rect.position.x-extent.x-8.
+	if left>=8.:position.x=minf(position.x,left)
+	elif rect.end.y+extent.y+8.<dims.y:position.y=rect.end.y+8.
+	elif rect.position.y-extent.y-8.>=60.:position.y=rect.position.y-extent.y-8.

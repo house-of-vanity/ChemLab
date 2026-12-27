@@ -1,6 +1,7 @@
 extends RefCounted
 ## Presentation of a verified solver snapshot; no duplicate chemistry ledger.
 const CATALOG=preload("res://molecule_catalog.gd")
+const FLOW=preload("res://molecule_flow.gd")
 static func groups(s:Dictionary)->Array:
 	var names=s.get("names",[]);var amounts=s.get("amounts",[]);var phases=s.get("phases",[])
 	var has_phase=phases.size()==names.size() and not names.is_empty()
@@ -18,12 +19,12 @@ static func groups(s:Dictionary)->Array:
 	return result
 static func phase_name(phase:int)->String:
 	return ["Liquid / aqueous","Solid","Gas"][phase] if phase>=0 and phase<3 else "Tracked composition"
-static func display_name(s:Dictionary,i:int)->String:
+static func display_name(s:Dictionary,i:int,with_direction:bool=true)->String:
 	var names=s.get("names",[]);var keys=s.get("keys",names);var phases=s.get("phases",[]);var directions=s.get("directions",[])
 	var title=str(names[i])
 	if phases.size()==names.size():
 		title="Water vapor" if str(keys[i])=="Water" and int(phases[i])==2 else str(keys[i])
-	if i<directions.size() and not str(directions[i]).is_empty():title=str(directions[i]).replace("->",char(8594))+" "+title
+	if with_direction and i<directions.size() and not str(directions[i]).is_empty():title=str(directions[i]).replace("->",char(8594))+" "+title
 	return title
 static func amount(q:float,basis:String)->String:
 	var unit=basis.split(char(183))[0].split(",")[0].strip_edges()
@@ -51,3 +52,27 @@ static func meta(s:Dictionary)->String:
 	if s.has("pressure"):parts.append("%.2f kPa"%float(s["pressure"]))
 	if s.has("ph") and float(s["ph"])>=0.:parts.append("pH %.2f"%float(s["ph"]))
 	return " | ".join(parts)
+
+static func is_rate(s:Dictionary)->bool:
+	return str(s.get("basis","")).split(char(183))[0].split(",")[0].strip_edges()=="mmol/s"
+static func phase_short(phase:int)->String:
+	return ["L/aq","Solid","Gas"][phase] if phase>=0 and phase<3 else "Phase ?"
+static func sections(s:Dictionary)->Array:
+	# One ordered stream of headers/rows shared by vessel, vent, pipe and
+	# condenser. Separate units are never mixed into one denominator.
+	var result=[];var rate_samples=s.get("flow_samples",[])
+	if is_rate(s):rate_samples=[s]
+	for k in rate_samples.size():
+		var flow:Dictionary=rate_samples[k];var prefix="flow/"+str(k)+"/"
+		var description=str(flow.get("flow_label","Measured species flux"))
+		if not description.is_empty():result.append({"key":prefix+"label","title":description,"tint":Color("a9c6d5"),"ids":[],"direction":""})
+		var grouped=FLOW.rate_groups(flow)
+		if grouped.is_empty():result.append({"key":prefix+"status","title":FLOW.empty_message(str(flow.get("flow_status","idle"))),"tint":Color("a9b5c5"),"ids":[],"direction":""})
+		for group in grouped:
+			var d=str(group["direction"])
+			result.append({"key":prefix+d,"title":FLOW.heading(d)+" | "+amount(float(group["total"]),"mmol/s"),"tint":FLOW.tint(d),"ids":group["ids"],"total":group["total"],"direction":d,"sample":flow,"rate":true})
+	if not is_rate(s):
+		for g in groups(s):
+			var phase=int(g["phase"])
+			result.append({"key":"inventory/"+str(phase),"title":phase_name(phase)+" | "+amount(float(g["total"]),str(s.get("basis","Model equivalents"))),"tint":Color("80c5df"),"ids":g["ids"],"total":g["total"],"direction":"","sample":s,"rate":false})
+	return result

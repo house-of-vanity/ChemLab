@@ -218,6 +218,13 @@ func refresh_card(scene:Node,target:Dictionary):
 		else:molecule_hover.hide()
 		return
 	molecule_hover.set_sample(s)
+	molecule_hover.set_actions(scene.call("molecule_actions_for",target) if inspector_mode>0 and scene.has_method("molecule_actions_for") else [])
+func invoke_inspector_action(action:String):
+	if inspector_mode==0 or touch_owner==null:return
+	var scene=touch_owner.get_ref()
+	if scene==null or scene!=get_tree().current_scene or not scene.has_method("molecule_action"):return
+	scene.call("molecule_action",inspector_target.duplicate(),action)
+	if inspector_mode>0 and touch_owner!=null:refresh_card(scene,inspector_target)
 func hover_pick(scene:Node,cursor:Vector2)->Dictionary:
 	if inspector_mode>0 or compact_layout or molecule_inspector.visible:return {}
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):return {}
@@ -240,12 +247,12 @@ func update_inspector(delta:float):
 			var projected=camera.unproject_position(anchor)
 			if not Rect2(Vector2.ZERO,dims).grow(28.).has_point(projected):molecule_hover.hide();return
 			var unit=camera.unproject_position(anchor+camera.global_transform.basis.y).distance_to(projected)
-			molecule_hover.position_world(projected,unit);molecule_hover.show()
+			molecule_hover.position_world(projected,unit);molecule_hover.show();avoid_scene_overlay(scene)
 		else:
 			# Frozen screen position never follows the mouse; only clamp on resize.
 			molecule_hover.fit_card(dims)
 			var pos=molecule_hover.position;var extent=molecule_hover.size
-			molecule_hover.position=Vector2(clampf(pos.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(pos.y,60.,maxf(60.,dims.y-extent.y-8.)))
+			molecule_hover.position=Vector2(clampf(pos.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(pos.y,60.,maxf(60.,dims.y-extent.y-8.)));avoid_scene_overlay(scene)
 		return
 	if hover_tick>=PICK_INTERVAL:
 		hover_tick=0.
@@ -259,7 +266,9 @@ func update_inspector(delta:float):
 	if not hover_target.is_empty() and sample_tick>=SAMPLE_INTERVAL:
 		sample_tick=0.;refresh_card(scene,hover_target)
 	# Only the presentation transform follows the mouse, at frame rate.
-	if molecule_hover.visible:molecule_hover.position_near(cursor,dims)
+	if molecule_hover.visible:molecule_hover.position_near(cursor,dims);avoid_scene_overlay(scene)
+func avoid_scene_overlay(scene:Node):
+	if scene.has_method("inspector_exclusion_rect"):molecule_hover.avoid_overlay(scene.call("inspector_exclusion_rect"))
 func world_anchor(scene:Node,target:Dictionary)->Variant:
 	return scene.call("molecule_anchor_for",target)
 func toggle_world_inspector():
@@ -280,6 +289,7 @@ func inspect_target(owner:Node,target:Dictionary,point:Vector2):
 	if not preserve:
 		if compact_layout:molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
 		else:molecule_hover.position_near(point,get_viewport().get_visible_rect().size)
+	avoid_scene_overlay(owner)
 func inspect_at(owner:Node,point:Vector2):
 	if not is_instance_valid(owner) or owner!=get_tree().current_scene:return
 	var target=pick_target(owner,point)
@@ -334,7 +344,7 @@ func pointer_over_shell(p:Vector2)->bool:
 func hide_touch_summary():
 	if inspector_mode>0:dismissed_target=inspector_target.duplicate()
 	touch_owner=null;touch_slot=-1;inspector_target.clear();hover_target.clear();inspector_mode=0
-	if molecule_hover!=null:molecule_hover.set_mode(0);molecule_hover.hide()
+	if molecule_hover!=null:molecule_hover.set_mode(0);molecule_hover.set_actions([]);molecule_hover.hide()
 func show_touch_summary(owner:Node,slot:int):
 	inspect_target(owner,target_for_slot(owner,slot),get_viewport().get_mouse_position())
 func update_touch_summary():

@@ -6,6 +6,7 @@ const GEOM=preload("res://vessel_geometry.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const GESTURES=preload("res://lab_gestures.gd")
 const CAT=preload("res://molecule_catalog.gd")
+const FLOW_INSPECT=preload("res://molecule_flow.gd")
 const PRESETS=preload("res://sandbox_presets.gd")
 const HOSE=preload("res://lab_hose.gd")
 const PORT_GEOMETRY=preload("res://lab_ports.gd")
@@ -71,11 +72,9 @@ var last_tick=0.
 var view_layer=0
 var ui_loading=false
 var tool_buttons:Array[Button]=[]
-var layer_select:Button
-var layer_menu:PanelContainer
+var layer_rail:PanelContainer
+var layer_grid:GridContainer
 var layer_rows:Array[Button]=[]
-var layer_scroll:ScrollContainer
-var layer_tween:Tween
 var palette_tabs:TabContainer
 var categories:OptionButton
 var search:LineEdit
@@ -145,9 +144,6 @@ var flow_jobs:Array=[]
 var transfer_dialog:ConfirmationDialog
 var transfer_mode:OptionButton
 var transfer_mode_hint:Label
-var context_panel:PanelContainer
-var context_title:Label
-var context_buttons:Dictionary={}
 var pan_drag=false
 var popup_target=-1
 var note_drag=-1
@@ -212,7 +208,9 @@ func _ready():
 	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
 	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
 	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
+	elif "--sandbox-flow-inspector-smoke" in args:flow_inspector_smoke.call_deferred()
 	elif "--sandbox-layer-smoke" in args:layer_smoke.call_deferred()
+	elif "--sandbox-card-actions-smoke" in args:card_actions_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
 	elif "--sandbox-bench-smoke" in args:bench_smoke.call_deferred()
 	elif "--sandbox-field-smoke" in args:field_smoke.call_deferred()
@@ -395,7 +393,6 @@ func pick_vent(screen:Vector2)->int:
 	return result
 func begin_vent(id:int,point:Vector2):
 	vent_drag=id;vent_anchor=point;vent_shift=0.
-	if context_panel!=null:context_panel.hide()
 	choose_vessel(id)
 	message("Pull the stopper up to admit air; down to seal.")
 func move_vent(point:Vector2):
@@ -422,7 +419,6 @@ func begin_equipment(screen:Vector2)->bool:
 	var hit=equipment_hit(screen)
 	if hit.x<0:return false
 	equipment_drag=hit;equipment_anchor=screen
-	if context_panel!=null:context_panel.hide()
 	choose_vessel(hit.x)
 	if hit.y in [BENCH_CONTROLS.TEMP_SLIDER,BENCH_CONTROLS.STIR_SLIDER]:move_equipment(screen)
 	return true
@@ -470,7 +466,6 @@ func pick_port(screen:Vector2)->Vector2i:
 			if d<distance:distance=d;result=Vector2i(id,p)
 	return result
 func set_tool(value:int):
-	if context_panel!=null:context_panel.hide()
 	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
 	if LabShell.compact_layout and value!=0:show_drawer(-1)
 	if grid_lines!=null:grid_lines.hide()
@@ -538,7 +533,6 @@ func _unhandled_input(event):
 		pan_at(event.position,event.relative);return
 	if event is InputEventMouseMotion and dragging and selected>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 		if event.position.distance_to(drag_anchor)<4.:return
-		if context_panel!=null:context_panel.hide()
 		var p=plane_point(event.position)+drag_offset
 		if valid_position(p,int(nodes[selected]["kind"]),selected):
 			nodes[selected]["root"].position=p;positions[selected]=p;refresh_links(false)
@@ -580,12 +574,9 @@ func world_tap(pos:Vector2,from_mouse=false):
 		return
 	var probe=molecule_target_at(pos)
 	if not probe.is_empty() and str(probe.get("kind","")) not in ["vessel","condenser"]:
-		if context_panel!=null:context_panel.hide()
 		if not from_mouse:LabShell.inspect_target(self,probe,pos)
 		return
 	choose_vessel(id)
-	if id>=0:show_context()
-	elif context_panel!=null:context_panel.hide()
 	if not from_mouse:LabShell.inspect_target(self,probe,pos)
 	if from_mouse:
 		pan_drag=id<0;dragging=id>=0;drag_anchor=pos
@@ -761,7 +752,7 @@ func build_ui():
 	var left=panel(canvas,Vector4(10,66,266,-12));left_panel=left
 	var left_scroll=ScrollContainer.new();left_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;left.add_child(left_scroll)
 	var leftcol=VBoxContainer.new();leftcol.size_flags_horizontal=Control.SIZE_EXPAND_FILL;leftcol.size_flags_vertical=Control.SIZE_EXPAND_FILL;left_scroll.add_child(leftcol)
-	label(leftcol,"EXPERIMENTS",11,Color("92d3da"))
+	label(leftcol,"WORKBENCH",11,Color("92d3da"))
 	preset_select=option(leftcol,[])
 	for i in presets.size():preset_select.add_item(presets[i]["name"],i)
 	preset_select.tooltip_text="Load an editable prepared experiment"
@@ -854,8 +845,7 @@ func build_ui():
 	var rates=option(tools,["1x","4x","8x"]);rate_box=rates;rates.item_selected.connect(func(i):rate=[1.,4.,8.][i])
 	var reset=button(tools,"Reset",func():reset_dialog.popup_centered());reset_button=reset;reset.icon=ICON.icon("reset")
 	reset.tooltip_text="Clear the whole workbench"
-	layer_select=button(tools,"",toggle_layer_menu);layer_select.custom_minimum_size=Vector2(103,36);layer_select.size_flags_horizontal=Control.SIZE_SHRINK_END;layer_select.add_theme_font_size_override("font_size",12);layer_select.add_theme_constant_override("icon_max_width",20);layer_select.tooltip_text="Visualization layers"
-	build_layer_menu(canvas)
+	build_layer_rail(canvas)
 	reset_dialog=ConfirmationDialog.new();reset_dialog.title="Reset laboratory?";reset_dialog.dialog_text="Restore this experiment to its starting state?";reset_dialog.confirmed.connect(reset_lab);add_child(reset_dialog)
 	var status=PanelContainer.new();footer_panel=status;canvas.add_child(status);status.anchor_left=.5;status.anchor_right=.5;status.anchor_top=1.;status.anchor_bottom=1.;status.offset_left=-300.;status.offset_right=300.;status.offset_top=-145.;status.offset_bottom=-100.;status.add_theme_stylebox_override("panel",LabShell.panel_style(6.))
 	var footer=VBoxContainer.new();status.add_child(footer);feedback=label(footer,"",12,GREEN);legend=label(footer,"",11,Color("b6cada"))
@@ -863,9 +853,7 @@ func build_ui():
 	var dock=HBoxContainer.new();mobile_dock.add_child(dock)
 	for i in range(3):
 		var b=button(dock,["Parts","Chem","Vessel"][i],toggle_drawer.bind(i));b.icon=ICON.icon(["flask","molecule","beaker"][i]);b.custom_minimum_size.y=38.
-	var labs_button=button(dock,"Labs",func():show_drawer(0));labs_button.icon=ICON.icon("flask");labs_button.tooltip_text="Choose an experiment"
 	mobile_dock.hide()
-	build_context(canvas)
 	set_tool(0);set_layer(0);update_link_controls();build_note_dialog()
 func filter_materials():
 	if materials==null or categories==null:return
@@ -913,56 +901,51 @@ func equipment_changed():
 		board.setpoint=temperature.value;board.stir_setting=stir_power.value;board.update_visuals()
 	world.equipment(selected,heater.button_pressed,temperature.value,stir_power.value if stirrer.button_pressed else 0.,reaction.button_pressed)
 	refresh_world(false)
-func build_context(canvas:Control):
-	context_panel=PanelContainer.new();canvas.add_child(context_panel);context_panel.add_theme_stylebox_override("panel",LabShell.panel_style(5.))
-	var c=VBoxContainer.new();context_panel.add_child(c)
-	var header=HBoxContainer.new();c.add_child(header)
-	context_title=label(header,"",12,GREEN);context_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var dismiss=button(header,"Close",func():context_panel.hide());dismiss.size_flags_horizontal=0
-	var g=GridContainer.new();g.columns=3;c.add_child(g)
-	for item in ["Pour","Add","Heat","Stir","Connect","Air","Inspect"]:
-		var b=button(g,item,context_action.bind(item));b.custom_minimum_size=Vector2(70.,38.);context_buttons[item]=b
-	context_panel.hide()
-func context_action(which:String):
-	if selected<0:return
-	context_panel.hide()
-	var d=row_for(selected)
-	match which:
-		"Pour":begin_pour()
-		"Add":
-			palette_tabs.current_tab=1;show_drawer(1)
-			message("Select a material and quantity")
-		"Heat":
-			world.equipment(selected,not bool(d["heat"]),75. if not bool(d["heat"]) else float(d["target"]),float(d["stir"]),d["react"]);refresh_world(true);show_drawer(2)
-		"Stir":
-			world.equipment(selected,bool(d["heat"]),float(d["target"]),0. if float(d["stir"])>0. else .8,d["react"]);refresh_world(true);set_layer(5)
-		"Connect":
-			set_tool(1)
-		"Air":set_atmosphere(1 if int(d["closure"])==0 else 0)
-		"Inspect":
-			if LabShell.compact_layout:LabShell.open_touch_details()
-			else:inspector_tabs.current_tab=1;show_drawer(2)
-func show_context():
-	if context_panel==null or selected<0 or tool!=0:return
-	var d=row_for(selected)
-	if d.is_empty():return
-	context_title.text=str(d["title"])
-	context_buttons["Heat"].text="Stop heat" if d["heat"] else "Heat"
-	context_buttons["Stir"].text="Stop stir" if float(d["stir"])>0. else "Stir"
-	var physical=active_preset!=0 and nodes[selected]["heater"].visible
-	context_buttons["Heat"].visible=not physical;context_buttons["Stir"].visible=not physical
-	context_buttons["Air"].text="Seal" if int(d["closure"])==0 else "Admit air"
-	context_buttons["Pour"].disabled=float(d["liquid_ml"])<=.000001 or nodes.size()<2
-	context_panel.reset_size();context_panel.show();position_context()
-func position_context():
-	if context_panel==null or not context_panel.visible or selected<0 or not nodes.has(selected):return
-	context_panel.size=context_panel.get_combined_minimum_size()
-	var n=nodes[selected]
-	var w:Vector3=n["root"].position+Vector3.UP*(float(n["height"])+.22)
-	var point=camera.unproject_position(w);var vp=get_viewport().get_visible_rect().size
-	var lo=8. if LabShell.compact_layout else 278.
-	var hi=vp.x-8.-context_panel.size.x if LabShell.compact_layout else vp.x-292.-context_panel.size.x
-	context_panel.position=Vector2(clampf(point.x-context_panel.size.x*.5,lo,maxf(lo,hi)),clampf(point.y-context_panel.size.y-18.,115.,maxf(115.,vp.y-context_panel.size.y-110.)))
+func action_spec(id:String,caption:String,icon:String,hint:String="")->Dictionary:
+	return {"id":id,"label":caption,"icon":icon,"hint":hint if not hint.is_empty() else caption}
+func molecule_actions_for(target:Dictionary)->Array:
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1));var actions=[]
+	if kind=="link":
+		var key=str(target.get("link",""))
+		if not hose_nodes.has(key):return actions
+		var opened=world.link_valves()[int(hose_nodes[key]["idx"]) ]!=0
+		actions.append(action_spec("valve","Close valve" if opened else "Open valve","seal" if opened else "open"))
+		actions.append(action_spec("disconnect","Disconnect","connect","Remove this connection"));return actions
+	if kind not in ["vessel","condenser","vent"] or not nodes.has(id):return actions
+	var d=row_for(id)
+	if d.is_empty():return actions
+	if kind=="vent":return [action_spec("air","Seal" if int(d["closure"])==0 else "Admit air","seal" if int(d["closure"])==0 else "open")]
+	if kind=="vessel":
+		actions.append(action_spec("add","Add","molecule","Choose a substance and quantity"))
+		if float(d["liquid_ml"])>.000001 and nodes.size()>1:actions.append(action_spec("pour","Pour","transfer","Choose a destination vessel"))
+	if nodes.size()>1:actions.append(action_spec("connect","Connect","connect","Choose compatible mounting ports"))
+	if kind=="vessel":actions.append(action_spec("air","Seal" if int(d["closure"])==0 else "Admit air","seal" if int(d["closure"])==0 else "open"))
+	var physical=active_preset!=0 and nodes[id]["heater"].visible
+	if not physical:
+		var heat_label="Cool" if kind=="condenser" else "Heat"
+		actions.append(action_spec("heat","Stop "+heat_label.to_lower() if d["heat"] else heat_label,"heat"))
+		if kind!="condenser":actions.append(action_spec("stir","Stop stir" if float(d["stir"])>0. else "Stir","stir"))
+	return actions
+func molecule_action(target:Dictionary,action:String):
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
+	if kind=="link":
+		var key=str(target.get("link",""))
+		if not hose_nodes.has(key):return
+		var idx=int(hose_nodes[key]["idx"])
+		if action=="valve":toggle_valve(idx)
+		elif action=="disconnect":world.disconnect_link(idx);LabShell.hide_touch_summary();refresh_links();message("Disconnected")
+		return
+	if kind not in ["vessel","condenser","vent"] or not nodes.has(id):return
+	choose_vessel(id);var d=row_for(id)
+	match action:
+		"pour":LabShell.hide_touch_summary();begin_pour()
+		"add":LabShell.hide_touch_summary();palette_tabs.current_tab=1;show_drawer(1);message("Select a material and quantity")
+		"connect":LabShell.hide_touch_summary();set_tool(1)
+		"air":set_atmosphere(1 if int(d["closure"])==0 else 0)
+		"heat":
+			var target_temp=float(d["target"]) if d["heat"] else (15. if kind=="condenser" else 75.)
+			world.equipment(id,not bool(d["heat"]),target_temp,float(d["stir"]),d["react"]);refresh_world(true)
+		"stir":world.equipment(id,bool(d["heat"]),float(d["target"]),0. if float(d["stir"])>0. else .8,d["react"]);refresh_world(true);set_layer(5)
 func begin_pour():
 	if selected<0:message("Select a source vessel");return
 	if float(row_for(selected).get("liquid_ml",0.))<=.000001:message("Source has no liquid");return
@@ -1002,47 +985,48 @@ func transfer_selected(sealed:bool):
 	start_pour(selected,to,minf(transfer_amount.value,transfer_fit),sealed)
 func message(t:String):
 	if feedback!=null:feedback.text=t
-func build_layer_menu(_canvas:Control):
-	var menu_layer=CanvasLayer.new();menu_layer.layer=21;add_child(menu_layer)
-	layer_select.reparent(menu_layer);position_layer_button()
-	get_viewport().size_changed.connect(position_layer_button)
-	layer_menu=PanelContainer.new();menu_layer.add_child(layer_menu);layer_menu.z_index=9;layer_menu.add_theme_stylebox_override("panel",LabShell.panel_style(4.));layer_menu.hide()
-	layer_scroll=ScrollContainer.new();layer_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;layer_menu.add_child(layer_scroll)
-	var list=VBoxContainer.new();list.add_theme_constant_override("separation",2);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layer_scroll.add_child(list)
-	layer_rows.resize(LAYERS.size())
+func build_layer_rail(_canvas:Control):
+	var hud=CanvasLayer.new();hud.layer=21;add_child(hud)
+	# The old left-panel selector is now the sole direct experiment dropdown.
+	preset_select.reparent(hud);preset_select.clip_text=true;preset_select.add_theme_font_size_override("font_size",13)
+	preset_select.get_popup().add_theme_constant_override("v_separation",10)
+	preset_select.get_popup().add_theme_font_size_override("font_size",14)
+	layer_rail=PanelContainer.new();hud.add_child(layer_rail)
+	var style=LabShell.panel_style(3.);style.bg_color=Color(.035,.06,.095,.69);style.border_color=Color(.40,.56,.64,.65);style.set_corner_radius_all(8);layer_rail.add_theme_stylebox_override("panel",style)
+	layer_grid=GridContainer.new();layer_grid.columns=1;layer_grid.add_theme_constant_override("h_separation",2);layer_grid.add_theme_constant_override("v_separation",2);layer_rail.add_child(layer_grid)
+	var group=ButtonGroup.new();layer_rows.resize(LAYERS.size())
 	for i in [0,1,2,3,7,4,5,6]:
-		var b=button(list,LAYERS[i],choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(158.,36.);b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",13);layer_rows[i]=b
-func position_layer_button():
-	if layer_select==null:return
-	var dims=get_viewport().get_visible_rect().size
-	var width=116. if dims.x>=370. else 96.
-	layer_select.custom_minimum_size=Vector2(width,36.)
-	layer_select.size=Vector2(width,36.)
-	layer_select.position=Vector2(dims.x-width-16.,14.)
-func close_layer_menu():
-	if layer_menu==null:return
-	if layer_tween!=null and layer_tween.is_valid():layer_tween.kill()
-	layer_menu.hide()
-func toggle_layer_menu():
-	if layer_menu.visible:close_layer_menu();return
-	var dims=get_viewport().get_visible_rect().size;var b=layer_select.get_global_rect()
-	var width=182.;var height=minf(float(LAYERS.size())*38.+8.,maxf(80.,dims.y-b.end.y-12.))
-	layer_scroll.custom_minimum_size=Vector2(width-8.,height-8.)
-	layer_menu.size=Vector2(width,height)
-	var dest=Vector2(clampf(b.end.x-width,8.,dims.x-width-8.),b.end.y+4.)
-	layer_menu.position=dest-Vector2(0,8.);layer_menu.modulate.a=0.;layer_menu.show()
-	if layer_tween!=null and layer_tween.is_valid():layer_tween.kill()
-	layer_tween=create_tween().set_parallel(true)
-	layer_tween.tween_property(layer_menu,"position",dest,.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	layer_tween.tween_property(layer_menu,"modulate:a",1.,.12)
+		var b=button(layer_grid,LAYERS[i],choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.toggle_mode=true;b.button_group=group;b.focus_mode=Control.FOCUS_NONE;b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",12);b.tooltip_text=LAYERS[i];b.clip_text=true
+		b.add_theme_stylebox_override("normal",LabShell.tab_style(Color(.08,.14,.18,.62),Color(.32,.43,.50,.5)))
+		b.add_theme_stylebox_override("hover",LabShell.tab_style(Color(.12,.25,.32,.88),Color("80c5df")))
+		b.add_theme_stylebox_override("pressed",LabShell.tab_style(Color(.15,.43,.53,.92),Color("80c5df")))
+		layer_rows[i]=b
+	get_viewport().size_changed.connect(position_mode_rail);toolbar_panel.item_rect_changed.connect(position_mode_rail)
+	position_mode_rail.call_deferred()
+func position_mode_rail():
+	if layer_rail==null or preset_select==null:return
+	var dims=get_viewport().get_visible_rect().size;var compact=LabShell.compact_layout
+	var width=minf(232.,dims.x-115.) if compact else 278.
+	preset_select.custom_minimum_size=Vector2(width,36.);preset_select.size=Vector2(width,36.);preset_select.position=Vector2(dims.x-width-16.,14.)
+	preset_select.get_popup().max_size=Vector2i(320,roundi(maxf(120.,dims.y-72.)))
+	var top=maxf(114.,toolbar_panel.get_global_rect().end.y+6.);var bottom=dims.y-108. if compact else dims.y-150.
+	if compact and dims.x<650. and mobile_drawer>=0:bottom=minf(bottom,dims.y*.52-5.)
+	var columns=2 if compact and bottom-top<8.*38. else 1
+	layer_grid.columns=columns
+	var hit=38. if compact else 36.;var item_width=hit if compact else 116.
+	for i in layer_rows.size():
+		var b=layer_rows[i];b.text="" if compact else LAYER_SHORT[i];b.alignment=HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(item_width,hit)
+	var rail_width=item_width*columns+2.*(columns-1)+6.;var rail_height=ceilf(float(layer_rows.size())/float(columns))*(hit+2.)+4.
+	var right=toolbar_panel.get_global_rect().end.x-5.
+	if compact and dims.x>=650. and mobile_drawer==2:right=right_panel.get_global_rect().position.x-8.
+	layer_rail.size=Vector2(rail_width,rail_height);layer_rail.position=Vector2(maxf(8.,right-rail_width),top)
+func inspector_exclusion_rect()->Rect2:
+	return layer_rail.get_global_rect() if is_instance_valid(layer_rail) and layer_rail.visible else Rect2()
 func choose_layer(i:int):
 	set_layer(i);print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
-	if layer_select!=null:
-		layer_select.icon=ICON.icon(LAYER_ICONS[view_layer]);layer_select.text=LAYER_SHORT[view_layer]+" v"
-		for j in layer_rows.size():layer_rows[j].modulate=Color("80c5df") if j==view_layer else Color.WHITE
-	close_layer_menu()
+	for j in layer_rows.size():layer_rows[j].set_pressed_no_signal(j==view_layer)
 	if legend!=null:
 		legend.visible=not LabShell.compact_layout or view_layer in [1,2,3,4,6,SURFACE.LAYER]
 		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C"][view_layer]
@@ -1374,7 +1358,6 @@ func update_field_arrows(n:Dictionary,dt:float):
 func _process(delta:float):
 	if world==null:return
 	position_notes()
-	position_context()
 	if not paused:advance_flow(delta)
 	update_hose_motion(delta)
 	if placement>=0:
@@ -1423,14 +1406,17 @@ func merge_manual_flux(sample:Dictionary,job:Dictionary,a:int,b:int)->void:
 	for part in [sample,flux]:
 		var keys=part.get("keys",[]);var phases=part.get("phases",[]);var amounts=part.get("amounts",[]);var directions=part.get("directions",[])
 		for i in keys.size():
-			var key=str(keys[i])+"|"+str(phases[i])
-			var old=float(sums.get(key,0.));sums[key]=old+float(amounts[i])*(1. if str(directions[i])==positive else -1.)
+			# Keep opposite-direction events distinct; combining into one signed
+			# number would cancel genuine counterflow between manual and solver jobs.
+			var direction=str(directions[i]);var key=str(keys[i])+"|"+str(phases[i])+"|"+direction
+			if direction not in [positive,negative]:continue
+			sums[key]=float(sums.get(key,0.))+float(amounts[i])
 	var names=[];var keys=[];var phases=[];var amounts=[];var directions=[]
 	for key in sums:
 		var q=float(sums[key])
 		if absf(q)<1e-12:continue
-		var parts=str(key).rsplit("|",true,1)
-		names.append(parts[0]);keys.append(parts[0]);phases.append(int(parts[1]));amounts.append(absf(q));directions.append(positive if q>0. else negative)
+		var parts=str(key).rsplit("|",true,2)
+		names.append(parts[0]);keys.append(parts[0]);phases.append(int(parts[1]));amounts.append(q);directions.append(parts[2])
 	sample["names"]=names;sample["keys"]=keys;sample["phases"]=phases;sample["amounts"]=amounts;sample["directions"]=directions
 	var signed=float(job.get("accepted_rate",0.))*(1. if int(job["source"])==a else -1.)
 	sample["summary"]+=" | manual %+.2f mL/s"%signed
@@ -1508,28 +1494,103 @@ func can_inspect()->bool:
 	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0
 func molecule_target_at(point:Vector2)->Dictionary:
 	if not can_inspect():return {}
-	var link=pick_valve(point)
+	var link=pick_valve(point);var valve=link>=0
 	if link<0 and (equipment_hit(point).x>=0 or note_hit(point).x>=0):return {}
 	if link<0:link=pick_hose(point)
 	if link>=0:
 		for key in hose_nodes:
-			if int(hose_nodes[key]["idx"])==link:return {"kind":"link","link":key}
+			if int(hose_nodes[key]["idx"])==link:
+				var endpoints=link_endpoints(key)
+				var points:PackedVector3Array=hose_nodes[key]["tube"].get_meta("hose_spine",PackedVector3Array())
+				var ref=endpoints.x
+				if points.size()>1 and not camera.is_position_behind(points[-1]):
+					if camera.is_position_behind(points[0]) or camera.unproject_position(points[-1]).distance_to(point)<camera.unproject_position(points[0]).distance_to(point):ref=endpoints.z
+				return {"kind":"link","link":key,"ref":ref,"valve":valve}
 	var gas=pick_atmosphere(point)
 	if gas.x>=0:return {"kind":"vent" if gas.y<0 else "nearfield","id":gas.x,"cell":gas.y}
 	var id=pick(point)
 	if id>=0:return {"kind":"condenser" if int(nodes[id]["kind"])==4 else "vessel","id":id}
 	return {}
+func link_endpoints(key:String)->Vector4i:
+	var ends=key.split("-");var a=ends[0].split(":");var b=ends[1].split(":")
+	return Vector4i(int(a[0]),int(a[1]),int(b[0]),int(b[1]))
+func find_transit(views:Array,kind:String,id:int)->Dictionary:
+	for d in views:
+		if str(d.get("probe_kind",""))==kind and int(d.get("probe_id",-2))==id:return d
+	return {}
+func reference_name(id:int)->String:
+	return str(row_for(id).get("title","Vessel %d"%(id+1)))
+func vent_flow(views:Array,id:int,label:String)->Dictionary:
+	var sample=find_transit(views,"vent",id);var v=row_for(id)
+	var status="closed" if int(v.get("closure",1))!=0 else "idle"
+	if sample.is_empty():return FLOW_INSPECT.empty_rate("Vent exchange",label,"closed" if status=="closed" else "unknown")
+	if status!="closed" and sample.get("amounts",[]).is_empty() and absf(float(v.get("ambient_flow",0.)))>1e-12:status="unknown"
+	return FLOW_INSPECT.normalized(sample,id,label,status)
+func vessel_boundary_flow(views:Array,id:int,condenser:bool=false)->Dictionary:
+	var entries=[];var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
+	var unknown=false
+	for i in range(0,links.size(),5):
+		if id not in [int(links[i]),int(links[i+2])] or valves[int(i/5)]==0:continue
+		var sample=find_transit(views,"link",int(i/5))
+		if sample.is_empty():unknown=true;continue
+		entries.append_array(FLOW_INSPECT.rows_from(sample,id))
+	var vent=vent_flow(views,id,"Vent exchange")
+	entries.append_array(FLOW_INSPECT.rows_from(vent,id))
+	unknown=unknown or vent.get("flow_status","")=="unknown"
+	# Accepted open pours and doses are measured by the same ledger. Sealed
+	# manual jobs already belong to a real link in transit_views(), never twice.
+	for j in flow_jobs:
+		if j.get("sealed",false):continue
+		var source=int(j.get("source",-1));var target=int(j.get("target",-1))
+		if id not in [source,target]:continue
+		if source>=0:
+			var flux:Dictionary=j.get("flux",{})
+			if flux.is_empty():continue
+			entries.append_array(FLOW_INSPECT.rows_from(flux,id))
+		elif target==id and float(j.get("accepted_rate",0.))>0.:
+			entries.append({"key":str(j["name"]),"phase":int(j["phase"]),"q":float(j["accepted_rate"]),"direction":"IN"})
+	if condenser:
+		# Conversion is internal phase change, not boundary transport: separate
+		# group, never added to IN or OUT.
+		var conversion=find_transit(views,"condenser",id)
+		for e in FLOW_INSPECT.rows_from(conversion,id):
+			if e["direction"] in ["G->L","L->G"]:entries.append(e)
+	var sample=FLOW_INSPECT.aggregate(entries,reference_name(id)+" transit","Relative to "+reference_name(id)+(" (partial rates)" if unknown and not entries.is_empty() else ""),"unknown" if unknown else "idle")
+	if condenser:
+		var original=find_transit(views,"condenser",id);sample["summary"]=str(original.get("summary","Actual measured port flow"));sample["probe_kind"]="condenser";sample["probe_id"]=id
+	return sample
 func molecule_sample_for(target:Dictionary)->Dictionary:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
-	if kind=="vessel":return row_for(id)
-	if kind=="nearfield":return world.nearfield_sample(id,int(target.get("cell",-1))) if nodes.has(id) else {}
+	if kind=="vessel":
+		var row=row_for(id)
+		if row.is_empty():return {}
+		if view_layer in [4,5]:
+			# Snapshot is read only at LabShell's 7.7 Hz refresh cadence. Keep the
+			# inventory's mmol and the boundary flow's mmol/s in separate sections.
+			row=row.duplicate();row["flow_samples"]=[vessel_boundary_flow(transit_views(),id)]
+		return row
+	if kind=="nearfield":
+		if not nodes.has(id):return {}
+		var local:Dictionary=world.nearfield_sample(id,int(target.get("cell",-1)))
+		if not local.is_empty():local["flow_samples"]=[vent_flow(transit_views(),id,"Vent flow only (not cell-local)")]
+		return local
+	var views=transit_views()
 	if kind=="link":
 		var link=str(target.get("link",""))
 		if not hose_nodes.has(link):return {}
-		id=int(hose_nodes[link]["idx"])
-	for d in transit_views():
-		if str(d.get("probe_kind",""))==kind and int(d.get("probe_id",-2))==id:return d
-	return {}
+		id=int(hose_nodes[link]["idx"]);var raw=find_transit(views,"link",id)
+		if raw.is_empty():return {}
+		var endpoints=link_endpoints(link);var ref=int(target.get("ref",endpoints.x));var port=endpoints.y if ref==endpoints.x else endpoints.w
+		var label="At "+reference_name(ref)+" / "+["G1","G2","L1","L2"][port]
+		var closed=world.link_valves()[id]==0;var status="closed" if closed else "idle"
+		var rate:PackedFloat32Array=world.link_flows()
+		if not closed and raw.get("amounts",[]).is_empty() and (absf(rate[id*2])+absf(rate[id*2+1]))>1e-12:status="unknown"
+		var sample=FLOW_INSPECT.normalized(raw,ref,label,status)
+		if bool(target.get("valve",false)):sample["title"]="Valve | "+str(sample["title"])
+		return sample
+	if kind=="vent":return vent_flow(views,id,"Relative to "+reference_name(id)) if nodes.has(id) else {}
+	if kind=="condenser":return vessel_boundary_flow(views,id,true) if nodes.has(id) else {}
+	return find_transit(views,kind,id)
 func molecule_anchor_for(target:Dictionary)->Variant:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
 	if kind=="link":
@@ -2165,7 +2226,7 @@ func review_preview():
 	await get_tree().process_frame;await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-review-after.png"))
 	print("REVIEW_NOTE_HIT ",hit," done=",notes[0]["done"]," pH=",row_for(0)["ph"])
-	load_preset(11);choose_vessel(0);show_context()
+	load_preset(11);choose_vessel(0);LabShell.inspect_target(self,{"kind":"vessel","id":0},camera.unproject_position(nodes[0]["root"].position+Vector3.UP))
 	await get_tree().process_frame;await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-review-context.png"))
 	begin_pour();world_tap(camera.unproject_position(nodes[1]["root"].position+Vector3.UP*.8),false)
@@ -2223,14 +2284,12 @@ func world_area(pos:Vector2)->bool:
 	if LabShell.pointer_over_shell(pos):return false
 	if note_dialog!=null and note_dialog.visible:return false
 	if transfer_dialog!=null and transfer_dialog.visible:return false
-	if context_panel!=null and context_panel.visible and context_panel.get_global_rect().has_point(pos):return false
-	for p in [left_panel,right_panel,toolbar_panel,layer_menu,footer_panel,mobile_dock,reset_dialog]:
+	if is_instance_valid(preset_select) and preset_select.get_popup().visible:return false
+	for p in [left_panel,right_panel,toolbar_panel,layer_rail,footer_panel,mobile_dock,reset_dialog]:
 		if p is Control and p.visible and p.get_global_rect().has_point(pos):return false
 	return not reset_dialog.visible
 func _input(event):
 	if camera==null or world==null or event.device==InputEvent.DEVICE_ID_EMULATION:return
-	if is_instance_valid(layer_menu) and layer_menu.visible and ((event is InputEventMouseButton and event.pressed) or (event is InputEventScreenTouch and event.pressed)):
-		if not layer_menu.get_global_rect().has_point(event.position) and not layer_select.get_global_rect().has_point(event.position):close_layer_menu()
 	var action:Dictionary={}
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -2293,12 +2352,12 @@ func toggle_drawer(which:int):
 func show_drawer(which:int):
 	mobile_drawer=which
 	if which>=0 and LabShell.inspector_mode!=2:LabShell.hide_touch_summary()
-	if context_panel!=null:context_panel.hide()
 	if not LabShell.compact_layout:return
 	left_panel.visible=which in [0,1]
 	right_panel.visible=which==2
 	footer_panel.visible=which<0
 	if which in [0,1]:palette_tabs.current_tab=which
+	position_mode_rail.call_deferred()
 func apply_compact(on:bool):
 	if left_panel==null:return
 	mobile_dock.visible=on;footer_panel.show()
@@ -2316,12 +2375,10 @@ func apply_compact(on:bool):
 			var b=tool_buttons[i];b.text=["Move","Connect","Pour"][i] if get_viewport().get_visible_rect().size.x>=650. else "";b.custom_minimum_size=Vector2(36,35)
 		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
 		reset_button.text="";reset_button.custom_minimum_size=Vector2(36,35)
-		position_layer_button()
-		layer_select.add_theme_font_size_override("font_size",11)
+		position_mode_rail.call_deferred()
 		if get_viewport().get_visible_rect().size.x<370.:
 			for b in tool_buttons:b.custom_minimum_size.x=30.
 			reset_button.custom_minimum_size.x=30.;play_button.custom_minimum_size.x=30.
-		close_layer_menu()
 		show_drawer(mobile_drawer)
 	else:
 		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.offset_left=10.;left_panel.offset_right=266.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
@@ -2330,7 +2387,7 @@ func apply_compact(on:bool):
 		footer_panel.anchor_left=.5;footer_panel.anchor_right=.5;footer_panel.offset_left=-300.;footer_panel.offset_right=300.;footer_panel.offset_top=-145.;footer_panel.offset_bottom=-100.
 		legend.show()
 		for i in tool_buttons.size():tool_buttons[i].text=["Move","Connect","Pour"][i]
-		reset_button.text="Reset";position_layer_button();layer_select.add_theme_font_size_override("font_size",12);close_layer_menu()
+		reset_button.text="Reset";position_mode_rail.call_deferred()
 		left_panel.show();right_panel.show()
 
 func reset_view():
@@ -2445,10 +2502,9 @@ func bench_smoke():
 
 func layer_smoke():
 	set_process(false);await get_tree().process_frame
-	var ok=layer_rows.size()==LAYERS.size()
+	var ok=layer_rows.size()==LAYERS.size() and layer_rail.visible
 	for i in LAYERS.size():
-		toggle_layer_menu();ok=ok and layer_menu.visible
-		layer_rows[i].pressed.emit();ok=ok and not layer_menu.visible and view_layer==i and layer_select.icon==ICON.icon(LAYER_ICONS[i])
+		layer_rows[i].pressed.emit();ok=ok and layer_rail.visible and view_layer==i and layer_rows[i].button_pressed and layer_rows[i].icon==ICON.icon(LAYER_ICONS[i])
 	print("LAYER_SELECTOR_SMOKE ",ok," modes=",layer_rows.size())
 	get_tree().quit(0 if ok else 2)
 
@@ -2569,4 +2625,72 @@ func surface_smoke():
 	print("SURFACE_WALL ",hot," condenser=",condenser," receiver=",cold," hose=",hose," drain=",world.gravity_drain_state(1)," receiver_mL=",world.snapshots()[2]["liquid_ml"])
 	set_layer(0);ok=ok and not nodes[0].get("surface_active",true)
 	print("SANDBOX_SURFACE ",ok)
+	get_tree().quit(0 if ok else 2)
+
+
+func flow_inspector_smoke():
+	set_process(false);load_preset(0);var id=place_vessel(0,Vector3.ZERO)
+	world.dose(id,"Carbon dioxide",2,5.);world.closure(id,0);world.step(.2);set_layer(5);refresh_world(true)
+	var vent=molecule_sample_for({"kind":"vent","id":id})
+	var groups=FLOW_INSPECT.rate_groups(vent);var ok=groups.size()==2 and groups[0]["direction"]=="IN" and groups[1]["direction"]=="OUT"
+	var co2_out=false;var nitrogen_in=false
+	for e in FLOW_INSPECT.rows_from(vent):
+		if e["key"]=="Carbon dioxide" and e["direction"]=="OUT":co2_out=true
+		if e["key"]=="Nitrogen" and e["direction"]=="IN":nitrogen_in=true
+	ok=ok and co2_out and nitrogen_in
+	var card=LabShell.molecule_hover;card.set_sample(vent);ok=ok and card.row_count==vent["amounts"].size()
+	var builds=card.builds;card.set_sample(vent);ok=ok and card.builds==builds
+	var near=molecule_sample_for({"kind":"nearfield","id":id,"cell":52})
+	ok=ok and near["basis"].begins_with("mmol,") and near["flow_samples"][0]["basis"]=="mmol/s" and near["flow_samples"][0]["flow_label"].contains("not cell-local")
+	card.set_sample(near);ok=ok and card.row_count==near["amounts"].size()+near["flow_samples"][0]["amounts"].size()
+	var vessel=molecule_sample_for({"kind":"vessel","id":id});ok=ok and vessel["flow_samples"][0]["amounts"].size()==vent["amounts"].size()
+	print("FLOW_CO2 ",ok," IN/OUT ",vent["directions"]," names=",vent["names"]," rates=",vent["amounts"])
+	world.closure(id,1);refresh_world(true);var shut=molecule_sample_for({"kind":"vent","id":id});ok=ok and shut["amounts"].is_empty() and shut["flow_status"]=="closed"
+	load_preset(5);run_note(0);set_layer(5)
+	for _i in 80:world.step(.25)
+	refresh_world(true)
+	var left=molecule_sample_for({"kind":"link","link":"0:1-1:0","ref":0});var right=molecule_sample_for({"kind":"link","link":"0:1-1:0","ref":1})
+	ok=ok and left["amounts"].size()>0 and left["amounts"].size()==right["amounts"].size() and left["flow_label"]!=right["flow_label"]
+	for i in left["keys"].size():
+		var reversed="OUT" if left["directions"][i]=="IN" else "IN"
+		var found=false
+		for j in right["keys"].size():
+			if left["keys"][i]==right["keys"][j] and left["phases"][i]==right["phases"][j] and right["directions"][j]==reversed and is_equal_approx(float(left["amounts"][i]),float(right["amounts"][j])):found=true
+		ok=ok and found
+	var condenser=molecule_sample_for({"kind":"condenser","id":1});ok=ok and condenser["directions"].has("IN") and condenser["directions"].has("G->L")
+	print("FLOW_CONDENSER ",ok," ",condenser["directions"]," ",condenser["names"]," ",condenser["amounts"])
+	toggle_valve(0);var closed=molecule_sample_for({"kind":"link","link":"0:1-1:0","ref":0,"valve":true})
+	card.set_sample(closed);ok=ok and closed["flow_status"]=="closed" and card.row_count==0 and card.phase_headers.has("flow/0/status")
+	var entries=[]
+	for i in 12:entries.append({"key":"Synthetic %d"%i,"phase":i%3,"direction":"IN" if i%2==0 else "OUT","q":float(i+1)})
+	entries.append({"key":"Water","phase":2,"direction":"IN","q":3.});entries.append({"key":"Water","phase":2,"direction":"OUT","q":3.})
+	var fixture=FLOW_INSPECT.aggregate(entries,"All flows","Fixture")
+	card.set_sample(fixture);ok=ok and card.row_count==14 and fixture["directions"].size()==14
+	for g in FLOW_INSPECT.rate_groups(fixture):
+		for i in range(1,g["ids"].size()):ok=ok and fixture["amounts"][g["ids"][i-1]]>=fixture["amounts"][g["ids"][i]]
+	print("SANDBOX_FLOW_INSPECTOR ",ok," rows=",card.row_count," directions=",FLOW_INSPECT.rate_groups(fixture).size()," closed=",closed["flow_status"])
+	get_tree().quit(0 if ok else 2)
+
+
+func card_actions_smoke():
+	set_process(false);load_preset(1);await get_tree().process_frame
+	var card=LabShell.molecule_hover;var target={"kind":"vessel","id":0};var pt=camera.unproject_position(nodes[0]["root"].position+Vector3.UP)
+	LabShell.inspect_target(self,target,pt)
+	var ok=LabShell.inspector_mode==1 and card.action_buttons.has("add") and card.action_buttons.has("air") and not card.action_buttons.has("heat")
+	var old=int(row_for(0)["closure"]);card.action_buttons["air"].pressed.emit();refresh_world(true)
+	ok=ok and int(row_for(0)["closure"])!=old and LabShell.inspector_mode==1
+	card.action_buttons["add"].pressed.emit();ok=ok and LabShell.inspector_mode==0 and palette_tabs.current_tab==1
+	load_preset(11);LabShell.inspect_target(self,target,pt)
+	ok=ok and card.action_buttons.has("pour") and card.action_buttons.has("connect")
+	card.action_buttons["pour"].pressed.emit();ok=ok and tool==2 and pour_source==0 and LabShell.inspector_mode==0
+	set_tool(0);LabShell.inspect_target(self,target,pt);card.action_buttons["connect"].pressed.emit();ok=ok and tool==1 and LabShell.inspector_mode==0
+	load_preset(5);var link={"kind":"link","link":"0:1-1:0","ref":0,"valve":true}
+	LabShell.inspect_target(self,link,pt);var open=world.link_valves()[0]
+	ok=ok and card.action_buttons.has("valve") and card.action_buttons.has("disconnect")
+	card.action_buttons["valve"].pressed.emit();ok=ok and world.link_valves()[0]!=open and LabShell.inspector_mode==1
+	card.action_buttons["disconnect"].pressed.emit();ok=ok and not hose_nodes.has("0:1-1:0") and LabShell.inspector_mode==0
+	# The preset control has one entry for every editable experiment, no copied
+	# Labs panel; the persistent mode rail owns exactly one button per layer.
+	ok=ok and preset_select.item_count==presets.size() and layer_rows.size()==LAYERS.size() and layer_rail.visible
+	print("SANDBOX_CARD_ACTIONS ",ok," presets=",preset_select.item_count," modes=",layer_rows.size())
 	get_tree().quit(0 if ok else 2)
