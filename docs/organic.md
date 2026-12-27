@@ -25,3 +25,21 @@ All experiment scenes expose molecule_snapshots() (or the single-sample snapshot
 Regenerate: install RDKit in a separate Python environment, then run python tools/build_molecule_catalog.py. The generator verifies specified opposite chirality, unspecified stereo, phenol/phenolate charge, and alpha-H recognition for acetone vs benzaldehyde.
 
 Validation: cargo test -p chemlab-sim --release; Godot Forward+ res://organic_lab.tscn -- --organic-gpu-smoke; --molecule-inspector-smoke (all 13 scenes); --organic-preview.
+
+## Interactive mixture (second stage)
+
+Organic Lab now starts with water, and selecting a molecular structure does not add it to the vessel. The user enters a virtual mmol quantity and adds or removes a family. The aqueous volume control changes concentration (preserves entered solute amounts); the 350 mL vessel has nominal 50–250 mL water. An input event is visualized by a short drop marker; the actual model is instantaneous well-mixed equilibrium, not a dissolution or transport animation. The indicator is a trace BTB family with an acid-reference counterion convention; visible tint is qualitative. Strong acid and base buttons record separate chloride and sodium equivalents, not physical stocks.
+
+Two pH modes: fixed pH uses an external buffer, so net internal charge need not be zero; free equilibrium solves electroneutrality with water autoionization, each family mean charge, the indicator and carbonate species. The finite-range pH root is bracketed by 2.5 and 14; a boundary result is explicitly marked outside the model. The temperature-dependent water Kw uses the same local van't Hoff slope as the aqueous module. Organic dissociation constants retain their 25 C reference values; no unknown reaction enthalpies are invented. The 20–35 C headspace/aqueous window follows the validated CO2 Henry correlation. Carbonate pKa values are interpolated approximately from IAPWS TGD9-18 table 2 (25/50 C, small extrapolation down to 20 C); this is not a high-ionic-strength activity model.
+
+Reference air can be added/removed. The dry pressure setting is a virtual gas charge at 25 C. Each setting represents a recharged finite headspace volume (350 mL less water). At selected temperature the finite CO2 inventory partitions between gas and liquid, HCO3− and CO3²−, via Henry's law and acid-base equilibria; total carbon is conserved within that equilibrium. Other dry gas species are inert ideal gas constituents; water vapor is saturated according to IAPWS and contributes to total pressure. Removing air removes the entire external dry gas charge and carbon inventory, not the water vapor. The external volume and temperature controls impose conditions rather than conserving energy during adjustment; small vapor water mass is not subtracted from nominal water volume. No solvent volatility, kinetics, precipitation or general organic reactions are inferred.
+
+References:
+- https://iapws.org/public/documents/KuswX/AIL.pdf Table 2, water and carbonate equilibrium constants.
+- https://iapws.org/public/documents/6dGkr/Supp-sat.pdf, Eq. 1 saturation pressure; check 25 C 3.17 kPa.
+- https://webbook.nist.gov/cgi/cbook.cgi?ID=C124389&Mask=10, CO2 Henry coefficient (reuse existing gas_exchange constants and temperature slope).
+- https://iapws.org/technical-guidance/release/Ionization and existing aqueous water Kw approximation.
+- https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=921756, existing reference dry air.
+
+CPU/GPU share the packed constants, family coefficients and full charge/pressure model. GPU performs charge balance, phase distribution and speciation in one dispatch, with readout for rendering only. Test --organic-mix-smoke exercises virtual addition, no phantom phenol, air removal, acid/base response, and CPU/GPU parity over twelve varied samples. The observed max absolute errors in that test were 1.91e-6 pH, 7.15e-7 for fractions/charge, and 1.53e-5 kPa.
+

@@ -38,4 +38,19 @@ impl OrganicEquilibrium {
         }}
         PackedFloat32Array::from(r.as_slice())
     }
+
+    #[func] fn mixture_constants(&self)->PackedFloat32Array{
+        PackedFloat32Array::from(chemlab_sim::chemistry::organic::MIX_CONSTANTS.map(|x|x as f32).as_slice())
+    }
+    #[func] fn evaluate_mixture(&self,mut phs:PackedFloat32Array,x:PackedFloat32Array)->PackedFloat32Array{
+        if phs.is_empty(){return PackedFloat32Array::new();}
+        let vals:Vec<f64>=x.as_slice().iter().map(|v|*v as f64).collect();
+        let Some(state)=chemlab_sim::chemistry::organic::mixture_state(&vals) else{return PackedFloat32Array::new()};
+        let n=phs.len();phs[n-1]=state[0] as f32;
+        let mut r=self.evaluate(phs);
+        r.extend_array(&PackedFloat32Array::from(state.map(|v|v as f32).as_slice()));
+        r
+    }
 }
+
+

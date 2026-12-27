@@ -94,3 +94,88 @@ mod tests {
     }
 }
 
+
+/// Common packed constants for CPU and GPU equilibrium. pKa values of the
+/// organic families remain their measured 25 C references.
+pub const MIX_CONSTANTS: [f64; 29] = [
+    super::aqueous::KW_REFERENCE, 55_800., crate::atmosphere::IDEAL_GAS_R_J_MOL_K, 298.15,
+    crate::gas_exchange::HENRY_CO2_REF_MOL_KG_BAR * 1e-5, crate::gas_exchange::HENRY_CO2_TEMP_K,
+    6.345, (6.269-6.345)/25., 10.329, (10.169-10.329)/25.,
+    crate::atmosphere::DRY_AIR_MOLE_FRACTIONS[0], crate::atmosphere::DRY_AIR_MOLE_FRACTIONS[1],
+    crate::atmosphere::DRY_AIR_MOLE_FRACTIONS[2], crate::atmosphere::DRY_AIR_MOLE_FRACTIONS[3],
+    6.20963, 2354.731, 7.559, 350., crate::optics::BROMOTHYMOL_BLUE_PKA, 2.5, 14., 647.096, 22064., -7.85951783, 1.84408259, -11.7866497, 22.6807411, -15.9618719, 1.80122502,
+];
+pub const MIX_INPUTS:usize=9+6;
+pub const MIX_OUTPUTS:usize=15;
+// input: T C, initial dry air kPa at 25 C, air enabled, buffered, target pH,
+// water mL, strong acid/base mmol, trace indicator mmol, family totals mmol.
+pub fn mixture_state(x:&[f64])->Option<[f64;MIX_OUTPUTS]> {
+    if x.len()!=MIX_INPUTS || x.iter().any(|v|!v.is_finite())
+        || !(20. ..=35.).contains(&x[0]) || !(0. ..=200.).contains(&x[1])
+        || !(50. ..=250.).contains(&x[5]) || x[6..].iter().any(|v|*v<0.){return None;}
+    let c=MIX_CONSTANTS;
+    let tk=x[0]+273.15;
+    let kw=c[0]*(-c[1]/c[2]*(1./tk-1./c[3])).exp();
+    let kh=c[4]*(c[5]*(1./tk-1./c[3])).exp();
+    let k1=10f64.powf(-(c[6]+c[7]*(x[0]-25.)));
+    let k2=10f64.powf(-(c[8]+c[9]*(x[0]-25.)));
+    let vol_l=x[5]/1000.;
+    let gas_cap=(c[17]-x[5])*1e-6/(c[2]*tk);
+    let dry_pa=if x[2]>0.5 {x[1]*1000.*tk/c[3]}else{0.};
+    let carbon_total=dry_pa*c[13]*gas_cap;
+    let tau=1.-tk/c[21]; let vapor_kpa=c[22]*(c[21]/tk*(c[23]*tau+c[24]*tau.powf(1.5)+c[25]*tau.powi(3)+c[26]*tau.powf(3.5)+c[27]*tau.powi(4)+c[28]*tau.powf(7.5))).exp();
+    let carbon=|ph:f64|{
+        let h=10f64.powf(-ph);
+        let r1=k1/h;let r2=r1*k2/h;
+        let p=carbon_total/(gas_cap+kh*vol_l*(1.+r1+r2));
+        [p,kh*p,kh*p*r1,kh*p*r2]
+    };
+    let indicator=|ph:f64|1./(1.+10f64.powf(c[18]-ph));
+    let residual=|ph:f64|{
+        let h=10f64.powf(-ph);let co=carbon(ph);
+        let mut q=h-kw/h+(x[7]-x[6])/x[5]-co[2]-2.*co[3]-x[8]/x[5]*indicator(ph);
+        for (i,f) in FAMILIES.iter().enumerate(){q+=x[9+i]/x[5]*mean_charge(f.forms,&fractions(f.forms,ph).unwrap());}
+        q
+    };
+    let mut lo=c[19];let mut hi=c[20];let mut status=0.;
+    let ph=if x[3]>0.5 {x[4].clamp(lo,hi)}else if residual(lo)<0. {status=-1.;lo}else if residual(hi)>0. {status=1.;hi}else{
+        for _ in 0..56 {let mid=(lo+hi)*0.5;if residual(mid)>0.{lo=mid}else{hi=mid}}
+        (lo+hi)*0.5
+    };
+    let co=carbon(ph);
+    Some([ph,residual(ph),status,kw,
+        (dry_pa*(1.-c[13])+co[0])/1000.+vapor_kpa,
+        vapor_kpa,dry_pa*c[10]/1000.,co[0]/1000.,
+        co[1]*vol_l*1000.,co[2]*vol_l*1000.,co[3]*vol_l*1000.,
+        co[0]*gas_cap*1000.,dry_pa*c[11]/1000.,dry_pa*c[12]/1000.,indicator(ph)])
+}
+#[cfg(test)]
+mod mixture_tests{
+    use super::*;
+    fn sample()->[f64;MIX_INPUTS]{let mut x=[0.;MIX_INPUTS];x[0]=25.;x[1]=101.325;x[4]=7.;x[5]=100.;x}
+    #[test]fn pure_water_and_thermal_reference(){
+        let mut x=sample();let s=mixture_state(&x).unwrap();assert!((s[0]-7.).abs()<1e-10);assert!((s[5]-3.17).abs()<0.04);
+        x[0]=35.;let w=mixture_state(&x).unwrap();assert!(w[0]<s[0] && w[5]>s[5]);assert!((w[0]-6.84).abs()<0.03);
+    }
+    #[test]fn air_carbon_balance_and_pressure(){
+        let mut x=sample();x[2]=1.;let s=mixture_state(&x).unwrap();
+        let expect=x[1]*1000.*MIX_CONSTANTS[13]*(350.-x[5])*1e-6/(MIX_CONSTANTS[2]*298.15)*1000.;
+        assert!((s[8]+s[9]+s[10]+s[11]-expect).abs()<1e-12);
+        assert!(s[0]<7. && s[0]>5.5 && s[1].abs()<1e-12);
+        assert!((s[4]-(s[5]+s[6]+s[7]+s[12]+s[13])).abs()<1e-10);
+        x[2]=0.;let e=mixture_state(&x).unwrap();assert_eq!(e[11],0.);assert_eq!(e[8],0.);assert!((e[4]-e[5]).abs()<1e-12);
+    }
+    #[test]fn virtual_charge_and_mixed_families(){
+        let mut x=sample();x[14]=0.1;let g=mixture_state(&x).unwrap();assert!((g[0]-6.366320074).abs()<1e-7);
+        x[9]=0.1;x[7]=0.05;let b=mixture_state(&x).unwrap();assert!(b[0]>g[0]&&b[1].abs()<1e-10);
+        x[6]=0.05;let n=mixture_state(&x).unwrap();assert!(n[0]<b[0]&&n[1].abs()<1e-10);
+        assert!(x[9]==0.1&&x[14]==0.1);
+    }
+    #[test]fn imposed_ph_and_domain(){
+        let mut x=sample();x[3]=1.;x[4]=9.99;let q=mixture_state(&x).unwrap();assert_eq!(q[0],9.99);
+        x[3]=0.;x[6]=2.;let q=mixture_state(&x).unwrap();assert_eq!(q[2],-1.);
+        x[0]=99.;assert!(mixture_state(&x).is_none());
+    }
+}
+
+
