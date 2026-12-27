@@ -6,6 +6,8 @@ var tabs:Array[Button]=[]
 var sandbox_world
 var sandbox_initialized=false
 var sandbox_positions:Dictionary={}
+var sandbox_notes:Array=[]
+var sandbox_preset=0
 var switching=false
 var nav_bar:PanelContainer
 var compact_nav:OptionButton

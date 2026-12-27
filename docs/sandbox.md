@@ -102,3 +102,38 @@ References: [OpenAI game UI frontend skill](https://github.com/openai/plugins/bl
 [Godot touch](https://docs.godotengine.org/en/stable/classes/class_inputeventscreentouch.html),
 [drag](https://docs.godotengine.org/en/stable/classes/class_inputeventscreendrag.html),
 [gesture](https://docs.godotengine.org/en/4.8/classes/class_inputeventgesture.html).
+
+## Prepared interactive experiments and flow overlays
+
+The 13 selectable workbenches (including Free lab) are declarative arrangements
+of the same vessels, ports, equipment, and material ledger. Their prepared
+liquids are initialized uniformly; all later doses enter locally and remain
+subject to transport. Reset reconstructs the selected arrangement. Physical
+world-space notes have editable, named actions and turn Done only when the
+requested operation has accepted material or changed the apparatus. Clicking a
+vessel opens its compact action menu; Pour targets another vessel and clamps
+the requested millilitres by the chosen open/sealed mode and destination
+capacity. A sealed transfer requires a matching liquid connection.
+
+The opening boundary and air–water mass transfer are distinct finite processes.
+Henry equilibrium uses measured solubility reference data; the reduced
+surface-transfer coefficient, effective surface geometry and mixing multiplier
+are explicitly illustrative, not calibrated kinetics. No random mass changes.
+Gas-pressure overlay is based on a fixed logarithmic absolute-kPa scale.
+Red arrows depict actual signed net flows and the existing reduced swirl/turnover
+amplitudes, not a resolved 3D vector field. Blue condensate arrows and occasional
+wall drip markers appear only while net water vapor condensation is positive;
+wall deposition direction is illustrative, not resolved CFD.
+
+The bounded liquid renderer uses each vessel's measured inner profile from the
+CC0 Tevy models, with a procedural fallback and a separate condenser geometry.
+Optical tint derives from trilinearly sampled local pH; numerical bulk pH is
+shown separately. See game/assets/labware/README.md for model provenance.
+Composition summaries group explicitly indicated phases; unclassified legacy
+snapshots retain their original accounting basis instead of fabricating phases.
+
+Native review smoke: `godot --headless --path game res://sandbox.tscn -- --sandbox-review-smoke`.
+The compatibility-rendered visual test `--sandbox-review-preview` opens the
+3D note action and transfer sheet; it writes before/after screenshots to
+Godot user data. The older scene-specific physical models remain available;
+the Sandbox reuses its reduced shared kernels, not all of their detailed solvers.

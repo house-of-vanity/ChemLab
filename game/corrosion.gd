@@ -141,7 +141,7 @@ func molecule_snapshots()->Array:
 	var s:PackedFloat32Array=world.stats()
 	if s.size()<10:return []
 	var air=1000000. if s[5]>0. else 0.
-	return [{"title":"Sealed atmosphere","names":["Oxygen","Carbon dioxide","Other air (mixture)"],"amounts":[s[3],s[4],maxf(0.,air-s[3]-s[4])],"basis":"ppm · gas mole fraction"},
-	{"title":"Steel and corrosion product","names":["Iron","FeOOH (solid phase)"],"amounts":[s[9],s[7]],"basis":"mg · mass share of tracked solid phases"}]
+	return [{"title":"Sealed atmosphere","names":["Oxygen","Carbon dioxide","Other air (mixture)"],"amounts":[s[3],s[4],maxf(0.,air-s[3]-s[4])],"phases":[2,2,2],"basis":"ppm · gas mole fraction"},
+	{"title":"Steel and corrosion product","names":["Iron","FeOOH (solid phase)"],"amounts":[s[9],s[7]],"phases":[1,1],"basis":"mg · mass share of tracked solid phases"}]
 
 var mol_hover_slot=0

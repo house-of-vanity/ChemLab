@@ -2,12 +2,14 @@ extends PanelContainer
 ## One compositional inspector for every scene. Only consumes already computed
 ## snapshots; never asks a GPU solver to synchronize or recompute state.
 const CATALOG=preload("res://molecule_catalog.gd")
+const SUMMARY=preload("res://molecule_summary.gd")
 var title:Label
 var scope:OptionButton
 var basis:Label
-var grid:GridContainer
+var grid:VBoxContainer
+var compact_mode=false
 var current_key=""
-var labels:Array[Label]=[]
+var labels:Dictionary={}
 var records:Array=[]
 var selected=0
 var close_button:Button
@@ -20,7 +22,7 @@ func _ready():
 	scope=OptionButton.new();scope.fit_to_longest_item=false;scope.item_selected.connect(func(i):selected=i;refresh_cards());outer.add_child(scope)
 	basis=Label.new();basis.custom_minimum_size.x=470.;basis.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;basis.add_theme_font_size_override("font_size",12);outer.add_child(basis)
 	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(470.,240.);scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;outer.add_child(scroll)
-	grid=GridContainer.new();grid.columns=3;grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;grid.add_theme_constant_override("h_separation",8);grid.add_theme_constant_override("v_separation",8);scroll.add_child(grid)
+	grid=VBoxContainer.new();grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;grid.add_theme_constant_override("separation",5);scroll.add_child(grid)
 func update_snapshots(items:Array):
 	if items.is_empty():
 		items=[{"title":"No composition snapshot","names":[],"amounts":[],"basis":"This scene has no registered composition."}]
@@ -38,24 +40,22 @@ func refresh_cards():
 	if records.is_empty() or grid==null:return
 	var s:Dictionary=records[clampi(selected,0,records.size()-1)]
 	var names=s.get("names",[]);var keys=s.get("keys",names);var amounts=s.get("amounts",[])
-	basis.text=str(s.get("basis","Model equivalents"))+"\nPercentages use only the quantities shown."
-	var key=str(names)+str(keys)
+	var groups=SUMMARY.groups(s);var meta=SUMMARY.meta(s)
+	basis.text=(meta+"\n" if not meta.is_empty() else "")+str(s.get("basis","Model equivalents"))+"\n"+("Fractions within each phase." if s.has("phases") else "Share of the tracked quantities.")
+	var key=str(names)+str(keys)+str(s.get("phases",[]))+str(groups.map(func(g):return g["ids"]))
 	if key!=current_key:
 		current_key=key;labels.clear()
 		for c in grid.get_children():grid.remove_child(c);c.queue_free()
-		for i in names.size():
-			var c=CATALOG.card(grid,str(keys[i]),"",142.,72.)
-			c.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var l=c.get_child(c.get_child_count()-1) as Label
-			labels.append(l)
-	var total=0.
-	for value in amounts:total+=maxf(0.,float(value))
-	for i in labels.size():
-		var a=float(amounts[i]) if i<amounts.size() else 0.
-		var part=100.*a/total if total>0. else 0.
-		labels[i].tooltip_text=str(names[i])+" | "+str(CATALOG.info(str(keys[i])).get("smiles","Structure not registered"));labels[i].text=str(names[i])+"\n"+("%.3f"%a)+"  |  %.2f%%"%part
-		if CATALOG.info(str(keys[i])).is_empty():
-			labels[i].text+="\nNo discrete structure registered"
+		for g in groups:
+			var heading=Label.new();heading.text=SUMMARY.phase_name(g["phase"]);heading.add_theme_color_override("font_color",Color("8dc9db"));grid.add_child(heading)
+			var cards=GridContainer.new();cards.columns=2 if compact_mode else 3;cards.add_theme_constant_override("h_separation",5);cards.add_theme_constant_override("v_separation",5);grid.add_child(cards)
+			for i in g["ids"]:
+				var c=CATALOG.card(cards,str(keys[i]),"",124.,54.)
+				var l=c.get_child(c.get_child_count()-1) as Label;labels[i]=l
+	for g in groups:
+		for i in g["ids"]:
+			var l:Label=labels[i];var q=float(amounts[i]);l.tooltip_text=SUMMARY.display_name(s,i)+" | "+str(CATALOG.info(str(keys[i])).get("smiles","Structure not registered"))
+			l.text=SUMMARY.display_name(s,i)+"\n"+SUMMARY.amount(q,str(s.get("basis","Model equivalents")))+" | "+SUMMARY.share(q,float(g["total"]))
 func _unhandled_key_input(event):
 	if visible and event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:hide();get_viewport().set_input_as_handled()
 
@@ -67,7 +67,7 @@ func set_compact(on:bool):
 	basis.custom_minimum_size.x=280. if on else 470.
 	var scroll=grid.get_parent()
 	scroll.custom_minimum_size=Vector2(280.,180.) if on else Vector2(470.,240.)
-	grid.columns=2 if on else 3
+	compact_mode=on
 	if on:
 		anchor_left=0.;anchor_right=1.;anchor_top=.12;anchor_bottom=.88
 		offset_left=8.;offset_right=-8.;offset_top=0.;offset_bottom=0.

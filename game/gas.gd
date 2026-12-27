@@ -302,4 +302,4 @@ func molecule_snapshots()->Array:
 	if world==null:return []
 	var s:PackedFloat32Array=world.stats()
 	if s.size()<4:return []
-	return [{"title":"Headspace","names":["Ammonia","Background air (mixture)"],"amounts":[s[0],maxf(0.,1000000.-s[0])],"basis":"ppm · mean gas mole fraction"}]
+	return [{"title":"Headspace","names":["Ammonia","Background air (mixture)"],"amounts":[s[0],maxf(0.,1000000.-s[0])],"phases":[2,2],"basis":"ppm · mean gas mole fraction"}]

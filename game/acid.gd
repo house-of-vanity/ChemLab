@@ -47,6 +47,10 @@ var speed:HSlider
 var mode:OptionButton
 var pause_button:Button
 var surface_mesh:MeshInstance3D
+var fluid_body:MeshInstance3D
+var field_mesh:MeshInstance3D
+var dose_drop:MeshInstance3D
+var dose_motion:Dictionary={}
 var surface_mat:StandardMaterial3D
 var paused=false
 var wait_remaining=0.
@@ -74,7 +78,7 @@ func _ready():
 	build_scene();build_ui();build_inspector();inspector_bounds=[AABB(CENTER+Vector3(-2.,0.,-2.),Vector3(4.,3.85,4.))];update_camera();update_visuals()
 	live_probe.refresh_samples(0.)
 	var args=OS.get_cmdline_user_args()
-	if "--acid-smoke" not in args and "--base-smoke" not in args and "--local-color-smoke" not in args and "--navigation-smoke" not in args:
+	if "--acid-smoke" not in args and "--base-smoke" not in args and "--local-color-smoke" not in args and "--navigation-smoke" not in args and "--liquid-drop-smoke" not in args:
 		gpu_available=gpu.setup(Vector3i(NX,NY,NZ),world.transport_constants(),world.mobility_table())
 		gpu_enabled=gpu_available and LabShell.compute_requested_gpu
 	LabShell.compute_backend_changed.connect(set_compute_backend)
@@ -97,6 +101,17 @@ func _ready():
 		return
 	if "--liquid-live-smoke" in args or "--liquid-turbo-smoke" in args:
 		world.add_acid(10.,15,24);world.add_base_pellet(25.,24,24);stir_toggle.button_pressed=true;speed.value=16. if "--liquid-turbo-smoke" in args else 2.;live_gpu_smoke.call_deferred()
+	if "--liquid-drop-smoke" in args:
+		set_process(false)
+		var before:float=world.stats()[0]
+		start_liquid_dose(false)
+		advance_liquid_dose(.20)
+		var in_flight:bool=dose_drop.visible and is_equal_approx(world.stats()[0],before)
+		advance_liquid_dose(.30)
+		var delta_ml:float=world.stats()[0]-before
+		var ok:bool=in_flight and not dose_drop.visible and dose_motion.is_empty() and absf(delta_ml-dose.value)<.01
+		print("LIQUID_DROP_SMOKE ",ok," volume_delta=",delta_ml," requested=",dose.value)
+		get_tree().quit(0 if ok else 2);return
 	if "--acid-smoke" in args:
 		var accepted:float=world.add_acid(20.,15,24)
 		for i in 1200:world.step(DT,.85)
@@ -153,8 +168,13 @@ func build_scene():
 	var deck=mat(Color("758794"),.25);deck.metallic=.28;cylinder(2.22,.12,Vector3(CENTER.x,.41,0),deck)
 	stir_lamp=mat(Color("69d1a5"),.4);stir_lamp.emission_enabled=true;stir_lamp.emission=Color("65ecad");stir_lamp.emission_energy_multiplier=0.;box(Vector3(.28,.045,.09),Vector3(CENTER.x+1.6,.37,2.36),stir_lamp)
 	var glass_mat=glass();tube_wall(2.,3.85,glass_mat);cylinder(2.,.045,CENTER+Vector3.UP*.015,glass_mat)
-	surface_mat=LAB_VISUALS.liquid(LAB_VISUALS.neutral_liquid(.20));surface_mat.render_priority=0
+	surface_mat=LAB_VISUALS.liquid(LAB_VISUALS.neutral_liquid(.52));surface_mat.render_priority=2
 	surface_mesh=cylinder(1.99,.008,CENTER+Vector3.UP*1.,surface_mat);surface_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var body_mat=LAB_VISUALS.liquid(Color(.61,.81,.88,.36));body_mat.render_priority=0
+	fluid_body=cylinder(1.99,1.,CENTER+Vector3.UP*.5,body_mat);fluid_body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var drop_mat=LAB_VISUALS.liquid(Color(.72,.91,1.,.88));drop_mat.render_priority=2
+	var drop_shape=SphereMesh.new();drop_shape.radius=.5;drop_shape.height=1.;drop_shape.radial_segments=24;drop_shape.rings=12
+	dose_drop=MeshInstance3D.new();dose_drop.mesh=drop_shape;dose_drop.material_override=drop_mat;dose_drop.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(dose_drop);dose_drop.hide()
 	for y in [0.,3.85]:
 		var ring=TorusMesh.new();ring.inner_radius=1.972;ring.outer_radius=2.03;ring.rings=12;ring.ring_segments=96;var mi=MeshInstance3D.new();mi.mesh=ring;mi.position=CENTER+Vector3.UP*y;mi.material_override=glass_mat;add_child(mi)
 	# The real calculated fields are rendered as trilinearly sampled volume.
@@ -166,7 +186,7 @@ func build_scene():
 	sodium_texture.create(Image.FORMAT_RF,NX,NY,NZ,false,sodium_images)
 	indicator_texture=ImageTexture3D.new();indicator_texture.create(Image.FORMAT_RF,NX,NY,NZ,false,sodium_images)
 	field_mat=ShaderMaterial.new();field_mat.shader=VOLUME_SHADER;field_mat.set_shader_parameter("chemistry_tex",grid_texture);field_mat.set_shader_parameter("sodium_tex",sodium_texture);field_mat.set_shader_parameter("indicator_tex",indicator_texture);field_mat.set_shader_parameter("stock_concentration",STOCK);field_mat.set_shader_parameter("grid_dims",Vector3(NX,NY,NZ));field_mat.render_priority=1
-	var mesh=BoxMesh.new();mesh.size=Vector3.ONE;var vol=MeshInstance3D.new();vol.mesh=mesh;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=CENTER+Vector3.UP*(NY*CELL*.5);vol.material_override=field_mat;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol)
+	var mesh=BoxMesh.new();mesh.size=Vector3.ONE;var vol=MeshInstance3D.new();vol.mesh=mesh;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=CENTER+Vector3.UP*(NY*CELL*.5);vol.material_override=field_mat;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol);field_mesh=vol
 	var stir_m=mat(Color("f5f0e4"),.14);var capsule=CapsuleMesh.new();capsule.radius=.13;capsule.height=1.3;stir_bar=MeshInstance3D.new();stir_bar.mesh=capsule;stir_bar.material_override=stir_m;stir_bar.rotation.z=PI*.5;stir_bar.position=CENTER+Vector3.UP*.18;add_child(stir_bar)
 	var mm=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;var pellet_mesh=SphereMesh.new();pellet_mesh.radial_segments=12;pellet_mesh.rings=6;pellet_mesh.radius=.5;pellet_mesh.height=1.;mm.mesh=pellet_mesh;mm.instance_count=400;mm.visible_instance_count=0;pellets=MultiMeshInstance3D.new();pellets.multimesh=mm;pellets.material_override=mat(Color("f1eee0"),.53);add_child(pellets)
 	live_probe=SPATIAL_PROBE.new();add_child(live_probe);live_probe.configure(camera,func(x,y,z):return world.btb_probe(x,y,z) if indicator_demo else world.probe(x,y,z),"pH",CENTER,CENTER+Vector3(-.9,.25,0),true,2.,Vector3i(NX,NY,NZ),CELL)
@@ -189,8 +209,8 @@ func build_ui():
 	var dl=VBoxContainer.new();dl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dl);dosing_x=coordinate(dl,"X",23 if indicator_demo else 15,NX-1)
 	var dr=VBoxContainer.new();dr.size_flags_horizontal=Control.SIZE_EXPAND_FILL;doses.add_child(dr);dosing_z=coordinate(dr,"Z",32 if indicator_demo else 24,NZ-1)
 	var adds=HBoxContainer.new();v.add_child(adds)
-	var ab=button(adds,"Add acid",func():flush_resident(true);world.add_acid(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());ab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var wb=button(adds,"Add water",func():flush_resident(true);world.add_water(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());wb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var ab=button(adds,"Add acid",func():start_liquid_dose(true));ab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var wb=button(adds,"Add water",func():start_liquid_dose(false));wb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	button(v,"Add virtual NaOH granules",func():flush_resident(true);world.add_base_pellet(100.,int(dosing_x.value),int(dosing_z.value));update_visuals())
 	stir_toggle=CheckButton.new();stir_toggle.text="Magnetic stirrer";v.add_child(stir_toggle);stir_level=slider(v,0.,1.,.05,.75)
 	mode=OptionButton.new();mode.add_item("Clear solution",0);mode.add_item("Composition overlay",1);mode.add_item("pH overlay",2);mode.add_item("Temperature overlay",3);mode.add_item("BTB indicator (local)",4);mode.select((4 if indicator_demo else 0) if LAB_VISUALS.realistic() else 1);v.add_child(mode);var legend=label(v,"BTB: local qualitative color" if indicator_demo and LAB_VISUALS.realistic() else ("Clear liquid" if LAB_VISUALS.realistic() else "Blue: water | warm: sulfate | green: sodium"),11,Color("e7c48f"));mode.item_selected.connect(func(i):field_mat.set_shader_parameter("display_mode",i);legend.text=["Clear liquid","Blue: water | warm: sulfate | green: sodium","Red: acidic | green: near neutral","Blue: cool | red: warmer (scaled)","BTB: local qualitative color"][i])
@@ -215,6 +235,30 @@ func build_ui():
 	sample_label.mouse_filter=Control.MOUSE_FILTER_PASS;sample_label.tooltip_text="Local readings of the virtual indicator; drag it to sample other grid cells."
 	stats_label.mouse_filter=Control.MOUSE_FILTER_PASS;stats_label.tooltip_text="Bulk totals and predicted well-mixed pH; use the indicator for local values."
 	time_label.mouse_filter=Control.MOUSE_FILTER_PASS;time_label.tooltip_text="Solver tick duration, achieved time acceleration and frame rate."
+# Visual delivery is a bounded transparent drop, not a smoke emitter.
+# The identical solver accepts the exact dose at contact; no visual-only mass.
+func start_liquid_dose(is_acid:bool):
+	if not dose_motion.is_empty():return
+	var x=int(dosing_x.value);var z=int(dosing_z.value)
+	var horizontal=Vector2((x+.5-NX*.5)*CELL,(z+.5-NZ*.5)*CELL)
+	if horizontal.length()>=1.98:return
+	var radius=clampf(pow(dose.value/10.,1./3.)*.19,.09,.29)
+	dose_motion={"acid":is_acid,"x":x,"z":z,"ml":dose.value,"elapsed":0.,"radius":radius,"horizontal":horizontal}
+	dose_drop.position=CENTER+Vector3(horizontal.x,4.08,horizontal.y)
+	dose_drop.scale=Vector3(radius*2.,radius*2.6,radius*2.)
+	dose_drop.show()
+func advance_liquid_dose(delta:float):
+	if dose_motion.is_empty():return
+	dose_motion.elapsed+=delta
+	var t=clampf(float(dose_motion.elapsed)/.46,0.,1.)
+	var horizontal:Vector2=dose_motion.horizontal
+	var r:float=dose_motion.radius
+	dose_drop.position=CENTER+Vector3(horizontal.x,lerpf(4.08,smooth_height+r,t*t),horizontal.y)
+	if t<1.:return
+	flush_resident(true)
+	if dose_motion.acid:world.add_acid(dose_motion.ml,dose_motion.x,dose_motion.z)
+	else:world.add_water(dose_motion.ml,dose_motion.x,dose_motion.z)
+	dose_motion.clear();dose_drop.hide();update_visuals()
 func update_camera():
 	var pivot=Vector3(0.,1.9,0);camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(pivot,Vector3.UP)
 func _unhandled_input(event):
@@ -228,6 +272,9 @@ func _process(delta:float):
 	if world==null:return
 	frame_clock+=delta;rate_window+=delta
 	smooth_height=lerpf(smooth_height,surface_height,1.-exp(-15.*delta));surface_mesh.position=CENTER+Vector3.UP*smooth_height
+	fluid_body.scale.y=maxf(.001,smooth_height);fluid_body.position=CENTER+Vector3.UP*smooth_height*.5
+	field_mat.set_shader_parameter("fill_fraction",smooth_height/(NY*CELL))
+	advance_liquid_dose(delta)
 	var stirring=stir_level.value if stir_toggle.button_pressed else 0.
 	if stirring>0.:wait_remaining=0.
 	if not gpu_enabled:flush_resident(true)
@@ -273,9 +320,12 @@ func update_visuals():
 	var s:PackedFloat32Array=world.stats()
 	if s.size()<8:return
 	flow_temperature=s[3]
-	surface_mesh.visible=mode.selected==0
+	surface_mesh.visible=true
+	fluid_body.visible=mode.selected==0
+	field_mesh.visible=mode.selected!=0
 	# Mean free-surface height calculated from accepted volume / discrete beaker area.
 	surface_height=clampf(s[0]/(1264.*pow(.25,3.))*CELL,0.,NY*CELL)
+	if smooth_height<=0.:smooth_height=surface_height
 	var base:PackedFloat32Array=world.base_stats()
 	inspector_values=["Beaker | bulk aqueous model\nH2O volume %.2f mL\nTotal sulfate %.4f mmol | Na+ %.4f mmol\nMixed pH %.3f (predicted)\nMean T %.3f C | peak %.3f C"%[s[0],s[1],base[0],s[2],s[3],s[4]]]
 	stats_label.text="Vol %.2f mL | sulfate %.4f mmol\nSodium %.4f | solid %.4f mmol\nMixed pH %.3f (pred.)\nT %.3f C | peak %.3f C\nHeat %+.4f J | SD %.5f M"%[s[0],s[1],base[0],base[1],s[2],s[3],s[4],s[6],s[7]]
@@ -301,6 +351,7 @@ func update_visuals():
 	for i in count:
 		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-NX*.5)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-NX*.5)*CELL);var size=.245*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
 func reset_experiment():
+	dose_motion.clear();dose_drop.hide()
 	resident_active=false;resident_steps=0;resident_replay.clear();world.reset();flow_temperature=25.;sim_elapsed=0.;wait_remaining=0.;accumulator=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
 func capture_preview():
 	await get_tree().create_timer(3.0).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-acid-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("ACID_PREVIEW ",path," error=",result);get_tree().quit(result)
@@ -526,9 +577,9 @@ func molecule_snapshots()->Array:
 	if world==null:return []
 	var s:PackedFloat32Array=world.stats();var b:PackedFloat32Array=world.base_stats()
 	if s.size()<8 or b.size()<2:return []
-	return [{"title":"Dissolved solute ledger","names":["Sulfate family (total)","Sodium ion"],"keys":["Sulfate","Sodium"],"amounts":[s[1],b[0]],"basis":"mmol · solute totals; sulfate protonation not resolved here"},
-	{"title":"Solid phase","names":["Sodium hydroxide"],"amounts":[b[1]],"basis":"mmol · remaining undissolved granules"},
-	{"title":"Solvent","names":["Water"],"amounts":[s[0]],"basis":"mL · water volume"}]
+	return [{"title":"Dissolved solute ledger","names":["Sulfate family (total)","Sodium ion"],"keys":["Sulfate","Sodium"],"amounts":[s[1],b[0]],"phases":[0,0],"basis":"mmol · solute totals; sulfate protonation not resolved here"},
+	{"title":"Solid phase","names":["Sodium hydroxide"],"amounts":[b[1]],"phases":[1],"basis":"mmol · remaining undissolved granules"},
+	{"title":"Solvent","names":["Water"],"amounts":[s[0]],"phases":[0],"basis":"mL · water volume"}]
 
 
 func flow_memory_smoke():

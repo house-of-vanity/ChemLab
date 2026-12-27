@@ -10,6 +10,11 @@ impl IRefCounted for SandboxWorld{
 #[godot_api]
 impl SandboxWorld{
  #[func]fn add_vessel(&mut self,kind:i32)->i32{VesselKind::from_index(kind as usize).and_then(|k|self.world.add_vessel(k)).map_or(-1,|i|i as i32)}
+ #[func]fn prepare_uniform(&mut self,id:i32)->bool{
+ let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
+ v.field.initialize_uniform(&v.inv);v.motion=Default::default();true
+ }
+ #[func]fn liquid_connected(&self,a:i32,b:i32)->bool{self.world.links.iter().any(|l|!l.gas()&&((l.a==a as u32&&l.b==b as u32)||(l.a==b as u32&&l.b==a as u32)))}
  #[func]fn remove_vessel(&mut self,id:i32)->bool{self.world.remove(id as u32)}
  #[func]fn closure(&mut self,id:i32,c:i32)->bool{let c=match c{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return false};self.world.closure(id as u32,c)}
  #[func]fn dose(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{Phase::from_index(phase as usize).map_or(0.,|p|self.world.add(id as u32,&name.to_string(),p,mmol))}
@@ -27,17 +32,29 @@ impl SandboxWorld{
  #[func]fn step(&mut self,dt:f64){self.world.step(dt);}
  #[func]fn time(&self)->f64{self.world.time}
  #[func]fn links(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.a as f32,l.port_a as f32,l.b as f32,l.port_b as f32,l.pump_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
+ #[func]fn link_flows(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.last_gas_mmol_s as f32,l.last_liquid_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
  #[func]fn field(&self,id:i32)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.field_preview().as_slice()))}
  #[func]fn snapshots(&self)->Array<VarDictionary>{
  let mut rows=Array::new();
  for v in self.world.vessels.values(){
  let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));
  d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",v.temperature);d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
- d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
+ d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
  let mut names=PackedStringArray::new();let mut keys=PackedStringArray::new();let mut amounts=PackedFloat32Array::new();let mut phases=PackedInt32Array::new();
  for (s,a) in &v.inv.species{for (i,&q) in a.iter().enumerate(){if q>1e-9{
  names.push(&format!("{} ({})",s,["l/aq","s","g"][i]));keys.push(s.as_str());amounts.push(q as f32);phases.push(i as i32);
  }}}
+ let mut forms=VarDictionary::new();
+ if let Some(ph)=v.ph{
+ for f in chemlab_sim::chemistry::organic::FAMILIES{
+ if v.inv.get(f.name,Phase::Liquid)>0.{
+ if let Some(p)=chemlab_sim::chemistry::organic::fractions(f.forms,ph){
+ let mut items=VarDictionary::new();for(i,form)in f.forms.iter().enumerate(){items.set(form.name,p[i]);}forms.set(f.name,&items);
+ }
+ }
+ }
+ }
+ d.set("forms",&forms);
  d.set("names",&names);d.set("keys",&keys);d.set("amounts",&amounts);d.set("phases",&phases);d.set("basis","mmol, all phases");
  let mut grains=PackedFloat32Array::new();
  for (i,&m) in v.salt.masses().iter().enumerate(){if m>0.{let s=v.salt.dimension_m(m);for x in [i as f32,s[0] as f32,s[1] as f32,s[2] as f32]{grains.push(x);}}}

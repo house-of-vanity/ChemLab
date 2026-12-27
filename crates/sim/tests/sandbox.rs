@@ -32,7 +32,7 @@ fn vacuum_transfer_stays_gas_free_and_open_pour_introduces_air(){
  for id in [a,b]{w.closure(id,Closure::Vacuum);}
  w.add(a,"Water",Phase::Liquid,40.*WATER_MMOL_PER_ML);assert!(w.connect(a,2,b,2));
  near(w.transfer_liquid(a,b,10.),10.,1e-10);assert_eq!(w.vessels[&b].gas_pressure(),0.);
- near(w.pour_open(a,b,5.),5.,1e-10);assert!(w.vessels[&b].gas_pressure()>0.);
+ near(w.pour_open(a,b,5.),5.,1e-10);assert_eq!(w.vessels[&b].gas_pressure(),0.);w.step(0.1);assert!(w.vessels[&b].gas_pressure()>0.);
  assert_eq!(w.vessels[&b].closure,Closure::Open);
  near(total(&w,"Water"),0.,1e-9);near(total(&w,"Nitrogen"),0.,1e-9);
 }
@@ -96,7 +96,7 @@ fn newly_placed_vacuum_network_only_admits_air_when_opened(){
  for id in [a,b,c]{assert_eq!(w.vessels[&id].closure,Closure::Vacuum);assert_eq!(w.vessels[&id].gas_pressure(),0.);}
  assert!(w.connect(a,0,b,0));assert!(w.connect(b,1,c,0));w.step(1.);
  for id in [a,b,c]{assert_eq!(w.vessels[&id].gas_pressure(),0.);}
- w.closure(a,Closure::Open);for _ in 0..100{w.step(0.5);}
+ w.closure(a,Closure::Open);for _ in 0..170{w.step(0.5);}
  for id in [a,b,c]{near(w.vessels[&id].gas_pressure(),101.325,0.1);}
  for s in AIR{near(total(&w,s),0.,1e-9);}
 }
@@ -119,4 +119,56 @@ fn numerical_pressure_limit_on_new_material_inputs(){
  let accepted=w.add(a,"Nitrogen",Phase::Gas,20000.);
  assert!(accepted<20000.);near(w.vessels[&a].gas_pressure(),MAX_INPUT_PRESSURE_KPA,0.001);
  assert_eq!(w.add(a,"Water",Phase::Liquid,10000.),0.);
+}
+
+#[test]
+fn opening_and_dissolving_are_distinct_finite_conservative_processes(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();
+ w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ w.vessels.get_mut(&a).unwrap().motion=Default::default();
+ w.closure(a,Closure::Open);w.step(0.1);
+ let v=&w.vessels[&a];assert!(v.gas_pressure()>0.&&v.gas_pressure()<10.);
+ assert_eq!(v.inv.get("Oxygen",Phase::Liquid),0.);
+ w.step(0.1);let v=&w.vessels[&a];
+ assert!(v.inv.get("Oxygen",Phase::Liquid)>0.&&v.inv.get("Oxygen",Phase::Liquid)<0.001);
+ let f=&v.field.values["Oxygen"];assert!(f[v.field.source]>f.iter().sum::<f32>()*0.9);
+ for _ in 0..160{w.step(1.);}
+ near(w.vessels[&a].gas_pressure(),101.325,0.015);
+ near(total(&w,"Oxygen"),0.,1e-9);
+}
+#[test]
+fn prepared_indicator_solution_uniform_but_later_dose_local(){
+ let mut w=Sandbox::default();let id=w.add_vessel(VesselKind::Beaker).unwrap();
+ w.add(id,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ w.add(id,"Bromothymol blue",Phase::Liquid,0.001);
+ w.add(id,"Sodium hydroxide",Phase::Liquid,0.002);
+ let v=w.vessels.get_mut(&id).unwrap();v.field.initialize_uniform(&v.inv);
+ let vals=&v.field.values["Sodium hydroxide"];
+ let expected=0.002/v.field.mask.iter().filter(|&&m|m!=0).count() as f64;
+ for(i,&q)in vals.iter().enumerate(){near(q as f64,if v.field.mask[i]!=0{expected}else{0.},1e-10);}
+ assert!(v.ph.unwrap()>7.5);
+ w.add(id,"Acetic acid",Phase::Liquid,0.08);let v=&w.vessels[&id];
+ assert!(v.ph.unwrap()<6.);
+ assert!(v.field.values["Acetic acid"][v.field.source]>0.079);
+}
+
+#[test]
+fn signed_link_flow_matches_accepted_material_direction(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.add(a,"Nitrogen",Phase::Gas,1.);assert!(w.connect(a,0,b,0));
+ w.step(0.1);let rate=w.links[0].last_gas_mmol_s;assert!(rate>0.);
+ near(w.vessels[&b].inv.get("Nitrogen",Phase::Gas),rate*0.1,1e-10);
+ w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);assert!(w.connect(a,2,b,2));assert!(w.set_pump(1,10.));
+ w.step(0.1);near(w.links[1].last_liquid_ml_s,10.,1e-10);
+ assert!(w.set_pump(1,-10.));w.step(0.1);assert!(w.links[1].last_liquid_ml_s<0.);
+ near(total(&w,"Nitrogen"),0.,1e-9);near(total(&w,"Water"),0.,1e-8);
+}
+#[test]
+fn condensing_reports_actual_water_vapor_loss(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Condenser).unwrap();
+ w.add(a,"Water",Phase::Gas,1.);let before=w.vessels[&a].inv.get("Water",Phase::Gas);
+ w.step(0.1);let v=&w.vessels[&a];
+ assert!(v.condensing_mmol_s>0.);
+ near(v.condensing_mmol_s*0.1,before-v.inv.get("Water",Phase::Gas),1e-10);
+ near(total(&w,"Water"),0.,1e-9);
 }

@@ -7,6 +7,8 @@ uniform int display_mode = 0;
 uniform float stir = 0.;
 uniform float stock_concentration = 0.02;
 uniform vec3 grid_dims=vec3(24.,20.,24.);
+// The rendered free surface is the accepted liquid volume, not a fog density.
+uniform float fill_fraction = 0.;
 varying vec3 box_position;
 varying vec3 local_camera;
 vec3 ph_color(float ph){
@@ -17,38 +19,57 @@ vec3 ph_color(float ph){
 }
 void vertex(){box_position=VERTEX;local_camera=(inverse(MODEL_MATRIX)*vec4(CAMERA_POSITION_WORLD,1.)).xyz;}
 void fragment(){
- vec3 ray=normalize(box_position-local_camera);vec3 safe_ray=sign(ray)*max(abs(ray),vec3(.00001));
- vec3 t1=(-vec3(.5)-local_camera)/safe_ray;vec3 t2=(vec3(.5)-local_camera)/safe_ray;
- vec3 lo=min(t1,t2);vec3 hi=max(t1,t2);float near=max(max(lo.x,lo.y),max(lo.z,0.));float far=min(min(hi.x,hi.y),hi.z);
- float len=max(0.,far-near)/96.;float alpha=0.;vec3 rgb=vec3(0.);
+ vec3 ray=normalize(box_position-local_camera);
+ // Intersect a real bounded cylindrical liquid body (including its flat free surface).
+ float radius=10./24.;
+ float a=dot(ray.xz,ray.xz);
+ float b=dot(local_camera.xz,ray.xz);
+ float c=dot(local_camera.xz,local_camera.xz)-radius*radius;
+ float disc=b*b-a*c;
+ if(disc<0. || fill_fraction<=.00001)discard;
+ float near=0.;
+ float far=1000.;
+ if(a>.00000001){
+  float root=sqrt(disc);near=max(near,(-b-root)/a);far=min(far,(-b+root)/a);
+ } else if(c>0.)discard;
+ float top=-.5+clamp(fill_fraction,0.,1.);
+ if(abs(ray.y)>.00001){
+  float ta=(-.5-local_camera.y)/ray.y;float tb=(top-local_camera.y)/ray.y;
+  near=max(near,min(ta,tb));far=min(far,max(ta,tb));
+ } else if(local_camera.y<-.5 || local_camera.y>top)discard;
+ if(far<=near)discard;
+ float len=(far-near)/64.;
+ vec3 rgb=vec3(0.);
+ float weight=0.;
  vec3 dims=grid_dims;
- for(int i=0;i<96;i++){
+ for(int i=0;i<64;i++){
   vec3 p=local_camera+ray*(near+(float(i)+.5)*len)+vec3(.5);
-  if(p.x<0. || p.x>=1. || p.y<0. || p.y>=1. || p.z<0. || p.z>=1.)continue;
-  // Occupancy uses the exact solver cell, not a smoothed volume texture.
-  // Interpolation is exclusively for the displayed chemistry inside wet space.
+  p=clamp(p,vec3(.0001),vec3(.9999));
   vec3 cell=floor(p*dims);vec3 cell_center=(cell+.5)/dims;
   vec4 occupied=texture(chemistry_tex,cell_center);
-  float radius=length((p.xz-vec2(.5))*dims.xz);
-  if(radius>=dims.x*10./24. || occupied.r<=.00001 || fract(p.y*dims.y)>=clamp(occupied.r,0.,1.))continue;
+  // No color from air: only actual solver wet cells contribute chemistry.
+  if(occupied.r<=.00001 || fract(p.y*dims.y)>=clamp(occupied.r,0.,1.))continue;
   vec4 s=texture(chemistry_tex,p);
   float wet=max(s.r,.00001);
   float acid=clamp(s.g/(wet*max(.00001,stock_concentration)),0.,1.);
-  vec3 c=vec3(.83,.90,.93);float optical_density=display_mode==0?3.0:7.0;
+  vec3 col=vec3(.83,.90,.93);
+  float w=1.;
   if(display_mode==1){
    float base=clamp(texture(sodium_tex,p).r/wet/stock_concentration,0.,1.);
    float strength_a=pow(acid,.30);float strength_b=pow(base,.30);
-   c=mix(vec3(.015,.20,.65),vec3(.95,.12,.005),strength_a);
-   c=mix(c,vec3(.13,.78,.10),strength_b*.95);
-   optical_density=1.2+18.*max(strength_a,strength_b);
-  }
-  else if(display_mode==2)c=ph_color(s.b/wet);
-  else if(display_mode==4){float b=clamp(texture(indicator_tex,p).r/wet,0.,1.);c=b<.5?mix(vec3(.94,.76,.045),vec3(.07,.56,.14),2.*b):mix(vec3(.07,.56,.14),vec3(.006,.045,.45),2.*b-1.);optical_density=.4+32.*pow(b,4.);}
-  else if(display_mode==3)c=mix(vec3(.12,.52,.9),vec3(.99,.24,.08),clamp((s.a/wet-25.)/.05,0.,1.));
-  float optical=1.-exp(-len*optical_density);
-  rgb+=(1.-alpha)*optical*c;alpha+=(1.-alpha)*optical;
-  if(alpha>.97)break;
+   col=mix(vec3(.015,.20,.65),vec3(.95,.12,.005),strength_a);
+   col=mix(col,vec3(.13,.78,.10),strength_b*.95);
+   w=1.+5.*max(strength_a,strength_b);
+  } else if(display_mode==2)col=ph_color(s.b/wet);
+  else if(display_mode==4){
+   float ind=clamp(texture(indicator_tex,p).r/wet,0.,1.);
+   col=ind<.5?mix(vec3(.94,.76,.045),vec3(.07,.56,.14),2.*ind):mix(vec3(.07,.56,.14),vec3(.006,.045,.45),2.*ind-1.);
+   w=1.+3.*pow(ind,3.);
+  } else if(display_mode==3)col=mix(vec3(.12,.52,.9),vec3(.99,.24,.08),clamp((s.a/wet-25.)/.05,0.,1.));
+  rgb+=col*w;weight+=w;
  }
- if(alpha<.00001)discard;
- ALBEDO=rgb/max(alpha,.001);ALPHA=alpha*(display_mode==0?.10:(display_mode==4?.83:.98));
+ // Opacity describes the shared liquid boundary, not separate colored clouds.
+ // Chemical fields tint that body; the mixture remains optically continuous.
+ ALBEDO=weight>.00001?rgb/weight:vec3(.71,.84,.88);
+ ALPHA=display_mode==4?.72:.87;
 }

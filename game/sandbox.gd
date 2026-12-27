@@ -4,6 +4,10 @@ const GEOM=preload("res://vessel_geometry.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const GESTURES=preload("res://lab_gestures.gd")
 const CAT=preload("res://molecule_catalog.gd")
+const PRESETS=preload("res://sandbox_presets.gd")
+const HOSE=preload("res://lab_hose.gd")
+const LABWARE=preload("res://labware_models.gd")
+const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
 const LAYERS=["Real","Composition","pH","Temperature","Gas pressure","Motion","Phases"]
@@ -23,6 +27,7 @@ var nodes:Dictionary={}
 var rows:Array=[]
 var positions:Dictionary={}
 var pipes:Node3D
+var hose_nodes:Dictionary={}
 var ghost:MeshInstance3D
 var selected=-1
 var placement=-1
@@ -98,6 +103,42 @@ var pump_button:Button
 var inspector_tabs:TabContainer
 var selected_badge:Label
 var add_target:Label
+var presets:Array=PRESETS.all()
+var preset_select:OptionButton
+var sticky_layer:Control
+var notes:Array=[]
+var note_cards:Array=[]
+var note_visuals:Array=[]
+var note_viewports:Array=[]
+var note_edits:Array=[]
+var note_actions:Array=[]
+var note_placement=-1
+var note_edit=-1
+var note_dialog:ConfirmationDialog
+var note_text:TextEdit
+var note_button_text:LineEdit
+var note_kind:OptionButton
+var note_target:OptionButton
+var note_material:OptionButton
+var note_phase:OptionButton
+var note_amount:SpinBox
+var note_units:OptionButton
+var note_controls:VBoxContainer
+var note_dose_row:HBoxContainer
+var flow_jobs:Array=[]
+var transfer_dialog:ConfirmationDialog
+var transfer_mode:OptionButton
+var transfer_mode_hint:Label
+var context_panel:PanelContainer
+var context_title:Label
+var context_buttons:Dictionary={}
+var pan_drag=false
+var popup_target=-1
+var note_drag=-1
+var vent_drag=-1
+var vent_anchor=Vector2.ZERO
+var vent_shift=0.
+var active_preset=0
 
 func _ready():
 	if not ClassDB.class_exists("SandboxWorld"):
@@ -107,6 +148,8 @@ func _ready():
 		LabShell.sandbox_positions={}
 	world=LabShell.sandbox_world
 	positions=LabShell.sandbox_positions
+	notes=LabShell.sandbox_notes
+	active_preset=LabShell.sandbox_preset
 	build_world()
 	build_ui()
 	LabShell.compact_layout_changed.connect(apply_compact)
@@ -124,6 +167,10 @@ func _ready():
 	else:
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
+		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
+			load_preset(1)
+	preset_select.select(active_preset)
+	rebuild_notes()
 	refresh_world(true)
 	LabShell.visual_mode_changed.connect(func(on):set_layer(0 if on else 1))
 	LabShell.sandbox_initialized=true
@@ -133,6 +180,9 @@ func _ready():
 	elif "--sandbox-shape-smoke" in args:shape_smoke.call_deferred()
 	elif "--sandbox-condenser-preview" in args:condenser_preview.call_deferred()
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
+	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
+	elif "--sandbox-review-smoke" in args:review_smoke.call_deferred()
+	elif "--sandbox-review-preview" in args:review_preview.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -177,6 +227,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var glass=VIS.glass(Color(.91,.97,1.,.030),.27);var metal=mat(Color("a9bdc8"),.28)
 	var profile=GEOM.shape(kind,r,h,true)
 	var outer=GEOM.shape(kind,r,h,false)
+	var rim_radius=float(outer[outer.size()-1].y);var imported=false
 	var vessel:MeshInstance3D
 	var condensate:MeshInstance3D=null
 	if kind==4:
@@ -193,16 +244,36 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		for x in [-.84,.84]:cyl(root,.055,.82-x*.13,Vector3(x,(.82-x*.13)*.5,0),metal)
 		condensate=cyl(root,.085,1.,Vector3(.40,.86,0),VIS.liquid(Color(.48,.82,.93,.46)));condensate.basis=Basis(Quaternion(Vector3.UP,direction));condensate.hide()
 	else:
-		vessel=add_mesh(root,GEOM.lathe(outer,true,false),Vector3.ZERO,glass)
-		ring(root,outer[outer.size()-1].y,Vector3(0,h,0),metal)
+		vessel=LABWARE.build_shell(root,kind,r,h,glass)
+		if vessel!=null:
+			var candidate=LABWARE.inner_profile(kind,r,h)
+			if candidate.size()>=2:profile=candidate;rim_radius=LABWARE.rim_radius(kind,r);imported=true
+		else:
+			vessel=add_mesh(root,GEOM.lathe(outer,true,false),Vector3.ZERO,glass)
+			ring(root,rim_radius,Vector3(0,h,0),metal)
 	vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Ring support for round-bottom flasks, rather than a full flashing disc.
 	if kind==1:ring(root,r*.43,Vector3(0,.22,0),mat(Color("52616a"),.45))
-	var lm=VIS.liquid(Color(.55,.75,.82,.24))
-	var liquid=add_mesh(root,GEOM.lathe(profile,true,true),Vector3.ZERO,lm);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var lm=ShaderMaterial.new();lm.shader=LIQUID_SHADER;lm.render_priority=1
+	var liquid=add_mesh(root,ArrayMesh.new(),Vector3.ZERO,lm);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;liquid.hide()
 	var gas_material=VIS.liquid(Color(.29,.6,1.,.10))
-	var gas_mesh=add_mesh(root,GEOM.lathe(profile,true,true),Vector3.ZERO,gas_material);gas_mesh.hide()
-	var cap=cyl(root,outer[outer.size()-1].y*1.03,.09,Vector3(0,h+.045,0),mat(Color("303e4d"),.26));cap.hide()
+	var gas_mesh=add_mesh(root,GEOM.lathe(profile,true,true),Vector3.ZERO,gas_material)
+	if kind==4:
+		var core_gas=CylinderMesh.new();core_gas.top_radius=.081;core_gas.bottom_radius=.081;core_gas.height=2.74
+		gas_mesh.mesh=core_gas;gas_mesh.position=Vector3(0,.91,0);gas_mesh.basis=Basis(Quaternion(Vector3.UP,Vector3(1.,-.13,0.).normalized()))
+	gas_mesh.hide()
+	var cap=cyl(root,rim_radius*1.03,.09,Vector3(0,h+.045,0),mat(Color("303e4d"),.26));cap.hide()
+	var vent_base=cyl(root,.10,.03,Vector3(0,h+.098,0),mat(Color("141a23"),.5))
+	var plug=cyl(root,.075,.16,Vector3(0,h+.18,0),mat(Color("c49858"),.32))
+	var plug_knob=sphere(plug,.10,Vector3(0,.085,0),mat(Color("deab65"),.33))
+	var entry_arrow=make_flow_arrow(root);entry_arrow.hide()
+	var condense_arrow=make_flow_arrow(root,Color("3aa8ff"));condense_arrow.hide()
+	var condense_drip=sphere(root,.035,Vector3.ZERO,VIS.liquid(Color(.58,.8,.93,.6)));condense_drip.scale=Vector3(.65,1.3,.65);condense_drip.hide()
+	var motion_mesh=ImmediateMesh.new()
+	var motion_lines=add_mesh(root,motion_mesh,Vector3.ZERO,mat(Color("f22e32"),.35))
+	motion_lines.material_override.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	motion_lines.material_override.cull_mode=BaseMaterial3D.CULL_DISABLED
+	motion_lines.hide()
 	var heater_node=Node3D.new();root.add_child(heater_node)
 	box(heater_node,Vector3(r*2.30,.18,r*2.25),Vector3(0,.04,0),mat(Color("27333b"),.5))
 	cyl(heater_node,r*.96,.07,Vector3(0,.15,0),mat(Color("aba9a1"),.42))
@@ -218,14 +289,17 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var grid=MultiMesh.new();grid.transform_format=MultiMesh.TRANSFORM_3D;grid.use_colors=true;var voxel=BoxMesh.new();voxel.size=Vector3.ONE;grid.mesh=voxel;grid.instance_count=512;grid.visible_instance_count=0
 	var grid_node=MultiMeshInstance3D.new();grid_node.multimesh=grid;var gm=mat(Color.WHITE);gm.vertex_color_use_as_albedo=true;gm.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;gm.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;grid_node.material_override=gm;grid_node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(grid_node)
 	var ports=[]
-	var neck=float(outer[outer.size()-1].y);var offsets=[Vector3(-neck*.70,h+.10,0),Vector3(neck*.70,h+.10,0),Vector3(-r-.09,.70,0),Vector3(r+.09,.70,0)]
+	var neck=rim_radius;var side=GEOM.radius_at(profile,.70)*1.05+.03;var offsets=[Vector3(-neck*.70,h+.10,0),Vector3(neck*.70,h+.10,0),Vector3(-side,.70,0),Vector3(side,.70,0)]
 	if kind==4:offsets=[Vector3(-1.39,1.09,0),Vector3(1.39,.73,0),Vector3(-1.35,.55,0),Vector3(1.39,.44,0)]
 	for i in range(4):
 		var port=sphere(root,.115,offsets[i],mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
 	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;var sg=SphereMesh.new();sg.radius=.5;sg.height=1.;sg.radial_segments=12;sg.rings=6;sm.mesh=sg;sm.instance_count=32;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;root.add_child(solids)
 	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.46,0),.0065)
 	var read=text3(root,"",Vector3(0,h+.22,0),.0052);read.modulate=Color("b8d6e0")
-	nodes[id]={"root":root,"kind":kind,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"gas":gas_mesh,"cap":cap,"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	var ph_badge=text3(root,"",Vector3(0,h+.76,0),.0048);ph_badge.hide()
+	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+.92,0);root.add_child(ph_strip);ph_strip.hide()
+	var forms_label=text3(root,"",Vector3(0,h+1.12,0),.004);forms_label.hide()
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -253,6 +327,30 @@ func pick(screen:Vector2)->int:
 		var hit=AABB(p+Vector3(-r,0,-r),Vector3(2*r,float(n["height"])+.5,2*r)).intersects_ray(o,ray)
 		if hit is Vector3 and o.distance_to(hit)<closest:closest=o.distance_to(hit);best=id
 	return best
+func pick_vent(screen:Vector2)->int:
+	var closest=22.;var result=-1
+	for id in nodes:
+		var n=nodes[id]
+		if int(n["kind"])==4:continue
+		var d=camera.unproject_position(n["vent"].global_position).distance_to(screen)
+		if d<closest:closest=d;result=id
+	return result
+func begin_vent(id:int,point:Vector2):
+	vent_drag=id;vent_anchor=point;vent_shift=0.
+	if context_panel!=null:context_panel.hide()
+	choose_vessel(id)
+	message("Pull the stopper up to admit air; down to seal.")
+func move_vent(point:Vector2):
+	if vent_drag<0 or not nodes.has(vent_drag):return
+	vent_shift=vent_anchor.y-point.y
+	var n=nodes[vent_drag]
+	n["vent"].position.y=float(n["height"])+.18+clampf(vent_shift*.014,0.,.70)
+func finish_vent():
+	var id=vent_drag;vent_drag=-1
+	if not nodes.has(id):return
+	if vent_shift>=12.:world.closure(id,0);refresh_world(true);message("Air admitted through vent")
+	elif vent_shift<=-12.:world.closure(id,1);refresh_world(true);message("Vent sealed")
+	else:message("Drag the stopper up or down")
 func pick_port(screen:Vector2)->Vector2i:
 	var result=Vector2i(-1,-1);var distance=25.
 	for id in nodes:
@@ -262,7 +360,8 @@ func pick_port(screen:Vector2)->Vector2i:
 			if d<distance:distance=d;result=Vector2i(id,p)
 	return result
 func set_tool(value:int):
-	tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
+	if context_panel!=null:context_panel.hide()
+	pan_drag=false;vent_drag=-1;note_drag=-1;note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
 	if LabShell.compact_layout and value!=0:show_drawer(-1)
 	if grid_lines!=null:grid_lines.hide()
 	dragging=false
@@ -295,19 +394,39 @@ func _unhandled_input(event):
 			if placement>=0 or tool==1:set_tool(0)
 			return
 		if event.button_index==MOUSE_BUTTON_LEFT:
-			if not event.pressed:dragging=false;return
+			if not event.pressed:
+				if vent_drag>=0:finish_vent()
+				dragging=false;pan_drag=false;note_drag=-1;return
+			if tool==0 and placement<0 and note_placement<0:
+				var v=pick_vent(event.position)
+				if v>=0:begin_vent(v,event.position);return
 			world_tap(event.position,true);return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_RIGHT and tool==0:
 		orbit_delta(event.relative);return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_MIDDLE:
 		pivot-=camera.global_transform.basis.x*event.relative.x*.014*zoom/12.
 		var forward=camera.global_transform.basis.z;forward.y=0.;pivot+=forward.normalized()*event.relative.y*.014*zoom/12.;update_camera();return
+	if event is InputEventMouseMotion and vent_drag>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+		move_vent(event.position);return
+	if event is InputEventMouseMotion and note_drag>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+		move_note(event.position);return
+	if event is InputEventMouseMotion and pan_drag and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+		pan_at(event.position,event.relative);return
 	if event is InputEventMouseMotion and dragging and selected>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 		if event.position.distance_to(drag_anchor)<4.:return
+		if context_panel!=null:context_panel.hide()
 		var p=plane_point(event.position)+drag_offset
 		if valid_position(p,int(nodes[selected]["kind"]),selected):
 			nodes[selected]["root"].position=p;positions[selected]=p;refresh_links(false)
 func world_tap(pos:Vector2,from_mouse=false):
+	if note_placement>=0:
+		var point=snap(plane_point(pos))
+		var idx=note_placement;note_placement=-1
+		if idx==notes.size():
+			notes.append(PRESETS.note("Your note",point.x,point.z))
+			rebuild_notes();edit_note(idx)
+		elif idx<notes.size():notes[idx]["pos"]=point;rebuild_notes()
+		return
 	if placement>=0:
 		var p=snap(plane_point(pos))
 		if valid_position(p,placement):
@@ -315,43 +434,89 @@ func world_tap(pos:Vector2,from_mouse=false):
 		else:message("Choose a clear grid position")
 		return
 	if tool==1:connect_port(pick_port(pos));return
+	if tool==0:
+		var nh=note_hit(pos)
+		if nh.x>=0:
+			if nh.y==1:edit_note(nh.x)
+			elif nh.y==2:run_note(nh.x)
+			elif from_mouse:note_drag=nh.x;drag_offset=notes[nh.x]["pos"]-plane_point(pos)
+			return
 	var id=pick(pos)
 	if tool==2:
 		if id<0:return
 		if pour_source<0:pour_source=id;choose_vessel(id);message("Click destination vessel.");return
 		if pour_source==id:message("Choose a different vessel.");return
-		var origin=pour_source;set_tool(0);choose_vessel(origin);inspector_tabs.current_tab=2
-		for j in destinations.item_count:
-			if destinations.get_item_id(j)==id:destinations.select(j);break
-		update_transfer_preview();message("Choose transfer amount and confirm.")
-		if LabShell.compact_layout:show_drawer(2)
+		var origin=pour_source;open_transfer(origin,id)
 		return
 	choose_vessel(id)
+	if id>=0:show_context()
+	elif context_panel!=null:context_panel.hide()
 	if from_mouse:
-		dragging=id>=0;drag_anchor=pos
+		pan_drag=id<0;dragging=id>=0;drag_anchor=pos
 		if dragging:drag_offset=nodes[id]["root"].position-plane_point(pos)
 	return
 
-func pipe_segment(a:Vector3,b:Vector3,m:Material):
-	var delta=b-a
-	if delta.length()<.01:return
-	var n=cyl(pipes,.065,delta.length(),(a+b)*.5,m)
-	n.basis=Basis(Quaternion(Vector3.UP,delta.normalized()))
+func make_flow_arrow(parent:Node3D,color:Color=Color("f52238"))->Node3D:
+	var root=Node3D.new();parent.add_child(root)
+	var red=mat(color,.38);red.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	cyl(root,.017,.19,Vector3(0,-.055,0),red)
+	var cone=CylinderMesh.new();cone.top_radius=0.;cone.bottom_radius=.052;cone.height=.115;cone.radial_segments=12
+	add_mesh(root,cone,Vector3(0,.095,0),red)
+	return root
+func update_hose_motion(delta:float):
+	var links:PackedFloat32Array=world.links();var rates:PackedFloat32Array=world.link_flows()
+	for i in range(0,links.size(),5):
+		var a=int(links[i]);var pa=int(links[i+1]);var b=int(links[i+2]);var pb=int(links[i+3]);var key="%d:%d-%d:%d"%[a,pa,b,pb]
+		if not hose_nodes.has(key):continue
+		var n=hose_nodes[key];var idx=int(i/5)*2
+		var gas=pa<2;var flow=float(rates[idx if gas else idx+1])
+		# A manual sealed transfer is shown only while actual matter was accepted.
+		if not gas:
+			for j in flow_jobs:
+				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:flow+=float(j.get("accepted_rate",0.))
+				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:flow-=float(j.get("accepted_rate",0.))
+		var marker:Node3D=n["marker"]
+		marker.visible=view_layer==5 and absf(flow)>(.0001 if gas else .0003)
+		if not marker.visible:continue
+		var pts:PackedVector3Array=n["tube"].get_meta("hose_spine",PackedVector3Array())
+		if pts.size()<2:marker.hide();continue
+		var speed=.11+.35*log(1.+absf(flow)*(10. if gas else 20.))
+		if not paused:n["phase"]=fposmod(float(n["phase"])+delta*rate*speed*signf(flow),1.)
+		var pos=float(n["phase"])*float(pts.size()-1);var k=clampi(int(pos),0,pts.size()-2)
+		var direction=(pts[k+1]-pts[k]).normalized()*signf(flow)
+		marker.position=pts[k].lerp(pts[k+1],pos-float(k))+Vector3.UP*.09
+		marker.scale=Vector3.ONE*clampf(.55+log(1.+absf(flow)*(10. if gas else 20.))*.3,.55,1.5)
+		if direction.length_squared()>.001:marker.basis=Basis(Quaternion(Vector3.UP,direction))
+func port_axis(id:int,port:int)->Vector3:
+	if int(nodes[id]["kind"])==4:return Vector3.LEFT if port in [0,2] else Vector3.RIGHT
+	return Vector3.UP if port<2 else (Vector3.LEFT if port==2 else Vector3.RIGHT)
 func refresh_links(update_ui=true):
-	for child in pipes.get_children():pipes.remove_child(child);child.queue_free()
 	var links:PackedFloat32Array=world.links()
-	var old=-1
+	var old=-1;var keep={}
 	if link_select!=null and link_select.selected>=0:old=link_select.get_item_id(link_select.selected)
 	if update_ui and link_select!=null:link_select.clear()
 	for i in range(0,links.size(),5):
 		var a=int(links[i]);var pa=int(links[i+1]);var b=int(links[i+2]);var pb=int(links[i+3])
 		if not nodes.has(a) or not nodes.has(b):continue
+		var key="%d:%d-%d:%d"%[a,pa,b,pb];keep[key]=true
 		var start:Vector3=nodes[a]["ports"][pa].global_position;var end:Vector3=nodes[b]["ports"][pb].global_position
-		var tint=GAS if pa<2 else LIQUID;tint.a=.20;var m=VIS.glass(tint,.36)
-		var h=.45 if pa<2 else .30
-		var p1=start+Vector3.UP*h;var p2=end+Vector3.UP*h
-		pipe_segment(start,p1,m);pipe_segment(p1,p2,m);pipe_segment(p2,end,m)
-		if update_ui and link_select!=null:link_select.add_item("%s %d-%d"%["Gas" if pa<2 else "Liquid",a+1,b+1],i/5)
+		var da=port_axis(a,pa);var db=port_axis(b,pb)
+		if not hose_nodes.has(key):
+			var root=Node3D.new();pipes.add_child(root)
+			var tube=MeshInstance3D.new();root.add_child(tube)
+			var tint=GAS if pa<2 else LIQUID;tint.a=.22;tube.material_override=VIS.glass(tint,.45)
+			var fittings=mat(Color("779199"),.28)
+			var ca=HOSE.collar(root,start,da,fittings,.065);var cb=HOSE.collar(root,end,db,fittings,.065)
+			var drain=pa>=2 and (int(nodes[a]["kind"])==4 or int(nodes[b]["kind"])==4)
+			var marker=make_flow_arrow(root,Color("3aa8ff") if drain else Color("f52238"));marker.hide()
+			hose_nodes[key]={"root":root,"tube":tube,"a":ca,"b":cb,"marker":marker,"phase":0.}
+		var n=hose_nodes[key]
+		if HOSE.update_hose(n["tube"],start,end,da,db,.065):
+			n["a"].position=start+da*.04;n["a"].basis=Basis(Quaternion(Vector3.UP,da))
+			n["b"].position=end+db*.04;n["b"].basis=Basis(Quaternion(Vector3.UP,db))
+		if update_ui and link_select!=null:link_select.add_item("%s %d-%d"%["Gas" if pa<2 else "Liquid",a+1,b+1],int(i/5))
+	for key in hose_nodes.keys():
+		if not keep.has(key):hose_nodes[key]["root"].queue_free();hose_nodes.erase(key)
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
 	if update_ui:update_link_controls()
 func label(parent:Control,t:String,n=13,color=Color("dae8f1"))->Label:
@@ -371,15 +536,24 @@ func panel(parent:Control,rect:Vector4,anchor_right=false)->PanelContainer:
 	return p
 func build_ui():
 	var ui=CanvasLayer.new();add_child(ui);var canvas=LabShell.full_canvas(ui)
+	sticky_layer=Control.new();sticky_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);sticky_layer.mouse_filter=Control.MOUSE_FILTER_IGNORE;canvas.add_child(sticky_layer)
 	var left=panel(canvas,Vector4(10,66,266,-12));left_panel=left
 	var left_scroll=ScrollContainer.new();left_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;left.add_child(left_scroll)
 	var leftcol=VBoxContainer.new();leftcol.size_flags_horizontal=Control.SIZE_EXPAND_FILL;leftcol.size_flags_vertical=Control.SIZE_EXPAND_FILL;left_scroll.add_child(leftcol)
+	label(leftcol,"EXPERIMENTS",11,Color("92d3da"))
+	preset_select=option(leftcol,[])
+	for i in presets.size():preset_select.add_item(presets[i]["name"],i)
+	preset_select.tooltip_text="Load an editable prepared experiment"
+	preset_select.item_selected.connect(load_preset)
+	preset_select.select(active_preset)
 	palette_tabs=TabContainer.new();palette_tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL;leftcol.add_child(palette_tabs)
 	var parts=VBoxContainer.new();parts.name="Parts";palette_tabs.add_child(parts)
 	var part_grid=GridContainer.new();part_grid.columns=2;parts.add_child(part_grid)
 	for i in TYPES.size():
 		var b=button(part_grid,TYPES[i],begin_place.bind(i));b.icon=ICON.icon(PART_ICONS[i]);b.custom_minimum_size=Vector2(0,42.);b.tooltip_text="Place "+TYPES[i]+" on the bench"
 	parts.add_child(HSeparator.new())
+	button(parts,"+ Note",func():set_tool(0);note_placement=notes.size();show_drawer(-1);message("Tap a free place for the note"))
+	button(parts,"Reset view",reset_view).icon=ICON.icon("reset")
 	button(parts,"Connect",func():set_tool(1)).icon=ICON.icon("connect")
 	link_controls=VBoxContainer.new();parts.add_child(link_controls)
 	link_select=option(link_controls,[]);link_select.tooltip_text="Select a tube to configure or disconnect";link_select.item_selected.connect(func(_i):update_link_controls())
@@ -424,15 +598,22 @@ func build_ui():
 	reaction=CheckButton.new();reaction.text="Allow modeled reactions";reaction.button_pressed=true;r.add_child(reaction)
 	heater.toggled.connect(func(_v):equipment_changed());temperature.value_changed.connect(func(_v):equipment_changed());stirrer.toggled.connect(func(_v):equipment_changed());stir_power.value_changed.connect(func(_v):equipment_changed());reaction.toggled.connect(func(_v):equipment_changed())
 	button(r,"Composition",func():inspector_tabs.current_tab=1).icon=ICON.icon("molecule")
-	button(r,"Transfer",func():inspector_tabs.current_tab=2).icon=ICON.icon("transfer")
+	button(r,"Transfer",begin_pour).icon=ICON.icon("transfer")
 	button(r,"Remove",remove_selected).icon=ICON.icon("trash")
 	r=contents_tab
 	inventory=RichTextLabel.new();inventory.bbcode_enabled=true;inventory.custom_minimum_size.y=270.;inventory.add_theme_font_size_override("normal_font_size",12);inventory.scroll_active=true;r.add_child(inventory)
 	notice=label(r,"",11,Color("9db7c9"))
 	button(r,"Structural formulas",func():LabShell.toggle_molecules())
 	r=transfer_tab
-	label(r,"To vessel",12,Color("a9c6d5"))
+	button(r,"Choose destination",begin_pour).icon=ICON.icon("transfer")
+	transfer_dialog=ConfirmationDialog.new();transfer_dialog.title="Pour liquid";transfer_dialog.ok_button_text="Pour";transfer_dialog.max_size=Vector2i(420,420);add_child(transfer_dialog)
+	transfer_dialog.confirmed.connect(func():transfer_selected(transfer_mode.selected==1))
+	r=VBoxContainer.new();r.custom_minimum_size.x=285.;transfer_dialog.add_child(r)
+	label(r,"Destination",12,Color("a9c6d5"))
 	destinations=option(r,[]);destinations.tooltip_text="Destination vessel"
+	transfer_mode=option(r,["Open pour","Sealed tube"])
+	transfer_mode_hint=label(r,"",11,Color("a9c6d5"))
+	transfer_mode.item_selected.connect(func(_i):update_transfer_preview())
 	transfer_preview=label(r,"",11,Color("a9c6d5"))
 	transfer_amount=spin(r,0.,500.,.1,10.);transfer_amount.suffix=" mL"
 	transfer_slider=HSlider.new();transfer_slider.min_value=0.;transfer_slider.max_value=500.;transfer_slider.step=.1;transfer_slider.value=10.;r.add_child(transfer_slider)
@@ -441,8 +622,6 @@ func build_ui():
 	destinations.item_selected.connect(func(_i):update_transfer_preview())
 	var shortcuts=HBoxContainer.new();r.add_child(shortcuts)
 	button(shortcuts,"All",func():set_transfer_amount(transfer_all));button(shortcuts,"Fit",func():set_transfer_amount(transfer_fit))
-	var transfer=HBoxContainer.new();r.add_child(transfer)
-	button(transfer,"Open pour",func():transfer_selected(false));button(transfer,"Sealed tube",func():transfer_selected(true))
 	
 	var top=PanelContainer.new();toolbar_panel=top;canvas.add_child(top);top.offset_left=274.;top.anchor_right=1.;top.offset_right=-290.;top.offset_top=66.;top.offset_bottom=108.;top.add_theme_stylebox_override("panel",LabShell.panel_style(5.))
 	var tools=HBoxContainer.new();top.add_child(tools)
@@ -453,16 +632,17 @@ func build_ui():
 	var rates=option(tools,["1x","4x","8x"]);rate_box=rates;rates.item_selected.connect(func(i):rate=[1.,4.,8.][i])
 	var reset=button(tools,"Reset",func():reset_dialog.popup_centered());reset_button=reset;reset.icon=ICON.icon("reset")
 	reset.tooltip_text="Clear the whole workbench"
-	reset_dialog=ConfirmationDialog.new();reset_dialog.title="Reset laboratory?";reset_dialog.dialog_text="Remove all vessels, connections and material from this sandbox?";reset_dialog.confirmed.connect(reset_lab);add_child(reset_dialog)
+	reset_dialog=ConfirmationDialog.new();reset_dialog.title="Reset laboratory?";reset_dialog.dialog_text="Restore this experiment to its starting state?";reset_dialog.confirmed.connect(reset_lab);add_child(reset_dialog)
 	var status=PanelContainer.new();footer_panel=status;canvas.add_child(status);status.anchor_left=.5;status.anchor_right=.5;status.anchor_top=1.;status.anchor_bottom=1.;status.offset_left=-300.;status.offset_right=300.;status.offset_top=-145.;status.offset_bottom=-100.;status.add_theme_stylebox_override("panel",LabShell.panel_style(6.))
 	var footer=VBoxContainer.new();status.add_child(footer);feedback=label(footer,"",12,GREEN);legend=label(footer,"",11,Color("b6cada"))
 	mobile_dock=PanelContainer.new();canvas.add_child(mobile_dock);mobile_dock.anchor_right=1.;mobile_dock.anchor_top=1.;mobile_dock.anchor_bottom=1.;mobile_dock.offset_left=8.;mobile_dock.offset_right=-8.;mobile_dock.offset_top=-55.;mobile_dock.offset_bottom=-7.;mobile_dock.add_theme_stylebox_override("panel",LabShell.panel_style(4.))
 	var dock=HBoxContainer.new();mobile_dock.add_child(dock)
 	for i in range(3):
-		var b=button(dock,["Parts","Materials","Vessel"][i],toggle_drawer.bind(i));b.icon=ICON.icon(["flask","molecule","beaker"][i]);b.custom_minimum_size.y=38.
-	button(dock,"View",reset_view).icon=ICON.icon("reset")
+		var b=button(dock,["Parts","Chem","Vessel"][i],toggle_drawer.bind(i));b.icon=ICON.icon(["flask","molecule","beaker"][i]);b.custom_minimum_size.y=38.
+	var labs_button=button(dock,"Labs",func():show_drawer(0));labs_button.icon=ICON.icon("flask");labs_button.tooltip_text="Choose an experiment"
 	mobile_dock.hide()
-	set_tool(0);set_layer(0);update_link_controls()
+	build_context(canvas)
+	set_tool(0);set_layer(0);update_link_controls();build_note_dialog()
 func filter_materials():
 	if materials==null or categories==null:return
 	var list=CAT.names()
@@ -490,7 +670,10 @@ func dose_selected(remove:bool):
 		var v:float=world.molar_volume(selected_material)
 		if v<=0. or phase.selected!=0:message("mL only for registered liquids; choose mmol");return
 		q/=v
-	var accepted:float=world.take(selected,selected_material,phase.selected,q) if remove else world.dose(selected,selected_material,phase.selected,q)
+	if not remove:
+		start_dose(selected,selected_material,phase.selected,q)
+		return
+	var accepted:float=world.take(selected,selected_material,phase.selected,q)
 	message(("%s %.3f mmol "%["Removed" if remove else "Added",accepted])+selected_material if accepted>0. else "No amount accepted")
 	refresh_world(false)
 func choose_vessel(id:int):
@@ -502,31 +685,96 @@ func choose_vessel(id:int):
 func equipment_changed():
 	if ui_loading or selected<0:return
 	world.equipment(selected,heater.button_pressed,temperature.value,stir_power.value if stirrer.button_pressed else 0.,reaction.button_pressed)
+func build_context(canvas:Control):
+	context_panel=PanelContainer.new();canvas.add_child(context_panel);context_panel.add_theme_stylebox_override("panel",LabShell.panel_style(5.))
+	var c=VBoxContainer.new();context_panel.add_child(c)
+	var header=HBoxContainer.new();c.add_child(header)
+	context_title=label(header,"",12,GREEN);context_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var dismiss=button(header,"Close",func():context_panel.hide());dismiss.size_flags_horizontal=0
+	var g=GridContainer.new();g.columns=3;c.add_child(g)
+	for item in ["Pour","Add","Heat","Stir","Connect","Air","Inspect"]:
+		var b=button(g,item,context_action.bind(item));b.custom_minimum_size=Vector2(70.,38.);context_buttons[item]=b
+	context_panel.hide()
+func context_action(which:String):
+	if selected<0:return
+	context_panel.hide()
+	var d=row_for(selected)
+	match which:
+		"Pour":begin_pour()
+		"Add":
+			palette_tabs.current_tab=1;show_drawer(1)
+			message("Select a material and quantity")
+		"Heat":
+			world.equipment(selected,not bool(d["heat"]),75. if not bool(d["heat"]) else float(d["target"]),float(d["stir"]),d["react"]);refresh_world(true);show_drawer(2)
+		"Stir":
+			world.equipment(selected,bool(d["heat"]),float(d["target"]),0. if float(d["stir"])>0. else .8,d["react"]);refresh_world(true);set_layer(5)
+		"Connect":
+			set_tool(1)
+		"Air":set_atmosphere(1 if int(d["closure"])==0 else 0)
+		"Inspect":
+			inspector_tabs.current_tab=1;show_drawer(2)
+func show_context():
+	if context_panel==null or selected<0 or tool!=0:return
+	var d=row_for(selected)
+	if d.is_empty():return
+	context_title.text=str(d["title"])
+	context_buttons["Heat"].text="Stop heat" if d["heat"] else "Heat"
+	context_buttons["Stir"].text="Stop stir" if float(d["stir"])>0. else "Stir"
+	context_buttons["Air"].text="Seal" if int(d["closure"])==0 else "Admit air"
+	context_buttons["Pour"].disabled=float(d["liquid_ml"])<=.000001 or nodes.size()<2
+	context_panel.reset_size();context_panel.show();position_context()
+func position_context():
+	if context_panel==null or not context_panel.visible or selected<0 or not nodes.has(selected):return
+	context_panel.size=context_panel.get_combined_minimum_size()
+	var n=nodes[selected]
+	var w:Vector3=n["root"].position+Vector3.UP*(float(n["height"])+.22)
+	var point=camera.unproject_position(w);var vp=get_viewport().get_visible_rect().size
+	var lo=8. if LabShell.compact_layout else 278.
+	var hi=vp.x-8.-context_panel.size.x if LabShell.compact_layout else vp.x-292.-context_panel.size.x
+	context_panel.position=Vector2(clampf(point.x-context_panel.size.x*.5,lo,maxf(lo,hi)),clampf(point.y-context_panel.size.y-18.,115.,maxf(115.,vp.y-context_panel.size.y-110.)))
+func begin_pour():
+	if selected<0:message("Select a source vessel");return
+	if float(row_for(selected).get("liquid_ml",0.))<=.000001:message("Source has no liquid");return
+	var id=selected;set_tool(2);pour_source=id;message("Choose the destination vessel")
+func open_transfer(origin:int,destination:int):
+	set_tool(0);choose_vessel(origin)
+	for j in destinations.item_count:
+		if destinations.get_item_id(j)==destination:destinations.select(j);break
+	transfer_mode.select(0)
+	update_transfer_preview()
+	set_transfer_amount(minf(10.,transfer_fit))
+	transfer_dialog.title="Pour from "+str(row_for(origin).get("title","source"))
+	transfer_dialog.popup_centered(Vector2i(316,310))
 func set_transfer_amount(v:float):
 	transfer_amount.set_value_no_signal(v);transfer_slider.set_value_no_signal(v);update_transfer_preview()
 func update_transfer_preview():
-	if transfer_slider==null or transfer_preview==null:return
+	if transfer_slider==null or transfer_preview==null or transfer_mode==null:return
 	var a=row_for(selected)
 	var b=row_for(destinations.get_selected_id()) if destinations.selected>=0 else {}
+	var connected=not b.is_empty() and world.liquid_connected(selected,int(b.get("id",-1)))
+	transfer_mode.set_item_disabled(1,not connected)
+	if transfer_mode.selected==1 and not connected:transfer_mode.select(0)
+	var sealed=transfer_mode.selected==1
 	transfer_all=float(a.get("liquid_ml",0.))
-	transfer_fit=world.transfer_limit(selected,int(b.get("id",-1)),true) if not b.is_empty() else 0.
 	open_fit=world.transfer_limit(selected,int(b.get("id",-1)),false) if not b.is_empty() else 0.
+	transfer_fit=world.transfer_limit(selected,int(b.get("id",-1)),true) if sealed and connected else open_fit
+	transfer_mode_hint.text="Sealed tube available" if connected else "No liquid tube: open pour only"
+	if not sealed:transfer_mode_hint.text+=". Admits room air."
 	transfer_slider.max_value=maxf(.1,transfer_all);transfer_amount.max_value=maxf(.1,transfer_all)
 	var actual=minf(transfer_amount.value,transfer_fit)
-	transfer_preview.text="%.1f mL available · %.1f fits\nMove %.1f | %.1f remain"%[transfer_all,transfer_fit,actual,maxf(0.,transfer_all-actual)]
-	if absf(open_fit-transfer_fit)>.1:transfer_preview.text+="\nOpen fit %.1f mL"%open_fit
+	transfer_preview.text="Available %.1f mL | Fits %.1f mL\nPour %.1f mL | %.1f mL stays behind"%[transfer_all,transfer_fit,actual,maxf(0.,transfer_all-actual)]
+	transfer_dialog.get_ok_button().disabled=actual<=.000001
 func transfer_selected(sealed:bool):
 	if selected<0 or destinations.selected<0:message("Select origin and destination");return
 	var to=destinations.get_selected_id()
-	var accepted:float=world.pour(selected,to,transfer_amount.value,sealed)
-	message("Transferred %.2f mL"%accepted if accepted>0. else ("A matching liquid tube is required" if sealed else "No liquid or receiving capacity"))
-	refresh_world(true)
+	if sealed and not world.liquid_connected(selected,to):message("Connect a liquid tube first");return
+	start_pour(selected,to,minf(transfer_amount.value,transfer_fit),sealed)
 func message(t:String):
 	if feedback!=null:feedback.text=t
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
 	if layer_select!=null:layer_select.select(view_layer)
-	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Low pressure dark · high pressure cyan","Circulation amplitude (bulk)","Gas blue · liquid cyan · solid white"][view_layer]
+	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red arrows: relative motion; decay after stop","Gas blue · liquid cyan · solid white"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -543,7 +791,7 @@ func refresh_selection(reset:bool):
 	atmosphere_badge.text="OPEN · room air" if int(d["closure"])==0 else ("SEALED · evacuated" if float(d["pressure"])<.01 else "SEALED · internal gas")
 	heater.text="Cool" if int(d["kind"])==4 else "Heat"
 	var ph_text="--" if float(d["ph"])<0. else ("~" if d["ph_outside"] else "")+("%.2f"%d["ph"])
-	summary.text="Liquid %.1f / %.0f mL\nActual %.1f C   |   %.2f kPa\npH %s"%[d["volume"],float(d["capacity"])*.9,d["temperature"],d["pressure"],ph_text]
+	summary.text="Liquid %.1f / %.0f mL\nActual %.1f C   |   %.2f kPa\npH %s"%[d["liquid_ml"],float(d["capacity"])*.9,d["temperature"],d["pressure"],ph_text]
 	var names=d["names"];var amounts=d["amounts"];var t=""
 	for p in range(3):
 		var total=0.;var choices=[]
@@ -556,7 +804,7 @@ func refresh_selection(reset:bool):
 		for i in choices:
 			var fraction=float(amounts[i])/total
 			var percent=("%.2f%%"%(fraction*100.)) if fraction>=.0001 else ("%.1f ppm"%(fraction*1e6))
-			t+="  "+str(d["keys"][i])+"  "+percent+"\n"
+			t+="  "+("Water vapor" if p==2 and d["keys"][i]=="Water" else str(d["keys"][i]))+"  "+percent+"\n"
 	inventory.text=t if not t.is_empty() else "Empty (vacuum)"
 	notice.text=str(d["notice"]);notice.visible=not str(d["notice"]).begins_with("Bulk equilibrium")
 	if reset:
@@ -575,23 +823,40 @@ func refresh_world(rebuild=false):
 		var n=nodes[id];var h=float(n["height"]);var r=float(n["radius"])
 		var profile:PackedVector2Array=n["profile"]
 		var bottom=profile[0].x;var top=profile[profile.size()-1].x
-		var f=clampf(float(d["volume"])/float(d["capacity"]),0.,.90)
+		var f=clampf(float(d["liquid_ml"])/float(d["capacity"]),0.,.90)
 		var y=GEOM.level(profile,f);var height=maxf(.001,y-bottom)
 		n["level"]=y
-		if absf(float(n["last_fill"])-f)>.0005:
+		var visible_fill=f>.000001 and y>bottom+.00001
+		var previous_visible=float(n["drawn_fill"])>0.
+		# A transition from empty to even a tiny visible fill ALWAYS builds its tiny
+		# mesh first. No stale full mesh can be shown at the threshold.
+		if visible_fill!=previous_visible or (visible_fill and absf(float(n["drawn_fill"])-f)>.00015):
+			n["liquid"].mesh=GEOM.lathe(GEOM.interval(profile,bottom,y),true,true) if visible_fill else ArrayMesh.new()
+			n["drawn_fill"]=f if visible_fill else 0.
+		if absf(float(n["last_fill"])-f)>.00015:
 			n["last_fill"]=f
-			if f>.0001:n["liquid"].mesh=GEOM.lathe(GEOM.interval(profile,bottom,y),true,true)
-			n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
-		n["liquid"].visible=f>.0001
+			if int(n["kind"])!=4:n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
+		n["liquid"].visible=visible_fill
+		var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
+		pc=clampf(pc,0.,1.)
+		var gc=Color(.42,.73,.96).lerp(Color(.035,.12,.58),pc)
+		gc.a=.65*pc*pc
+		n["gas"].material_override.albedo_color=gc
 		n["gas"].visible=view_layer in [4,6] and float(d["pressure"])>.001
-		n["cap"].visible=int(d["closure"])!=0
+		n["cap"].visible=int(n["kind"])!=4
+		n["vent_base"].visible=int(n["kind"])!=4
+		n["vent"].visible=int(n["kind"])!=4
+		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
+		n["motion_lines"].visible=view_layer==5 and visible_fill and active_motion>.002 and int(n["kind"])!=4
+		if n["motion_lines"].visible and absf(float(n["motion_height"])-y)>.006:
+			n["motion_height"]=y;build_motion_lines(n,profile,bottom,y)
 		n["heater"].visible=d["heat"] or float(d["stir"])>0.
 		n["lamp"].visible=d["heat"]
 		n["heat_status"].text=("%.1f / %.0f C"%[d["temperature"],d["target"]]) if d["heat"] else ("STIR %.0f%%"%(float(d["stir"])*100.))
 		n["stir"].visible=float(d["stir"])>0. or float(d["swirl"])>.001
-		var color=Color(.59,.82,.89,.24)
+		var color=Color(.64,.85,.91,.37)
 		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
-		if view_layer==0 and keys.has("Bromothymol blue"):color=Color(.97,.78,.19,.68).lerp(Color(.12,.32,.88,.68),d["indicator"])
+		if view_layer in [0,5] and keys.has("Bromothymol blue"):color=indicator_color(float(d["ph"]));color.a=.72
 		elif view_layer==1:
 			var dominant="Water";var high=0.
 			for i in keys.size():
@@ -600,10 +865,16 @@ func refresh_world(rebuild=false):
 		elif view_layer==2 and float(d["ph"])>=0.:
 			var v=float(d["ph"])/14.;color=Color(.90,.26,.18,.74).lerp(Color(.28,.79,.38,.74),v*2.) if v<.5 else Color(.28,.79,.38,.74).lerp(Color(.14,.36,.95,.74),(v-.5)*2.)
 		elif view_layer==3:color=Color(.28,.55,.95,.65).lerp(Color(1.,.27,.10,.76),clampf((float(d["temperature"])-5.)/90.,0.,1.))
-		elif view_layer==5:color=Color(.27,.38,.48,.52).lerp(Color(.20,1.,.68,.72),clampf(float(d["swirl"]),0.,1.))
+		elif view_layer==5:color=Color(.64,.85,.91,.37)
 		elif view_layer==6:color=Color(.23,.76,.85,.65)
-		n["fluid_mat"].albedo_color=color
-		var show_field=(view_layer in [1,2] or (view_layer==0 and keys.has("Bromothymol blue"))) and f>.0001
+		var fm:ShaderMaterial=n["fluid_mat"]
+		fm.set_shader_parameter("base_tint",color)
+		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",y)
+		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
+		var real_field=view_layer in [0,5] and keys.has("Bromothymol blue") and visible_fill and int(n["kind"])!=4
+		fm.set_shader_parameter("field_active",real_field)
+		if real_field:update_liquid_field(id,n,profile,bottom,y)
+		var show_field=(view_layer in [1,2]) and f>.0001
 		var grid:MultiMesh=n["grid"];grid.visible_instance_count=0
 		if show_field:
 			var samples:PackedFloat32Array=world.field(id)
@@ -618,9 +889,10 @@ func refresh_world(rebuild=false):
 					if view_layer==0:shade=Color(.96,.78,.18,.44).lerp(Color(.12,.33,.86,.44),1./(1.+pow(10.,7.1-phv)))
 					else:shade=Color(.91,.22,.18,.83).lerp(Color(.25,.80,.40,.83),phv/7.) if phv<7. else Color(.25,.80,.40,.83).lerp(Color(.12,.39,.96,.83),(phv-7.)/7.)
 				grid.set_instance_transform(i,Transform3D(Basis.from_scale(size),pos));grid.set_instance_color(i,shade)
-		n["liquid"].visible=f>.0001 and not show_field
+		n["liquid"].visible=visible_fill
+		update_ph_badge(n,d,keys)
 		if int(n["kind"])==4:
-			n["liquid"].hide();n["gas"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
+			n["liquid"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
 			var c:MeshInstance3D=n["condensate"];c.visible=f>.00001
 			c.scale.y=clampf(f*2.5,.02,2.3)
 		n["read"].text=("%.1f C"%d["temperature"] if view_layer==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if view_layer==4 else ("pH %.2f"%d["ph"] if view_layer==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
@@ -641,8 +913,98 @@ func refresh_world(rebuild=false):
 	refresh_selection(rebuild)
 	if rebuild:refresh_links()
 	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | 8^3 local tracer grids"%nodes.size(),last_tick,0. if paused else rate,world.time())
+func indicator_color(ph:float)->Color:
+	var v=1./(1.+pow(10.,7.1-ph))
+	return Color(.94,.72,.035,1.).lerp(Color(.04,.44,.10,1.),2.*v) if v<.5 else Color(.04,.44,.10,1.).lerp(Color(.018,.065,.50,1.),2.*v-1.)
+func ph_color(value:float)->Color:
+	return Color(.9,.22,.11).lerp(Color(.12,.72,.35),value/7.) if value<7. else Color(.12,.72,.35).lerp(Color(.1,.3,.92),clampf((value-7.)/7.,0.,1.))
+func build_motion_lines(n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
+	var motion:ImmediateMesh=n["motion_lines"].mesh
+	motion.clear_surfaces();motion.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for line in 3:
+		var y=lerpf(bottom,top,.24+float(line)*.24)
+		var radius=GEOM.radius_at(profile,y)*(.53+.09*float(line))
+		var a0=float(line)*TAU/3.;var span=1.65
+		var width=minf(.023,radius*.18)
+		for j in 20:
+			var a=a0+span*float(j)/20.;var b=a0+span*float(j+1)/20.
+			var inner=radius-width;var outer=radius+width
+			var a1=Vector3(cos(a)*inner,y,sin(a)*inner);var a2=Vector3(cos(a)*outer,y,sin(a)*outer)
+			var b1=Vector3(cos(b)*inner,y,sin(b)*inner);var b2=Vector3(cos(b)*outer,y,sin(b)*outer)
+			for v in [a1,a2,b1,b1,a2,b2]:motion.surface_add_vertex(v)
+		var at=a0+span
+		var tip=at+.23
+		motion.surface_add_vertex(Vector3(cos(at)*(radius-width*3.5),y,sin(at)*(radius-width*3.5)))
+		motion.surface_add_vertex(Vector3(cos(at)*(radius+width*3.5),y,sin(at)*(radius+width*3.5)))
+		motion.surface_add_vertex(Vector3(cos(tip)*radius,y,sin(tip)*radius))
+	motion.surface_end()
+func update_condensing(n:Dictionary,d:Dictionary,dt:float):
+	# Illustrative wall deposition direction; a bulk condensation solver is
+	# not a spatial wall-film CFD model. The real net rate controls visibility.
+	var amount=maxf(0.,float(d.get("condensing",0.)))
+	var arrow:Node3D=n["condense_arrow"];var drop:Node3D=n["condense_drip"]
+	arrow.visible=view_layer==5 and amount>.0001
+	drop.visible=view_layer==0 and amount>.0001
+	if not arrow.visible and not drop.visible:return
+	if not paused:n["condense_phase"]=fposmod(float(n["condense_phase"])+dt*rate*(.11+.42*log(1.+amount*20.)),1.)
+	var t=float(n["condense_phase"]);var p:Vector3;var direction:Vector3
+	if int(n["kind"])==4:
+		p=Vector3(lerpf(-1.1,1.1,t),lerpf(1.05,.77,t)-.08,0.)
+		direction=Vector3(1.,-.13,0.).normalized()
+	else:
+		var profile:PackedVector2Array=n["profile"];var y=lerpf(float(n["height"])*.84,maxf(float(n["level"]),profile[0].x)+.035,t)
+		var r=GEOM.radius_at(profile,y)*.92
+		p=Vector3(r*.65,y,r*.68);direction=Vector3.DOWN
+	arrow.position=p;arrow.basis=Basis(Quaternion(Vector3.UP,direction));drop.position=p
+	arrow.scale=Vector3.ONE*clampf(.55+log(1.+amount*30.)*.35,.55,1.6)
+func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
+	var ph=float(d.get("ph",-1.))
+	var show=ph>=0. and (keys.has("Bromothymol blue") or keys.has("Glycine") or view_layer==2)
+	n["ph_badge"].visible=show;n["ph_strip"].visible=show
+	n["forms_label"].hide()
+	if not show:return
+	n["ph_badge"].text=("pH ~%.2f" if d.get("ph_outside",false) else "pH %.2f")%ph
+	n["ph_badge"].modulate=Color("e5f4ff")
+	var mark=clampi(int(roundf(ph*127./14.)),0,127)
+	if int(n["ph_mark"])!=mark:
+		n["ph_mark"]=mark
+		var im=Image.create(128,12,false,Image.FORMAT_RGBA8)
+		for x in 128:
+			for y in 12:
+				im.set_pixel(x,y,Color.WHITE if abs(x-mark)<=1 else (Color("172638") if y==0 or y==11 else ph_color(float(x)*14./127.)))
+		n["ph_strip"].texture=ImageTexture.create_from_image(im)
+	var forms:Dictionary=d.get("forms",{})
+	if forms.has("Glycine"):
+		var g:Dictionary=forms["Glycine"]
+		n["forms_label"].text="Glycine + %.0f%% | +/- %.0f%% | - %.0f%%"%[100.*g.get("Cation",0.),100.*g.get("Zwitterion",0.),100.*g.get("Anion",0.)]
+		n["forms_label"].show()
+func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
+	var slices:Array[Image]=[]
+	for z in 8:slices.append(Image.create(8,8,false,Image.FORMAT_RGBA8))
+	var samples:PackedFloat32Array=world.field(id)
+	for i in range(0,samples.size(),5):
+		var x=clampi(int((samples[i]+1.)*4.),0,7)
+		var y=clampi(int(samples[i+1]*8.),0,7)
+		var z=clampi(int((samples[i+2]+1.)*4.),0,7)
+		var ph=float(samples[i+3])
+		var c=indicator_color(ph);c.a=1.
+		slices[z].set_pixel(x,y,c)
+	var tex:ImageTexture3D=n["field_tex"]
+	if tex==null:
+		tex=ImageTexture3D.new();tex.create(Image.FORMAT_RGBA8,8,8,8,false,slices);n["field_tex"]=tex
+	else:tex.update(slices)
+	var profile_img=Image.create(64,1,false,Image.FORMAT_RF)
+	for x in 64:profile_img.set_pixel(x,0,Color(GEOM.radius_at(profile,lerpf(bottom,top,float(x)/63.)),0.,0.))
+	var radius:ImageTexture=n["radius_tex"]
+	if radius==null:radius=ImageTexture.create_from_image(profile_img);n["radius_tex"]=radius
+	else:radius.update(profile_img)
+	n["fluid_mat"].set_shader_parameter("field_tex",tex);n["fluid_mat"].set_shader_parameter("radius_tex",radius)
 func _process(delta:float):
 	if world==null:return
+	position_notes()
+	position_context()
+	if not paused:advance_flow(delta)
+	update_hose_motion(delta)
 	if placement>=0:
 		var p=snap(plane_point(get_viewport().get_mouse_position()));ghost.position=p+Vector3.UP*.025
 		ghost.material_override.albedo_color=Color(.33,.94,.65,.45) if valid_position(p,placement) else Color(.96,.30,.21,.55)
@@ -657,11 +1019,38 @@ func _process(delta:float):
 			var start=Time.get_ticks_usec();world.step(accumulator);last_tick=float(Time.get_ticks_usec()-start)/1000.;accumulator=0.
 	for id in nodes:
 		var d=row_for(id)
-		if not d.is_empty():nodes[id]["stir"].rotation.y+=delta*rate*float(d["swirl"])*12.
+		if not d.is_empty():
+			var n=nodes[id]
+			if not paused:
+				n["stir"].rotation.y+=delta*rate*float(d["swirl"])*12.
+				n["motion_lines"].rotation.y-=delta*rate*maxf(float(d["swirl"]),float(d["turnover"]))*2.2
+			if id!=vent_drag:
+				var pos:Vector3=n["vent"].position
+				var target=Vector3(.32,float(n["height"])+.22,0.) if int(d["closure"])==0 else Vector3(0,float(n["height"])+.18,0.)
+				n["vent"].position=pos.lerp(target,1.-exp(-delta*12.))
+			var flow=float(d.get("ambient_flow",0.))
+			for j in flow_jobs:
+				if int(j["target"])==id and not j.get("sealed",false):flow+=float(j.get("accepted_rate",0.))
+			var arrow:Node3D=n["entry_arrow"]
+			arrow.visible=view_layer==5 and absf(flow)>.0001 and int(n["kind"])!=4
+			if arrow.visible:
+				if not paused:n["entry_phase"]=fposmod(float(n["entry_phase"])+delta*rate*(.3+.3*log(1.+absf(flow))),1.)
+				arrow.position=Vector3(0,float(n["height"])+.8-.6*float(n["entry_phase"]) if flow>0. else float(n["height"])+.2+.6*float(n["entry_phase"]),0.)
+				arrow.basis=Basis(Quaternion(Vector3.UP,Vector3.DOWN if flow>0. else Vector3.UP))
+			update_condensing(n,d,delta)
 	refresh+=delta
 	if refresh>=.12:refresh=0.;refresh_world(false)
 func molecule_snapshots()->Array:
-	return rows
+	var result=rows.duplicate()
+	for d in rows:
+		var forms:Dictionary=d.get("forms",{})
+		if not forms.has("Glycine"):continue
+		var amount=0.
+		for i in d["keys"].size():
+			if d["keys"][i]=="Glycine" and int(d["phases"][i])==0:amount+=float(d["amounts"][i])
+		var g:Dictionary=forms["Glycine"]
+		result.append({"title":str(d["title"])+" - Glycine forms","names":["Glycine cation","Glycine zwitterion","Glycine anion"],"amounts":[amount*g.get("Cation",0.),amount*g.get("Zwitterion",0.),amount*g.get("Anion",0.)],"basis":"mmol (computed fractions of glycine; not additional matter)"})
+	return result
 func molecule_hover_slot()->int:
 	if LabShell.compact_layout:return -1
 	if get_viewport().gui_get_hovered_control()!=null or placement>=0:return -1
@@ -682,7 +1071,9 @@ func smoke():
 	ok=ok and moved>9.99 and float(db["volume"])>9. and float(db["pressure"])>0.
 	ok=ok and world.connect_ports(a,0,b,0)
 	world.step(.5);refresh_world(true)
-	choose_vessel(b);select_material("Sodium chloride");phase.select(1);unit.select(0);amount.value=80.;dose_selected(false);world.step(1.);refresh_world(true)
+	choose_vessel(b);select_material("Sodium chloride");phase.select(1);unit.select(0);amount.value=80.;dose_selected(false)
+	for j in 20:advance_flow(.05)
+	world.step(1.);refresh_world(true)
 	ok=ok and row_for(b)["keys"].has("Sodium chloride") and rows.size()==2
 	print("SANDBOX_SMOKE ",ok," moved=",moved," receiver_kPa=",db["pressure"]," vessels=",rows.size()," links=",world.links().size()/5)
 	get_tree().quit(0 if ok else 2)
@@ -706,12 +1097,349 @@ func remove_selected():
 	if selected<0:return
 	var id=selected;world.remove_vessel(id);nodes[id]["root"].queue_free();nodes.erase(id);positions.erase(id);selected=-1;refresh_world(true);message("Vessel removed")
 func reset_lab():
+	load_preset(active_preset)
+func clear_lab():
+	for job in flow_jobs:
+		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
+	flow_jobs.clear()
+	notes.clear()
+	rebuild_notes()
 	for id in nodes:nodes[id]["root"].queue_free()
 	nodes.clear();positions.clear();rows.clear();selected=-1
 	world=ClassDB.instantiate("SandboxWorld");LabShell.sandbox_world=world;LabShell.sandbox_initialized=true
 	paused=false;play_button.icon=ICON.icon("pause");accumulator=0.;rate=1.;set_tool(0)
 	refresh_world(true);show_drawer(-1);message("Workbench cleared. Choose an item under Parts.")
 
+func load_preset(index:int):
+	if index<0 or index>=presets.size():return
+	active_preset=index;LabShell.sandbox_preset=index
+	clear_lab()
+	preset_select.select(index)
+	var spec:Dictionary=presets[index]
+	var ids:Array=[]
+	for v in spec["vessels"]:
+		var id=place_vessel(v["kind"],v["pos"])
+		ids.append(id)
+		if id>=0 and v.get("water",0.)>0.:
+			world.dose(id,"Water",0,float(v["water"])/world.molar_volume("Water"))
+	for a in spec.get("setup",[]):
+		perform_action(a,ids,false)
+	for id in ids:
+		if id>=0:world.prepare_uniform(id)
+	for link in spec.get("links",[]):
+		world.connect_ports(ids[link[0]],link[1],ids[link[2]],link[3])
+	for n in spec.get("notes",[]):
+		var data:Dictionary=n.duplicate(true)
+		var point:Vector3=data["pos"];point.z=minf(4.4,point.z+1.25);data["pos"]=point
+		var a:Dictionary=data["action"]
+		if a.has("target"):a["target"]=ids[int(a["target"])]
+		notes.append(data)
+	rebuild_notes()
+	set_layer(5 if index==12 else (4 if index in [7,8] else 0))
+	refresh_world(true)
+	if not ids.is_empty():choose_vessel(ids[0])
+	if index!=0:message(spec["name"]+" • follow the note on the bench")
+	reset_view()
+	# A narrower field of view on phone still fits the assembled apparatus.
+	if ids.size()>=3:zoom=15.;update_camera()
+	show_drawer(-1)
+func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
+	var target=int(a.get("target",-1))
+	if not ids.is_empty():
+		if target<0 or target>=ids.size():return false
+		target=ids[target]
+	if not nodes.has(target):message("Choose an existing vessel");return false
+	match int(a.get("kind",0)):
+		1:
+			if animate:return start_dose(target,a["material"],int(a["phase"]),float(a["amount"]))
+			return world.dose(target,a["material"],int(a["phase"]),float(a["amount"]))>0.
+		2:
+			var d=row_for(target)
+			var ok:bool=world.equipment(target,a.get("heat",false),a.get("temperature",25.),a.get("stir",0.),d.get("react",true))
+			refresh_world(true);message("Equipment updated");return ok
+		3:
+			var ok:bool=world.closure(target,int(a.get("mode",0)))
+			refresh_world(true);message("Atmosphere updated");return ok
+	return false
+func build_note_dialog():
+	note_dialog=ConfirmationDialog.new();note_dialog.title="Edit lab note";note_dialog.ok_button_text="Save";add_child(note_dialog)
+	var content=VBoxContainer.new();content.custom_minimum_size=Vector2(285,0);note_dialog.add_child(content)
+	note_text=TextEdit.new();note_text.custom_minimum_size.y=65;note_text.wrap_mode=TextEdit.LINE_WRAPPING_BOUNDARY;content.add_child(note_text)
+	note_button_text=LineEdit.new();note_button_text.placeholder_text="Optional action label";note_button_text.max_length=28;content.add_child(note_button_text)
+	note_kind=option(content,["No action","Add substance","Set equipment","Open / seal"])
+	note_controls=VBoxContainer.new();content.add_child(note_controls)
+	note_target=option(note_controls,[])
+	note_material=option(note_controls,world_material_names())
+	note_dose_row=HBoxContainer.new();note_controls.add_child(note_dose_row)
+	note_phase=option(note_dose_row,["Liquid","Solid","Gas"])
+	note_amount=spin(note_dose_row,.0001,20000.,.001,1.)
+	note_units=option(note_dose_row,["mmol","mL"])
+	note_kind.item_selected.connect(func(_i):update_note_options())
+	var row=HBoxContainer.new();content.add_child(row)
+	button(row,"Move",func():note_dialog.hide();set_tool(0);note_placement=note_edit;show_drawer(-1);message("Tap a new note position"))
+	button(row,"Delete",func():
+		if note_edit>=0 and note_edit<notes.size():notes.remove_at(note_edit);rebuild_notes()
+		note_dialog.hide())
+	note_dialog.confirmed.connect(save_note)
+func world_material_names()->Array:
+	var names:Array=[]
+	for cat in CATEGORY.values():
+		for n in cat:
+			if not names.has(n):names.append(n)
+	names.sort()
+	return names
+func update_note_options():
+	note_controls.visible=note_kind.selected>0
+	note_dose_row.visible=note_kind.selected==1
+	note_material.visible=note_kind.selected==1
+func edit_note(idx:int):
+	if idx<0 or idx>=notes.size():return
+	note_edit=idx
+	var n:Dictionary=notes[idx];var a:Dictionary=n["action"]
+	note_text.text=n["text"];note_button_text.text=n["button"]
+	note_kind.select(int(a.get("kind",0)))
+	note_target.clear()
+	for d in rows:
+		note_target.add_item(d["title"],int(d["id"]))
+		if int(d["id"])==int(a.get("target",selected)):note_target.select(note_target.item_count-1)
+	for i in note_material.item_count:
+		if note_material.get_item_text(i)==a.get("material","Water"):note_material.select(i);break
+	note_amount.value=float(a.get("amount",1.));note_phase.select(int(a.get("phase",0)));note_units.select(0)
+	update_note_options();note_dialog.popup_centered(Vector2i(320,360))
+func save_note():
+	if note_edit<0 or note_edit>=notes.size():return
+	var n:Dictionary=notes[note_edit];var old:Dictionary=n["action"]
+	n["text"]=note_text.text.strip_edges().left(180);n["button"]=note_button_text.text.strip_edges();n["done"]=false
+	var kind=note_kind.selected
+	var a:Dictionary={}
+	if kind>0 and note_target.selected>=0:
+		a=old.duplicate() if kind==int(old.get("kind",0)) else {}
+		a["kind"]=kind;a["target"]=note_target.get_selected_id()
+		if kind==1:
+			a["material"]=note_material.get_item_text(note_material.selected);a["phase"]=note_phase.selected;a["amount"]=note_amount.value
+			if note_units.selected==1:
+				var v:float=world.molar_volume(a["material"])
+				if v<=0. or int(a["phase"])!=0:message("Use mmol for this substance");return
+				a["amount"]=note_amount.value/v
+		if kind==2 and not a.has("stir"):a["stir"]=.8
+		if kind==3 and not a.has("mode"):a["mode"]=0
+	n["action"]=a
+	rebuild_notes()
+func rebuild_notes():
+	for v in note_visuals:
+		if is_instance_valid(v):v.queue_free()
+	for v in note_viewports:
+		if is_instance_valid(v):v.queue_free()
+	note_cards.clear();note_visuals.clear();note_viewports.clear();note_edits.clear();note_actions.clear()
+	if sticky_layer==null:return
+	for i in notes.size():
+		var n:Dictionary=notes[i]
+		var sub=SubViewport.new();sub.transparent_bg=true;sub.size=Vector2i(220,140);sub.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(sub)
+		var c=PanelContainer.new();c.custom_minimum_size=Vector2(216,0);sub.add_child(c)
+		var style=StyleBoxFlat.new();style.bg_color=Color("e9dba1");style.border_color=Color("b4a16f");style.set_border_width_all(2);style.set_corner_radius_all(4);style.set_content_margin_all(7.)
+		c.add_theme_stylebox_override("panel",style)
+		var col=VBoxContainer.new();c.add_child(col)
+		var row=HBoxContainer.new();col.add_child(row)
+		var title=label(row,"NOTE "+str(i+1),11,Color("5b5036"));title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var edit=button(row,"...",edit_note.bind(i));edit.size_flags_horizontal=0;edit.custom_minimum_size=Vector2(32,28)
+		var t=label(col,n["text"],15,Color("30291c"));t.custom_minimum_size.x=195.
+		var action:Button=null
+		if not n["action"].is_empty():
+			action=button(col,"Done" if n["done"] else ("Adding..." if n.get("running",false) else (n["button"] if not n["button"].is_empty() else "Run action")),run_note.bind(i))
+			action.disabled=bool(n["done"] or n.get("running",false));action.custom_minimum_size.y=34.
+		var sprite=Sprite3D.new();sprite.texture=sub.get_texture();sprite.pixel_size=.007; sprite.billboard=BaseMaterial3D.BILLBOARD_ENABLED;sprite.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(sprite)
+		note_cards.append(c);note_visuals.append(sprite);note_viewports.append(sub);note_edits.append(edit);note_actions.append(action)
+		refresh_note_layout.call_deferred(i)
+	position_notes()
+func refresh_note_layout(idx:int):
+	if idx<0 or idx>=note_cards.size():return
+	var c:Control=note_cards[idx];var sub:SubViewport=note_viewports[idx]
+	if not is_instance_valid(c) or not is_instance_valid(sub):return
+	var h=maxi(85,int(ceil(c.get_combined_minimum_size().y)))
+	sub.size=Vector2i(216,h);c.size=Vector2(216,h);sub.render_target_update_mode=SubViewport.UPDATE_ONCE
+	position_notes()
+func position_notes():
+	for i in mini(notes.size(),note_visuals.size()):
+		var sprite:Sprite3D=note_visuals[i]
+		if not is_instance_valid(sprite):continue
+		sprite.position=notes[i]["pos"]+Vector3.UP*(float(note_viewports[i].size.y)*sprite.pixel_size*.5+.03)
+		sprite.visible=not LabShell.compact_layout or mobile_drawer<0
+func note_hit(screen:Vector2)->Vector2i:
+	if camera==null:return Vector2i(-1,-1)
+	var origin=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen)
+	var bx=camera.global_transform.basis.x;var by=camera.global_transform.basis.y;var normal=camera.global_transform.basis.z
+	var best=INF;var result=Vector2i(-1,-1)
+	for i in note_visuals.size():
+		var sprite:Sprite3D=note_visuals[i]
+		if not is_instance_valid(sprite) or not sprite.visible:continue
+		var center=sprite.global_position;var denom=normal.dot(ray)
+		if absf(denom)<.00001:continue
+		var dist=normal.dot(center-origin)/denom
+		if dist<=0. or dist>=best:continue
+		var rel=origin+ray*dist-center
+		var size=Vector2(note_viewports[i].size);var pt=Vector2(rel.dot(bx),-rel.dot(by))/sprite.pixel_size+size*.5
+		if not Rect2(Vector2.ZERO,size).has_point(pt):continue
+		var region=0
+		if note_edits[i].get_global_rect().has_point(pt):region=1
+		elif is_instance_valid(note_actions[i]) and note_actions[i].get_global_rect().has_point(pt):region=2
+		best=dist;result=Vector2i(i,region)
+	return result
+func move_note(pos:Vector2):
+	if note_drag<0 or note_drag>=notes.size():return
+	var p=plane_point(pos)+drag_offset
+	p.x=clampf(p.x,-7.5,7.5);p.z=clampf(p.z,-4.7,4.7);p.y=0.
+	notes[note_drag]["pos"]=p;position_notes()
+func run_note(idx:int):
+	if idx<0 or idx>=notes.size() or notes[idx]["done"]:return
+	if notes[idx].get("running",false):return
+	var before=flow_jobs.size()
+	if perform_action(notes[idx]["action"]):
+		if flow_jobs.size()>before:
+			flow_jobs[-1]["note"]=idx;notes[idx]["running"]=true
+		else:notes[idx]["done"]=true
+		rebuild_notes()
+func start_dose(id:int,name:String,p:int,q:float)->bool:
+	if not nodes.has(id) or q<=0. or not is_finite(q):return false
+	var visual:MeshInstance3D=null
+	if p!=2:
+		visual=sphere(self,.075,Vector3.ZERO,mat(Color("93d3ed") if p==0 else Color("ddd9c6"),.18))
+	flow_jobs.append({"target":id,"name":name,"phase":p,"requested":q,"accepted":0.,"time":0.,"visual":visual,"source":-1,"sealed":false})
+	message("Adding "+name+"…")
+	return true
+func start_pour(from:int,to:int,ml:float,sealed:bool):
+	if sealed and not world.liquid_connected(from,to):message("Connect a liquid tube first");return
+	var limit:float=world.transfer_limit(from,to,sealed)
+	var q=minf(ml,limit)
+	if q<=0.:message("No transfer available — check capacity or connection");return
+	var visual:MeshInstance3D=null
+	if not sealed:visual=sphere(self,.095,Vector3.ZERO,mat(Color("83c7e9"),.14))
+	flow_jobs.append({"target":to,"name":"liquid","phase":0,"requested":q,"accepted":0.,"time":0.,"visual":visual,"source":from,"sealed":sealed})
+	message("Transferring liquid…")
+func advance_flow(delta:float):
+	for i in range(flow_jobs.size()-1,-1,-1):
+		var j:Dictionary=flow_jobs[i];var id=int(j["target"]);var source=int(j["source"])
+		if not nodes.has(id) or (source>=0 and not nodes.has(source)):
+			if is_instance_valid(j["visual"]):j["visual"].queue_free()
+			flow_jobs.remove_at(i);continue
+		var old=float(j["time"]);var now=minf(1.,old+delta/.85)
+		j["time"]=now
+		var delivered=float(j.get("delivered",0.))
+		var desired=floorf(now*12.)/12.
+		if desired>delivered:
+			var q=float(j["requested"])*(desired-delivered)
+			var accepted:float=world.pour(source,id,q,j["sealed"]) if source>=0 else world.dose(id,j["name"],j["phase"],q)
+			j["accepted"]+=accepted;j["delivered"]=desired;j["accepted_rate"]=accepted/maxf((desired-delivered)*.85,.001)
+		var v:MeshInstance3D=j["visual"]
+		if is_instance_valid(v):
+			v.visible=float(j["accepted"])>0.
+			var n=nodes[id];var p:Vector3=n["root"].position
+			var end=p+Vector3.UP*maxf(.3,float(n["level"]))
+			var start=p+Vector3.UP*(float(n["height"])+.38)
+			if source>=0:start=nodes[source]["root"].position+Vector3.UP*(float(nodes[source]["height"])+.35)
+			var t=fmod(now*4.,1.);v.position=start.lerp(end,t)+Vector3.UP*(sin(PI*t)*.30 if source>=0 else 0.)
+			v.scale=Vector3(.83,1.6,.83) if int(j["phase"])==0 else Vector3.ONE
+		if now>=1.:
+			if is_instance_valid(v):v.queue_free()
+			var acc=float(j["accepted"])
+			message(("Transferred %.2f mL" if source>=0 else "Added %.3f mmol "+str(j["name"]))%acc if acc>0. else "Nothing transferred - check capacity or connection")
+			var note_idx=int(j.get("note",-1))
+			if note_idx>=0 and note_idx<notes.size():notes[note_idx]["running"]=false;notes[note_idx]["done"]=acc>0.;rebuild_notes()
+			flow_jobs.remove_at(i)
+func preset_smoke():
+	set_process(false)
+	var ok=true
+	for i in presets.size():
+		load_preset(i)
+		ok=ok and world.snapshots().size()==presets[i]["vessels"].size() and notes.size()==presets[i].get("notes",[]).size()
+		for j in notes.size():
+			if not notes[j]["action"].is_empty():run_note(j)
+		for step_idx in 20:advance_flow(.05);world.step(.05)
+		ok=ok and flow_jobs.is_empty()
+		var after=world.snapshots()
+		if i==1:ok=ok and float(after[0]["ph"])<6.
+		if i==2:ok=ok and float(after[0]["ph"])>7.
+		if i==6:ok=ok and float(after[0]["pressure"])>0.
+		if i==7:ok=ok and float(after[1]["pressure"])>0.
+		if i==12:ok=ok and float(after[0]["swirl"])>0.
+		reset_lab()
+		ok=ok and world.time()==0. and not paused
+		for n in notes:ok=ok and not n["done"]
+	print("SANDBOX_PRESETS ",ok," count=",presets.size())
+	get_tree().quit(0 if ok else 2)
+func review_smoke():
+	set_process(false)
+	var ok=true
+	for i in [1,2,3,6,9]:
+		load_preset(i)
+		var init=world.snapshots();var start=float(init[0]["ph"])
+		for j in notes.size():
+			if not notes[j]["action"].is_empty():run_note(j)
+		for j in 20:advance_flow(.05);world.step(.05)
+		for j in 80:world.step(.5)
+		refresh_world(true)
+		var after=float(rows[0]["ph"])
+		print("REVIEW_PH preset=",i," before=",start," after=",after)
+		if i in [1,3,6,9]:ok=ok and start>7.5 and after<6.
+		if i==2:ok=ok and start<6. and after>7.5
+		if i==3:ok=ok and absf(float(init[1]["ph"])-start)<.00001
+		ok=ok and nodes[0]["ph_badge"].visible
+	# All non-condenser glassware have correct tiny liquid geometry; condenser
+	# has its own horizontal collector without stale full-scale visibility.
+	for kind in 5:
+		load_preset(0);var id=place_vessel(kind,Vector3.ZERO)
+		var n=nodes[id]
+		if kind<4:ok=ok and bool(n["imported"])
+		ok=ok and not n["liquid"].visible
+		world.dose(id,"Water",0,.03/world.molar_volume("Water"));refresh_world(true)
+		if kind!=4:
+			var aabb:AABB=n["liquid"].mesh.get_aabb()
+			ok=ok and n["liquid"].visible and aabb.size.y<float(n["height"])*.20
+		world.take(id,"Water",0,20000.);refresh_world(true)
+		ok=ok and not n["liquid"].visible and n["liquid"].mesh.get_surface_count()==0
+	# Exact requested capacity transfer through the actual UI actions.
+	load_preset(11);choose_vessel(0);begin_pour()
+	world_tap(camera.unproject_position(nodes[1]["root"].position+Vector3.UP*.8),false)
+	ok=ok and transfer_dialog.visible and transfer_mode.selected==0 and transfer_mode.is_item_disabled(1)
+	set_transfer_amount(transfer_fit);var requested=transfer_fit
+	transfer_dialog.hide();transfer_selected(false)
+	for j in 20:advance_flow(.05)
+	refresh_world(true)
+	var received=float(row_for(1)["liquid_ml"]);var remains=float(row_for(0)["liquid_ml"])
+	print("REVIEW_TRANSFER ",requested," accepted=",received," remaining=",remains)
+	ok=ok and received>44.9 and received<=45.01 and absf(received+remains-180.)<.0001
+	# Motion reflects the scalar activity and remains visible after switch-off.
+	load_preset(12);run_note(0)
+	for j in 10:world.step(.1)
+	set_layer(5);refresh_world(true);ok=ok and nodes[0]["motion_lines"].visible
+	var before=float(row_for(0)["swirl"]);world.equipment(0,false,25.,0.,true);world.step(.5);refresh_world(false)
+	ok=ok and float(row_for(0)["swirl"])>0. and float(row_for(0)["swirl"])<before
+	print("SANDBOX_REVIEW ",ok)
+	get_tree().quit(0 if ok else 2)
+func review_preview():
+	set_process(false)
+	load_preset(1)
+	await get_tree().process_frame;await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img=get_viewport().get_texture().get_image();img.save_png(ProjectSettings.globalize_path("user://chemlab-review-before.png"))
+	var sprite:Sprite3D=note_visuals[0]
+	var r:Rect2=note_actions[0].get_global_rect()
+	var pt=r.get_center()-Vector2(note_viewports[0].size)*.5
+	var w=sprite.global_position+camera.global_transform.basis.x*pt.x*sprite.pixel_size-camera.global_transform.basis.y*pt.y*sprite.pixel_size
+	var pos=camera.unproject_position(w);var hit=note_hit(pos)
+	world_tap(pos,false)
+	for j in 20:advance_flow(.05);world.step(.05)
+	for j in 80:world.step(.25)
+	refresh_world(true)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-review-after.png"))
+	print("REVIEW_NOTE_HIT ",hit," done=",notes[0]["done"]," pH=",row_for(0)["ph"])
+	load_preset(11);choose_vessel(0);show_context()
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-review-context.png"))
+	begin_pour();world_tap(camera.unproject_position(nodes[1]["root"].position+Vector3.UP*.8),false)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-review-transfer.png"))
+	get_tree().quit(0 if hit==Vector2i(0,2) else 2)
 func shape_smoke():
 	set_process(false)
 	var pass_ok=true
@@ -722,7 +1450,7 @@ func shape_smoke():
 			var y=GEOM.level(p,f);var ratio=GEOM.volume_until(p,y)/total
 			pass_ok=pass_ok and absf(ratio-f)<.00001 and y<p[p.size()-1].x
 	var old_count=nodes.size()
-	reset_lab()
+	load_preset(0)
 	pass_ok=pass_ok and old_count>0 and nodes.is_empty() and world.snapshots().is_empty() and world.links().is_empty()
 	print("SANDBOX_SHAPE_RESET ",pass_ok," old=",old_count," new=",nodes.size())
 	get_tree().quit(0 if pass_ok else 2)
@@ -761,6 +1489,9 @@ func pan_at(pos:Vector2,delta:Vector2):
 	update_camera()
 func world_area(pos:Vector2)->bool:
 	if LabShell.pointer_over_shell(pos):return false
+	if note_dialog!=null and note_dialog.visible:return false
+	if transfer_dialog!=null and transfer_dialog.visible:return false
+	if context_panel!=null and context_panel.visible and context_panel.get_global_rect().has_point(pos):return false
 	for p in [left_panel,right_panel,toolbar_panel,footer_panel,mobile_dock,reset_dialog]:
 		if p is Control and p.visible and p.get_global_rect().has_point(pos):return false
 	return not reset_dialog.visible
@@ -783,27 +1514,43 @@ func _input(event):
 func handle_gesture(action:Dictionary):
 	match action.get("kind",""):
 		"begin":
-			touch_move_id=pick(action["position"])
+			var point:Vector2=action["position"]
+			if tool==0 and placement<0 and note_placement<0:
+				var v=pick_vent(point)
+				if v>=0:begin_vent(v,point);return
+				var nh=note_hit(point)
+				if nh.x>=0:
+					note_drag=nh.x if nh.y==0 else -1
+					if note_drag>=0:drag_offset=notes[note_drag]["pos"]-plane_point(point)
+					touch_move_id=-1;return
+			touch_move_id=pick(point)
 			if touch_move_id!=selected or tool!=0 or placement>=0:touch_move_id=-1
 			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
 		"multi_begin","multi_end":
-			touch_move_id=-1;dragging=false
+			touch_move_id=-1;dragging=false;note_drag=-1;vent_drag=-1
 		"drag":
+			if vent_drag>=0:move_vent(action["position"]);return
+			if note_drag>=0:move_note(action["position"]);return
 			if touch_move_id>=0 and not action.get("from_multi",false):
 				var p=plane_point(action["position"])+drag_offset
 				if valid_position(p,int(nodes[touch_move_id]["kind"]),touch_move_id):
 					nodes[touch_move_id]["root"].position=p;positions[touch_move_id]=p;refresh_links(false)
-			else:orbit_delta(action["delta"])
+			else:pan_at(action["position"],action["delta"])
 		"pinch":
 			pan_at(action["position"],action["delta"]);zoom_at(action["position"],action["factor"])
 		"tap":
+			if vent_drag>=0:finish_vent();return
+			note_drag=-1
 			world_tap(action["position"],false);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap Vessel for controls")
-		"end":touch_move_id=-1
+		"end":
+			if vent_drag>=0:finish_vent()
+			note_drag=-1;touch_move_id=-1
 func toggle_drawer(which:int):
 	show_drawer(-1 if mobile_drawer==which else which)
 func show_drawer(which:int):
 	mobile_drawer=which
+	if context_panel!=null:context_panel.hide()
 	if not LabShell.compact_layout:return
 	left_panel.visible=which in [0,1]
 	right_panel.visible=which==2
@@ -812,7 +1559,7 @@ func show_drawer(which:int):
 func apply_compact(on:bool):
 	if left_panel==null:return
 	mobile_dock.visible=on;mobile_drawer=-1;footer_panel.show()
-	gesture_help.text="1 finger: orbit · 2 fingers: pan / pinch" if on else "Right drag: orbit · middle drag: pan"
+	gesture_help.text="1 finger: pan · 2 fingers: pan / pinch" if on else "Right drag: orbit · middle drag: pan"
 	if on:
 		left_panel.anchor_left=0.;left_panel.anchor_right=1.;left_panel.offset_left=8.;left_panel.offset_right=-8.;left_panel.offset_top=115.;left_panel.offset_bottom=-60.
 		right_panel.anchor_left=0.;right_panel.anchor_right=1.;right_panel.offset_left=8.;right_panel.offset_right=-8.;right_panel.offset_top=115.;right_panel.offset_bottom=-60.
