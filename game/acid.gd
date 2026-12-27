@@ -17,6 +17,7 @@ var resident_active=false
 var resident_height=0
 var resident_steps=0
 var resident_replay:Array[Vector2]=[]
+var flow_temperature=25.
 var resident_readbacks=0
 var backend_label="CPU reference"
 const VOLUME_SHADER=preload("res://shaders/lab_chemistry_volume.gdshader")
@@ -84,6 +85,8 @@ func _ready():
 	if "--liquid-gpu-smoke" in args:
 		run_gpu_comparison()
 		return
+	if "--liquid-inertia-smoke" in args:
+		flow_memory_smoke();return
 	if "--liquid-full-gpu-smoke" in args or "--liquid-still-pellet-smoke" in args:
 		run_full_gpu_comparison("--liquid-still-pellet-smoke" in args)
 		return
@@ -205,7 +208,7 @@ func build_ui():
 	dosing_z.tooltip_text="Z grid coordinate of virtual addition point."
 	ab.tooltip_text="Introduce virtual dilute H2SO4 stock; sulfur species are counted in total sulfate."
 	wb.tooltip_text="Add virtual solvent water at the selected point."
-	stir_toggle.tooltip_text="Enable the modeled mixing transport, independent of molecular diffusion."
+	stir_toggle.tooltip_text="Drive circulation. After stopping, residual swirl and return flow decay; molecular diffusion remains active."
 	stir_level.tooltip_text="Relative strength of modeled mixing."
 	mode.tooltip_text="Choose which modeled field to color; the liquid itself need not have that color."
 	speed.tooltip_text="Target simulation speed; actual speed appears in Live readings."
@@ -240,8 +243,9 @@ func _process(delta:float):
 		else:
 			var begin=Time.get_ticks_usec()
 			while wait_remaining>0. and Time.get_ticks_usec()-begin<8500:
-				var advanced:float=world.passive_step(wait_remaining)
-				if advanced<=0.:world.step(DT,0.);advanced=DT
+				var advanced:float=0.
+				if world.flow_state().length_squared()==0.:advanced=world.passive_step(wait_remaining)
+				if advanced<=0.:step_world(DT,0.);advanced=DT
 				backend_label="CPU settled time-lapse"
 				wait_remaining=maxf(0.,wait_remaining-advanced);sim_elapsed+=advanced;rate_steps+=advanced;frame_sim+=advanced
 	elif not paused:
@@ -268,6 +272,7 @@ func update_visuals():
 	flush_resident(false)
 	var s:PackedFloat32Array=world.stats()
 	if s.size()<8:return
+	flow_temperature=s[3]
 	surface_mesh.visible=mode.selected==0
 	# Mean free-surface height calculated from accepted volume / discrete beaker area.
 	surface_height=clampf(s[0]/(1264.*pow(.25,3.))*CELL,0.,NY*CELL)
@@ -276,6 +281,8 @@ func update_visuals():
 	stats_label.text="Vol %.2f mL | sulfate %.4f mmol\nSodium %.4f | solid %.4f mmol\nMixed pH %.3f (pred.)\nT %.3f C | peak %.3f C\nHeat %+.4f J | SD %.5f M"%[s[0],s[1],base[0],base[1],s[2],s[3],s[4],s[6],s[7]]
 	time_label.text="%s | %.2f ms/tick\n2.50 mm cells | Time %.1f s\nActual %.2fx | %d FPS"%[backend_label,tick_ms,s[5],achieved,Engine.get_frames_per_second()]
 	LabShell.report_solver(self,backend_label,"48×40×48 | 2.5 mm | Δt 50 ms",tick_ms,achieved,s[5])
+	var motion:Vector2=world.flow_state()
+	time_label.text+="\nFlow: %.0f%% swirl | %.0f%% return"%[motion.x*100.,motion.y*100.]
 	if wait_remaining>0.:time_label.text+="\nWaiting: %.0f model s remaining"%wait_remaining
 	var show_btb:bool=mode.selected==4
 	var fields:PackedFloat32Array=world.visual_fields(show_btb)
@@ -294,7 +301,7 @@ func update_visuals():
 	for i in count:
 		var j=i*4;var p=CENTER+Vector3((solid[j]+.5-NX*.5)*CELL,(solid[j+1]+.5)*CELL,(solid[j+2]+.5-NX*.5)*CELL);var size=.245*pow(clampf(solid[j+3],0.,1.),1./3.);pellets.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p))
 func reset_experiment():
-	resident_active=false;resident_steps=0;resident_replay.clear();world.reset();sim_elapsed=0.;wait_remaining=0.;accumulator=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
+	resident_active=false;resident_steps=0;resident_replay.clear();world.reset();flow_temperature=25.;sim_elapsed=0.;wait_remaining=0.;accumulator=0.;stir_toggle.button_pressed=false;live_probe.reset();update_visuals()
 func capture_preview():
 	await get_tree().create_timer(3.0).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-acid-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("ACID_PREVIEW ",path," error=",result);get_tree().quit(result)
 
@@ -352,7 +359,8 @@ func step_world(dt:float,stir:float):
 		if resident_batch(1,stir):return
 		gpu_enabled=false;flush_resident(true)
 	backend_label="CPU reference"
-	world.step(dt,stir)
+	var flow:PackedFloat32Array=world.flow_batch(dt,stir,flow_temperature,1)
+	world.step_flow(dt,flow[0],flow[1])
 func run_gpu_comparison():
 	if not gpu_available:print("LIQUID_GPU_UNAVAILABLE");get_tree().quit(2);return
 	var cpu=ClassDB.instantiate("AcidWorld")
@@ -388,8 +396,10 @@ func resident_batch(batches:int,stir:float=0.)->bool:
 		resident_active=true
 	var plan:PackedFloat32Array=world.transport_plan(DT)
 	if plan.size()!=2:return false
-	gpu.advance(plan[1],int(plan[0]),resident_height,batches,true,stir)
-	resident_steps+=batches;resident_replay.append(Vector2(float(batches),stir));gpu_batches+=batches;backend_label="GPU simulation | CPU readout"
+	var flows:PackedFloat32Array=world.flow_batch(DT,stir,flow_temperature,batches)
+	gpu.advance(plan[1],int(plan[0]),resident_height,batches,true,stir,flows)
+	for i in batches:resident_replay.append(Vector2(flows[i*2],flows[i*2+1]))
+	resident_steps+=batches;gpu_batches+=batches;backend_label="GPU simulation | CPU readout"
 	return true
 func flush_resident(release:bool):
 	if not resident_active:return
@@ -402,7 +412,7 @@ func flush_resident(release:bool):
 			# pending ticks with the reference. Never skip model time.
 			print("LIQUID_RESIDENT_FALLBACK replay_ticks=",resident_steps)
 			for job in resident_replay:
-				for i in int(job.x):world.step(DT,job.y)
+				world.step_flow(DT,job.x,job.y)
 			release=true;gpu_resident_supported=false;gpu_enabled=false;backend_label="CPU checkpoint fallback"
 		resident_steps=0;resident_replay.clear()
 	if release:resident_active=false
@@ -519,3 +529,29 @@ func molecule_snapshots()->Array:
 	return [{"title":"Dissolved solute ledger","names":["Sulfate family (total)","Sodium ion"],"keys":["Sulfate","Sodium"],"amounts":[s[1],b[0]],"basis":"mmol · solute totals; sulfate protonation not resolved here"},
 	{"title":"Solid phase","names":["Sodium hydroxide"],"amounts":[b[1]],"basis":"mmol · remaining undissolved granules"},
 	{"title":"Solvent","names":["Water"],"amounts":[s[0]],"basis":"mL · water volume"}]
+
+
+func flow_memory_smoke():
+	if not gpu_available:print("FLOW_GPU_UNAVAILABLE");get_tree().quit(2);return
+	var cpu=ClassDB.instantiate("AcidWorld")
+	var device=ClassDB.instantiate("AcidWorld")
+	for w in [cpu,device]:w.add_acid(10.,15,24);w.add_base_pellet(25.,24,24)
+	var h:int=device.transport_height()
+	var plan:PackedFloat32Array=device.transport_plan(DT)
+	if not gpu.upload(device.transport_fields(h),h,device.transport_pellets()):get_tree().quit(2);return
+	var last=Vector2.ZERO;var cutoff=Vector2.ZERO;var ok=true
+	for i in range(20):
+		var drive=1. if i==0 else 0.
+		var a:PackedFloat32Array=cpu.flow_batch(DT,drive,25.,4)
+		var b:PackedFloat32Array=device.flow_batch(DT,drive,25.,4)
+		for j in range(4):cpu.step_flow(DT,a[2*j],a[2*j+1])
+		gpu.advance(plan[1],int(plan[0]),h,4,true,drive,b)
+		if not device.apply_full_resident(gpu.readback(h),gpu.readback_pellets(),DT*4.):print("FLOW_CHECKPOINT_REJECT ",i);get_tree().quit(2);return
+		last=device.flow_state()
+		if i==0:cutoff=last
+	var af:PackedFloat32Array=cpu.fields();var bf:PackedFloat32Array=device.fields();var max_ph=0.
+	for i in range(0,af.size(),4):
+		if af[i]>.01 and bf[i]>.01:max_ph=maxf(max_ph,absf(af[i+2]-bf[i+2]))
+	ok=cutoff.x>0. and cutoff.y>0. and last.x>0. and last.x<cutoff.x and last.y>0. and last.y<cutoff.y and max_ph<.05 and cpu.flow_state().distance_to(last)<.000001
+	print("FLOW_MEMORY_PARITY ",ok," switch_off=",cutoff," after_3.8s=",last," max_pH_error=",max_ph)
+	get_tree().quit(0 if ok else 2)

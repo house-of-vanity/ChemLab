@@ -29,7 +29,19 @@ void move_sodium(inout Cell a,inout Cell b,float want){
 }
 float mobility(float t){
  t=clamp(t,0.0,100.0);int lo=int(floor(t)),hi=min(lo+1,100);
- return mix(params.c[20+lo],params.c[20+hi],fract(t));
+ return mix(params.c[23+lo],params.c[23+hi],fract(t));
+}
+// Same conservative vertical face exchange as the CPU.
+void buoyant_exchange(inout Cell a,inout Cell b,float dt){
+ if(a.a.x<=params.c[9]||b.a.x<=params.c[9])return;
+ float contrast=params.c[20]*(b.a.z/b.a.x-a.a.z/a.a.x)+params.c[21]*(b.a.y/b.a.x-a.a.y/a.a.x)-params.c[22]*(b.b.z-a.b.z);
+ if(contrast<=1e-8)return;
+ float buoyancy=9.81*contrast,dx=params.c[0],nu=8.9e-7/mobility((a.b.z+b.b.z)*.5);
+ float speed=min(sqrt(buoyancy*dx),buoyancy*dx*dx/(12.0*nu));
+ float amount=min(.25*speed*dt/dx,.15)*min(a.a.x,b.a.x);
+ float ra=amount/a.a.x,rb=amount/b.a.x;
+ vec3 flux=b.a.yzw*rb-a.a.yzw*ra;vec2 e=b.b.xy*rb-a.b.xy*ra;
+ a.a.yzw+=flux;b.a.yzw-=flux;a.b.xy+=e;b.b.xy-=e;
 }
 void diffuse(inout Cell a,inout Cell b,float dt){
  if(a.a.x<=params.c[9]||b.a.x<=params.c[9])return;
@@ -179,7 +191,7 @@ void main(){
  if(op==0){move_liquid(b,a,b.a.x*min(dt/params.c[2],1.0));}
  else if(op==1){float dm=min(4.0*params.c[3]*params.c[3]*dt,.15)*(a.a.x-b.a.x);
   if(dm>0.0)move_liquid(a,b,dm);else move_liquid(b,a,-dm);}
- else diffuse(a,b,dt);
+ else {if(axis==1)buoyant_exchange(a,b,dt);diffuse(a,b,dt);}
  field.cells[i]=a;field.cells[j]=b;
 }
 """
@@ -197,7 +209,7 @@ var available=false
 func setup(size:Vector3i,constants:PackedFloat32Array,mobility:PackedFloat32Array)->bool:
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
 	dims=size;n=size.x*size.y*size.z;ring_count=int(7.*constants[3])
-	if constants.size()!=20 or mobility.size()!=101 or n<=0:return false
+	if constants.size()!=23 or mobility.size()!=101 or n<=0:return false
 	rd=COMPUTE_ACCESS.device()
 	if rd==null:return false
 	var source=COMPUTE_ACCESS.source();source.source_compute=CODE
@@ -231,27 +243,31 @@ func dispatch(cl:int,height:int,axis:int,parity:int,op:int,dt:float,stir:float,c
 	var pc=PackedFloat32Array([dims.x,height,dims.z,axis,parity,op,dt,stir]).to_byte_array()
 	rd.compute_list_set_push_constant(cl,pc,pc.size());rd.compute_list_dispatch(cl,ceili(count/128.),1,1)
 	rd.compute_list_add_barrier(cl)
-func advance(dt:float,substeps:int,height:int,batches:int,chemistry:bool,stir:float=0.):
+func advance(dt:float,substeps:int,height:int,batches:int,chemistry:bool,stir:float=0.,flows:PackedFloat32Array=PackedFloat32Array()):
 	var count:int=dims.x*height*dims.z
 	var cl=rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(cl,pipeline);rd.compute_list_bind_uniform_set(cl,uniforms,0)
 	for batch in batches:
+		var swirl=flows[batch*2] if flows.size()==batches*2 else stir
+		var turn=flows[batch*2+1] if flows.size()==batches*2 else stir
+		var mixing=maxf(swirl,turn)
 		for step in substeps:
 			for op in 3:
 				# Same stage ordering as CPU: gravity, level, stir, diffuse.
-				if op==2 and stir>0.:
-					dispatch(cl,height,0,0,4,dt,stir,ring_count*height)
-					for parity in 2:dispatch(cl,height,0,parity,5,dt,stir,ceili(height/2.)*int((dims.x-4)/2)*int((dims.z-4)/2))
+				if op==2:
+					if swirl>0.:dispatch(cl,height,0,0,4,dt,swirl,ring_count*height)
+					if turn>0.:
+						for parity in 2:dispatch(cl,height,0,parity,5,dt,turn,ceili(height/2.)*int((dims.x-4)/2)*int((dims.z-4)/2))
 				var axes:Array=[1] if op==0 else ([0,2] if op==1 else [0,1,2])
 				for axis in axes:
-					for parity in 2:dispatch(cl,height,axis,parity,op,dt,stir,count)
+					for parity in 2:dispatch(cl,height,axis,parity,op,dt,mixing,count)
 			# The stirred CPU reference couples chemistry at each substep.
-			if chemistry and stir>0.:
-				dispatch(cl,height,0,0,6,dt,stir,1)
-				dispatch(cl,height,0,0,3,dt,stir,count)
-		if chemistry and stir<=0.:
-			dispatch(cl,height,0,0,6,dt*substeps,stir,1)
-			dispatch(cl,height,0,0,3,dt,stir,count)
+			if chemistry and mixing>0.:
+				dispatch(cl,height,0,0,6,dt,mixing,1)
+				dispatch(cl,height,0,0,3,dt,mixing,count)
+		if chemistry and mixing<=0.:
+			dispatch(cl,height,0,0,6,dt*substeps,mixing,1)
+			dispatch(cl,height,0,0,3,dt,mixing,count)
 	rd.compute_list_end();rd.submit();rd.sync()
 func readback_pellets()->PackedFloat32Array:
 	return rd.buffer_get_data(particle_buffer).to_float32_array()

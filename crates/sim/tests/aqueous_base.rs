@@ -236,3 +236,30 @@ fn still_water_continues_dissolving_and_diffusing_a_grain() {
     assert!(w.cells.iter().filter(|c|c.sodium_mol>1e-9).count()>1);
     check_budget(&w);
 }
+
+#[test]
+fn residual_liquid_motion_survives_drive_and_decays_conservatively() {
+    let mut motion=LiquidMotion::default();
+    let mut w=AqueousWorld::new();
+    w.add_acid(10.,NX/2-4,NZ/2);
+    let drive=motion.advance(0.05,1.,25.);
+    assert!(drive[0]>drive[1] && drive[1]>0.);
+    w.step_flow(0.05,drive[0],drive[1]);
+    let mut still=w.clone();
+    let before=w.fields();
+    for _ in 0..30 {
+        let f=motion.advance(0.05,0.,25.);
+        assert!(f[0]>0. && f[1]>0.);
+        w.step_flow(0.05,f[0],f[1]);
+        still.step(0.05,0.);
+    }
+    assert_ne!(w.fields(),before);
+    assert_ne!(w.fields(),still.fields());
+    check_budget(&w);
+    motion.advance(60.,0.,25.);
+    assert!(!motion.active());
+    let mut cooler=LiquidMotion::default();let mut warmer=LiquidMotion::default();
+    cooler.advance(1.,1.,25.);warmer.advance(1.,1.,25.);
+    cooler.advance(1.,0.,10.);warmer.advance(1.,0.,40.);
+    assert!(cooler.swirl<warmer.swirl);
+}

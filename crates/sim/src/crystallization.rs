@@ -25,6 +25,120 @@ pub fn nacl_solubility_kg_per_kg_water(temp_c: f64) -> Option<f64> {
     Some(x * NACL_KG_MOL / ((1. - x) * WATER_KG_MOL))
 }
 
+/// Geometry and reduced population parameters, separate from equilibrium chemistry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CrystalHabit { Cubic, Prismatic, Platy, Octahedral }
+#[derive(Clone, Copy, Debug)]
+pub struct CrystalMaterial {
+    pub density_kg_m3: f64,
+    pub habit: CrystalHabit,
+    pub aspect: [f64;3],
+    pub volume_factor: f64,
+    /// Representative nucleus count and size, not microscopic nucleation constants.
+    pub initial_sites: usize,
+    pub seed_kg: f64,
+    pub supersaturation_threshold: f64,
+}
+pub const NACL_CRYSTAL: CrystalMaterial = CrystalMaterial {
+    density_kg_m3: 2165., habit: CrystalHabit::Cubic, aspect: [1.,1.,1.],
+    // chamfer width 0.045 on a unit cube; core, faces, edges, corners
+    volume_factor: 0.91*0.91*0.91+6.*0.91*0.91*0.045+6.*0.91*0.045*0.045+4./3.*0.045*0.045*0.045,
+    initial_sites: 28, seed_kg: 0.000_025, supersaturation_threshold: 1.035,
+};
+pub const CRYSTAL_SITES: usize = 160;
+#[derive(Clone, Debug)]
+pub struct CrystalPopulation {
+    material: CrystalMaterial,
+    masses: [f64;CRYSTAL_SITES],
+    nucleation_credit: f64,
+}
+impl CrystalPopulation {
+    pub fn new(material: CrystalMaterial) -> Self {
+        assert!(material.density_kg_m3>0. && material.volume_factor>0. && material.seed_kg>0.
+            && material.aspect.iter().all(|x|x.is_finite() && *x>0.));
+        Self {material,masses:[0.;CRYSTAL_SITES],nucleation_credit:0.}
+    }
+    pub fn masses(&self)->&[f64;CRYSTAL_SITES] { &self.masses }
+    pub fn total_kg(&self)->f64 { self.masses.iter().sum() }
+    pub fn count(&self)->usize { self.masses.iter().filter(|&&m|m>0.).count() }
+    pub fn material(&self)->CrystalMaterial { self.material }
+    pub fn dimension_m(&self, mass:f64)->[f64;3] {
+        let a=self.material.aspect;
+        let l=(mass.max(0.)/(self.material.density_kg_m3*self.material.volume_factor*a.iter().product::<f64>())).cbrt();
+        [l*a[0],l*a[1],l*a[2]]
+    }
+    /// Explicit solid addition creates representative seeded sites. Existing
+    /// crystals retain identity; only newly added mass occupies new sites.
+    pub fn add_solid(&mut self, kg:f64) {
+        if !kg.is_finite() || kg<=0. {return;}
+        let old=self.total_kg();
+        let requested=((kg/0.0015).ceil() as usize).max(1).min(self.material.initial_sites.max(1));
+        let free=self.masses.iter().filter(|&&m|m==0.).count();
+        let count=requested.min(free);
+        if count>0 {
+            let mut remaining=kg;
+            let mut todo=count;
+            for (i,m) in self.masses.iter_mut().enumerate() {
+                if *m>0. {continue;}
+                // Stable modest variation in the introduced solid sizes.
+                let factor=0.8+0.4*((i*37%101) as f64/100.);
+                let part=if todo==1 {remaining} else {(remaining/todo as f64*factor).min(remaining*0.9)};
+                *m=part;remaining-=part;todo-=1;
+                if todo==0 {break;}
+            }
+        }
+        self.resize_to(old+kg);
+    }
+    /// Represent the *accepted* solid mass, not a second source of chemistry.
+    /// Growth and dissolution advance a common face distance (m^(1/3));
+    /// tiny crystals vanish first on dissolution. New nucleation is a
+    /// bounded reduced model driven by supersaturation, not measured kinetics.
+    pub fn sync(&mut self, target_kg:f64, supersaturation:f64) {
+        if !target_kg.is_finite() || target_kg<0. {return;}
+        if target_kg==0. {self.masses.fill(0.);self.nucleation_credit=0.;return;}
+        let old=self.total_kg();
+        let gain=target_kg-old;
+        if gain>0. {
+            let empty=self.count()==0;
+            let excess=(supersaturation-self.material.supersaturation_threshold).max(0.);
+            self.nucleation_credit+=(gain/self.material.seed_kg)*(excess/0.035).min(1.);
+            let wanted=if empty {self.material.initial_sites.min(8).max(1)}
+                else {self.nucleation_credit.floor().min(4.) as usize};
+            let count=wanted.min(self.masses.iter().filter(|&&m|m==0.).count());
+            if count>0 {
+                let seed=(gain*0.25/count as f64).min(self.material.seed_kg);
+                for m in self.masses.iter_mut().filter(|m|**m==0.).take(count) {*m=seed;}
+                self.nucleation_credit=(self.nucleation_credit-count as f64).max(0.);
+            }
+        } else if gain<0. {
+            self.nucleation_credit=0.;
+        }
+        self.resize_to(target_kg);
+    }
+    fn resize_to(&mut self, target:f64) {
+        let old=self.total_kg();
+        if target==0. {self.masses.fill(0.);return;}
+        if old==0. {self.masses[0]=target;return;}
+        if (target-old).abs()<=1e-15*target.max(1e-12) {return;}
+        let radii=self.masses.map(|m|m.cbrt());
+        let mut lo=-radii.iter().copied().fold(0.,f64::max);
+        let mut hi=target.cbrt();
+        // Monotone shared-face growth, exact aggregate mass within rounding.
+        for _ in 0..40 {
+            let mid=(lo+hi)*0.5;
+            let mass=radii.iter().filter(|&&r|r>0.).map(|r|(r+mid).max(0.).powi(3)).sum::<f64>();
+            if mass<target {lo=mid;} else {hi=mid;}
+        }
+        let shift=(lo+hi)*0.5;
+        for (m,r) in self.masses.iter_mut().zip(radii) {
+            if r>0. {*m=(r+shift).max(0.).powi(3);}
+        }
+        let sum=self.total_kg();
+        if sum>0. {for m in &mut self.masses {*m*=target/sum;}}
+        else {self.masses[0]=target;}
+    }
+}
+
 /// Explicit phase mass inventory. Salt_total = dissolved + solid, and water is conserved
 /// except explicit additions. Temperature is an imposed reservoir state, not solved energy.
 #[derive(Clone, Debug)]
@@ -34,6 +148,7 @@ pub struct CrystallizationModel {
     dissolved_kg: f64,
     temperature_c: f64,
     time_s: f64,
+    population: CrystalPopulation,
 }
 impl Default for CrystallizationModel {
     fn default() -> Self {
@@ -52,14 +167,18 @@ impl CrystallizationModel {
         {
             return None;
         }
+        let mut population=CrystalPopulation::new(NACL_CRYSTAL);
+        population.add_solid(salt_kg);
         Some(Self {
             water_kg,
             total_salt_kg: salt_kg,
             dissolved_kg: 0.,
             temperature_c,
             time_s: 0.,
+            population,
         })
     }
+    pub fn population(&self)->&CrystalPopulation { &self.population }
     pub fn water_kg(&self) -> f64 {
         self.water_kg
     }
@@ -116,7 +235,9 @@ impl CrystallizationModel {
         let old = self.total_salt_kg;
         self.total_salt_kg +=
             kg.min((MAX_INVENTORY_KG - (self.water_kg + self.total_salt_kg)).max(0.));
-        self.total_salt_kg - old
+        let added=self.total_salt_kg-old;
+        self.population.add_solid(added);
+        added
     }
     pub fn set_temperature(&mut self, temperature_c: f64) -> bool {
         if nacl_solubility_kg_per_kg_water(temperature_c).is_none() {
@@ -131,11 +252,13 @@ impl CrystallizationModel {
         if !seconds.is_finite() || seconds <= 0. {
             return;
         }
+        let saturation=self.saturation_ratio();
         let alpha = -(-seconds / TRANSFER_TIME_S).exp_m1();
         let equilibrium = self.equilibrium_dissolved_kg();
         self.dissolved_kg = (self.dissolved_kg + alpha * (equilibrium - self.dissolved_kg))
             .clamp(0., self.total_salt_kg);
         self.time_s = (self.time_s + seconds).min(f64::MAX);
+        self.population.sync(self.solid_kg(),saturation);
     }
     /// Device checkpoint in model units; immutable material parameters are
     /// serialized with the conservative inventories.
@@ -151,8 +274,10 @@ impl CrystallizationModel {
         if (snapshot[1]-old[1]).abs()>1e-4 || (snapshot[2]-old[2]).abs()>1e-4 ||
             snapshot[4]!=old[4] || snapshot[0]+1e-5<old[0] ||
             snapshot[3]<0. || snapshot[3]>old[2]+1e-4 {return false;}
+        let saturation=self.saturation_ratio();
         self.time_s=snapshot[0] as f64;
         self.dissolved_kg=(snapshot[3] as f64/1e3).clamp(0.,self.total_salt_kg);
+        self.population.sync(self.solid_kg(),saturation);
         true
     }
     /// UI-oriented stats: water g, dissolved salt g, crystalline salt g, temperature C,

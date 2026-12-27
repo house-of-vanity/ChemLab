@@ -106,3 +106,56 @@ let mut model=CrystallizationModel::default();let original=model.stats();
     assert!((model.dissolved_kg()-expected.dissolved_kg()).abs()<1e-8);
     assert_eq!(model.total_salt_kg(),expected.total_salt_kg());
 }
+
+#[test]
+fn population_preserves_mass_and_grows_existing_sites() {
+    let mut w=CrystallizationModel::new(0.1,0.045,95.).unwrap();
+    w.advance(100.);
+    let hot=*w.population().masses();
+    close(w.population().total_kg(),w.solid_kg(),1e-12);
+    w.set_temperature(30.);
+    w.advance(10.);
+    let cold=*w.population().masses();
+    assert!(hot.iter().zip(cold).all(|(&a,b)|a==0. || b>=a));
+    assert!(hot.iter().zip(cold).any(|(&a,b)|a>0. && b>a));
+    close(w.population().total_kg(),w.solid_kg(),1e-12);
+    w.set_temperature(95.);
+    w.advance(100.);
+    close(w.population().total_kg(),w.solid_kg(),1e-12);
+    assert!(w.population().masses().iter().zip(cold).all(|(&a,b)|a<=b+1e-12));
+}
+#[test]
+fn population_nucleates_after_full_dissolution_and_reuses_material_properties() {
+    use chemlab_sim::crystallization::{CrystalPopulation,NACL_CRYSTAL,CrystalHabit};
+    let mut w=CrystallizationModel::new(0.1,0.038,95.).unwrap();
+    w.advance(1000.);
+    assert_eq!(w.population().count(),0);
+    w.set_temperature(5.);
+    w.advance(1.);
+    assert!(w.population().count()>0);
+    close(w.population().total_kg(),w.solid_kg(),1e-12);
+    let mut material=NACL_CRYSTAL;
+    material.habit=CrystalHabit::Platy;material.aspect=[1.,0.2,1.];
+    let mut p=CrystalPopulation::new(material);
+    p.add_solid(0.003);
+    let size=p.dimension_m(0.001);
+    close(size[1]/size[0],0.2,1e-12);
+    close(size.iter().product::<f64>()*material.volume_factor*material.density_kg_m3,0.001,1e-12);
+    p.sync(0.004,1.01);assert_eq!(p.count(),2);
+    close(p.total_kg(),0.004,1e-12);
+    p.sync(0.,0.9);assert_eq!(p.count(),0);
+}
+#[test]
+fn cpu_and_gpu_checkpoints_keep_population_mass_and_ids() {
+    let mut cpu=CrystallizationModel::new(0.1,0.045,25.).unwrap();
+    let mut gpu=cpu.clone();
+    cpu.advance(100.);
+    assert!(gpu.accept_gpu_state(&cpu.gpu_state()));
+    cpu.set_temperature(5.);gpu.set_temperature(5.);
+    cpu.advance(10.);
+    assert!(gpu.accept_gpu_state(&cpu.gpu_state()));
+    close(gpu.population().total_kg(),gpu.solid_kg(),1e-12);
+    for (&a,&b) in cpu.population().masses().iter().zip(gpu.population().masses()) {
+        close(a,b,1e-8);
+    }
+}

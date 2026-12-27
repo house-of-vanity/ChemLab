@@ -1,8 +1,7 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const SMALL_GPU=preload("res://gpu_small_physics.gd")
-## Model-driven illustration of NaCl partitioning between liquid and solid phases.
-## Geometry and color are a schematic: never a molecular or nucleation solver.
+## Shared mass-derived crystal population; representative sites, not microscopic kinetics.
 const CRYSTALS = 160
 const CENTER = Vector3(0.,1.4,0.)
 const BASE_Y = .18
@@ -13,7 +12,9 @@ var camera: Camera3D
 var fluid: MeshInstance3D
 var liquid_material: StandardMaterial3D
 var crystal_mesh: MultiMesh
-var grains: Array[Transform3D] = []
+var sites: Array[Vector2] = []
+var crystal_count:=0
+var crystal_buffer:=PackedFloat32Array()
 var water_label: Label
 var dissolved_label: Label
 var solid_label: Label
@@ -55,6 +56,7 @@ func _ready():
 		return
 	if "--crystal-smoke" in args:
 		run_smoke()
+	elif "--crystal-population-smoke" in args:population_smoke()
 	elif "--crystal-preview" in args:
 		capture_preview.call_deferred()
 	elif "--crystal-hover-layout-smoke" in args:crystal_hover_layout_smoke.call_deferred()
@@ -132,8 +134,7 @@ func build_scene():
 	liquid_material = LAB_VISUALS.liquid()
 	fluid = cylinder(VESSEL_RADIUS-.065,1.,Vector3(0.,.65,0.),liquid_material)
 	fluid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var grain = BoxMesh.new()
-	grain.size = Vector3(.19,.19,.19)
+	var grain = crystal_shape(world.core.crystal_habit())
 	crystal_mesh = MultiMesh.new()
 	crystal_mesh.transform_format = MultiMesh.TRANSFORM_3D
 	crystal_mesh.use_colors = true
@@ -141,22 +142,60 @@ func build_scene():
 	crystal_mesh.instance_count = CRYSTALS
 	var model = MultiMeshInstance3D.new()
 	model.multimesh = crystal_mesh
-	var grain_material = mat(Color.WHITE,.25)
+	var grain_material = mat(Color(.48,.57,.65),.23)
 	grain_material.vertex_color_use_as_albedo = true
+	grain_material.metallic = .04
+	grain_material.metallic_specular = .65
 	model.material_override = grain_material
 	add_child(model)
-	var rng = RandomNumberGenerator.new()
-	rng.seed = 1175
-	for i in range(CRYSTALS):
-		var azimuth := rng.randf_range(0.,TAU)
-		var radius := sqrt(rng.randf())*1.24
-		var layer = floori(float(i)/45.)
-		var at = Vector3(radius*cos(azimuth),BASE_Y+.1+.165*layer,radius*sin(azimuth))
-		var basis = Basis(Vector3.UP,rng.randf_range(-PI,PI)).scaled(Vector3.ONE*rng.randf_range(.7,1.3))
-		grains.append(Transform3D(basis,at))
-		crystal_mesh.set_instance_transform(i,grains[i])
-		crystal_mesh.set_instance_color(i,Color(.85+.14*rng.randf(),.91+.08*rng.randf(),1.))
+	# Stable hexagonal bed sites, not random new locations each update.
+	for z in range(-4,5):
+		for x in range(-4,5):
+			var at=Vector2((float(x)+.5*float(posmod(z,2)))*.32,float(z)*.277)
+			if at.length()<1.16:sites.append(at)
+	sites.sort_custom(func(a,b):return a.length_squared()<b.length_squared())
+	crystal_buffer.resize(CRYSTALS*16)
 	crystal_mesh.visible_instance_count = 0
+
+func facet(st:SurfaceTool, vertices:Array, normal:Vector3):
+	# Godot uses clockwise front-face winding; the normals are deliberately flat.
+	var v=vertices.duplicate()
+	if (v[1]-v[0]).cross(v[2]-v[0]).dot(normal)>0.:v.reverse()
+	for i in range(1,v.size()-1):
+		for k in [0,i,i+1]:
+			st.set_normal(normal);st.add_vertex(v[k])
+
+func crystal_shape(habit:int)->Mesh:
+	var st=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if habit==3:
+		for sx in [-1.,1.]:
+			for sy in [-1.,1.]:
+				for sz in [-1.,1.]:
+					facet(st,[Vector3(sx*.5,0,0),Vector3(0,sy*.5,0),Vector3(0,0,sz*.5)],Vector3(sx,sy,sz).normalized())
+		return st.commit()
+	# Six broad cleavage faces, twelve narrow edge facets, eight corner facets.
+	# Prisms and plates use the same topology with material-defined aspect ratios.
+	const outer=.5
+	const inner=.455
+	for a in range(3):
+		var b=(a+1)%3;var c=(a+2)%3
+		for sign in [-1.,1.]:
+			var v:Array=[]
+			for pair in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+				var q=Vector3.ZERO;q[a]=outer*sign;q[b]=inner*pair.x;q[c]=inner*pair.y;v.append(q)
+			var n=Vector3.ZERO;n[a]=sign;facet(st,v,n)
+		for sa in [-1.,1.]:
+			for sb in [-1.,1.]:
+				var v:Array=[]
+				for pair in [Vector2(0,-1),Vector2(1,-1),Vector2(1,1),Vector2(0,1)]:
+					var q=Vector3.ZERO;q[a]=sa*(outer if pair.x==0. else inner);q[b]=sb*(inner if pair.x==0. else outer);q[c]=inner*pair.y;v.append(q)
+				var n=Vector3.ZERO;n[a]=sa;n[b]=sb;facet(st,v,n.normalized())
+	for sx in [-1.,1.]:
+		for sy in [-1.,1.]:
+			for sz in [-1.,1.]:
+				facet(st,[Vector3(sx*outer,sy*inner,sz*inner),Vector3(sx*inner,sy*outer,sz*inner),Vector3(sx*inner,sy*inner,sz*outer)],Vector3(sx,sy,sz).normalized())
+	return st.commit()
 
 func label(parent: Control, s: String, n: int = 13, c: Color = Color("c8d7e5"), tip: String = "") -> Label:
 	var l = Label.new()
@@ -195,7 +234,7 @@ func build_ui():
 	var v = panels[0]
 	var r = panels[1]
 	label(v,"NaCl(s) <-> NaCl(aq)",15,Color("e2f0ff"),"Conservative partition of common salt into a solid phase and a dissolved aqueous phase.")
-	label(v,"Solubility-limited equilibrium",12,Color("91a6b9"),"No pH, nucleation, activity or crystal-shape kinetics are inferred from the display.")
+	label(v,"Solubility-limited equilibrium",12,Color("91a6b9"),"Bulk thermodynamics controls solid mass; stable representative crystals grow or dissolve. Nucleation is approximate.")
 	v.add_child(HSeparator.new())
 	label(v,"Add virtual materials",13)
 	button(v,"+ 10 g water","Add water to the virtual well-mixed vessel.",add_water)
@@ -215,7 +254,7 @@ func build_ui():
 	pause_button = button(row,"Pause","Pause or resume evolution of the phase inventory.",toggle_pause)
 	button(row,"Step","Advance one model second.",func():world.advance(1.);update_readings())
 	button(v,"Reset vessel","Restore the initial virtual vessel and thermal setting.",reset_experiment)
-	label(v,"Drag: orbit | Wheel: zoom",12,Color("91a6b9"),"Hover over the vessel for live bulk readings. The white cubes are schematic solid NaCl, not molecular trajectories.")
+	label(v,"Drag: orbit | Wheel: zoom",12,Color("91a6b9"),"Hover over the vessel for live bulk readings. The faceted crystals are representative solid NaCl; sizes follow calculated mass and density.")
 	temperature_label = label(r,"",14,Color("ffcf9a"),"Prescribed model temperature.")
 	water_label = label(r,"",14,Color("83c9ff"),"Mass of water available in the model.")
 	dissolved_label = label(r,"",14,Color("68d5bd"),"Salt dissolved in water; not separate solid particles.")
@@ -224,8 +263,8 @@ func build_ui():
 	solubility_label = label(r,"",13,Color("c8d7e5"),"Equilibrium solubility expressed relative to water mass at the current temperature.")
 	saturation_label = label(r,"",13,Color("c8d7e5"),"Ratio of dissolved salt to its equilibrium capacity.")
 	extra_label = label(r,"",13,Color("b8cbd8"))
-	status_label = label(r,"",12,Color("8adeba"),"Phase partition is mass-conserving; visualization is schematic.")
-	label(r,"White cubes: solid NaCl\nLiquid tint: relative dissolved saturation",12,Color("91a6b9"),"The geometry and color encode bulk model amounts, not actual crystal count, morphology or solution color.")
+	status_label = label(r,"",12,Color("8adeba"),"The phase and representative crystal populations conserve mass; nucleation kinetics are approximate.")
+	label(r,"Faceted crystals: solid NaCl\nLiquid tint: relative dissolved saturation",12,Color("91a6b9"),"Crystal mass/density determine dimensions; placement and nucleation are a reduced population model, not measured morphology.")
 	var layer = CanvasLayer.new()
 	layer.layer = 12
 	add_child(layer)
@@ -317,8 +356,8 @@ func update_readings():
 	saturation_label.text = "Saturation: %.1f%%"%(100.*saturation)
 	extra_label.text = "Total salt: %.2f g\nEquilibrium dissolved: %.2f g\nSolution: %.2f wt%%"%[last_stats[9],last_stats[7],last_stats[8]]
 	var state = "At equilibrium" if absf(dissolved_g-last_stats[7])<.01 else ("Dissolving" if dissolved_g<last_stats[7] else "Crystallizing")
-	status_label.text = "%s | model t %.2f s\nIllustrative phase rate"%[state,last_stats[6]]
 	update_visual(water_g,dissolved_g,solids_g,saturation)
+	status_label.text = "%s | model t %.2f s\n%d representative crystals | approximate growth rate"%[state,last_stats[6],crystal_count]
 
 func update_visual(water_g: float, dissolved_g: float, solids_g: float, saturation: float):
 	# Fill/fragments schematic but scaled only by computed inventories.
@@ -328,8 +367,27 @@ func update_visual(water_g: float, dissolved_g: float, solids_g: float, saturati
 	fluid.position.y = BASE_Y+height*.5
 	var tint := clampf(saturation,0.,1.)
 	liquid_material.albedo_color = LAB_VISUALS.neutral_liquid(.30) if LAB_VISUALS.realistic() else Color(.35,.71,.95,.24).lerp(Color(.24,.55,.79,.37),tint)
-	var amount := mini(CRYSTALS,ceili(maxf(0.,solids_g)*3.2))
-	crystal_mesh.visible_instance_count = amount
+	var fields:PackedFloat32Array=world.core.crystal_fields()
+	crystal_count=mini(CRYSTALS,int(fields.size()/5))
+	var heights=PackedFloat32Array();heights.resize(sites.size());heights.fill(BASE_Y)
+	# Derive world units from the same vessel volume conversion as liquid.
+	var units_per_m=pow(PI*pow(VESSEL_RADIUS-.065,2)*.006*1e6,1./3.)
+	for i in range(crystal_count):
+		var j=i*5;var id=int(fields[j]);var column=id%sites.size()
+		var size=Vector3(fields[j+1],fields[j+2],fields[j+3])*units_per_m
+		var offset=sites[column]+Vector2(float((id*17)%19-9),float((id*29)%23-11))*.004
+		var fit=maxf(0.,VESSEL_RADIUS-.07-Vector2(size.x,size.z).length()*.5)
+		if offset.length()>fit:offset=offset.normalized()*fit
+		var pos=Vector3(offset.x,heights[column]+size.y*.5,offset.y)
+		heights[column]+=size.y
+		var angle=(float((id*37)%101)/100.-.5)*1.05
+		var basis=Basis(Vector3.UP,angle)*Basis.from_scale(size)
+		var color=Color(.84+float((id*17)%29)/200.,.93+float((id*13)%13)/240.,1.,1.)
+		var k=i*16
+		var row=PackedFloat32Array([basis.x.x,basis.y.x,basis.z.x,pos.x,basis.x.y,basis.y.y,basis.z.y,pos.y,basis.x.z,basis.y.z,basis.z.z,pos.z,color.r,color.g,color.b,color.a])
+		for q in range(16):crystal_buffer[k+q]=row[q]
+	crystal_mesh.buffer=crystal_buffer
+	crystal_mesh.visible_instance_count=crystal_count
 
 func update_hover():
 	if hover == null or last_stats.size() < 10:
@@ -392,4 +450,16 @@ func crystal_hover_layout_smoke():
 	var r=hover.get_rect()
 	var ok=r.size.x>200. and r.size.x<380. and r.size.y<125. and r.end.x<=1280. and r.end.y<=800.
 	print("CRYSTAL_HOVER_LAYOUT ",r," ok=",ok)
+	get_tree().quit(0 if ok else 2)
+
+
+func population_smoke():
+	world.set_temperature(95.);world.advance(120.);update_readings()
+	var before=world.core.crystal_fields()
+	world.set_temperature(5.);world.advance(120.);update_readings()
+	var after=world.core.crystal_fields()
+	var masses=0.
+	for i in range(4,after.size(),5):masses+=after[i]
+	var ok=after.size()>0 and absf(masses-last_stats[2])<.0001 and crystal_mesh.visible_instance_count==int(after.size()/5)
+	print("CRYSTAL_POPULATION ",ok," before=",before.size()/5," after=",after.size()/5," masses=",masses," ledger=",last_stats[2])
 	get_tree().quit(0 if ok else 2)

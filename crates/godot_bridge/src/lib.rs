@@ -122,12 +122,13 @@ impl ChemWorld {
         PackedFloat32Array::from(flask_profile().as_slice())
     }
 }
-use chemlab_sim::chemistry::aqueous::AqueousWorld;
+use chemlab_sim::chemistry::aqueous::{AqueousWorld,LiquidMotion};
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
 struct AcidWorld {
     base: Base<RefCounted>,
     world: AqueousWorld,
+    motion: LiquidMotion,
 }
 #[godot_api]
 impl IRefCounted for AcidWorld {
@@ -135,11 +136,22 @@ impl IRefCounted for AcidWorld {
         Self {
             base,
             world: AqueousWorld::new(),
+            motion: LiquidMotion::default(),
         }
     }
 }
 #[godot_api]
 impl AcidWorld {
+    #[func]
+    fn flow_batch(&mut self, dt:f64, drive:f64, temp:f64, count:i32)->PackedFloat32Array {
+        let mut modes=Vec::with_capacity(count.clamp(0,64) as usize*2);
+        for _ in 0..count.clamp(0,64) {modes.extend(self.motion.advance(dt,drive,temp).map(|x|x as f32));}
+        PackedFloat32Array::from(modes.as_slice())
+    }
+    #[func]
+    fn flow_state(&self)->Vector2 {Vector2::new(self.motion.swirl as f32,self.motion.turnover as f32)}
+    #[func]
+    fn step_flow(&mut self, dt:f64,swirl:f64,turnover:f64) {self.world.step_flow(dt,swirl,turnover);}
     #[func]
     fn transport_height(&self)->i32 {self.world.transport_height() as i32}
     #[func]
@@ -181,6 +193,7 @@ impl AcidWorld {
     #[func]
     fn reset(&mut self) {
         self.world = AqueousWorld::new();
+        self.motion=LiquidMotion::default();
     }
     #[func]
     fn add_acid(&mut self, ml: f32, x: i32, z: i32) -> f32 {

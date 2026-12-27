@@ -45,6 +45,20 @@ impl CrystalWorld {
     fn accept_gpu_state(&mut self,state:PackedFloat32Array)->bool {
         self.world.accept_gpu_state(state.as_slice())
     }
+    /// Stable site ID, physical crystal width/height/depth in meters, mass g.
+    #[func]
+    fn crystal_fields(&self) -> PackedFloat32Array {
+        let population=self.world.population();
+        let mut fields=Vec::with_capacity(population.count()*5);
+        for (i,&mass) in population.masses().iter().enumerate() {
+            if mass<=0. {continue;}
+            let d=population.dimension_m(mass);
+            fields.extend_from_slice(&[i as f32,d[0] as f32,d[1] as f32,d[2] as f32,(mass*1e3) as f32]);
+        }
+        PackedFloat32Array::from(fields.as_slice())
+    }
+    #[func]
+    fn crystal_habit(&self)->i32 {self.world.population().material().habit as i32}
     #[func]
     fn stats(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stats().as_slice())

@@ -50,10 +50,43 @@ pub const CELL_EDGE_M: f64 = 0.005 / REFINEMENT;
 pub const CELL_WATER_KG: f64 = 1000. * CELL_EDGE_M * CELL_EDGE_M * CELL_EDGE_M;
 pub const MOLECULAR_DIFFUSIVITY_M2_S: f64 = 1e-9;
 const MAX_STIR_EFFECTIVE_DIFFUSIVITY: f64 = 2e-4; // explicitly heuristic
+// Reduced dilute density contrast, per mol/kg and per kelvin.
+const BUOYANCY_NA: f64=0.044;
+const BUOYANCY_SULFATE: f64=0.060;
+const BUOYANCY_THERMAL: f64=0.00025;
 const WET_EPS: f64 = 1e-14;
 const MAX_DT: f64 = 0.0125;
 pub const BEAKER_RADIUS_CELLS: f64 = 10. * REFINEMENT;
 pub const INITIAL_WATER_ML: f64 = 200.;
+
+/// Reduced momentum memory for driven liquid transport. Two independent flow
+/// modes represent tangential circulation and the slower vertical return.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LiquidMotion {
+    pub swirl: f64,
+    pub turnover: f64,
+}
+impl LiquidMotion {
+    /// Exact interval-average mode amplitude for constant drive. Time
+    /// constants are illustrative, scaled by inverse water viscosity.
+    pub fn advance(&mut self, dt:f64, drive:f64, temp_c:f64)->[f64;2] {
+        if !dt.is_finite() || dt<=0. || !drive.is_finite() || !temp_c.is_finite() {return [self.swirl,self.turnover];}
+        let drive=drive.clamp(0.,1.);
+        let mobility=water_mobility_factor(temp_c.clamp(0.,100.));
+        fn mode(old:&mut f64,goal:f64,dt:f64,tau:f64)->f64 {
+            let alpha=-(-dt/tau).exp_m1();
+            let mean=goal+(*old-goal)*(alpha*tau/dt);
+            *old+=alpha*(goal-*old);
+            if goal==0. && *old<1e-4 {*old=0.;}
+            mean.clamp(0.,1.)
+        }
+        let swirl_tau=if drive>self.swirl {0.28} else {4.0*mobility};
+        let return_tau=if drive>self.turnover {0.85} else {2.5*mobility};
+        [mode(&mut self.swirl,drive,dt,swirl_tau),mode(&mut self.turnover,drive,dt,return_tau)]
+    }
+    pub fn active(&self)->bool {self.swirl>0. || self.turnover>0.}
+}
+
 
 /// Analytic sulfate speciation at given total dissolved sulfate (mol/L).
 /// First dissociation is assumed complete; second follows mass action and
@@ -411,6 +444,22 @@ fn water_mobility_factor(temp_c: f64) -> f64 {
     let hi = (lo + 1).min(100);
     let alpha = t - lo as f64;
     table[lo] + (table[hi] - table[lo]) * alpha
+}
+/// Paired conservative exchange representing unresolved buoyant overturning.
+fn buoyant_exchange(lower:&mut AqueousCell, upper:&mut AqueousCell, dt:f64) {
+    if !lower.wet() || !upper.wet() {return;}
+    let contrast=BUOYANCY_NA*(upper.sodium_concentration_mol_l()-lower.sodium_concentration_mol_l())
+        +BUOYANCY_SULFATE*(upper.concentration_mol_l()-lower.concentration_mol_l())
+        -BUOYANCY_THERMAL*(upper.temperature_c-lower.temperature_c);
+    if contrast<=1e-8 {return;} // stable or effectively neutral density: no overturn
+    let buoyancy=9.81*contrast;
+    let mobility=water_mobility_factor((lower.temperature_c+upper.temperature_c)*0.5);
+    let nu=8.9e-7/mobility;
+    let speed=(buoyancy*CELL_EDGE_M).sqrt().min(buoyancy*CELL_EDGE_M*CELL_EDGE_M/(12.*nu));
+    let amount=(0.25*speed*dt/CELL_EDGE_M).min(0.15)*lower.solvent_kg.min(upper.solvent_kg);
+    if amount<=0. {return;}
+    let a=lower.aliquot(amount);let b=upper.aliquot(amount);
+    lower.remove(a);upper.remove(b);lower.add(b);upper.add(a);
 }
 fn diffuse_and_conduct(a: &mut AqueousCell, b: &mut AqueousCell, dt: f64, stir: f64) {
     if !a.wet() || !b.wet() {
@@ -799,7 +848,7 @@ impl AqueousWorld {
     }
     /// Same disjoint-face schedule on CPU and GPU. Each color is a batch
     /// of non-overlapping pairs; gravity first, lateral leveling second.
-    fn transport_cpu(&mut self, dt: f64, stir: f64, scratch: &mut Vec<Parcel>) {
+    fn transport_cpu(&mut self, dt: f64, swirl: f64, turnover: f64, scratch: &mut Vec<Parcel>) {
         let fall=(dt/LIQUID_FALL_TIME).min(1.);
         for pass in 2..4 {
             for &(a,b) in &self.geometry.passes[pass] {
@@ -815,16 +864,18 @@ impl AqueousWorld {
                 if dm>0. {liquid_move(a,b,dm);} else {liquid_move(b,a,-dm);}
             }
         }
-        if stir > 0. {
+        if swirl > 0. {
             for (ring, attenuation) in &self.geometry.rings {
-                let f = (0.08 * dt / CELL_EDGE_M * stir * attenuation).min(0.40);
+                let f = (0.08 * dt / CELL_EDGE_M * swirl * attenuation).min(0.40);
                 rotate_aliquots(&mut self.cells, ring, f, scratch);
             }
+        }
+        if turnover > 0. {
             for parity in 0..2 {
                 for (ring, attenuation) in &self.geometry.turns {
                     let y=ring.iter().map(|&i|(i/NX)%NY).min().unwrap();
                     if y%2!=parity {continue;}
-                    let f = (0.025 * dt / CELL_EDGE_M * stir * attenuation).min(0.15);
+                    let f = (0.025 * dt / CELL_EDGE_M * turnover * attenuation).min(0.15);
                     rotate_aliquots(&mut self.cells, ring, f, scratch);
                 }
             }
@@ -832,7 +883,8 @@ impl AqueousWorld {
         for pass in 0..6 {
             for &(a,b) in &self.geometry.passes[pass] {
                 let (a,b)=two_mut(&mut self.cells,a,b);
-                diffuse_and_conduct(a,b,dt,stir);
+                if pass==2 || pass==3 {buoyant_exchange(a,b,dt);}
+                diffuse_and_conduct(a,b,dt,swirl.max(turnover));
             }
         }
     }
@@ -847,9 +899,9 @@ impl AqueousWorld {
             }
         }
     }
-    fn substep(&mut self,dt:f64,stir:f64,scratch:&mut Vec<Parcel>) {
-        self.transport_cpu(dt,stir,scratch);
-        self.finish_transport(dt,stir);
+    fn substep(&mut self,dt:f64,swirl:f64,turnover:f64,scratch:&mut Vec<Parcel>) {
+        self.transport_cpu(dt,swirl,turnover,scratch);
+        self.finish_transport(dt,swirl.max(turnover));
     }
     /// Export conserved extensive fields scaled by voxel solvent capacity.
     /// Two vec4s: fill,sulfate,sodium,neutralized; enthalpy,dissociated,T,mask.
@@ -873,10 +925,10 @@ impl AqueousWorld {
         packed
     }
     pub fn mobility_table()->Vec<f32> {(0..=100).map(|t| water_mobility_factor(t as f64) as f32).collect()}
-    pub fn transport_constants()->[f32;20] {
+    pub fn transport_constants()->[f32;23] {
         [CELL_EDGE_M as f32,CELL_WATER_KG as f32,LIQUID_FALL_TIME as f32,
             REFINEMENT as f32,SECOND_DISSOCIATION_ENTHALPY_J_MOL as f32,
-            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32,KA2_REFERENCE as f32,KW_REFERENCE as f32,GAS_CONSTANT as f32,REF_K as f32,REFERENCE_TEMP_C as f32,MAX_STIR_EFFECTIVE_DIFFUSIVITY as f32,NAOH_MOLAR_VOLUME_M3 as f32,MAX_LOCAL_SODIUM_MOL_L as f32,NAOH_DIFFUSIVITY_M2_S as f32,NAOH_SOLUBILITY_MOL_KG as f32]
+            NAOH_DISSOLUTION_ENTHALPY_J_MOL as f32,WATER_IONIZATION_ENTHALPY_J_MOL as f32,CP as f32,MOLECULAR_DIFFUSIVITY_M2_S as f32,(WET_EPS/CELL_WATER_KG) as f32,KA2_REFERENCE as f32,KW_REFERENCE as f32,GAS_CONSTANT as f32,REF_K as f32,REFERENCE_TEMP_C as f32,MAX_STIR_EFFECTIVE_DIFFUSIVITY as f32,NAOH_MOLAR_VOLUME_M3 as f32,MAX_LOCAL_SODIUM_MOL_L as f32,NAOH_DIFFUSIVITY_M2_S as f32,NAOH_SOLUBILITY_MOL_KG as f32,BUOYANCY_NA as f32,BUOYANCY_SULFATE as f32,BUOYANCY_THERMAL as f32]
     }
     pub fn transport_step_limit()->f64 {MAX_DT}
     pub fn transport_plan(dt:f64)->Option<(usize,f64)> {
@@ -1018,21 +1070,23 @@ impl AqueousWorld {
         self.elapsed_s+=dt;
         true
     }
-    pub fn step(&mut self, dt: f64, stir: f64) {
-        if !dt.is_finite() || !stir.is_finite() {
+    pub fn step(&mut self, dt: f64, stir: f64) {self.step_flow(dt,stir,stir);}
+    pub fn step_flow(&mut self, dt: f64, swirl: f64, turnover: f64) {
+        if !dt.is_finite() || !swirl.is_finite() || !turnover.is_finite() {
             return;
         }
         let dt = dt.clamp(0., 1.);
         if dt == 0. {
             return;
         }
-        let stir = stir.clamp(0., 1.);
+        let swirl=swirl.clamp(0.,1.);let turnover=turnover.clamp(0.,1.);
+        let stir=swirl.max(turnover);
         // Batch nonstirred field substeps and equilibrate at the 50-ms
         // coupling boundary. GPU and CPU reference use identical split.
         if stir==0. {
             if let Some((count,sub))=Self::transport_plan(dt) {
                 let mut scratch=Vec::with_capacity(64);
-                for _ in 0..count {self.transport_cpu(sub,0.,&mut scratch);}
+                for _ in 0..count {self.transport_cpu(sub,0.,0.,&mut scratch);}
                 self.finish_transport(dt,0.);self.elapsed_s+=dt;return;
             }
         }
@@ -1040,7 +1094,7 @@ impl AqueousWorld {
         let sub = dt / n as f64;
         let mut scratch = Vec::with_capacity(64);
         for _ in 0..n {
-            self.substep(sub, stir, &mut scratch)
+            self.substep(sub, swirl, turnover, &mut scratch)
         }
         self.elapsed_s += dt;
     }
@@ -1063,7 +1117,7 @@ impl AqueousWorld {
         // Heat conduction imposes a more restrictive stability limit than
         // molecular diffusion. At 2 s the per-face thermal fraction is < 0.027.
         let dt = requested_s.min(2.);
-        self.substep(dt, 0., &mut Vec::with_capacity(64));
+        self.substep(dt, 0., 0., &mut Vec::with_capacity(64));
         self.elapsed_s += dt;
         dt
     }
@@ -1187,5 +1241,38 @@ mod tests {
         assert!((b.sulfate_mol - expected).abs() < 1e-18);
         assert!((a.sulfate_mol + b.sulfate_mol - n).abs() < 1e-18);
         assert!((a.enthalpy_j + b.enthalpy_j - energy).abs() < 1e-12);
+    }
+}
+
+
+#[cfg(test)]
+mod buoyancy_tests {
+    use super::*;
+    #[test]
+    fn dense_top_overturns_but_dense_bottom_remains_stable() {
+        let light=AqueousCell::at(CELL_WATER_KG,0.,25.);
+        let mut heavy=light;
+        heavy.sodium_mol=0.02*CELL_WATER_KG;heavy.equilibrate();
+        let mut lower=heavy;let mut upper=light;
+        buoyant_exchange(&mut lower,&mut upper,0.0125);
+        assert_eq!(upper.sodium_mol,0.);
+        let mut lower=light;let mut upper=heavy;
+        let sodium=lower.sodium_mol+upper.sodium_mol;
+        let heat=lower.enthalpy_j+upper.enthalpy_j;
+        buoyant_exchange(&mut lower,&mut upper,0.0125);
+        assert!(lower.sodium_mol>0.);
+        assert!((lower.sodium_mol+upper.sodium_mol-sodium).abs()<1e-18);
+        assert!((lower.enthalpy_j+upper.enthalpy_j-heat).abs()<1e-12);
+        assert!((lower.solvent_kg-CELL_WATER_KG).abs()<1e-18);
+    }
+    #[test]
+    fn warmer_bottom_overturns_without_solute() {
+        let mut lower=AqueousCell::at(CELL_WATER_KG,0.,35.);
+        let mut upper=AqueousCell::at(CELL_WATER_KG,0.,20.);
+        let before=upper.enthalpy_j;
+        let total=lower.enthalpy_j+upper.enthalpy_j;
+        buoyant_exchange(&mut lower,&mut upper,0.0125);
+        assert!(upper.enthalpy_j>before);
+        assert!((lower.enthalpy_j+upper.enthalpy_j-total).abs()<1e-12);
     }
 }
