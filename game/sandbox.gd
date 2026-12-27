@@ -1006,6 +1006,8 @@ func build_layer_rail(_canvas:Control):
 	preset_select.reparent(hud);preset_select.clip_text=true;preset_select.add_theme_font_size_override("font_size",13)
 	preset_select.get_popup().add_theme_constant_override("v_separation",10)
 	preset_select.get_popup().add_theme_font_size_override("font_size",14)
+	preset_select.get_popup().add_theme_stylebox_override("panel",LabShell.panel_style(4.))
+	preset_select.get_popup().add_theme_stylebox_override("hover",LabShell.tab_style(Color("214758"),Color("80c5df")))
 	layer_rail=PanelContainer.new();hud.add_child(layer_rail)
 	var style=LabShell.panel_style(3.);style.bg_color=Color(.035,.06,.095,.69);style.border_color=Color(.40,.56,.64,.65);style.set_corner_radius_all(8);layer_rail.add_theme_stylebox_override("panel",style)
 	layer_grid=GridContainer.new();layer_grid.columns=1;layer_grid.add_theme_constant_override("h_separation",2);layer_grid.add_theme_constant_override("v_separation",2);layer_rail.add_child(layer_grid)
