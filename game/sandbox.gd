@@ -140,7 +140,12 @@ var note_drag=-1
 var vent_drag=-1
 var vent_anchor=Vector2.ZERO
 var vent_shift=0.
+var local_probe=Vector2i(-1,-1)
+const NEAR_SIZE=5
+const NEAR_EXTENT=1.4
 var active_preset=0
+var batch_preset=false
+const ASSETS=preload("res://lab_assets.gd")
 
 func _ready():
 	if not ClassDB.class_exists("SandboxWorld"):
@@ -189,22 +194,21 @@ func _ready():
 	elif "--sandbox-motion-preview" in args:motion_preview.call_deferred()
 	elif "--sandbox-valve-smoke" in args:valve_smoke.call_deferred()
 	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
+	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
+	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func add_mesh(parent:Node3D,g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
 	var n=MeshInstance3D.new();n.mesh=g;n.position=p;n.material_override=m;parent.add_child(n);return n
 func box(parent:Node3D,size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=size;return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.box(size),p,m)
 func cyl(parent:Node3D,r:float,h:float,p:Vector3,m:Material,open=false)->MeshInstance3D:
-	var g=CylinderMesh.new();g.top_radius=r;g.bottom_radius=r;g.height=h;g.radial_segments=48;g.cap_top=not open;g.cap_bottom=not open
-	return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.cylinder(r,h,48,open),p,m)
 func sphere(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
-	var g=SphereMesh.new();g.radius=r;g.height=r*2.;g.radial_segments=32;g.rings=16
-	return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.sphere(r),p,m)
 func ring(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
-	var g=TorusMesh.new();g.inner_radius=maxf(.01,r-.023);g.outer_radius=r+.027;g.rings=48;g.ring_segments=12
-	return add_mesh(parent,g,p,m)
+	return add_mesh(parent,ASSETS.torus(maxf(.01,r-.023),r+.027),p,m)
 func text3(parent:Node3D,t:String,p:Vector3,px=.006)->Label3D:
 	var n=Label3D.new();n.text=t;n.position=p;n.pixel_size=px;n.font_size=24;n.billboard=BaseMaterial3D.BILLBOARD_ENABLED;n.outline_size=8;n.outline_modulate=Color("#101c25");parent.add_child(n);return n
 const RENDER_ROOM=preload("res://lab_render_room.gd")
@@ -254,7 +258,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 			var candidate=LABWARE.inner_profile(kind,r,h)
 			if candidate.size()>=2:profile=candidate;rim_radius=LABWARE.rim_radius(kind,r);imported=true
 		else:
-			vessel=add_mesh(root,GEOM.lathe(outer,true,false),Vector3.ZERO,glass)
+			vessel=add_mesh(root,GEOM.lathe_static(outer,true,false),Vector3.ZERO,glass)
 			ring(root,rim_radius,Vector3(0,h,0),metal)
 	vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Ring support for round-bottom flasks, rather than a full flashing disc.
@@ -262,7 +266,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var lm=ShaderMaterial.new();lm.shader=LIQUID_SHADER;lm.render_priority=1
 	var liquid=add_mesh(root,ArrayMesh.new(),Vector3.ZERO,lm);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;liquid.hide()
 	var gas_material=VIS.liquid(Color(.29,.6,1.,.10))
-	var gas_mesh=add_mesh(root,GEOM.lathe(profile,true,true),Vector3.ZERO,gas_material)
+	var gas_mesh=add_mesh(root,GEOM.lathe_static(profile,true,true),Vector3.ZERO,gas_material)
 	if kind==4:
 		var core_gas=CylinderMesh.new();core_gas.top_radius=.081;core_gas.bottom_radius=.081;core_gas.height=2.74
 		gas_mesh.mesh=core_gas;gas_mesh.position=Vector3(0,.91,0);gas_mesh.basis=Basis(Quaternion(Vector3.UP,Vector3(1.,-.13,0.).normalized()))
@@ -290,6 +294,10 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var crystals=MultiMeshInstance3D.new();crystals.multimesh=mmesh;crystals.material_override=mat(Color("9eb5c5"),.25);root.add_child(crystals)
 	var grid=MultiMesh.new();grid.transform_format=MultiMesh.TRANSFORM_3D;grid.use_colors=true;var voxel=BoxMesh.new();voxel.size=Vector3.ONE;grid.mesh=voxel;grid.instance_count=512;grid.visible_instance_count=0
 	var grid_node=MultiMeshInstance3D.new();grid_node.multimesh=grid;var gm=mat(Color.WHITE);gm.vertex_color_use_as_albedo=true;gm.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;gm.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;grid_node.material_override=gm;grid_node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(grid_node)
+	var near_mesh=MultiMesh.new();near_mesh.transform_format=MultiMesh.TRANSFORM_3D;near_mesh.use_colors=true
+	var near_box=BoxMesh.new();near_box.size=Vector3.ONE;near_mesh.mesh=near_box;near_mesh.instance_count=NEAR_SIZE*NEAR_SIZE*NEAR_SIZE;near_mesh.visible_instance_count=0
+	var near_grid=MultiMeshInstance3D.new();near_grid.multimesh=near_mesh;root.add_child(near_grid)
+	var nm=mat(Color.WHITE,.5);nm.vertex_color_use_as_albedo=true;nm.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;nm.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;near_grid.material_override=nm;near_grid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var ports=[]
 	var neck=rim_radius;var side=GEOM.radius_at(profile,.70)*1.05+.03;var offsets=[Vector3(-neck*.70,h+.10,0),Vector3(neck*.70,h+.10,0),Vector3(-side,.70,0),Vector3(side,.70,0)]
 	if kind==4:offsets=[Vector3(-1.39,1.09,0),Vector3(1.39,.73,0),Vector3(-1.35,.55,0),Vector3(1.39,.44,0)]
@@ -301,7 +309,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -401,7 +409,10 @@ func _unhandled_input(event):
 				dragging=false;pan_drag=false;note_drag=-1;return
 			if tool==0 and placement<0 and note_placement<0:
 				var valve=pick_valve(event.position)
-				if valve>=0:toggle_valve(valve);return
+				if valve>=0:
+					toggle_valve(valve)
+					if LabShell.compact_layout:show_probe_touch(event.position)
+					return
 				var v=pick_vent(event.position)
 				if v>=0:begin_vent(v,event.position);return
 			world_tap(event.position,true);return
@@ -440,7 +451,10 @@ func world_tap(pos:Vector2,from_mouse=false):
 	if tool==1:connect_port(pick_port(pos));return
 	if tool==0:
 		var valve=pick_valve(pos)
-		if valve>=0:toggle_valve(valve);return
+		if valve>=0:
+			toggle_valve(valve)
+			if LabShell.compact_layout:show_probe_touch(pos)
+			return
 		var nh=note_hit(pos)
 		if nh.x>=0:
 			if nh.y==1:edit_note(nh.x)
@@ -454,9 +468,17 @@ func world_tap(pos:Vector2,from_mouse=false):
 		if pour_source==id:message("Choose a different vessel.");return
 		var origin=pour_source;open_transfer(origin,id)
 		return
+	var probe=-1
+	if LabShell.compact_layout:probe=molecule_slot_at(pos)
+	if probe>=rows.size():
+		if context_panel!=null:context_panel.hide()
+		LabShell.show_touch_summary(self,probe);return
 	choose_vessel(id)
 	if id>=0:show_context()
 	elif context_panel!=null:context_panel.hide()
+	if LabShell.compact_layout:
+		if probe>=0:LabShell.show_touch_summary(self,probe)
+		else:LabShell.hide_touch_summary()
 	if from_mouse:
 		pan_drag=id<0;dragging=id>=0;drag_anchor=pos
 		if dragging:drag_offset=nodes[id]["root"].position-plane_point(pos)
@@ -765,7 +787,8 @@ func context_action(which:String):
 			set_tool(1)
 		"Air":set_atmosphere(1 if int(d["closure"])==0 else 0)
 		"Inspect":
-			inspector_tabs.current_tab=1;show_drawer(2)
+			if LabShell.compact_layout:LabShell.open_touch_details()
+			else:inspector_tabs.current_tab=1;show_drawer(2)
 func show_context():
 	if context_panel==null or selected<0 or tool!=0:return
 	var d=row_for(selected)
@@ -827,7 +850,7 @@ func message(t:String):
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
 	if layer_select!=null:layer_select.select(view_layer)
-	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red arrows: estimated relative motion • Low/Mid/Top, no velocity units","Gas blue · liquid cyan · solid white"][view_layer]
+	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas blue · liquid cyan · solid white"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -868,7 +891,7 @@ func refresh_selection(reset:bool):
 	update_transfer_preview()
 	if reset and transfer_amount.value<=.1 and transfer_fit>0.:set_transfer_amount(minf(10.,transfer_fit))
 func refresh_world(rebuild=false):
-	if world==null:return
+	if world==null or batch_preset:return
 	rows=world.snapshots()
 	for d in rows:
 		var id=int(d["id"])
@@ -886,9 +909,8 @@ func refresh_world(rebuild=false):
 		if visible_fill!=previous_visible or (visible_fill and absf(float(n["drawn_fill"])-f)>.00015):
 			n["liquid"].mesh=GEOM.lathe(GEOM.interval(profile,bottom,y),true,true) if visible_fill else ArrayMesh.new()
 			n["drawn_fill"]=f if visible_fill else 0.
-		if absf(float(n["last_fill"])-f)>.00015:
-			n["last_fill"]=f
-			if int(n["kind"])!=4:n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
+		if view_layer in [4,6] and int(n["kind"])!=4 and absf(float(n["gas_fill"])-f)>.00015:
+			n["gas_fill"]=f;n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
 		n["liquid"].visible=visible_fill
 		var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
 		pc=clampf(pc,0.,1.)
@@ -899,6 +921,7 @@ func refresh_world(rebuild=false):
 		n["cap"].visible=int(n["kind"])!=4
 		n["vent_base"].visible=int(n["kind"])!=4
 		n["vent"].visible=int(n["kind"])!=4
+		refresh_nearfield(n,d)
 		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
 		if view_layer==5 and visible_fill and active_motion>0. and int(n["kind"])!=4 and absf(float(n["motion_height"])-y)>.006:
 			n["motion_height"]=y;build_motion_lines(n,profile,bottom,y)
@@ -974,6 +997,21 @@ func indicator_color(ph:float)->Color:
 	return Color(.94,.72,.035,1.).lerp(Color(.04,.44,.10,1.),2.*v) if v<.5 else Color(.04,.44,.10,1.).lerp(Color(.018,.065,.50,1.),2.*v-1.)
 func ph_color(value:float)->Color:
 	return Color(.9,.22,.11).lerp(Color(.12,.72,.35),value/7.) if value<7. else Color(.12,.72,.35).lerp(Color(.1,.3,.92),clampf((value-7.)/7.,0.,1.))
+func refresh_nearfield(n:Dictionary,d:Dictionary):
+	var mm:MultiMesh=n["near_mesh"]
+	mm.visible_instance_count=0
+	if view_layer!=5 or not d.get("nearfield_active",false):return
+	var values:PackedFloat32Array=world.nearfield_preview(int(d["id"]))
+	var size=NEAR_EXTENT/float(NEAR_SIZE);var count=0
+	for i in values.size():
+		var v=float(values[i])
+		if v<.0005:continue
+		var x=i%NEAR_SIZE;var y=int(i/NEAR_SIZE)%NEAR_SIZE;var z=int(i/(NEAR_SIZE*NEAR_SIZE))
+		var pos=Vector3((float(x)+.5)*size-NEAR_EXTENT*.5,float(n["height"])+.22+(float(y)+.5)*size,(float(z)+.5)*size-NEAR_EXTENT*.5)
+		var scale=size*(.35+.32*sqrt(v))
+		mm.set_instance_transform(count,Transform3D(Basis.from_scale(Vector3.ONE*scale),pos))
+		mm.set_instance_color(count,Color(.96,.57,.21,clampf(sqrt(v)*.65,0.,.56)));count+=1
+	mm.visible_instance_count=count
 func build_motion_lines(n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
 	var lanes=n["motion_lines"].get_children()
 	for i in lanes.size():
@@ -1114,8 +1152,36 @@ func _process(delta:float):
 			update_condensing(n,d,delta)
 	refresh+=delta
 	if refresh>=.12:refresh=0.;refresh_world(false)
+func merge_manual_flux(sample:Dictionary,job:Dictionary,a:int,b:int)->void:
+	var flux:Dictionary=job.get("flux",{})
+	if flux.is_empty():return
+	var sums:Dictionary={}
+	var positive="%d->%d"%[a+1,b+1];var negative="%d->%d"%[b+1,a+1]
+	for part in [sample,flux]:
+		var keys=part.get("keys",[]);var phases=part.get("phases",[]);var amounts=part.get("amounts",[]);var directions=part.get("directions",[])
+		for i in keys.size():
+			var key=str(keys[i])+"|"+str(phases[i])
+			var old=float(sums.get(key,0.));sums[key]=old+float(amounts[i])*(1. if str(directions[i])==positive else -1.)
+	var names=[];var keys=[];var phases=[];var amounts=[];var directions=[]
+	for key in sums:
+		var q=float(sums[key])
+		if absf(q)<1e-12:continue
+		var parts=str(key).rsplit("|",true,1)
+		names.append(parts[0]);keys.append(parts[0]);phases.append(int(parts[1]));amounts.append(absf(q));directions.append(positive if q>0. else negative)
+	sample["names"]=names;sample["keys"]=keys;sample["phases"]=phases;sample["amounts"]=amounts;sample["directions"]=directions
+	var signed=float(job.get("accepted_rate",0.))*(1. if int(job["source"])==a else -1.)
+	sample["summary"]+=" | manual %+.2f mL/s"%signed
+func transit_views()->Array:
+	var result:Array=world.transit_snapshots();var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
+	for j in flow_jobs:
+		if not j.get("sealed",false) or not j.has("flux"):continue
+		for i in range(0,links.size(),5):
+			var a=int(links[i]);var b=int(links[i+2]);var idx=int(i/5)
+			if valves[idx]==0 or links[i+1]<2.:continue
+			if (a==int(j["source"]) and b==int(j["target"])) or (b==int(j["source"]) and a==int(j["target"])):merge_manual_flux(result[idx],j,a,b);break
+	return result
 func molecule_snapshots()->Array:
-	var result=rows.duplicate()
+	var result=rows.duplicate();result.append_array(transit_views())
 	for d in rows:
 		var forms:Dictionary=d.get("forms",{})
 		if not forms.has("Glycine"):continue
@@ -1124,14 +1190,79 @@ func molecule_snapshots()->Array:
 			if d["keys"][i]=="Glycine" and int(d["phases"][i])==0:amount+=float(d["amounts"][i])
 		var g:Dictionary=forms["Glycine"]
 		result.append({"title":str(d["title"])+" - Glycine forms","names":["Glycine cation","Glycine zwitterion","Glycine anion"],"amounts":[amount*g.get("Cation",0.),amount*g.get("Zwitterion",0.),amount*g.get("Anion",0.)],"basis":"mmol (computed fractions of glycine; not additional matter)"})
+	if local_probe.x>=0 and nodes.has(local_probe.x):
+		var local:Dictionary=world.nearfield_sample(local_probe.x,local_probe.y)
+		if not local.is_empty():result.append(local)
 	return result
+func pick_hose(screen:Vector2)->int:
+	var closest=13.;var result=-1
+	for n in hose_nodes.values():
+		var pts:PackedVector3Array=n["tube"].get_meta("hose_spine",PackedVector3Array())
+		for j in range(1,pts.size()):
+			if camera.is_position_behind(pts[j-1]) or camera.is_position_behind(pts[j]):continue
+			var a=camera.unproject_position(pts[j-1]);var b=camera.unproject_position(pts[j])
+			var d=Geometry2D.get_closest_point_to_segment(screen,a,b).distance_to(screen)
+			if d<closest:closest=d;result=int(n["idx"])
+	return result
+func pick_atmosphere(point:Vector2)->Vector3i:
+	var o=camera.project_ray_origin(point);var ray=camera.project_ray_normal(point);var best=INF;var result=Vector3i(-1,-1,-1)
+	for d in rows:
+		var id=int(d["id"])
+		if not nodes.has(id) or (int(d["closure"])!=0 and not d.get("nearfield_active",false)):continue
+		var n=nodes[id]
+		var base:Vector3=n["root"].position+Vector3.UP*(float(n["height"])+.22)
+		if camera.is_position_behind(base):continue
+		if int(d["closure"])==0:
+			var start=camera.unproject_position(base);var stop=camera.unproject_position(base+Vector3.UP*.70)
+			if Geometry2D.get_closest_point_to_segment(point,start,stop).distance_to(point)<10.:return Vector3i(id,-1,0)
+		# Prefer a visible diagnostic cell's projected center, so cells inside
+		# the small cube can be inspected rather than only its outer face.
+		if d.get("nearfield_active",false):
+			var values:PackedFloat32Array=world.nearfield_preview(id);var cell=-1;var pixel_distance=10.
+			for i in values.size():
+				if float(values[i])<.0005:continue
+				var x=i%NEAR_SIZE;var y=int(i/NEAR_SIZE)%NEAR_SIZE;var z=int(i/(NEAR_SIZE*NEAR_SIZE))
+				var step=NEAR_EXTENT/float(NEAR_SIZE)
+				var center=base+Vector3((x+.5)*step-NEAR_EXTENT*.5,(y+.5)*step,(z+.5)*step-NEAR_EXTENT*.5)
+				var px=camera.unproject_position(center).distance_to(point)
+				if px<pixel_distance:pixel_distance=px;cell=i
+			if cell>=0:return Vector3i(id,cell,1)
+		var lower=base+Vector3(-NEAR_EXTENT*.5,0.,-NEAR_EXTENT*.5)
+		var box3=AABB(lower,Vector3.ONE*NEAR_EXTENT);var hit=box3.intersects_ray(o,ray)
+		if hit==null:continue
+		var dist=o.distance_to(hit)
+		if dist>=best:continue
+		var rel:Vector3=(hit-lower)/NEAR_EXTENT*float(NEAR_SIZE)
+		var x=clampi(int(rel.x),0,NEAR_SIZE-1);var y=clampi(int(rel.y),0,NEAR_SIZE-1);var z=clampi(int(rel.z),0,NEAR_SIZE-1)
+		best=dist;result=Vector3i(id,x+NEAR_SIZE*(y+NEAR_SIZE*z),1)
+	return result
+func find_probe_slot(kind:String,id:int)->int:
+	var items=molecule_snapshots()
+	for i in items.size():
+		if str(items[i].get("probe_kind",""))==kind and int(items[i].get("probe_id",-2))==id:return i
+	return -1
+func show_probe_touch(point:Vector2):
+	var slot=molecule_slot_at(point)
+	if slot>=0:LabShell.show_touch_summary(self,slot)
+	else:LabShell.hide_touch_summary()
+func molecule_slot_at(point:Vector2)->int:
+	local_probe=Vector2i(-1,-1)
+	var link=pick_valve(point)
+	if link<0:link=pick_hose(point)
+	if link>=0:return find_probe_slot("link",link)
+	var gas=pick_atmosphere(point)
+	if gas.x>=0:
+		if gas.y<0:return find_probe_slot("vent",gas.x)
+		local_probe=Vector2i(gas.x,gas.y);return find_probe_slot("nearfield",gas.x)
+	var id=pick(point)
+	if id>=0 and int(nodes[id]["kind"])==4:return find_probe_slot("condenser",id)
+	for i in rows.size():
+		if int(rows[i]["id"])==id:return i
+	return -1
 func molecule_hover_slot()->int:
 	if LabShell.compact_layout:return -1
 	if get_viewport().gui_get_hovered_control()!=null or placement>=0:return -1
-	var id=pick(get_viewport().get_mouse_position())
-	for i in rows.size():
-		if rows[i]["id"]==id:return i
-	return -1
+	return molecule_slot_at(get_viewport().get_mouse_position())
 func smoke():
 	set_process(false)
 	var ids=nodes.keys();var a=int(ids[0]);var b=int(ids[1])
@@ -1176,8 +1307,9 @@ func clear_lab():
 	for job in flow_jobs:
 		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
 	flow_jobs.clear()
+	local_probe=Vector2i(-1,-1)
 	notes.clear()
-	rebuild_notes()
+	if not batch_preset:rebuild_notes()
 	for id in nodes:nodes[id]["root"].queue_free()
 	nodes.clear();positions.clear();rows.clear();selected=-1
 	world=ClassDB.instantiate("SandboxWorld");LabShell.sandbox_world=world;LabShell.sandbox_initialized=true
@@ -1186,6 +1318,8 @@ func clear_lab():
 
 func load_preset(index:int):
 	if index<0 or index>=presets.size():return
+	var started=Time.get_ticks_usec()
+	batch_preset=true
 	active_preset=index;LabShell.sandbox_preset=index
 	clear_lab()
 	preset_select.select(index)
@@ -1210,6 +1344,7 @@ func load_preset(index:int):
 		notes.append(data)
 	rebuild_notes()
 	set_layer(5 if index==12 else (4 if index in [7,8] else 0))
+	batch_preset=false
 	refresh_world(true)
 	if not ids.is_empty():choose_vessel(ids[0])
 	if index!=0:message(spec["name"]+" • follow the note on the bench")
@@ -1217,6 +1352,7 @@ func load_preset(index:int):
 	# A narrower field of view on phone still fits the assembled apparatus.
 	if ids.size()>=3:zoom=15.;update_camera()
 	show_drawer(-1)
+	print("LAB_PRESET ",index," build_ms=",(Time.get_ticks_usec()-started)/1000.)
 func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 	var target=int(a.get("target",-1))
 	if not ids.is_empty():
@@ -1401,8 +1537,12 @@ func advance_flow(delta:float):
 		var desired=floorf(now*12.)/12.
 		if desired>delivered:
 			var q=float(j["requested"])*(desired-delivered)
-			var accepted:float=world.pour(source,id,q,j["sealed"]) if source>=0 else world.dose(id,j["name"],j["phase"],q)
-			j["accepted"]+=accepted;j["delivered"]=desired;j["accepted_rate"]=accepted/maxf((desired-delivered)*.85,.001)
+			var dt_model=maxf((desired-delivered)*.85*rate,.001)
+			var accepted=0.
+			if source>=0:
+				var result:Dictionary=world.pour_with_flux(source,id,q,j["sealed"],dt_model);accepted=float(result["accepted"]);j["flux"]=result["flux"]
+			else:accepted=world.dose(id,j["name"],j["phase"],q)
+			j["accepted"]+=accepted;j["delivered"]=desired;j["accepted_rate"]=accepted/dt_model
 		var v:MeshInstance3D=j["visual"]
 		if is_instance_valid(v):
 			v.visible=float(j["accepted"])>0.
@@ -1440,6 +1580,61 @@ func preset_smoke():
 		for n in notes:ok=ok and not n["done"]
 	print("SANDBOX_PRESETS ",ok," count=",presets.size())
 	get_tree().quit(0 if ok else 2)
+func transit_smoke():
+	set_process(false);load_preset(5);run_note(0)
+	for _i in 60:world.step(.25)
+	refresh_world(true)
+	var n:Dictionary=hose_nodes["0:1-1:0"];var point=camera.unproject_position(n["valve"]["root"].global_position)
+	var slot=molecule_slot_at(point);var views=molecule_snapshots()
+	var s:Dictionary=views[slot];var ok=slot>=0 and s.get("probe_kind","")=="link" and s["basis"]=="mmol/s"
+	ok=ok and not s["amounts"].is_empty() and s["directions"].has("1->2")
+	print("TRANSIT_LINK ",slot," ",s.get("probe_kind")," ",s.get("directions")," ok=",ok)
+	toggle_valve(0);slot=molecule_slot_at(point);s=molecule_snapshots()[slot]
+	ok=ok and s["amounts"].is_empty() and s["summary"].contains("Closed")
+	print("TRANSIT_CLOSED ",s.get("summary")," ok=",ok)
+	load_preset(11);world.connect_ports(0,2,1,2);refresh_world(true);start_pour(0,1,10.,true);advance_flow(.2)
+	var transfer_view=transit_views()[0]
+	ok=ok and transfer_view["keys"].has("Water") and transfer_view["directions"].has("1->2")
+	print("TRANSIT_MANUAL ",transfer_view.get("keys")," ",transfer_view.get("directions")," ok=",ok)
+	load_preset(0);var id=place_vessel(0,Vector3.ZERO)
+	world.dose(id,"Carbon dioxide",2,5.);world.closure(id,0);world.step(.2);set_layer(5);refresh_world(true)
+	var d=row_for(id);var near=nodes[id]
+	var vent=camera.unproject_position(near["root"].position+Vector3.UP*(float(near["height"])+.22))
+	slot=molecule_slot_at(vent);s=molecule_snapshots()[slot]
+	ok=ok and s["probe_kind"]=="vent" and s["directions"].has("OUT") and s["directions"].has("IN")
+	print("TRANSIT_VENT ",slot," ",s.get("probe_kind")," ",s.get("directions")," ok=",ok)
+	var corner:Vector3=near["root"].position+Vector3(NEAR_EXTENT*.44,float(near["height"])+.22+NEAR_EXTENT*.88,NEAR_EXTENT*.44)
+	slot=molecule_slot_at(camera.unproject_position(corner));s=molecule_snapshots()[slot]
+	ok=ok and s["probe_kind"]=="nearfield" and s["keys"].has("Carbon dioxide")
+	print("TRANSIT_LOCAL ",slot," ",s.get("probe_kind")," ",s.get("keys")," ok=",ok)
+	var probe:PackedFloat32Array=world.nearfield_preview(id)
+	ok=ok and probe.size()==125 and probe[52]>0.
+	var sample:Dictionary=world.nearfield_sample(id,52);var sum=0.
+	for q in sample["amounts"]:sum+=float(q)
+	ok=ok and absf(sum-.327)<.005 and near["near_mesh"].visible_instance_count>0
+	print("NEARFIELD cell52 excess share=",probe[52]," reference amount=",sum)
+	print("SANDBOX_TRANSIT ",ok," manual=",transfer_view.get("summary",""))
+	get_tree().quit(0 if ok else 2)
+func transit_preview():
+	set_process(false);load_preset(0);var id=place_vessel(0,Vector3.ZERO)
+	world.dose(id,"Carbon dioxide",2,5.);world.closure(id,0)
+	for _i in 6:world.step(.1)
+	set_layer(5);refresh_world(true);zoom=10.;update_camera()
+	var scene_canvas=CanvasLayer.new();add_child(scene_canvas)
+	var hover=preload("res://molecule_hover.gd").new();scene_canvas.add_child(hover)
+	var s=world.nearfield_sample(id,52);hover.set_sample(s)
+	await get_tree().process_frame
+	hover.position_near(Vector2(685,240),get_viewport().get_visible_rect().size)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-nearfield.png"))
+	load_preset(5);run_note(0)
+	for _i in 60:world.step(.25)
+	set_layer(5);refresh_world(true);update_hose_motion(.1)
+	var link_sample=world.transit_snapshots()[0];hover.set_sample(link_sample)
+	await get_tree().process_frame;hover.position_near(Vector2(430,300),get_viewport().get_visible_rect().size)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-transit.png"))
+	get_tree().quit(0)
 func valve_smoke():
 	set_process(false);load_preset(5);set_layer(5)
 	var key="0:1-1:0";var n:Dictionary=hose_nodes[key];var vals:PackedInt32Array=world.link_valves()
@@ -1696,7 +1891,10 @@ func handle_gesture(action:Dictionary):
 		"pinch":
 			pan_at(action["position"],action["delta"]);zoom_at(action["position"],action["factor"])
 		"tap":
-			if vent_drag>=0:finish_vent();return
+			if vent_drag>=0:
+				finish_vent()
+				if LabShell.compact_layout:show_probe_touch(action["position"])
+				return
 			note_drag=-1
 			world_tap(action["position"],false);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap Vessel for controls")
@@ -1707,6 +1905,7 @@ func toggle_drawer(which:int):
 	show_drawer(-1 if mobile_drawer==which else which)
 func show_drawer(which:int):
 	mobile_drawer=which
+	if which>=0:LabShell.hide_touch_summary()
 	if context_panel!=null:context_panel.hide()
 	if not LabShell.compact_layout:return
 	left_panel.visible=which in [0,1]
@@ -1715,14 +1914,14 @@ func show_drawer(which:int):
 	if which in [0,1]:palette_tabs.current_tab=which
 func apply_compact(on:bool):
 	if left_panel==null:return
-	mobile_dock.visible=on;mobile_drawer=-1;footer_panel.show()
+	mobile_dock.visible=on;footer_panel.show()
 	gesture_help.text="1 finger: pan · 2 fingers: pan / pinch" if on else "Right drag: orbit · middle drag: pan"
 	if on:
-		left_panel.anchor_left=0.;left_panel.anchor_right=1.;left_panel.offset_left=8.;left_panel.offset_right=-8.;left_panel.offset_top=115.;left_panel.offset_bottom=-60.
-		right_panel.anchor_left=0.;right_panel.anchor_right=1.;right_panel.offset_left=8.;right_panel.offset_right=-8.;right_panel.offset_top=115.;right_panel.offset_bottom=-60.
+		left_panel.anchor_left=0.;left_panel.anchor_right=1.;left_panel.anchor_top=.52;left_panel.offset_left=8.;left_panel.offset_right=-8.;left_panel.offset_top=0.;left_panel.offset_bottom=-60.
+		right_panel.anchor_left=0.;right_panel.anchor_right=1.;right_panel.anchor_top=.52;right_panel.offset_left=8.;right_panel.offset_right=-8.;right_panel.offset_top=0.;right_panel.offset_bottom=-60.
 		if get_viewport().get_visible_rect().size.x>=650.:
-			left_panel.anchor_right=0.;left_panel.offset_right=298.
-			right_panel.anchor_left=1.;right_panel.offset_left=-304.
+			left_panel.anchor_right=0.;left_panel.offset_right=298.;left_panel.anchor_top=0.;left_panel.offset_top=115.
+			right_panel.anchor_left=1.;right_panel.offset_left=-304.;right_panel.anchor_top=0.;right_panel.offset_top=115.
 		toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=109.
 		footer_panel.anchor_left=0.;footer_panel.anchor_right=1.;footer_panel.offset_left=8.;footer_panel.offset_right=-8.;footer_panel.offset_top=-101.;footer_panel.offset_bottom=-60.
 		legend.hide()
@@ -1731,10 +1930,10 @@ func apply_compact(on:bool):
 		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
 		reset_button.text="";reset_button.custom_minimum_size=Vector2(36,35)
 		layer_select.custom_minimum_size.x=75.
-		show_drawer(-1)
+		show_drawer(mobile_drawer)
 	else:
-		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.offset_left=10.;left_panel.offset_right=266.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
-		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=66.;right_panel.offset_bottom=-12.
+		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.offset_left=10.;left_panel.offset_right=266.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
+		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.anchor_top=0.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=66.;right_panel.offset_bottom=-12.
 		toolbar_panel.offset_left=274.;toolbar_panel.offset_right=-290.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=108.
 		footer_panel.anchor_left=.5;footer_panel.anchor_right=.5;footer_panel.offset_left=-300.;footer_panel.offset_right=300.;footer_panel.offset_top=-145.;footer_panel.offset_bottom=-100.
 		legend.show()

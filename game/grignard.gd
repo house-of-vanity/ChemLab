@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 ## Virtual molecular diagrams: no process parameters or lab workflow.
 const VIS=preload("res://lab_visuals.gd")
 const GPU_LEDGER=preload("res://gpu_organic_ledger.gd")
@@ -36,6 +37,7 @@ var bromide:OptionButton
 var carbonyl:OptionButton
 var solvent:OptionButton
 var board:Label
+var board_mobile:Label
 var status:Label
 var explanation:Label
 var product:Label
@@ -134,7 +136,7 @@ func mat(color:Color,roughness:float=.4)->StandardMaterial3D:
 func mesh(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
 	var node=MeshInstance3D.new();node.mesh=g;node.position=p;node.material_override=m;add_child(node);return node
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=size;return mesh(g,p,m)
+	var g=ASSETS.box(size);return mesh(g,p,m)
 func cylinder(r:float,h:float,p:Vector3,m:Material,open_top:bool=false)->MeshInstance3D:
 	var g=CylinderMesh.new();g.top_radius=r;g.bottom_radius=r;g.height=h;g.radial_segments=64;g.cap_top=not open_top
 	return mesh(g,p,m)
@@ -208,6 +210,9 @@ No calibrated phase equilibrium, density or kinetic model.",12,Color("91a6b9"))
 	var style=StyleBoxFlat.new();style.bg_color=Color("f1f5ef");style.border_color=Color("8da5a2");style.set_border_width_all(3);style.set_corner_radius_all(7)
 	style.content_margin_left=12.;style.content_margin_right=12.;style.content_margin_top=8.;style.content_margin_bottom=8.;panel.add_theme_stylebox_override("panel",style)
 	board=label(panel,"",14,Color("243d40"));board.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;board.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	board_mobile=label(readings,"",12,Color("d4eef5"));board_mobile.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var apply_board=func(on):panel.visible=not on;board_mobile.visible=on
+	LabShell.compact_layout_changed.connect(apply_board);apply_board.call(LabShell.compact_layout)
 
 func update_selection():
 	if world==null or bromide==null or carbonyl==null or solvent==null:return
@@ -227,6 +232,7 @@ func update_state():
 	previous_time=t;rate_wall=0.;report_compute()
 	var stage:int=mini(6,floori(t))
 	board.text=world.board()
+	if board_mobile!=null:board_mobile.text=board.text
 	status.text="%s  |  %.0f%%"%[STAGES[stage],t/6.*100.]
 	explanation.text=EXPLANATIONS[stage]
 	product.text=world.product()
@@ -305,6 +311,9 @@ func molecule_hover_slot()->int:
 	if camera==null:return -1
 	var cursor=get_viewport().get_mouse_position();var area=get_viewport().get_visible_rect().size
 	if cursor.x<342. or cursor.x>area.x-318. or cursor.y<66.:return -1
+	return molecule_slot_at(cursor)
+func molecule_slot_at(cursor:Vector2)->int:
+	if camera==null:return -1
 	var origin=camera.project_ray_origin(cursor);var ray=camera.project_ray_normal(cursor)
 	var pick=-1;var nearest=INF
 	for i in 3:

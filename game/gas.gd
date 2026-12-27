@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const NX=24
 const NY=20
@@ -58,7 +59,7 @@ func _ready():
 func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var mesh=BoxMesh.new();mesh.size=size;var mi=MeshInstance3D.new();mi.mesh=mesh;mi.material_override=m;mi.position=p;add_child(mi);return mi
+	var mesh=ASSETS.box(size);var mi=MeshInstance3D.new();mi.mesh=mesh;mi.material_override=m;mi.position=p;add_child(mi);return mi
 func build_scene():
 	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("151e2a");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d2e5f8");e.ambient_light_energy=.8;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-52,-30,0);light.light_energy=1.9;light.shadow_enabled=true;add_child(light)
@@ -81,7 +82,7 @@ func build_scene():
 	for z in NZ:images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,blank.to_byte_array()))
 	density=ImageTexture3D.new();density.create(Image.FORMAT_RF,NX,NY,NZ,false,images)
 	field_mat=ShaderMaterial.new();field_mat.shader=GAS_SHADER;field_mat.set_shader_parameter("gas_tex",density);field_mat.render_priority=1
-	var g=BoxMesh.new();g.size=Vector3.ONE;var vol=MeshInstance3D.new();vol.mesh=g;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=ORIGIN+Vector3.UP*2.;vol.material_override=field_mat;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol)
+	var g=ASSETS.box(Vector3.ONE);var vol=MeshInstance3D.new();vol.mesh=g;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=ORIGIN+Vector3.UP*2.;vol.material_override=field_mat;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol)
 	probe=SPATIAL_PROBE.new();add_child(probe);probe.configure(camera,func(x,y,z):return world.probe(x,y,z),"NH3",ORIGIN,ORIGIN+Vector3(-.55,1.8,0.),false,2.4)
 func label(p:Control,t:String,n:int=14,c:Color=Color("c8d7e5"))->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",n);l.add_theme_color_override("font_color",c);p.add_child(l);return l
@@ -207,6 +208,9 @@ func build_inspector():
 	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
 	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
 func update_inspector():
+	if LabShell.compact_layout:
+		if inspector_panel!=null:inspector_panel.hide()
+		return
 	if inspector_panel==null:return
 	var vp=get_viewport();var mouse=vp.get_mouse_position()
 	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):

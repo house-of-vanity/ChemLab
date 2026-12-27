@@ -1,6 +1,7 @@
 extends RefCounted
 ## CC0 Tevy models with their authored liquid removed. The inner profile is
 ## normalized from actual inner-wall vertices, not an unrelated cylinder.
+const ASSETS=preload("res://lab_assets.gd")
 const PATHS=["res://assets/labware/beaker.glb","res://assets/labware/flask.glb","res://assets/labware/tube.glb","res://assets/labware/receiver.glb"]
 static func has_asset(kind:int)->bool:
 	return kind>=0 and kind<PATHS.size()
@@ -19,7 +20,7 @@ static func inner_profile(kind:int,r:float,h:float)->PackedVector2Array:
 	return out
 static func build_shell(parent:Node3D,kind:int,r:float,h:float,glass:Material)->MeshInstance3D:
 	if not has_asset(kind):return null
-	var res=load(PATHS[kind]) as PackedScene
+	var res=ASSETS.scene(PATHS[kind])
 	if res==null:return null
 	var model=res.instantiate() as Node3D
 	if model==null:return null

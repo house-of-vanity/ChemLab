@@ -2,6 +2,7 @@ extends RefCounted
 ## Shared low-cost optical styling. Scene quantities remain in the solver.
 const GLASS_SHADER = preload("res://shaders/lab_glass.gdshader")
 static var _studio: ImageTexture
+static var _sky: Sky
 
 static func realistic() -> bool:
 	# Runtime owner toggles this property; default is neutral presentation.
@@ -50,10 +51,13 @@ static func studio_texture()->ImageTexture:
 	_studio=ImageTexture.create_from_image(im)
 	return _studio
 
-static func studio(environment:Environment)->void:
-	# Reference appearance only: reflection sky even when a flat background is shown.
+static func studio_sky()->Sky:
+	if _sky!=null:return _sky
 	var p=PanoramaSkyMaterial.new();p.panorama=studio_texture()
-	var sky=Sky.new();sky.sky_material=p;sky.radiance_size=Sky.RADIANCE_SIZE_128
-	environment.sky=sky;environment.reflected_light_source=Environment.REFLECTION_SOURCE_SKY
+	_sky=Sky.new();_sky.sky_material=p;_sky.radiance_size=Sky.RADIANCE_SIZE_128
+	return _sky
+static func studio(environment:Environment)->void:
+	# Immutable radiance is shared by all scenes instead of regenerating the cubemap.
+	environment.sky=studio_sky();environment.reflected_light_source=Environment.REFLECTION_SOURCE_SKY
 	environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color=Color(.91,.94,.98);environment.ambient_light_energy=.55

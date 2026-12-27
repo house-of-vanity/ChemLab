@@ -42,7 +42,7 @@ func refresh_cards():
 	var names=s.get("names",[]);var keys=s.get("keys",names);var amounts=s.get("amounts",[])
 	var groups=SUMMARY.groups(s);var meta=SUMMARY.meta(s)
 	basis.text=(meta+"\n" if not meta.is_empty() else "")+str(s.get("basis","Model equivalents"))+"\n"+("Fractions within each phase." if s.has("phases") else "Share of the tracked quantities.")
-	var key=str(names)+str(keys)+str(s.get("phases",[]))+str(groups.map(func(g):return g["ids"]))
+	var key=str(names)+str(keys)+str(s.get("phases",[]))+str(s.get("directions",[]))+str(groups.map(func(g):return g["ids"]))
 	if key!=current_key:
 		current_key=key;labels.clear()
 		for c in grid.get_children():grid.remove_child(c);c.queue_free()
@@ -64,13 +64,14 @@ func _unhandled_key_input(event):
 
 func set_compact(on:bool):
 	if basis==null:return
+	var vp=get_viewport().get_visible_rect().size
 	basis.custom_minimum_size.x=280. if on else 470.
 	var scroll=grid.get_parent()
-	scroll.custom_minimum_size=Vector2(280.,180.) if on else Vector2(470.,240.)
+	scroll.custom_minimum_size=Vector2(280.,minf(140.,maxf(54.,vp.y*.22))) if on else Vector2(470.,240.)
 	compact_mode=on
 	if on:
-		anchor_left=0.;anchor_right=1.;anchor_top=.12;anchor_bottom=.88
-		offset_left=8.;offset_right=-8.;offset_top=0.;offset_bottom=0.
+		anchor_left=0.;anchor_right=1.;anchor_top=.43 if vp.x<650. else 0.;anchor_bottom=1.
+		offset_left=8. if vp.x<650. else maxf(8.,vp.x-360.);offset_right=-8.;offset_top=0. if vp.x<650. else 68.;offset_bottom=-60.
 	else:
 		anchor_left=.5;anchor_right=.5;anchor_top=.5;anchor_bottom=.5
 		offset_left=-260.;offset_right=260.;offset_top=-215.;offset_bottom=215.

@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 # Plot the calculated transient velocity profile between two no-slip plates.
 var world
 var cam:Camera3D
@@ -25,7 +26,7 @@ func _ready():
 func mat(c:Color,rough:float=.45)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(sz:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=sz;var n=MeshInstance3D.new();n.mesh=g;n.position=p;n.material_override=m;add_child(n);return n
+	var g=ASSETS.box(sz);var n=MeshInstance3D.new();n.mesh=g;n.position=p;n.material_override=m;add_child(n);return n
 func build_scene():
 	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("162130");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d9e9ff");e.ambient_light_energy=.8;env.environment=e;add_child(env)
 	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-48,-25,0);light.light_energy=1.8;light.shadow_enabled=true;add_child(light)

@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const SMALL_GPU=preload("res://gpu_small_physics.gd")
 ## Shared mass-derived crystal population; representative sites, not microscopic kinetics.
@@ -76,8 +77,7 @@ func mesh_instance(mesh: Mesh, at: Vector3, material: Material) -> MeshInstance3
 	return node
 
 func box(size: Vector3, at: Vector3, material: Material) -> MeshInstance3D:
-	var g = BoxMesh.new()
-	g.size = size
+	var g=ASSETS.box(size)
 	return mesh_instance(g,at,material)
 
 func cylinder(radius: float, height: float, at: Vector3, material: Material, open: bool = false) -> MeshInstance3D:
@@ -390,6 +390,9 @@ func update_visual(water_g: float, dissolved_g: float, solids_g: float, saturati
 	crystal_mesh.visible_instance_count=crystal_count
 
 func update_hover():
+	if LabShell.compact_layout:
+		if hover!=null:hover.hide()
+		return
 	if hover == null or last_stats.size() < 10:
 		return
 	var cursor = get_viewport().get_mouse_position()
@@ -463,3 +466,8 @@ func population_smoke():
 	var ok=after.size()>0 and absf(masses-last_stats[2])<.0001 and crystal_mesh.visible_instance_count==int(after.size()/5)
 	print("CRYSTAL_POPULATION ",ok," before=",before.size()/5," after=",after.size()/5," masses=",masses," ledger=",last_stats[2])
 	get_tree().quit(0 if ok else 2)
+
+func molecule_slot_at(point:Vector2)->int:
+	if camera==null:return -1
+	var o=camera.project_ray_origin(point);var ray=camera.project_ray_normal(point)
+	return 0 if (o+ray*maxf(0.,(CENTER-o).dot(ray))).distance_to(CENTER)<=1.8 else -1

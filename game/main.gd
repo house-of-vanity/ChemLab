@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const NX=24
 const NY=20
@@ -84,7 +85,7 @@ func _ready():
 func mat(c:Color,rough:float=.5)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(size:Vector3,pos:Vector3,material:Material)->MeshInstance3D:
-	var b=BoxMesh.new();b.size=size
+	var b=ASSETS.box(size)
 	var mi=MeshInstance3D.new();mi.mesh=b;mi.material_override=material;mi.position=pos;add_child(mi);return mi
 func cylinder(a:Vector3,b:Vector3,radius:float,material:Material)->MeshInstance3D:
 	var mesh=CylinderMesh.new();mesh.top_radius=radius;mesh.bottom_radius=radius;mesh.height=a.distance_to(b);mesh.radial_segments=32
@@ -136,7 +137,7 @@ func build_flask(center:Vector3,index:int):
 	for z in NZ:images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,blank.to_byte_array()))
 	density.create(Image.FORMAT_RF,NX,NY,NZ,false,images)
 	var mist=ShaderMaterial.new();mist.shader=MIST_SHADER;mist.set_shader_parameter("density_tex",density);mist.set_shader_parameter("flask_profile",profile);mist.render_priority=1
-	var volume=BoxMesh.new();volume.size=Vector3.ONE
+	var volume=ASSETS.box(Vector3.ONE)
 	var vol=MeshInstance3D.new();vol.mesh=volume;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=center+Vector3.UP*NY*CELL*.5;vol.material_override=mist;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol)
 	var droplets_material=mat(Color.WHITE,.22);droplets_material.vertex_color_use_as_albedo=true;droplets_material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	var droplets=multi_spheres(12000,droplets_material)
@@ -377,6 +378,9 @@ func build_inspector():
 	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
 	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
 func update_inspector():
+	if LabShell.compact_layout:
+		if inspector_panel!=null:inspector_panel.hide()
+		return
 	if inspector_panel==null:return
 	var vp=get_viewport();var mouse=vp.get_mouse_position()
 	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
@@ -440,8 +444,8 @@ func molecule_snapshots()->Array:
 	var s:PackedFloat32Array=world.stats();var r:PackedFloat32Array=world.receiver_stats();var t:PackedFloat32Array=world.tube_stats()
 	if s.size()<2 or r.size()<2 or t.size()<2:return []
 	var keys=["Water","Water"];var names=["Liquid water","Water vapor"]
-	return [{"title":"Boiler","names":names,"keys":keys,"amounts":s.slice(0,2),"basis":"g · mass fraction"},
-	{"title":"Receiver","names":names,"keys":keys,"amounts":r.slice(0,2),"basis":"g · mass fraction"},
-	{"title":"Transfer tube","names":names,"keys":keys,"amounts":t.slice(0,2),"basis":"g · mass fraction"}]
+	return [{"title":"Boiler","names":names,"keys":keys,"amounts":s.slice(0,2),"phases":[0,2],"basis":"g · mass fraction"},
+	{"title":"Receiver","names":names,"keys":keys,"amounts":r.slice(0,2),"phases":[0,2],"basis":"g · mass fraction"},
+	{"title":"Transfer tube","names":names,"keys":keys,"amounts":t.slice(0,2),"phases":[0,2],"basis":"g · mass fraction"}]
 
 var mol_hover_slot=0

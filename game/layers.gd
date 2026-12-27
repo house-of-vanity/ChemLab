@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const GPU_LAYERS=preload("res://gpu_layers.gd")
 var gpu=GPU_LAYERS.new()
@@ -81,7 +82,7 @@ func mat(c:Color, rough:float=.35)->StandardMaterial3D:
 func mesh_node(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
 	var node=MeshInstance3D.new();node.mesh=g;node.position=p;node.material_override=m;add_child(node);return node
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=size;return mesh_node(g,p,m)
+	var g=ASSETS.box(size);return mesh_node(g,p,m)
 func cylinder(radius:float,height:float,p:Vector3,m:Material)->MeshInstance3D:
 	var g=CylinderMesh.new();g.top_radius=radius;g.bottom_radius=radius;g.height=height;g.radial_segments=SIDES;return mesh_node(g,p,m)
 
@@ -259,6 +260,9 @@ func _unhandled_input(event):
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(7.5,distance-.6);update_camera()
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(20.,distance+.6);update_camera()
 func update_hover():
+	if LabShell.compact_layout:
+		if hover!=null:hover.hide()
+		return
 	if field.is_empty() or hover==null:return
 	var cursor=get_viewport().get_mouse_position();var area=get_viewport().get_visible_rect().size
 	if cursor.x<=342. or cursor.x>=area.x-318. or cursor.y<66.:hover.hide();return
@@ -430,3 +434,8 @@ func requires_rebase(raw:PackedFloat32Array,normalized:PackedFloat32Array,index:
 		for j in 3:
 			if absf(raw[b+j]-normalized[b+j])>maxf(.000001,row*.000008):return true
 	return false
+
+func molecule_slot_at(point:Vector2)->int:
+	if camera==null:return -1
+	var o=camera.project_ray_origin(point);var ray=camera.project_ray_normal(point)
+	return 0 if (o+ray*maxf(0.,(CX-o).dot(ray))).distance_to(CX)<=1.77 else -1

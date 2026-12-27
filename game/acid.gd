@@ -1,4 +1,5 @@
 extends Node3D
+const ASSETS=preload("res://lab_assets.gd")
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 const NX=48
 const NY=40
@@ -146,7 +147,7 @@ func _ready():
 func mat(c:Color,rough:float=.5)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(size:Vector3,pos:Vector3,m:Material)->MeshInstance3D:
-	var g=BoxMesh.new();g.size=size;var mi=MeshInstance3D.new();mi.mesh=g;mi.material_override=m;mi.position=pos;add_child(mi);return mi
+	var g=ASSETS.box(size);var mi=MeshInstance3D.new();mi.mesh=g;mi.material_override=m;mi.position=pos;add_child(mi);return mi
 func cylinder(radius:float,height:float,pos:Vector3,m:Material)->MeshInstance3D:
 	var g=CylinderMesh.new();g.top_radius=radius;g.bottom_radius=radius;g.height=height;g.radial_segments=64;var mi=MeshInstance3D.new();mi.mesh=g;mi.material_override=m;mi.position=pos;add_child(mi);return mi
 func glass()->ShaderMaterial:
@@ -186,7 +187,7 @@ func build_scene():
 	sodium_texture.create(Image.FORMAT_RF,NX,NY,NZ,false,sodium_images)
 	indicator_texture=ImageTexture3D.new();indicator_texture.create(Image.FORMAT_RF,NX,NY,NZ,false,sodium_images)
 	field_mat=ShaderMaterial.new();field_mat.shader=VOLUME_SHADER;field_mat.set_shader_parameter("chemistry_tex",grid_texture);field_mat.set_shader_parameter("sodium_tex",sodium_texture);field_mat.set_shader_parameter("indicator_tex",indicator_texture);field_mat.set_shader_parameter("stock_concentration",STOCK);field_mat.set_shader_parameter("grid_dims",Vector3(NX,NY,NZ));field_mat.render_priority=1
-	var mesh=BoxMesh.new();mesh.size=Vector3.ONE;var vol=MeshInstance3D.new();vol.mesh=mesh;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=CENTER+Vector3.UP*(NY*CELL*.5);vol.material_override=field_mat;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol);field_mesh=vol
+	var mesh=ASSETS.box(Vector3.ONE);var vol=MeshInstance3D.new();vol.mesh=mesh;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=CENTER+Vector3.UP*(NY*CELL*.5);vol.material_override=field_mat;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol);field_mesh=vol
 	var stir_m=mat(Color("f5f0e4"),.14);var capsule=CapsuleMesh.new();capsule.radius=.13;capsule.height=1.3;stir_bar=MeshInstance3D.new();stir_bar.mesh=capsule;stir_bar.material_override=stir_m;stir_bar.rotation.z=PI*.5;stir_bar.position=CENTER+Vector3.UP*.18;add_child(stir_bar)
 	var mm=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;var pellet_mesh=SphereMesh.new();pellet_mesh.radial_segments=12;pellet_mesh.rings=6;pellet_mesh.radius=.5;pellet_mesh.height=1.;mm.mesh=pellet_mesh;mm.instance_count=400;mm.visible_instance_count=0;pellets=MultiMeshInstance3D.new();pellets.multimesh=mm;pellets.material_override=mat(Color("f1eee0"),.53);add_child(pellets)
 	live_probe=SPATIAL_PROBE.new();add_child(live_probe);live_probe.configure(camera,func(x,y,z):return world.btb_probe(x,y,z) if indicator_demo else world.probe(x,y,z),"pH",CENTER,CENTER+Vector3(-.9,.25,0),true,2.,Vector3i(NX,NY,NZ),CELL)
@@ -376,6 +377,9 @@ func build_inspector():
 	inspector_panel.add_theme_stylebox_override("panel",LabShell.panel_style(9.));layer.add_child(inspector_panel)
 	inspector_text=Label.new();inspector_text.mouse_filter=Control.MOUSE_FILTER_IGNORE;inspector_text.add_theme_font_size_override("font_size",13);inspector_panel.add_child(inspector_text);inspector_panel.hide()
 func update_inspector():
+	if LabShell.compact_layout:
+		if inspector_panel!=null:inspector_panel.hide()
+		return
 	if inspector_panel==null:return
 	var vp=get_viewport();var mouse=vp.get_mouse_position()
 	if vp.gui_get_hovered_control()!=null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):

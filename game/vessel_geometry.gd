@@ -70,28 +70,44 @@ static func interval(p:PackedVector2Array,from:float,to:float)->PackedVector2Arr
 		if q.x>from and q.x<to:out.append(q)
 	out.append(Vector2(to,radius_at(p,to)))
 	return out
+const ASSETS=preload("res://lab_assets.gd")
+static var _circle:PackedVector3Array
+static func lathe_static(p:PackedVector2Array,cap_low=true,cap_high=true)->ArrayMesh:
+	var key=["lathe",p,cap_low,cap_high]
+	var cached=ASSETS.lookup(key)
+	if cached!=null:return cached as ArrayMesh
+	return ASSETS.remember(key,lathe(p,cap_low,cap_high)) as ArrayMesh
 static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true)->ArrayMesh:
-	var st=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	if p.size()<2:return st.commit()
+	var mesh=ArrayMesh.new()
+	if p.size()<2:return mesh
 	const sides=48
+	if _circle.is_empty():
+		for j in sides:
+			var t=TAU*float(j)/sides
+			_circle.append(Vector3(cos(t),0.,sin(t)))
+	var vertices=PackedVector3Array();var normals=PackedVector3Array();var indices=PackedInt32Array()
 	for i in range(p.size()-1):
 		var a=p[i];var b=p[i+1];var slope=(b.y-a.y)/maxf(.00001,b.x-a.x)
-		for j in range(sides):
-			var t=TAU*float(j)/sides;var u=TAU*float(j+1)/sides
-			var d=Vector3(cos(t),0.,sin(t));var e=Vector3(cos(u),0.,sin(u))
-			var va=d*a.y+Vector3.UP*a.x;var vb=e*a.y+Vector3.UP*a.x
-			var vc=d*b.y+Vector3.UP*b.x;var vd=e*b.y+Vector3.UP*b.x
-			var na=(d-Vector3.UP*slope).normalized();var nb=(e-Vector3.UP*slope).normalized()
-			st.set_normal(na);st.add_vertex(va);st.set_normal(nb);st.add_vertex(vb);st.set_normal(na);st.add_vertex(vc)
-			st.set_normal(nb);st.add_vertex(vb);st.set_normal(nb);st.add_vertex(vd);st.set_normal(na);st.add_vertex(vc)
+		var base=vertices.size()
+		for j in sides:
+			var d=_circle[j];var n=(d-Vector3.UP*slope).normalized()
+			vertices.append(d*a.y+Vector3.UP*a.x);normals.append(n)
+			vertices.append(d*b.y+Vector3.UP*b.x);normals.append(n)
+		for j in sides:
+			var a0=base+j*2;var b0=base+((j+1)%sides)*2
+			indices.append_array(PackedInt32Array([a0,b0,a0+1,b0,b0+1,a0+1]))
 	for k in range(2):
 		if (k==0 and not cap_low) or (k==1 and not cap_high):continue
 		var a=p[0] if k==0 else p[p.size()-1]
 		var normal=Vector3.DOWN if k==0 else Vector3.UP
-		for j in range(sides):
-			var t=TAU*float(j)/sides;var u=TAU*float(j+1)/sides
-			var v=Vector3(cos(t)*a.y,a.x,sin(t)*a.y);var w=Vector3(cos(u)*a.y,a.x,sin(u)*a.y)
-			st.set_normal(normal);st.add_vertex(Vector3(0.,a.x,0.))
-			st.set_normal(normal);st.add_vertex(w if k==0 else v)
-			st.set_normal(normal);st.add_vertex(v if k==0 else w)
-	return st.commit()
+		var base=vertices.size()
+		vertices.append(Vector3(0.,a.x,0.));normals.append(normal)
+		for j in sides:
+			vertices.append(_circle[j]*a.y+Vector3.UP*a.x);normals.append(normal)
+		for j in sides:
+			var v=base+1+j;var w=base+1+(j+1)%sides
+			indices.append_array(PackedInt32Array([base,w,v] if k==0 else [base,v,w]))
+	var arr=[];arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX]=vertices;arr[Mesh.ARRAY_NORMAL]=normals;arr[Mesh.ARRAY_INDEX]=indices
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr)
+	return mesh

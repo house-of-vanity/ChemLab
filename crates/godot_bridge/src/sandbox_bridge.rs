@@ -1,5 +1,26 @@
 use chemlab_sim::sandbox::{Sandbox,VesselKind,Closure,Phase};
 use godot::prelude::*;
+// The shared presentation schema uses absolute quantities for phase shares
+// and an explicit direction on signed transit rates.
+#[derive(Default)]
+struct FlowRows{names:PackedStringArray,keys:PackedStringArray,amounts:PackedFloat32Array,phases:PackedInt32Array,directions:PackedStringArray}
+impl FlowRows{
+ fn add(&mut self,s:&str,p:i32,q:f64,direction:&str){
+ if !q.is_finite()||q.abs()<=1e-12{return;}
+ let label=if s=="Water"&&p==2{"Water vapor"}else{s};
+ self.names.push(label);self.keys.push(s);self.amounts.push(q.abs() as f32);self.phases.push(p);self.directions.push(direction);
+ }
+ fn sample(self,title:&str,basis:&str,summary:&str,kind:&str,id:i32)->VarDictionary{
+ let mut d=VarDictionary::new();d.set("title",title);d.set("basis",basis);d.set("summary",summary);d.set("probe_kind",kind);d.set("probe_id",id);
+ d.set("names",&self.names);d.set("keys",&self.keys);d.set("amounts",&self.amounts);d.set("phases",&self.phases);d.set("directions",&self.directions);d
+ }
+}
+fn directional_rates(rows:&mut FlowRows,rates:&std::collections::BTreeMap<String,[f64;3]>,positive:&str,negative:&str){
+ for (name,a) in rates{for (i,&q) in a.iter().enumerate(){rows.add(name,i as i32,q,if q>=0.{positive}else{negative});}}
+}
+fn rate_text(r:f64)->String{
+ if r.abs()<0.001{format!("{:+.2} umol/s",r*1000.)}else{format!("{:+.3} mmol/s",r)}
+}
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
 struct SandboxWorld {base:Base<RefCounted>,world:Sandbox}
@@ -25,6 +46,17 @@ impl SandboxWorld{
  #[func]fn disconnect_link(&mut self,i:i32)->bool{self.world.disconnect(i as usize)}
  #[func]fn pump(&mut self,i:i32,rate:f64)->bool{self.world.set_pump(i as usize,rate)}
  #[func]fn pour(&mut self,a:i32,b:i32,ml:f64,sealed:bool)->f64{if sealed{self.world.transfer_liquid(a as u32,b as u32,ml)}else{self.world.pour_open(a as u32,b as u32,ml)}}
+ #[func]fn pour_with_flux(&mut self,a:i32,b:i32,ml:f64,sealed:bool,dt:f64)->VarDictionary{
+ let mut result=VarDictionary::new();let before=self.world.vessels.get(&(b as u32)).map(|v|v.inv.clone());
+ let accepted=if sealed{self.world.transfer_liquid(a as u32,b as u32,ml)}else{self.world.pour_open(a as u32,b as u32,ml)};
+ result.set("accepted",accepted);
+ let mut rows=FlowRows::default();
+ if let (Some(before),Some(after))=(before,self.world.vessels.get(&(b as u32))){
+ let rates=after.inv.delta_rates(&before,dt);
+ directional_rates(&mut rows,&rates,&format!("{}->{}",a+1,b+1),&format!("{}->{}",b+1,a+1));
+ }
+ result.set("flux",&rows.sample("Manual transfer","mmol/s","Actual accepted dose","manual",-1));result
+ }
  #[func]fn transfer_limit(&self,a:i32,b:i32,sealed:bool)->f64{self.world.transfer_limit(a as u32,b as u32,sealed)}
  #[func]fn molar_volume(&self,name:GString)->f64{chemlab_sim::sandbox::liquid_volume(&name.to_string()).unwrap_or(0.)}
  #[func]fn equipment(&mut self,id:i32,heat:bool,temp:f64,stir:f64,react:bool)->bool{
@@ -35,13 +67,62 @@ impl SandboxWorld{
  #[func]fn time(&self)->f64{self.world.time}
  #[func]fn links(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.a as f32,l.port_a as f32,l.b as f32,l.port_b as f32,l.pump_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
  #[func]fn link_flows(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.last_gas_mmol_s as f32,l.last_liquid_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
+ #[func]fn transit_snapshots(&self)->Array<VarDictionary>{
+ let mut out=Array::new();
+ for (i,l) in self.world.links.iter().enumerate(){
+ let mut rows=FlowRows::default();
+ directional_rates(&mut rows,&l.last_species,&format!("{}->{}",l.a+1,l.b+1),&format!("{}->{}",l.b+1,l.a+1));
+ let summary=if !l.open{"Closed - no flow".to_string()}else if l.gas(){format!("Open | gas net {}",rate_text(l.last_gas_mmol_s))}else{format!("Open | liquid {:+.3} mL/s",l.last_liquid_ml_s)};
+ out.push(&rows.sample(&format!("{} line {}-{}",if l.gas(){"Gas"}else{"Liquid"},l.a+1,l.b+1),"mmol/s", &summary,"link",i as i32));
+ }
+ for v in self.world.vessels.values(){
+ if v.closure==Closure::Open||v.nearfield.active(){
+ let mut rows=FlowRows::default();for(s,&q)in &v.ambient_species{rows.add(s,2,q,if q>=0.{"IN"}else{"OUT"});}
+ let summary=if v.closure==Closure::Open{format!("Room air reference | net {}",rate_text(v.ambient_flow_mmol_s))}else{"Closed vent | remaining excess disperses".into()};
+ out.push(&rows.sample(&format!("Vent {} / ambient",v.id+1),"mmol/s",&summary,"vent",v.id as i32));
+ }
+ if v.kind==VesselKind::Condenser{
+ let mut rows=FlowRows::default();
+ for l in &self.world.links{
+ if l.a==v.id{directional_rates(&mut rows,&l.last_species,"OUT","IN");}
+ else if l.b==v.id{directional_rates(&mut rows,&l.last_species,"IN","OUT");}
+ }
+ if v.condensing_mmol_s>0.{rows.add("Water",0,v.condensing_mmol_s,"G->L");}
+ else if v.condensing_mmol_s<0.{rows.add("Water",2,v.condensing_mmol_s,"L->G");}
+ out.push(&rows.sample(&format!("Condenser {} transit",v.id+1),"mmol/s",&format!("Water condensation {}",rate_text(v.condensing_mmol_s)),"condenser",v.id as i32));
+ }
+ }
+ if self.world.vessels.values().any(|v|v.closure==Closure::Open||v.nearfield.active()){
+ let mut rows=FlowRows::default();for(s,q)in chemlab_sim::nearfield::NearField::background(){rows.add(&s,2,q,"");}
+ out.push(&rows.sample("Fixed external air reference","mmol, reference cell","101.325 kPa | 25 C | humid air","ambient_reference",-1));
+ }
+ out
+ }
+ #[func]fn nearfield_preview(&self,id:i32)->PackedFloat32Array{
+ use chemlab_sim::nearfield::{CELLS,NearField};
+ let Some(v)=self.world.vessels.get(&(id as u32))else{return PackedFloat32Array::new();};
+ let base=NearField::cell_reference_mmol();let f:Vec<_>=(0..CELLS).map(|i|{let q=v.nearfield.cell_excess(i);(q/(base+q)) as f32}).collect();PackedFloat32Array::from(f.as_slice())
+ }
+ #[func]fn nearfield_sample(&self,id:i32,cell:i32)->VarDictionary{
+ use chemlab_sim::nearfield::CELLS;
+ let Some(v)=self.world.vessels.get(&(id as u32))else{return VarDictionary::new();};
+ if cell<0||cell as usize>=CELLS{return VarDictionary::new();}
+ let mut rows=FlowRows::default();
+ for (s,q) in v.nearfield.cell_reference_composition(cell as usize){rows.add(&s,2,q,"");}
+ let x=v.nearfield.cell_excess(cell as usize);let summary=format!("Ref air + {:.3} mmol excess | vent {}",x,rate_text(v.ambient_flow_mmol_s));
+ let mut sample=rows.sample(&format!("Near vent {} / cell {}",v.id+1,cell+1),"mmol, 25 C / 101.325 kPa reference; reduced local mixture proxy",&summary,"nearfield",id);
+ let mut excess:Vec<_>=v.nearfield.excess.iter().filter(|(_,f)|f[cell as usize]>1e-12).collect();
+ excess.sort_by(|a,b|b.1[cell as usize].total_cmp(&a.1[cell as usize]));
+ let mut highlights=PackedStringArray::new();for (name,_) in excess.into_iter().take(2){highlights.push(name.as_str());}
+ sample.set("highlight_keys",&highlights);sample
+ }
  #[func]fn field(&self,id:i32)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.field_preview().as_slice()))}
  #[func]fn snapshots(&self)->Array<VarDictionary>{
  let mut rows=Array::new();
  for v in self.world.vessels.values(){
  let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));
  d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",v.temperature);d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
- d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
+ d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("nearfield_active",v.nearfield.active());d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
  let mut names=PackedStringArray::new();let mut keys=PackedStringArray::new();let mut amounts=PackedFloat32Array::new();let mut phases=PackedInt32Array::new();
  for (s,a) in &v.inv.species{for (i,&q) in a.iter().enumerate(){if q>1e-9{
  names.push(&format!("{} ({})",s,["l/aq","s","g"][i]));keys.push(s.as_str());amounts.push(q as f32);phases.push(i as i32);

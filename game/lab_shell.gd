@@ -2,7 +2,18 @@ extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
 const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://local_color.tscn","res://grignard.tscn","res://organic_lab.tscn","res://sandbox.tscn"]
 const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color","Grignard","Organic","Sandbox"]
+const ASSETS=preload("res://lab_assets.gd")
+const PANEL_LAYOUT=preload("res://lab_panel_layout.gd")
+const VIS=preload("res://lab_visuals.gd")
+const LABWARE=preload("res://labware_models.gd")
 var tabs:Array[Button]=[]
+var switch_start:int=0
+var scene_load_status:Label
+var touch_owner:WeakRef
+var touch_slot=-1
+var touch_press:Dictionary={}
+var legacy_layout:Node
+var prefetching=false
 var sandbox_world
 var sandbox_initialized=false
 var sandbox_positions:Dictionary={}
@@ -62,9 +73,12 @@ func _ready():
 	for name in NAMES:compact_nav.add_item(name)
 	compact_nav.item_selected.connect(open_tab);row.add_child(compact_nav);compact_nav.hide()
 	var mode=CheckButton.new();mode.text="Real";mode.button_pressed=realistic_view;mode.tooltip_text="Realistic appearance when data allows; off shows diagnostic composition colors. Switching experiments resets the model.";mode.toggled.connect(func(on):realistic_view=on;mode.text="Real" if on else "Debug";visual_mode_changed.emit(on));row.add_child(mode)
+	scene_load_status=heading("",12,Color("d4eef5"))
+	scene_load_status.anchor_left=.5;scene_load_status.anchor_right=.5;scene_load_status.offset_left=-100.;scene_load_status.offset_right=100.;scene_load_status.offset_top=57.;scene_load_status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;canvas.add_child(scene_load_status);scene_load_status.hide()
 	build_compute_overlay(canvas)
 	update_layout_for_device()
 	get_tree().scene_changed.connect(sync_selection)
+	prewarm_assets.call_deferred()
 	if "--navigation-smoke" in OS.get_cmdline_user_args():navigation_smoke.call_deferred()
 	if "--solver-navigation-smoke" in OS.get_cmdline_user_args():solver_navigation_smoke.call_deferred()
 	if "--molecule-inspector-smoke" in OS.get_cmdline_user_args():molecule_inspector_smoke.call_deferred()
@@ -175,20 +189,44 @@ func tab_style(bg:Color,border:Color)->StyleBoxFlat:
 func heading(t:String,font_size:int,color:Color)->Label:
 	var l=Label.new();l.text=t;l.add_theme_font_size_override("font_size",font_size);l.add_theme_color_override("font_color",color);l.mouse_filter=Control.MOUSE_FILTER_IGNORE;return l
 
+func prewarm_assets():
+	# Each immutable scene is loaded once. Do not instance inactive scenes:
+	# that would allocate solvers, GPU handles and large simulation grids.
+	prefetching=true
+	VIS.studio_sky()
+	for path in PATHS+LABWARE.PATHS:
+		await get_tree().process_frame
+		ASSETS.scene(path)
+	prefetching=false
+	print("LAB_ASSETS_PREFETCH scenes=",ASSETS.sizes().x)
+
 func sync_selection():
 	var scene=get_tree().current_scene
 	if scene==null:return
 	reset_solver_report(scene)
+	touch_press.clear()
 	var i=10 if scene.scene_file_path=="res://optics.tscn" else PATHS.find(scene.scene_file_path)
 	if i>=0:tabs[i].set_pressed_no_signal(true);compact_nav.select(i)
+	if scene_load_status!=null:scene_load_status.hide()
+	if switch_start>0:
+		print("LAB_SWITCH ",NAMES[i] if i>=0 else scene.scene_file_path," build_ms=",(Time.get_ticks_usec()-switch_start)/1000.)
+		switch_start=0
 	switching=false
 
 func open_tab(i:int):
-	if switching:return
+	if switching or i<0 or i>=PATHS.size():return
 	if get_tree().current_scene!=null and get_tree().current_scene.scene_file_path==PATHS[i]:
 		sync_selection();return
 	switching=true
-	var result=get_tree().change_scene_to_file(PATHS[i])
+	hide_touch_summary()
+	molecule_inspector.hide()
+	scene_load_status.text="Opening "+NAMES[i]+"…";scene_load_status.show()
+	switch_start=Time.get_ticks_usec()
+	# Paint the loading status before constructing a new solver.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var packed=ASSETS.scene(PATHS[i])
+	var result=get_tree().change_scene_to_packed(packed) if packed!=null else ERR_CANT_OPEN
 	if result!=OK:push_error("Switch experiment failed: %s"%result);sync_selection()
 
 func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
@@ -200,7 +238,9 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 	var controls=VBoxContainer.new();controls.size_flags_horizontal=Control.SIZE_EXPAND_FILL;controls.add_theme_constant_override("separation",5);scroll.add_child(controls)
 	controls.add_child(heading(title,17,Color("eaf4ff")));controls.add_child(heading("CONTROLS",11,Color("78cce9")));controls.add_child(HSeparator.new())
 	var right=PanelContainer.new();canvas.add_child(right);right.anchor_left=1.;right.anchor_right=1.;right.offset_left=-318.;right.offset_right=-12.;right.offset_top=66.;right.add_theme_stylebox_override("panel",panel_style())
-	var readings=VBoxContainer.new();readings.add_theme_constant_override("separation",7);right.add_child(readings);readings.add_child(heading("LIVE READINGS",12,Color("78cce9")));readings.add_child(HSeparator.new())
+	var read_scroll=ScrollContainer.new();read_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;right.add_child(read_scroll)
+	var readings=VBoxContainer.new();readings.size_flags_horizontal=Control.SIZE_EXPAND_FILL;readings.add_theme_constant_override("separation",7);read_scroll.add_child(readings);readings.add_child(heading("LIVE READINGS",12,Color("78cce9")));readings.add_child(HSeparator.new())
+	var layout=PANEL_LAYOUT.new();owner.add_child(layout);layout.configure(canvas,left,right,scroll,read_scroll);legacy_layout=layout
 	# Called on initial scene load as well as transitions.
 	var ix=10 if owner.scene_file_path=="res://optics.tscn" else PATHS.find(owner.scene_file_path)
 	if ix>=0 and ix<tabs.size():tabs[ix].set_pressed_no_signal(true)
@@ -276,7 +316,9 @@ func molecule_inspector_smoke():
 
 func update_molecule_hover():
 	if molecule_hover==null:return
-	if compact_layout:molecule_hover.hide();return
+	if compact_layout:
+		update_touch_summary()
+		return
 	var scene=get_tree().current_scene
 	if scene==null or molecule_inspector.visible or scene.scene_file_path=="res://organic_lab.tscn":
 		molecule_hover.hide();return
@@ -304,6 +346,9 @@ func update_molecule_hover():
 
 # Text tooltips use their actual non-wrapping minimum size and remain in the viewport.
 func place_text_tip(panel:PanelContainer,cursor:Vector2):
+	if compact_layout:
+		panel.hide()
+		return
 	panel.reset_size()
 	panel.show()
 	var extent=panel.get_combined_minimum_size()
@@ -333,14 +378,82 @@ func update_layout_for_device():
 		var index=PATHS.find(get_tree().current_scene.scene_file_path)
 		if index>=0 and compact_nav.selected!=index:compact_nav.select(index)
 	if compact_layout==on:
-		if resized and on:compact_layout_changed.emit(on)
+		if resized and on:
+			compact_layout_changed.emit(on)
+			if molecule_inspector!=null:molecule_inspector.set_compact(true)
 		return
 	compact_layout=on
+	hide_touch_summary()
+	if molecule_hover!=null:molecule_hover.set_touch_mode(on)
 	for b in tabs:b.visible=not on
 	compact_nav.visible=on;compute_panel.visible=not on
 	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
 	compact_layout_changed.emit(on)
 func pointer_over_shell(p:Vector2)->bool:
-	for c in [nav_bar,compute_panel,molecule_inspector]:
+	for c in [nav_bar,compute_panel,molecule_inspector,molecule_hover if compact_layout else null]:
 		if c!=null and c.visible and c.get_global_rect().has_point(p):return true
 	return false
+
+func hide_touch_summary():
+	touch_owner=null;touch_slot=-1
+	if molecule_hover!=null:molecule_hover.hide()
+
+func show_touch_summary(owner:Node,slot:int):
+	if not compact_layout or slot<0:return
+	touch_owner=weakref(owner);touch_slot=slot
+	update_touch_summary()
+
+func update_touch_summary():
+	if touch_owner==null or molecule_inspector.visible:
+		molecule_hover.hide();return
+	var scene=touch_owner.get_ref()
+	if scene==null or scene!=get_tree().current_scene:
+		hide_touch_summary();return
+	var records:Array=scene.call("molecule_snapshots") if scene.has_method("molecule_snapshots") else []
+	if touch_slot<0 or touch_slot>=records.size():
+		hide_touch_summary();return
+	molecule_hover.set_sample(records[touch_slot])
+	molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
+
+func open_touch_details():
+	var slot=touch_slot
+	hide_touch_summary()
+	molecule_inspector.show()
+	update_molecule_inspector()
+	if slot>=0 and slot<molecule_inspector.records.size():
+		molecule_inspector.selected=slot;molecule_inspector.scope.select(slot);molecule_inspector.refresh_cards()
+
+func legacy_pointer_over(point:Vector2)->bool:
+	return pointer_over_shell(point) or (is_instance_valid(legacy_layout) and legacy_layout.blocks_point(point))
+
+func _input(event):
+	if not compact_layout:return
+	var scene=get_tree().current_scene
+	if scene==null or scene.scene_file_path=="res://sandbox.tscn":return
+	if not event is InputEventScreenTouch:return
+	if event.pressed:
+		if not legacy_pointer_over(event.position):touch_press[event.index]=event.position
+		return
+	if not touch_press.has(event.index):return
+	var start:Vector2=touch_press[event.index];touch_press.erase(event.index)
+	if event.canceled or start.distance_to(event.position)>10. or legacy_pointer_over(event.position):return
+	legacy_touch_at.call_deferred(scene,event.position)
+
+func legacy_touch_at(scene:Node,point:Vector2):
+	if not is_instance_valid(scene) or scene!=get_tree().current_scene:return
+	var slot=-1
+	if scene.has_method("molecule_slot_at"):slot=int(scene.call("molecule_slot_at",point))
+	else:
+		# Older scenes with registered picking bounds share the same ray test.
+		var camera=get_viewport().get_camera_3d()
+		if camera!=null:
+			var bounds=scene.get("inspector_bounds")
+			if bounds is Array:
+				var origin=camera.project_ray_origin(point);var ray=camera.project_ray_normal(point);var closest=INF
+				for i in bounds.size():
+					var hit=bounds[i].intersects_ray(origin,ray)
+					if hit is Vector3 and origin.distance_to(hit)<closest:
+						slot=i;closest=origin.distance_to(hit)
+				if slot>=0 and scene.scene_file_path=="res://corrosion.tscn":slot=1-slot
+	if slot>=0:show_touch_summary(scene,slot)
+	else:hide_touch_summary()

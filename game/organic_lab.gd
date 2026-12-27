@@ -124,8 +124,7 @@ func build_ui():
 		recalculate())
 	label(left,"Hover the vessel for actual contents. M: all molecular forms.",11)
 	# Compact fixed viewport with scroll; large mixtures never extend off-screen.
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(285.,615.);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;right_outer.add_child(scroll)
-	var right=VBoxContainer.new();right.size_flags_horizontal=Control.SIZE_EXPAND_FILL;right.add_theme_constant_override("separation",5);scroll.add_child(right)
+	var right=VBoxContainer.new();right.size_flags_horizontal=Control.SIZE_EXPAND_FILL;right.add_theme_constant_override("separation",5);right_outer.add_child(right)
 	inventory=label(right,"",13)
 	env_readout=label(right,"",12)
 	right.add_child(HSeparator.new())
@@ -244,6 +243,9 @@ func _unhandled_input(event):
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(6.6,distance-.5);update_camera()
 		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(15.,distance+.5);update_camera()
 func _process(_delta):
+	if LabShell.compact_layout:
+		if hover!=null:hover.hide()
+		return
 	if hover==null or state.is_empty():return
 	if LabShell.molecule_inspector.visible or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):hover.hide();return
 	var pos=get_viewport().get_mouse_position();var area=get_viewport().get_visible_rect().size
@@ -307,3 +309,8 @@ func _exit_tree():gpu.cleanup()
 
 
 
+
+func molecule_slot_at(point:Vector2)->int:
+	if camera==null:return -1
+	var hit=AABB(Vector3(-1.55,.2,-1.55),Vector3(3.1,2.85,3.1)).intersects_ray(camera.project_ray_origin(point),camera.project_ray_normal(point))
+	return 0 if hit is Vector3 else -1
