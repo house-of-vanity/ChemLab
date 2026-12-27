@@ -147,9 +147,11 @@ var preset_label:Label
 signal save_requested
 var save_button:Button
 var save_pulse:Tween
+var save_dirty=false
+var save_ready=false
 func set_save_state(dirty:bool):
-	if not is_instance_valid(save_button):return
-	save_button.show();save_button.disabled=false
+	if not is_instance_valid(save_button) or (save_ready and dirty==save_dirty):return
+	save_ready=true;save_dirty=dirty;save_button.show();save_button.disabled=false
 	if is_instance_valid(save_pulse):save_pulse.kill()
 	save_button.modulate=Color.WHITE
 	if dirty:
@@ -627,7 +629,7 @@ func _unhandled_input(event):
 func world_tap(pos:Vector2,from_mouse=false):
 	if note_placement>=0:
 		var point=snap(plane_point(pos))
-		var idx=note_placement;note_placement=-1
+		var idx=note_placement;note_placement=-1;tool_cancel.hide()
 		if idx==notes.size():
 			notes.append(PRESETS.note("Your note",point.x,point.z))
 			rebuild_notes();edit_note(idx)
@@ -2961,6 +2963,15 @@ func workspace_smoke():
 	var card=LabShell.molecule_hover
 	ok=ok and not card.action_grid.visible and card.edit_button.visible
 	LabShell.toggle_inspector_actions();ok=ok and card.action_buttons.has("controls") and card.action_buttons.has("add")
+	LabShell.hide_touch_summary()
+	var right=InputEventMouseButton.new();right.button_index=MOUSE_BUTTON_RIGHT;right.position=pt;right.pressed=true;_unhandled_input(right)
+	right.pressed=false;_unhandled_input(right)
+	ok=ok and LabShell.inspector_actions_open and card.action_grid.visible and not right_dragged
+	LabShell.hide_touch_summary();right.pressed=true;_unhandled_input(right)
+	var old_yaw=yaw;var motion=InputEventMouseMotion.new();motion.button_mask=MOUSE_BUTTON_MASK_RIGHT;motion.position=pt+Vector2(20.,0.);motion.relative=Vector2(20.,0.);_unhandled_input(motion)
+	right.pressed=false;right.position=motion.position;_unhandled_input(right)
+	ok=ok and right_dragged and yaw!=old_yaw and LabShell.inspector_mode==0
+	LabShell.inspect_target(self,target,pt,true)
 	card.action_buttons["controls"].pressed.emit();ok=ok and right_panel.visible and not left_panel.visible and inspector_tabs.current_tab==0
 	var original=bool(row_for(0)["react"]);reaction.set_pressed(not original);ok=ok and bool(row_for(0)["react"])!=original
 	show_drawer(-1);ok=ok and not right_panel.visible
