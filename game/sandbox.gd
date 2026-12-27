@@ -196,6 +196,7 @@ func _ready():
 	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
 	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
+	elif "--sandbox-field-smoke" in args:field_smoke.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -276,6 +277,10 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var plug=cyl(root,.075,.16,Vector3(0,h+.18,0),mat(Color("c49858"),.32))
 	var plug_knob=sphere(plug,.10,Vector3(0,.085,0),mat(Color("deab65"),.33))
 	var entry_arrow=make_flow_arrow(root);entry_arrow.hide()
+	var field_arrows=Node3D.new();root.add_child(field_arrows)
+	for _i in 3:make_flow_arrow(field_arrows).hide()
+	field_arrows.hide()
+	var field_read=text3(root,"",Vector3(0,h+1.12,0),.0052);field_read.modulate=Color("f1e0f9");field_read.hide()
 	var condense_arrow=make_flow_sleeve(root,Color("3aa8ff"),2.);condense_arrow.hide()
 	var condense_drip=sphere(root,.035,Vector3.ZERO,VIS.liquid(Color(.58,.8,.93,.6)));condense_drip.scale=Vector3(.65,1.3,.65);condense_drip.hide()
 	var motion_lines=MOTION.create_lanes(root);motion_lines.hide()
@@ -309,7 +314,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"heat_status":heat_status,"lamp":lamp,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -486,9 +491,9 @@ func world_tap(pos:Vector2,from_mouse=false):
 
 func make_flow_arrow(parent:Node3D,color:Color=Color("f52238"))->Node3D:
 	var root=Node3D.new();parent.add_child(root)
-	var red=mat(color,.38);red.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	cyl(root,.017,.19,Vector3(0,-.055,0),red)
-	var cone=CylinderMesh.new();cone.top_radius=0.;cone.bottom_radius=.052;cone.height=.115;cone.radial_segments=12
+	var red=mat(color,.38);red.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;red.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;red.render_priority=3;root.set_meta("arrow_material",red)
+	cyl(root,.015,.19,Vector3(0,-.055,0),red)
+	var cone=CylinderMesh.new();cone.top_radius=0.;cone.bottom_radius=.048;cone.height=.115;cone.radial_segments=12
 	add_mesh(root,cone,Vector3(0,.095,0),red)
 	return root
 func make_flow_sleeve(parent:Node3D,color:Color,count:float=3.)->MeshInstance3D:
@@ -546,13 +551,15 @@ func update_hose_motion(delta:float):
 				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:flow+=float(j.get("accepted_rate",0.))
 				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:flow-=float(j.get("accepted_rate",0.))
 		var sleeve:MeshInstance3D=n["sleeve"]
-		sleeve.visible=view_layer==5 and opened and absf(flow)>(.0001 if gas else .0003)
+		sleeve.visible=(view_layer==5 or (view_layer==4 and gas)) and opened and absf(flow)>(.00001 if gas else .00003)
 		if not sleeve.visible:continue
-		var relative=clampf(log(1.+absf(flow)*(20. if gas else 50.))*.45,.09,1.)
-		var speed=.11+.35*log(1.+absf(flow)*(10. if gas else 20.))
+		var relative=clampf(log(1.+absf(flow)*(20. if gas else 50.))*.45,0.,1.)
+		var speed=.05+.35*log(1.+absf(flow)*(10. if gas else 20.))
 		if not paused:n["phase"]=fposmod(float(n["phase"])+delta*rate*speed*signf(flow),1.)
 		var sm:ShaderMaterial=sleeve.material_override
-		sm.set_shader_parameter("phase",float(n["phase"]));sm.set_shader_parameter("direction",signf(flow));sm.set_shader_parameter("strength",relative)
+		if view_layer==4:sm.set_shader_parameter("flow_color",Color("f52238"))
+		else:sm.set_shader_parameter("flow_color",Color("3aa8ff") if not gas and (int(nodes[a]["kind"])==4 or int(nodes[b]["kind"])==4) else Color("f52238"))
+		sm.set_shader_parameter("pressure_mode",view_layer==4);sm.set_shader_parameter("phase",float(n["phase"]));sm.set_shader_parameter("direction",signf(flow));sm.set_shader_parameter("strength",relative)
 func port_axis(id:int,port:int)->Vector3:
 	if int(nodes[id]["kind"])==4:return Vector3.LEFT if port in [0,2] else Vector3.RIGHT
 	return Vector3.UP if port<2 else (Vector3.LEFT if port==2 else Vector3.RIGHT)
@@ -849,8 +856,9 @@ func message(t:String):
 	if feedback!=null:feedback.text=t
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
+	print("LAB_LAYER ",view_layer)
 	if layer_select!=null:layer_select.select(view_layer)
-	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas blue · liquid cyan · solid white"][view_layer]
+	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas blue; liquid cyan; solid white"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -915,7 +923,7 @@ func refresh_world(rebuild=false):
 		var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
 		pc=clampf(pc,0.,1.)
 		var gc=Color(.42,.73,.96).lerp(Color(.035,.12,.58),pc)
-		gc.a=.65*pc*pc
+		gc.a=.84*pow(pc,.85)
 		n["gas"].material_override.albedo_color=gc
 		n["gas"].visible=view_layer in [4,6] and float(d["pressure"])>.001
 		n["cap"].visible=int(n["kind"])!=4
@@ -950,10 +958,12 @@ func refresh_world(rebuild=false):
 		if RENDER_ROOM.desktop_quality() and n["root"].has_meta("render_glass_material"):
 			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
-		var real_field=view_layer in [0,5] and keys.has("Bromothymol blue") and visible_fill and int(n["kind"])!=4
+		var real_field=(view_layer in [2,3] or (view_layer in [0,5] and keys.has("Bromothymol blue"))) and visible_fill and int(n["kind"])!=4
+		if view_layer in [2,3]:n["transport"]=world.spatial_transport(id)
 		fm.set_shader_parameter("field_active",real_field)
 		if real_field:update_liquid_field(id,n,profile,bottom,y)
-		var show_field=(view_layer in [1,2]) and f>.0001
+		update_field_arrows(n,0.)
+		var show_field=view_layer==1 and f>.0001
 		var grid:MultiMesh=n["grid"];grid.visible_instance_count=0
 		if show_field:
 			var samples:PackedFloat32Array=world.field(id)
@@ -1057,7 +1067,7 @@ func update_condensing(n:Dictionary,d:Dictionary,dt:float):
 	# No wall/CFD solver is implied by these paths.
 	var amount=maxf(0.,float(d.get("condensing",0.)))
 	var sleeve:MeshInstance3D=n["condense_arrow"];var drop:Node3D=n["condense_drip"]
-	sleeve.visible=view_layer==5 and amount>.0001
+	sleeve.visible=view_layer in [4,5] and amount>.00001
 	drop.visible=view_layer==0 and amount>.0001
 	if not sleeve.visible and not drop.visible:return
 	if absf(float(n["condense_path_y"])-float(n["level"]))>.008 or n["condense_path"].is_empty():
@@ -1095,13 +1105,28 @@ func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
 func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
 	var slices:Array[Image]=[]
 	for z in 8:slices.append(Image.create(8,8,false,Image.FORMAT_RGBA8))
-	var samples:PackedFloat32Array=world.field(id)
+	var samples:PackedFloat32Array=world.field(id) if view_layer!=3 else PackedFloat32Array()
+	if view_layer==3:
+		var temperatures:PackedFloat32Array=n["transport"].get("temperatures",PackedFloat32Array())
+		var total=GEOM.volume_until(profile,top)
+		if temperatures.size()==8 and total>0.:
+			for y in 8:
+				var fraction=GEOM.volume_until(profile,lerpf(bottom,top,(float(y)+.5)/8.))/total
+				var layer=clampf(fraction*8.-.5,0.,7.)
+				var lo=int(layer);var hi=mini(7,lo+1)
+				var c=temperature_color(lerpf(temperatures[lo],temperatures[hi],layer-float(lo)))
+				for z in 8:
+					for x in 8:
+						var xz=Vector2((float(x)+.5)/4.-1.,(float(z)+.5)/4.-1.)
+						if xz.length_squared()<.9:slices[z].set_pixel(x,y,c)
 	for i in range(0,samples.size(),5):
 		var x=clampi(int((samples[i]+1.)*4.),0,7)
 		var y=clampi(int(samples[i+1]*8.),0,7)
 		var z=clampi(int((samples[i+2]+1.)*4.),0,7)
 		var ph=float(samples[i+3])
-		var c=indicator_color(ph);c.a=1.
+		var c=indicator_color(ph)
+		if view_layer==2:c=ph_color(ph) if ph>=0. else Color(.45,.5,.53)
+		c.a=1.
 		slices[z].set_pixel(x,y,c)
 	var tex:ImageTexture3D=n["field_tex"]
 	if tex==null:
@@ -1113,6 +1138,55 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 	if radius==null:radius=ImageTexture.create_from_image(profile_img);n["radius_tex"]=radius
 	else:radius.update(profile_img)
 	n["fluid_mat"].set_shader_parameter("field_tex",tex);n["fluid_mat"].set_shader_parameter("radius_tex",radius)
+func temperature_color(t:float)->Color:
+	var q=clampf((t-5.)/90.,0.,1.)
+	if q<.55:return Color(.10,.30,.96).lerp(Color(.95,.83,.16),q/.55)
+	return Color(.95,.83,.16).lerp(Color(1.,.15,.06),(q-.55)/.45)
+func update_field_arrows(n:Dictionary,dt:float):
+	var group:Node3D=n["field_arrows"]
+	group.visible=view_layer in [2,3] and float(n["drawn_fill"])>.000001 and int(n["kind"])!=4
+	n["field_read"].hide()
+	if not group.visible:return
+	var data:Dictionary=n["transport"]
+	var flux:PackedFloat32Array=data.get("heat_flux" if view_layer==3 else "species_flux",PackedFloat32Array())
+	var profile:PackedVector2Array=n["profile"]
+	var bottom=profile[0].x;var top=float(n["level"]);var height=top-bottom
+	var any=false
+	var best=0.
+	for q in flux:best=maxf(best,absf(q))
+	if not paused:n["field_phase"]=fposmod(float(n["field_phase"])+dt*rate*clampf(log(1.+best*(.1 if view_layer==3 else 500.))*.45,.01,1.3),1.)
+	for i in 3:
+		var arrow:Node3D=group.get_child(i)
+		var k=i*3
+		var amount=float(flux[k]) if flux.size()>k else 0.
+		var strength=clampf(log(1.+absf(amount)*(.5 if view_layer==3 else 500.))*.6,0.,1.)
+		arrow.visible=strength>.008
+		if not arrow.visible:continue
+		any=true
+		var phase=fposmod(float(n["field_phase"])+float(i)*.27,1.)
+		var center=(float(k)+1.+(phase-.5)*signf(amount)*.7)/8.
+		var y=lerpf(bottom,top,center)
+		if view_layer==3:
+			var boundaries:PackedFloat32Array=n.get("heat_boundaries",PackedFloat32Array())
+			var fill=float(n["drawn_fill"])
+			if boundaries.size()!=9 or absf(float(n.get("heat_boundary_fill",-1.))-fill)>.00015:
+				boundaries=PackedFloat32Array()
+				for q in 9:boundaries.append(GEOM.level(profile,fill*float(q)/8.))
+				n["heat_boundaries"]=boundaries;n["heat_boundary_fill"]=fill
+			var u=clampf(center*8.,0.,8.);var a=int(u)
+			y=lerpf(boundaries[a],boundaries[mini(8,a+1)],u-float(a))
+		var r=GEOM.radius_at(profile,y)
+		arrow.position=Vector3(r*.20,y,-r*.10)
+		var size=clampf(minf(height*.32,r*2.),.001,.85)*lerpf(.5,1.,strength)
+		arrow.basis=Basis(Quaternion(Vector3.UP,Vector3.UP if amount>0. else Vector3.DOWN)).scaled(Vector3.ONE*size)
+		var material:StandardMaterial3D=arrow.get_meta("arrow_material")
+		var tint=Color("ffb02e") if view_layer==3 else Color("bd6bff")
+		tint.a=MOTION.opacity(strength)*smoothstep(0.,.12,phase)*(1.-smoothstep(.88,1.,phase))
+		material.albedo_color=tint
+	group.visible=any
+	if any and int(n["kind"])!=4:
+		var readout:Label3D=n["field_read"];readout.visible=true
+		readout.text=("Heat flux ~%.2f W"%best) if view_layer==3 else ("%s flux ~%.3f mmol/s"%[data.get("species","Reagent"),best])
 func _process(delta:float):
 	if world==null:return
 	position_notes()
@@ -1136,19 +1210,24 @@ func _process(delta:float):
 		if not d.is_empty():
 			var n=nodes[id]
 			update_motion_appearance(n,d,delta)
+			update_field_arrows(n,delta)
 			if id!=vent_drag:
 				var pos:Vector3=n["vent"].position
 				var target=Vector3(.32,float(n["height"])+.22,0.) if int(d["closure"])==0 else Vector3(0,float(n["height"])+.18,0.)
 				n["vent"].position=pos.lerp(target,1.-exp(-delta*12.))
 			var flow=float(d.get("ambient_flow",0.))
 			for j in flow_jobs:
-				if int(j["target"])==id and not j.get("sealed",false):flow+=float(j.get("accepted_rate",0.))
+				if view_layer==5 and int(j["target"])==id and not j.get("sealed",false):flow+=float(j.get("accepted_rate",0.))
 			var arrow:Node3D=n["entry_arrow"]
-			arrow.visible=view_layer==5 and absf(flow)>.0001 and int(n["kind"])!=4
+			arrow.visible=view_layer in [4,5] and absf(flow)>.00001 and int(n["kind"])!=4
 			if arrow.visible:
 				if not paused:n["entry_phase"]=fposmod(float(n["entry_phase"])+delta*rate*(.3+.3*log(1.+absf(flow))),1.)
 				arrow.position=Vector3(0,float(n["height"])+.8-.6*float(n["entry_phase"]) if flow>0. else float(n["height"])+.2+.6*float(n["entry_phase"]),0.)
-				arrow.basis=Basis(Quaternion(Vector3.UP,Vector3.DOWN if flow>0. else Vector3.UP))
+				var strength=clampf(log(1.+absf(flow)*25.)*.7,0.,1.)
+				arrow.basis=Basis(Quaternion(Vector3.UP,Vector3.DOWN if flow>0. else Vector3.UP)).scaled(Vector3.ONE*lerpf(.55,1.,strength))
+				var tint=Color("3aa8ff") if view_layer==4 and flow<0. else Color("f52238")
+				tint.a=MOTION.opacity(strength)
+				var arrow_mat:StandardMaterial3D=arrow.get_meta("arrow_material");arrow_mat.albedo_color=tint
 			update_condensing(n,d,delta)
 	refresh+=delta
 	if refresh>=.12:refresh=0.;refresh_world(false)
@@ -1960,4 +2039,27 @@ func touch_smoke():
 	g.press(2,Vector2(80,80));ok=ok and g.release(2,Vector2(80.5,80))["kind"]=="tap"
 	var old_yaw=yaw;orbit_delta(Vector2(.5,0.));ok=ok and yaw!=old_yaw
 	print("TOUCH_GESTURE_SMOKE ",ok," factor=",pinch["factor"]," zoom=",old_zoom," -> ",zoom)
+	get_tree().quit(0 if ok else 2)
+
+func field_smoke():
+	set_process(false);load_preset(12);world.equipment(0,true,80.,0.,true);set_layer(3)
+	for _i in 20:world.step(.1)
+	refresh_world(true)
+	var n=nodes[0];var transport:Dictionary=n["transport"]
+	var ts:PackedFloat32Array=transport.get("temperatures",PackedFloat32Array())
+	var flux:PackedFloat32Array=transport.get("heat_flux",PackedFloat32Array())
+	var ok=ts.size()==8 and flux.size()==7 and ts[0]>ts[7]+1. and flux[0]>0.
+	ok=ok and n["fluid_mat"].get_shader_parameter("field_active")==true and n["field_arrows"].visible
+	print("FIELD_HEAT ",ts," flux W ",flux)
+	load_preset(3);world.dose(0,"Acetic acid",0,.1);world.step(.1);set_layer(2);refresh_world(true)
+	transport=nodes[0]["transport"];flux=transport.get("species_flux",PackedFloat32Array())
+	ok=ok and flux.size()==7 and flux[6]<0. and str(transport.get("species",""))=="Acetic acid"
+	ok=ok and nodes[0]["fluid_mat"].get_shader_parameter("field_active")==true
+	print("FIELD_PH ",transport)
+	load_preset(7);set_layer(4);world.closure(0,0);world.step(.1);refresh_world(true);update_hose_motion(.1)
+	var hose=hose_nodes["0:1-1:0"];var d=row_for(0)
+	ok=ok and float(d["ambient_flow"])>0. and float(d["pressure"])>0. and nodes[0]["gas"].visible
+	world.step(.1);refresh_world(true);update_hose_motion(.1)
+	ok=ok and hose["sleeve"].visible and hose["sleeve"].material_override.get_shader_parameter("pressure_mode")==true
+	print("SANDBOX_FIELD ",ok)
 	get_tree().quit(0 if ok else 2)

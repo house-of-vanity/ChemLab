@@ -107,8 +107,9 @@ fn condenser_collects_water_and_passively_drains_through_connected_outlet(){
  w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
  w.vessels.get_mut(&a).unwrap().heat_target=Some(80.);
  assert!(w.connect(a,0,b,0));assert!(w.connect(b,3,c,2));
- for _ in 0..200{w.step(0.5);}
- assert!(w.vessels[&a].temperature>79.);
+ // The spatial thermostat takes longer to warm the upper layers.
+ for _ in 0..400{w.step(0.5);}
+ assert!(w.vessels[&a].temperature>79., "hot flask: {}",w.vessels[&a].temperature);
  assert!(w.vessels[&b].temperature<16.);
  assert!(w.vessels[&c].water_ml()>0.1);
  near(total(&w,"Water"),0.,1e-7);

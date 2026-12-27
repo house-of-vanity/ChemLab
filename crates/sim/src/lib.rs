@@ -5,6 +5,7 @@ pub mod chemistry;
 pub mod corrosion;
 pub mod gas;
 pub mod thermal;
+pub mod sandbox_thermal;
 pub mod shear;
 pub mod thermochemistry;
 pub mod gas_exchange;
