@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 const NX=24
 const NY=20
 const NZ=24
@@ -6,7 +7,7 @@ const CELL=.2
 const DT=.05
 const STOCK=.02
 const CENTER=Vector3(.3,.5,0)
-const VOLUME_SHADER=preload("res://shaders/chemistry_volume.gdshader")
+const VOLUME_SHADER=preload("res://shaders/lab_chemistry_volume.gdshader")
 const SPATIAL_PROBE=preload("res://spatial_probe.gd")
 var world
 var camera:Camera3D
@@ -83,8 +84,8 @@ func box(size:Vector3,pos:Vector3,m:Material)->MeshInstance3D:
 	var g=BoxMesh.new();g.size=size;var mi=MeshInstance3D.new();mi.mesh=g;mi.material_override=m;mi.position=pos;add_child(mi);return mi
 func cylinder(radius:float,height:float,pos:Vector3,m:Material)->MeshInstance3D:
 	var g=CylinderMesh.new();g.top_radius=radius;g.bottom_radius=radius;g.height=height;g.radial_segments=64;var mi=MeshInstance3D.new();mi.mesh=g;mi.material_override=m;mi.position=pos;add_child(mi);return mi
-func glass()->StandardMaterial3D:
-	var m=mat(Color(.62,.85,.97,.07),.12);m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.cull_mode=BaseMaterial3D.CULL_DISABLED;m.render_priority=2;return m
+func glass()->ShaderMaterial:
+	return LAB_VISUALS.glass(Color(.96,.98,1.,.035))
 func tube_wall(radius:float,height:float,m:Material)->MeshInstance3D:
 	var st=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES);st.set_material(m)
 	for i in 96:
@@ -93,16 +94,16 @@ func tube_wall(radius:float,height:float,m:Material)->MeshInstance3D:
 			st.set_normal(Vector3(v.x,0,v.z).normalized());st.add_vertex(v)
 	var mi=MeshInstance3D.new();mi.mesh=st.commit();mi.position=CENTER;mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(mi);return mi
 func build_scene():
-	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("151e2a");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d2e5f8");e.ambient_light_energy=.72;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;env.environment=e;add_child(env)
+	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("151e2a");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d2e5f8");e.ambient_light_energy=.72;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-52,-30,0);light.light_energy=2.;light.shadow_enabled=true;add_child(light)
-	var fill=OmniLight3D.new();fill.position=Vector3(4,5,4);fill.light_color=Color("75c4ff");fill.light_energy=2.;fill.omni_range=16.;add_child(fill)
+	var fill=OmniLight3D.new();fill.position=Vector3(4,5,4);fill.light_color=Color("edf4ff");fill.light_energy=2.;fill.omni_range=16.;add_child(fill)
 	camera=Camera3D.new();camera.current=true;camera.fov=43.;add_child(camera)
 	var table=mat(Color("344452"),.42);box(Vector3(13,.18,9),Vector3(0,-.19,0),table)
 	var machine=mat(Color("253a49"),.35);box(Vector3(4.9,.44,4.8),Vector3(CENTER.x,.13,0),machine)
 	var deck=mat(Color("758794"),.25);deck.metallic=.28;cylinder(2.22,.12,Vector3(CENTER.x,.41,0),deck)
 	stir_lamp=mat(Color("69d1a5"),.4);stir_lamp.emission_enabled=true;stir_lamp.emission=Color("65ecad");stir_lamp.emission_energy_multiplier=0.;box(Vector3(.28,.045,.09),Vector3(CENTER.x+1.6,.37,2.36),stir_lamp)
 	var glass_mat=glass();tube_wall(2.,3.85,glass_mat);cylinder(2.,.045,CENTER+Vector3.UP*.015,glass_mat)
-	surface_mat=mat(Color(.09,.30,.53,.17),.10);surface_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;surface_mat.cull_mode=BaseMaterial3D.CULL_DISABLED;surface_mat.render_priority=0
+	surface_mat=LAB_VISUALS.liquid(LAB_VISUALS.neutral_liquid(.20));surface_mat.render_priority=0
 	surface_mesh=cylinder(1.99,.008,CENTER+Vector3.UP*1.,surface_mat);surface_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for y in [0.,3.85]:
 		var ring=TorusMesh.new();ring.inner_radius=1.972;ring.outer_radius=2.03;ring.rings=12;ring.ring_segments=96;var mi=MeshInstance3D.new();mi.mesh=ring;mi.position=CENTER+Vector3.UP*y;mi.material_override=glass_mat;add_child(mi)
@@ -139,14 +140,15 @@ func build_ui():
 	var wb=button(adds,"Add water",func():world.add_water(dose.value,int(dosing_x.value),int(dosing_z.value));update_visuals());wb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	button(v,"Add virtual NaOH granules",func():world.add_base_pellet(100.,int(dosing_x.value),int(dosing_z.value));update_visuals())
 	stir_toggle=CheckButton.new();stir_toggle.text="Magnetic stirrer";v.add_child(stir_toggle);stir_level=slider(v,0.,1.,.05,.75)
-	mode=OptionButton.new();mode.add_item("Clear solution",0);mode.add_item("Composition overlay",1);mode.add_item("pH overlay",2);mode.add_item("Temperature overlay",3);mode.select(1);v.add_child(mode);var legend=label(v,"Blue: water | warm: sulfate | green: sodium",11,Color("e7c48f"));mode.item_selected.connect(func(i):field_mat.set_shader_parameter("display_mode",i);legend.text=["Clear liquid","Blue: water | warm: sulfate | green: sodium","Red: acidic | green: near neutral","Blue: cool | red: warmer (scaled)"][i])
+	mode=OptionButton.new();mode.add_item("Clear solution",0);mode.add_item("Composition overlay",1);mode.add_item("pH overlay",2);mode.add_item("Temperature overlay",3);mode.select(0 if LAB_VISUALS.realistic() else 1);v.add_child(mode);var legend=label(v,"Clear liquid" if LAB_VISUALS.realistic() else "Blue: water | warm: sulfate | green: sodium",11,Color("e7c48f"));mode.item_selected.connect(func(i):field_mat.set_shader_parameter("display_mode",i);legend.text=["Clear liquid","Blue: water | warm: sulfate | green: sodium","Red: acidic | green: near neutral","Blue: cool | red: warmer (scaled)"][i])
 	label(v,"Move indicator directly in 3D",13)
 	label(v,"Left drag: move | Wheel: depth | Shift-drag: vertical",11)
 	button(v,"Reset indicator position",func():live_probe.reset())
 	readings.add_child(HSeparator.new());sample_label=label(readings,"Live indicator",13,Color("e5edf3"));v.add_child(HSeparator.new())
 	label(v,"Simulation time",13);speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
-	field_mat.set_shader_parameter("display_mode",1)
+	field_mat.set_shader_parameter("display_mode",mode.selected)
+	LAB_VISUALS.watch_mode(self,func(realistic):mode.select(0 if realistic else 1);mode.item_selected.emit(mode.selected))
 	dose.tooltip_text="Dimensioned virtual stock/water volume selected for the next addition."
 	dosing_x.tooltip_text="X grid coordinate of virtual addition point."
 	dosing_z.tooltip_text="Z grid coordinate of virtual addition point."

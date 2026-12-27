@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 ## A rounded flask whose color comes only from the solver's vertical composition.
 const CX = Vector3(0.,2.28,0.)
 const RADIUS = 1.86
@@ -11,6 +12,10 @@ var camera: Camera3D
 var liquid: MeshInstance3D
 var liquid_material: ShaderMaterial
 var gradient_texture:ImageTexture
+var stir_texture:ImageTexture
+var agitation:=PackedFloat32Array()
+var stir_strength:HSlider
+var flow_overlay:CheckButton
 var last_geometry_fill=-1.
 var stir_button: CheckButton
 var pause_button: Button
@@ -45,11 +50,13 @@ func _ready():
 	world=ClassDB.instantiate("LayerWorld")
 	build_scene()
 	build_ui()
+	LAB_VISUALS.watch_mode(self,set_visual_mode);set_visual_mode(LabShell.realistic_view)
 	update_camera()
 	update_readings()
 	var args=OS.get_cmdline_user_args()
 	if "--layers-smoke" in args:run_smoke()
 	elif "--layers-preview" in args:capture_preview.call_deferred()
+	elif "--layers-debug-preview" in args:LabShell.realistic_view=false;LabShell.visual_mode_changed.emit(false);capture_preview.call_deferred()
 
 func mat(c:Color, rough:float=.35)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -89,7 +96,7 @@ func lathe(profile:Array[Vector2],colors:Array[Color],cap_top:bool)->ArrayMesh:
 	var mesh=ArrayMesh.new();mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays);return mesh
 
 func build_scene():
-	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("152132");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d3e8ff");e.ambient_light_energy=.9;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;env.environment=e;add_child(env)
+	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("152132");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d3e8ff");e.ambient_light_energy=.9;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-50.,-28.,0.);light.light_energy=1.75;light.shadow_enabled=true;add_child(light)
 	var fill=OmniLight3D.new();fill.position=Vector3(3.5,4.,4.);fill.light_energy=1.2;fill.omni_range=12.;add_child(fill)
 	camera=Camera3D.new();camera.current=true;camera.fov=40.;add_child(camera)
@@ -104,12 +111,13 @@ func build_scene():
 		shaft.append(Vector2(sqrt(maxf(.00001,RADIUS*RADIUS-y*y)),y+CX.y));clear.append(Color.WHITE)
 	shaft.append(Vector2(.60,CX.y+RADIUS*.98));clear.append(Color.WHITE)
 	shaft.append(Vector2(.58,CX.y+RADIUS*1.28));clear.append(Color.WHITE)
-	var glass=mat(Color(.68,.87,.97,.065),.13);glass.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;glass.cull_mode=BaseMaterial3D.CULL_DISABLED;glass.render_priority=3
+	var glass=LAB_VISUALS.glass(Color(.96,.98,1.,.035))
 	var flask=mesh_node(lathe(shaft,clear,false),Vector3.ZERO,glass);flask.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var rim=mat(Color("9bb9cb"),.20);rim.metallic=.2
 	var ring=TorusMesh.new();ring.inner_radius=.57;ring.outer_radius=.64;mesh_node(ring,Vector3(0.,CX.y+RADIUS*1.28,0.),rim)
-	liquid_material=ShaderMaterial.new();liquid_material.shader=preload("res://shaders/layers_liquid.gdshader")
+	liquid_material=ShaderMaterial.new();liquid_material.shader=preload("res://shaders/layers_liquid.gdshader");liquid_material.render_priority=1
 	var gradient=Image.create_empty(128,1,false,Image.FORMAT_RGBA8);gradient.fill(Color("62a9d8"));gradient_texture=ImageTexture.create_from_image(gradient);liquid_material.set_shader_parameter("gradient_tex",gradient_texture)
+	var flow=Image.create_empty(40,1,false,Image.FORMAT_RGBAF);flow.fill(Color(0.,1.,.5,1.));stir_texture=ImageTexture.create_from_image(flow);liquid_material.set_shader_parameter("stir_tex",stir_texture)
 	liquid_material.set_shader_parameter("bottom_y",CX.y-LIQUID_RADIUS);liquid_material.set_shader_parameter("height",2.*LIQUID_RADIUS)
 	liquid=MeshInstance3D.new();liquid.material_override=liquid_material;liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(liquid)
 	# The indicator is a visible stirring paddle, not a proxy for a velocity field.
@@ -134,9 +142,11 @@ func build_ui():
 		if not resetting:
 			world.set_temperature(x)
 			update_readings())
-	stir_button=CheckButton.new();stir_button.text="Stir liquid";stir_button.tooltip_text="Exchange liquid between cells. Mixing water with glycerol is irreversible; the oil can separate later.";v.add_child(stir_button)
+	stir_button=CheckButton.new();stir_button.text="Stir liquid";stir_button.tooltip_text="Drive bottom agitation. Only neighboring liquid volumes exchange; upper layers may remain inactive.";v.add_child(stir_button)
+	var drive=label(v,"Drive: 100%",13);stir_strength=slider(v,0.,1.,.05,1.,"Normalized drive strength at the bottom, not calibrated motor power.");stir_strength.value_changed.connect(func(n):drive.text="Drive: %.0f%%"%(n*100.))
+	flow_overlay=CheckButton.new();flow_overlay.text="Show local flow overlay";flow_overlay.button_pressed=true;flow_overlay.tooltip_text="Visualizes computed local activity, not actual molecular motion or a 3D flow field.";flow_overlay.toggled.connect(func(on):liquid_material.set_shader_parameter("show_flow",on and not LabShell.realistic_view));v.add_child(flow_overlay)
 	var sl=label(v,"Model time: 1x",13);speed=slider(v,1.,30.,1.,1.,"Advance reduced-order model time. Separation rate is not calibrated to a real flask.");speed.value_changed.connect(func(n):sl.text="Model time: %.0fx"%n)
-	var actions=HBoxContainer.new();v.add_child(actions);pause_button=button(actions,"Pause","Pause or resume time.",toggle_pause);button(actions,"Step","Advance one model second.",func():world.advance(1.,1. if stir_button.button_pressed else 0.);update_readings());button(v,"Reset flask","Restore three starting layers.",reset_experiment)
+	var actions=HBoxContainer.new();v.add_child(actions);pause_button=button(actions,"Pause","Pause or resume time.",toggle_pause);button(actions,"Step","Advance one model second.",func():world.advance(1.,stir_strength.value if stir_button.button_pressed else 0.);update_readings());var reset_row=HBoxContainer.new();v.add_child(reset_row);button(reset_row,"Reset flask","Restore three starting layers.",reset_experiment);button(reset_row,"Empty","Clear virtual inventory.",empty_experiment);button(v,"Viscous oil + thin water","Test far-field stirring in a nearly full viscous flask; density still causes water to sink.",oil_preset)
 	label(v,"Drag: orbit | Wheel: zoom",11,Color("91a6b9"));label(v,"Hover over flask for local composition.",11,Color("91a6b9"))
 	var strip=HBoxContainer.new();strip.add_theme_constant_override("separation",1);strip.custom_minimum_size.y=13.;r.add_child(strip)
 	for i in NAMES.size():var s=ColorRect.new();s.color=COLORS[i];s.size_flags_horizontal=Control.SIZE_EXPAND_FILL;s.mouse_filter=Control.MOUSE_FILTER_IGNORE;strip.add_child(s);legend.append(s)
@@ -144,6 +154,10 @@ func build_ui():
 	time_label=label(r,"",12,Color("8adeba"));label(r,"Reduced vertical transport model.",11,Color("91a6b9"));label(r,"Mixing / settling rates illustrative.",11,Color("91a6b9"))
 	var layer=CanvasLayer.new();layer.layer=12;add_child(layer);hover=PanelContainer.new();hover.mouse_filter=Control.MOUSE_FILTER_IGNORE;hover.add_theme_stylebox_override("panel",LabShell.panel_style(8.));layer.add_child(hover);hover_text=label(hover,"",12,Color("e4effa"));hover.hide()
 
+func set_visual_mode(realistic:bool):
+	liquid_material.set_shader_parameter("show_composition",not realistic)
+	liquid_material.set_shader_parameter("show_flow",not realistic and flow_overlay.button_pressed)
+	flow_overlay.disabled=realistic
 func add_liquid(i:int):
 	var accepted:float=world.add_liquid(i,quantity.value)
 	feedback.text="Added %.1f mL %s"%[accepted,NAMES[i]] if accepted>0. else "Flask full"
@@ -152,6 +166,11 @@ func toggle_pause():
 	paused=not paused;pause_button.text="Resume" if paused else "Pause"
 func reset_experiment():
 	resetting=true;world.reset();temp.value=25.;stir_button.button_pressed=false;paused=false;pause_button.text="Pause";resetting=false;feedback.text="Flask reset";update_readings()
+
+func empty_experiment():
+	reset_experiment();world.reset_empty();update_readings()
+func oil_preset():
+	empty_experiment();world.add_liquid(2,840.);world.add_liquid(0,35.);feedback.text="Viscous oil | thin water above";update_readings()
 
 # Cumulative volume of a sphere below a horizontal slice, as a fraction.
 func sphere_fraction(y:float)->float:
@@ -177,13 +196,17 @@ func sample_at_fraction(f:float)->PackedFloat32Array:
 func sample_color(f:float)->Color:
 	var s=sample_at_fraction(f);var total=s[0]+s[1]+s[2]
 	if total<=0.:return Color("b6d3df")
-	var c=(COLORS[0]*s[0]+COLORS[1]*s[1]+COLORS[2]*s[2])/total;c.a=1.;return c
+	var c=(COLORS[0]*s[0]+COLORS[1]*s[1]+COLORS[2]*s[2])/total;c.a=s[2]/total;return c
 func rebuild_liquid():
 	liquid.visible=fill_fraction>.0001
 	if not liquid.visible:return
 	var gradient=Image.create_empty(128,1,false,Image.FORMAT_RGBA8)
 	for i in 128:gradient.set_pixel(i,0,sample_color(float(i)/127.))
 	gradient_texture.update(gradient)
+	if agitation.size()==120:
+		var flow=Image.create_empty(40,1,false,Image.FORMAT_RGBAF)
+		for i in 40:flow.set_pixel(i,0,Color(agitation[3*i],.5+.5*agitation[3*i+1],.5+.5*agitation[3*i+2],1.))
+		stir_texture.update(flow)
 	# The shape only changes when filling/discharging. Mixing updates 128 texels.
 	if absf(last_geometry_fill-fill_fraction)<.00001:return
 	last_geometry_fill=fill_fraction
@@ -194,14 +217,16 @@ func rebuild_liquid():
 	liquid.mesh=lathe(profile,colors,true)
 
 func update_readings():
-	state=world.stats();field=world.fields()
+	state=world.stats();field=world.fields();agitation=world.stir_fields()
 	if state.size()<15 or field.is_empty():return
 	var total=state[0]+state[1]+state[2]
 	fill_fraction=clampf(state[5]/maxf(state[6],1.),0.,1.)
 	inventory.text="Water %.1f mL\nGlycerol %.1f mL\nOil %.1f mL"%[state[0],state[1],state[2]]
 	for i in 3:legend[i].visible=state[i]>.001;legend[i].size_flags_stretch_ratio=maxf(.001,state[i])
 	properties.text="Temperature %.1f C | %.0f%% full\nWater %.1f kg/m3 | %.2f mPa s\nGlycerol %.1f kg/m3 | %.1f mPa s\nOil %.1f kg/m3 | %.1f mPa s"%[state[3],100.*fill_fraction,state[7],state[10]*1000.,state[8],state[11]*1000.,state[9],state[12]*1000.]
-	if not hover.visible:local_reading.text="Aqueous mixing %.0f%%\nOil separation %.0f%%"%[100.*state[13],100.*state[14]]
+	if not hover.visible:
+		var top_i=clampi(int(40.*(fill_height(fill_fraction)+LIQUID_RADIUS)/(2.*LIQUID_RADIUS)),0,39)
+		local_reading.text="Aqueous mixing %.0f%%\nOil separation %.0f%%\nStir activity bottom %.1f%% | top %.1f%%"%[100.*state[13],100.*state[14],100.*agitation[0],100.*agitation[3*top_i]]
 	time_label.text="Time %.2f s | %d FPS"%[state[4],Engine.get_frames_per_second()]
 	rebuild_liquid()
 
@@ -223,13 +248,13 @@ func update_hover():
 	var s=sample_at_fraction(f);var sum=s[0]+s[1]+s[2]
 	if sum<=0.:hover.hide();return
 	hover_text.text="Local model layer\nWater %.1f%% | Glycerol %.1f%%\nOil %.1f%%\nDensity %.1f kg/m3 | Visc. %.2f mPa s"%[100.*s[0]/sum,100.*s[1]/sum,100.*s[2]/sum,s[4],s[5]*1000.]
-	local_reading.text=hover_text.text;hover.position=Vector2(minf(cursor.x+15.,area.x-350.),minf(cursor.y+16.,area.y-120.));hover.show()
+	var ai=clampi(int(f*40.),0,39);hover_text.text+="\nLocal stir activity %.2f%%"%(100.*agitation[3*ai]);local_reading.text=hover_text.text;hover.position=Vector2(minf(cursor.x+15.,area.x-350.),minf(cursor.y+16.,area.y-120.));hover.show()
 func _process(delta:float):
 	if world==null:return
 	var stirring=stir_button.button_pressed
-	if not paused:world.advance(delta*speed.value,1. if stirring else 0.)
+	if not paused:world.advance(delta*speed.value,stir_strength.value if stirring else 0.)
 	stir_visual.visible=stirring
-	if stirring and not paused:spin=fmod(spin+delta*8.,TAU);stir_visual.rotation.y=spin
+	if stirring and not paused:spin=fmod(spin+delta*8.*stir_strength.value,TAU);stir_visual.rotation.y=spin
 	refresh+=delta
 	if refresh>.10:refresh=0.;update_readings()
 	update_hover()
@@ -237,7 +262,7 @@ func run_smoke():
 	var before:PackedFloat32Array=world.stats();var accepted:float=world.add_liquid(0,20.)
 	for i in 10:world.advance(1.,1.)
 	for i in 30:world.advance(2.,0.)
-	var after:PackedFloat32Array=world.stats();var ok=before.size()>=15 and after.size()>=15 and world.fields().size()==240 and accepted>=0. and absf(after[0]-before[0]-accepted)<.1 and absf(after[1]-before[1])<.1 and absf(after[2]-before[2])<.1
+	var after:PackedFloat32Array=world.stats();var ok=before.size()>=15 and after.size()>=15 and world.fields().size()==240 and world.stir_fields().size()==120 and accepted>=0. and absf(after[0]-before[0]-accepted)<.1 and absf(after[1]-before[1])<.1 and absf(after[2]-before[2])<.1
 	print("LAYERS_SMOKE ",ok," before=",before," after=",after);get_tree().quit(0 if ok else 2)
 func capture_preview():
-	world.advance(4.,0.);update_readings();await get_tree().create_timer(1.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-layers-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("LAYERS_PREVIEW ",path," error=",result);get_tree().quit(0 if result==OK else 2)
+	stir_button.button_pressed=true;world.advance(4.,1.);update_readings();await get_tree().create_timer(1.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-layers-debug-preview.png" if "--layers-debug-preview" in OS.get_cmdline_user_args() else "user://chemlab-layers-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("LAYERS_PREVIEW ",path," error=",result);get_tree().quit(0 if result==OK else 2)

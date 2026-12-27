@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 const RUST_SHADER=preload("res://shaders/rust_coupon.gdshader")
 const SECONDS_PER_DAY=86400.
 const YEAR=365.*86400.
@@ -29,13 +30,13 @@ func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
 	var mesh=BoxMesh.new();mesh.size=size;var mi=MeshInstance3D.new();mi.mesh=mesh;mi.material_override=m;mi.position=p;add_child(mi);return mi
 func build_scene():
-	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("182231");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d7e9ff");e.ambient_light_energy=.65;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;env.environment=e;add_child(env)
+	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("182231");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d7e9ff");e.ambient_light_energy=.65;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var sun=DirectionalLight3D.new();sun.rotation_degrees=Vector3(-48,-31,0);sun.light_energy=2.3;sun.shadow_enabled=true;add_child(sun)
-	var fill=OmniLight3D.new();fill.position=Vector3(2,4,3);fill.light_color=Color("b0d6ec");fill.light_energy=2.2;fill.omni_range=14.;add_child(fill)
+	var fill=OmniLight3D.new();fill.position=Vector3(2,4,3);fill.light_color=Color("edf1ff");fill.light_energy=2.2;fill.omni_range=14.;add_child(fill)
 	camera=Camera3D.new();camera.current=true;camera.fov=43.;add_child(camera)
 	var table=mat(Color("344452"));box(Vector3(12,.18,8.),Vector3(0,-.18,0),table)
 	var steel=mat(Color("6a7e91"),.25);steel.metallic=.35;var dark=mat(Color("233442"));box(Vector3(5.4,.22,4.5),Vector3(0,.02,0),steel);box(Vector3(4.9,.1,4.0),Vector3(0,.16,0),dark)
-	var glass=mat(Color(.44,.73,.84,.045),.12);glass.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;glass.cull_mode=BaseMaterial3D.CULL_DISABLED;glass.render_priority=2
+	var glass=LAB_VISUALS.glass(Color(.96,.98,1.,.025),.24)
 	for x in [-2.5,2.5]:
 		for z in [-2.,2.]:box(Vector3(.055,3.1,.055),Vector3(x,1.75,z),steel)
 	for y in [.2,3.3]:

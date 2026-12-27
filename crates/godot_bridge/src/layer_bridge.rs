@@ -41,6 +41,10 @@ impl LayerWorld {
         self.world.advance(dt, stir);
     }
     #[func]
+    fn stir_fields(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.stir_fields().as_slice())
+    }
+    #[func]
     fn stats(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stats().as_slice())
     }

@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 const CHART = preload("res://reaction_chart.gd")
 const SPECIES = ["Acetic acid", "Ethanol", "Ethyl acetate", "Water"]
 const FORMULAS = ["CH3COOH", "C2H5OH", "CH3COOC2H5", "H2O"]
@@ -84,6 +85,7 @@ func build_scene():
 	e.ambient_light_color = Color("c5dbed")
 	e.ambient_light_energy = .9
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	LAB_VISUALS.studio(e)
 	env.environment = e
 	add_child(env)
 	var key = DirectionalLight3D.new()
@@ -104,10 +106,7 @@ func build_scene():
 	var base_mat = mat(Color("536679"), .28)
 	base_mat.metallic = .3
 	cylinder(1.70, .22, Vector3(0., .04, 0.), base_mat)
-	var glass = mat(Color(.63,.86,.98,.115), .12)
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
-	glass.render_priority = 2
+	var glass=LAB_VISUALS.glass(Color(.96,.98,1.,.04))
 	var vessel = cylinder(1.55, 2.85, Vector3(0., 1.60, 0.), glass, true)
 	vessel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var rim = mat(Color("98bacc"), .25)
@@ -120,9 +119,7 @@ func build_scene():
 	for i in range(1, 6):
 		box(Vector3(.32,.025,.028),Vector3(0.0,.40+i*.40,1.55),rim)
 	# One continuous homogeneous liquid; no pseudo-molecules or artificial phase boundaries.
-	liquid_material = mat(Color(.70,.84,.91,.42), .10)
-	liquid_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	liquid_material.render_priority = 1
+	liquid_material = LAB_VISUALS.liquid()
 	liquid = cylinder(1.46,1.,Vector3(0.,.8,0.),liquid_material)
 	liquid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -197,6 +194,8 @@ func build_ui():
 	button(v,"Reset mixture","Return to the selected virtual mixture and clear chart.",func():reset_experiment(preset.selected))
 	composition_overlay = CheckButton.new()
 	composition_overlay.text = "Composition tint (overlay)"
+	composition_overlay.button_pressed = not LAB_VISUALS.realistic()
+	LAB_VISUALS.watch_mode(self,func(realistic):composition_overlay.button_pressed=not realistic;update_readings())
 	composition_overlay.tooltip_text = "Blend one illustrative color from the bulk composition. This tint is not the real color of the solution."
 	composition_overlay.toggled.connect(func(_enabled):update_readings())
 	v.add_child(composition_overlay)
@@ -313,7 +312,7 @@ func update_readings():
 		tint.r += COLORS[i].r*share
 		tint.g += COLORS[i].g*share
 		tint.b += COLORS[i].b*share
-	var neutral := Color(.70,.84,.91,.42)
+	var neutral := LAB_VISUALS.neutral_liquid(.32)
 	liquid_material.albedo_color = neutral
 	if composition_overlay.button_pressed and total > 0.:
 		tint.a = .55

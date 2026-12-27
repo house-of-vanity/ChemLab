@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 ## Well-mixed, finite CO2 inventory in an educational reference chamber.
 ## Phase tints visualize inventory only; the actual gas and dissolved CO2 are colorless.
 const GAS_COLOR = Color("#e4af72")
@@ -76,6 +77,7 @@ func build_scene():
 	e.ambient_light_color = Color("d2e5f8")
 	e.ambient_light_energy = .85
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	LAB_VISUALS.studio(e)
 	environment.environment = e
 	add_child(environment)
 	var light := DirectionalLight3D.new()
@@ -91,14 +93,8 @@ func build_scene():
 	var frame := material(Color("526b81"),.26)
 	frame.metallic = .25
 	box(Vector3(3.6,.2,3.),Vector3(0.,.1,0.),frame)
-	var glass := material(Color(.64,.86,.96,.07),.12)
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
-	glass.render_priority = 2
-	var water := material(Color(.20,.65,.77,.24),.16)
-	water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water.cull_mode = BaseMaterial3D.CULL_DISABLED
-	water.render_priority = 1
+	var glass=LAB_VISUALS.glass(Color(.96,.98,1.,.04))
+	var water := LAB_VISUALS.liquid()
 	liquid_tint=water
 	var liquid := box(Vector3(3.32,1.65,2.72),Vector3(0.,1.03,0.),water)
 	liquid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -228,8 +224,8 @@ func update_visuals():
 	var water_mol: float = state[3]
 	var total := gas_mol + water_mol
 	var fraction := gas_mol / total if total>0. else 0.
-	liquid_tint.albedo_color=Color(.20,.65,.77,.12+.28*(1.-fraction))
-	gas_tint.albedo_color=Color(.8,.6,.3,.11*fraction)
+	liquid_tint.albedo_color=LAB_VISUALS.neutral_liquid(.28) if LAB_VISUALS.realistic() else Color(.20,.65,.77,.12+.28*(1.-fraction))
+	gas_tint.albedo_color=Color(1.,1.,1.,0.) if LAB_VISUALS.realistic() else Color(.8,.6,.3,.11*fraction)
 
 	gas_label.text = "Headspace | CO2\n%.4f umol | %.3f Pa CO2\n%.2f ppm | %.2f kPa dry total"%[gas_mol,state[4],state[8],state[5]/1000.]
 	water_label.text = "Dissolved | CO2(aq)\n%.4f umol | %.4f umol/kg"%[water_mol,state[6]]

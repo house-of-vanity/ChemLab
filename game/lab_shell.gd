@@ -1,9 +1,11 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn"]
-const NAMES=["Distillation","Acid / base","Ammonia","Corrosion","Esterification","Crystals","Gas exchange","Viscosity","Alkylation"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://optics.tscn"]
+const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color"]
 var tabs:Array[Button]=[]
 var switching=false
+signal visual_mode_changed(realistic:bool)
+var realistic_view=true
 
 func _ready():
 	layer=20
@@ -11,15 +13,15 @@ func _ready():
 	var bar=PanelContainer.new();canvas.add_child(bar);bar.anchor_right=1.;bar.offset_left=12.;bar.offset_top=9.;bar.offset_right=-12.;bar.offset_bottom=55.
 	bar.add_theme_stylebox_override("panel",panel_style(8.))
 	var row=HBoxContainer.new();row.add_theme_constant_override("separation",7);bar.add_child(row)
-	var brand=heading("CHEMLAB",19,Color("eaf4ff"));brand.custom_minimum_size.x=103.;row.add_child(brand)
+	var brand=heading("CHEMLAB",19,Color("eaf4ff"));brand.custom_minimum_size.x=87.;row.add_child(brand)
 	var group=ButtonGroup.new()
 	for i in PATHS.size():
-		var b=Button.new();b.text=NAMES[i];b.toggle_mode=true;b.button_group=group;b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.custom_minimum_size.y=34.;b.add_theme_font_size_override("font_size",14)
+		var b=Button.new();b.text=NAMES[i];b.toggle_mode=true;b.button_group=group;b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.custom_minimum_size.y=34.;b.add_theme_font_size_override("font_size",12)
 		b.add_theme_stylebox_override("normal",tab_style(Color("243143"),Color("34465b")))
 		b.add_theme_stylebox_override("hover",tab_style(Color("34485d"),Color("7facc7")))
 		b.add_theme_stylebox_override("pressed",tab_style(Color("21546a"),Color("78cce9")))
 		b.tooltip_text="Open "+NAMES[i]+" | starts a fresh experiment";b.pressed.connect(open_tab.bind(i));row.add_child(b);tabs.append(b)
-	var note=heading("Tabs reset",11,Color("91a6b9"));note.tooltip_text="Switching tabs resets the experiment";row.add_child(note)
+	var mode=CheckButton.new();mode.text="Real";mode.button_pressed=realistic_view;mode.tooltip_text="Realistic appearance when data allows; off shows diagnostic composition colors. Switching experiments resets the model.";mode.toggled.connect(func(on):realistic_view=on;mode.text="Real" if on else "Debug";visual_mode_changed.emit(on));row.add_child(mode)
 	get_tree().scene_changed.connect(sync_selection)
 	if "--navigation-smoke" in OS.get_cmdline_user_args():navigation_smoke.call_deferred()
 
@@ -66,10 +68,12 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 
 func navigation_smoke():
 	while get_tree().current_scene==null:await get_tree().process_frame
-	for i in [0,2,3,4,5,6,7,8,1]:
+	for i in [0,2,3,4,5,6,7,8,9,10,1]:
 		if get_tree().current_scene.scene_file_path!=PATHS[i]:
 			tabs[i].pressed.emit();await get_tree().scene_changed
 		await get_tree().process_frame
 		if get_tree().current_scene.scene_file_path!=PATHS[i] or not tabs[i].button_pressed:push_error("NAVIGATION_FAILED");get_tree().quit(2);return
+		realistic_view=false;visual_mode_changed.emit(false);await get_tree().process_frame
+		realistic_view=true;visual_mode_changed.emit(true);await get_tree().process_frame
 		print("NAVIGATION_OK ",NAMES[i])
 	get_tree().quit(0)

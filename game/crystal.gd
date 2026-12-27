@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 ## Model-driven illustration of NaCl partitioning between liquid and solid phases.
 ## Geometry and color are a schematic: never a molecular or nucleation solver.
 const CRYSTALS = 160
@@ -89,6 +90,7 @@ func build_scene():
 	e.ambient_light_color = Color("c6d8ec")
 	e.ambient_light_energy = .9
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	LAB_VISUALS.studio(e)
 	env.environment = e
 	add_child(env)
 	var key = DirectionalLight3D.new()
@@ -109,10 +111,7 @@ func build_scene():
 	var base = mat(Color("526579"),.26)
 	base.metallic = .26
 	cylinder(1.72,.22,Vector3(0.,.02,0.),base)
-	var glass = mat(Color(.65,.86,.97,.105),.16)
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
-	glass.render_priority = 2
+	var glass=LAB_VISUALS.glass(Color(.96,.98,1.,.04))
 	var vessel = cylinder(VESSEL_RADIUS,VESSEL_HEIGHT,Vector3(0.,BASE_Y+VESSEL_HEIGHT/2.,0.),glass,true)
 	vessel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var rim = mat(Color("a4c4d6"),.19)
@@ -123,9 +122,7 @@ func build_scene():
 	mesh_instance(ring,Vector3(0.,BASE_Y,0.),rim)
 	for i in range(6):
 		box(Vector3(.27,.018,.028),Vector3(0.,.52+i*.42,VESSEL_RADIUS),rim)
-	liquid_material = mat(Color(.32,.69,.90,.30),.12)
-	liquid_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	liquid_material.render_priority = 1
+	liquid_material = LAB_VISUALS.liquid()
 	fluid = cylinder(VESSEL_RADIUS-.065,1.,Vector3(0.,.65,0.),liquid_material)
 	fluid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var grain = BoxMesh.new()
@@ -321,7 +318,7 @@ func update_visual(water_g: float, dissolved_g: float, solids_g: float, saturati
 	fluid.scale.y = height
 	fluid.position.y = BASE_Y+height*.5
 	var tint := clampf(saturation,0.,1.)
-	liquid_material.albedo_color = Color(.35,.71,.95,.24).lerp(Color(.24,.55,.79,.37),tint)
+	liquid_material.albedo_color = LAB_VISUALS.neutral_liquid(.30) if LAB_VISUALS.realistic() else Color(.35,.71,.95,.24).lerp(Color(.24,.55,.79,.37),tint)
 	var amount := mini(CRYSTALS,ceili(maxf(0.,solids_g)*3.2))
 	crystal_mesh.visible_instance_count = amount
 

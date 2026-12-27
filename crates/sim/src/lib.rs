@@ -9,6 +9,7 @@ pub mod thermochemistry;
 pub mod gas_exchange;
 pub mod crystallization;
 pub mod materials;
+pub mod optics;
 pub mod layers;
 pub const NX: usize = 24;
 pub const NY: usize = 20;

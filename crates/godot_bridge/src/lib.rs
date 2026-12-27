@@ -254,3 +254,7 @@ mod material_bridge;
 mod layer_bridge;
 
 mod alkylation_bridge;
+
+mod aldol_bridge;
+
+mod optics_bridge;

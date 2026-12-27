@@ -43,13 +43,20 @@ fn initial_three_layers_stir_and_settle_conservatively() {
     assert!(w.stats()[13] < 0.1 && w.stats()[14] > 0.95);
     w.advance(20., 1.);
     let mixed = w.stats();
-    assert!(mixed[13] > 0.98 && mixed[14] < 0.1, "{mixed:?}");
+    assert!(
+        mixed[13] > 0.10 && mixed[13] < 0.80,
+        "bottom-up mixing must be gradual {mixed:?}"
+    );
+    assert!(
+        mixed[14] > 0.80,
+        "upper oil should not instantly mix {mixed:?}"
+    );
     for _ in 0..120 {
         w.advance(10., 0.);
     }
     let after = w.stats();
     assert!(
-        after[13] > 0.98,
+        after[13] >= mixed[13] - 0.03,
         "water and glycerol must stay miscible {after:?}"
     );
     assert!(after[14] > 0.93, "oil should separate {after:?}");
@@ -81,4 +88,57 @@ fn adding_dense_liquid_at_top_does_not_create_or_destroy_species() {
     w.advance(-1., 0.);
     w.advance(1., f64::NAN);
     assert_eq!(w.stats(), old);
+}
+
+#[test]
+fn stirring_front_advances_only_from_bottom_at_start() {
+    let mut w = LayerModel::default();
+    let totals = w.totals_ml();
+    w.advance(0.25, 1.);
+    let f = w.stir_fields();
+    assert!(f[0] > 0.);
+    assert_eq!(f[3 * 15], 0.);
+    assert_eq!(f[3 * 19], 0.);
+    for (a, b) in totals.into_iter().zip(w.totals_ml()) {
+        close(a, b, 1e-8);
+    }
+}
+#[test]
+fn viscous_oil_limits_activity_near_surface_under_same_drive() {
+    let mut water = LayerModel::empty();
+    let mut oil = LayerModel::empty();
+    water.add_liquid(0, 840.);
+    oil.add_liquid(2, 840.);
+    water.advance(20., 1.);
+    oil.advance(20., 1.);
+    let a = water.stir_fields();
+    let b = oil.stir_fields();
+    assert!(a[3 * 30] > 0.4, "water activity {}", a[3 * 30]);
+    assert!(b[3 * 30] < a[3 * 30] * 0.1, "oil activity {}", b[3 * 30]);
+    assert!(b[0] < a[0]);
+    let initial = b[0];
+    oil.advance(30., 0.);
+    assert!(oil.stir_fields()[0] < initial * 0.02);
+}
+#[test]
+fn long_stir_of_water_rich_mix_then_separation_preserves_mixed_aqueous_phase() {
+    let mut w = LayerModel::empty();
+    w.add_liquid(1, 5.);
+    w.add_liquid(0, 100.);
+    w.add_liquid(2, 60.);
+    let totals = w.totals_ml();
+    for _ in 0..60 {
+        w.advance(5., 1.);
+    }
+    let mixed = w.stats();
+    assert!(mixed[13] > 0.90, "{mixed:?}");
+    assert!(mixed[14] < 0.8, "{mixed:?}");
+    for _ in 0..120 {
+        w.advance(10., 0.);
+    }
+    let after = w.stats();
+    assert!(after[13] > 0.9 && after[14] > 0.9, "{after:?}");
+    for (a, b) in totals.into_iter().zip(w.totals_ml()) {
+        close(a, b, 1e-7);
+    }
 }

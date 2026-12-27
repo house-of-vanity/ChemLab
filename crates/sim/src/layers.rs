@@ -103,6 +103,9 @@ pub struct LayerModel {
     temp_c: f64,
     time_s: f64,
     rho_ref: [f64; 3],
+    activity: [f64; LAYER_COUNT],
+    phase: [f64; LAYER_COUNT],
+    sweep_parity: usize,
 }
 impl Default for LayerModel {
     fn default() -> Self {
@@ -120,6 +123,9 @@ impl LayerModel {
             temp_c: 25.,
             time_s: 0.,
             rho_ref: ref_densities(),
+            activity: [0.; LAYER_COUNT],
+            phase: [0.; LAYER_COUNT],
+            sweep_parity: 0,
         }
     }
     pub fn set_temperature(&mut self, t: f64) -> bool {
@@ -241,6 +247,67 @@ impl LayerModel {
             })
             .collect()
     }
+    /// Local normalized agitation and its illustrative rotation phase. This is
+    /// a reduced-order transport field, not a velocity vector or turbulent CFD.
+    pub fn stir_fields(&self) -> Vec<f32> {
+        self.activity
+            .iter()
+            .zip(self.phase)
+            .flat_map(|(a, p)| [*a as f32, p.cos() as f32, p.sin() as f32])
+            .collect()
+    }
+    fn advance_stir_field(&mut self, h: f64, stir: f64, oil: (f64, f64)) {
+        let old = self.activity;
+        for i in 0..LAYER_COUNT {
+            let cell = self.slices[i];
+            if cell.total() <= EPS {
+                self.activity[i] = 0.;
+                self.phase[i] = 0.;
+                continue;
+            }
+            let mu = cell.effective_props(self.temp_c, self.rho_ref, oil).1;
+            // Fixed virtual mechanical drive: larger viscosity decreases mobility.
+            // The upstream source is from the PRIOR substep; no global fan-out.
+            let mobility = 1. / (1. + mu / 0.04);
+            let transmit = 0.06 / DZ_M * mobility;
+            let loss = 0.12 + 0.40 * (1. - mobility);
+            let source = if i < 4 { stir * mobility } else { old[i - 1] };
+            let target = source * transmit / (transmit + loss);
+            let f = -(-(transmit + loss) * h).exp_m1();
+            self.activity[i] = (old[i] + (target - old[i]) * f).clamp(0., 1.);
+            self.phase[i] =
+                (self.phase[i] + self.activity[i] * 6. * h).rem_euclid(std::f64::consts::TAU);
+        }
+        // Equal reference volumes are exchanged only at adjacent occupied faces.
+        // Disjoint red/black pairs avoid a sweep carrying the whole flask at once.
+        for parity in [self.sweep_parity, 1 - self.sweep_parity] {
+            for i in (parity..LAYER_COUNT - 1).step_by(2) {
+                let strength = self.activity[i].min(self.activity[i + 1]);
+                if strength <= EPS {
+                    continue;
+                }
+                let (left, right) = self.slices.split_at_mut(i + 1);
+                let a = &mut left[i];
+                let b = &mut right[0];
+                let va = a.total();
+                let vb = b.total();
+                if va <= EPS || vb <= EPS {
+                    continue;
+                }
+                let rate = 0.06 / DZ_M * strength;
+                let f = 0.5 * (-(-2. * h * rate).exp_m1());
+                let volume = va.min(vb) * f;
+                let aa = a.amounts;
+                let bb = b.amounts;
+                let qa = volume / va;
+                let qb = volume / vb;
+                for j in 0..3 {
+                    a.amounts[j] = aa[j] * (1. - qa) + bb[j] * qb;
+                    b.amounts[j] = bb[j] * (1. - qb) + aa[j] * qa;
+                }
+            }
+        }
+    }
     pub fn advance(&mut self, dt: f64, stir: f64) {
         if !dt.is_finite() || dt <= 0. || !stir.is_finite() {
             return;
@@ -249,27 +316,15 @@ impl LayerModel {
         let steps = (dt / 0.25).ceil().clamp(1., 512.) as usize;
         let h = dt / steps as f64;
         let oil = oil_properties(self.temp_c).unwrap();
-        for k in 0..steps {
-            // Actively driven global circulation: each parcel relaxes toward
-            // the conserved bulk composition. Viscosity limits mixing mobility.
-            if stir > EPS {
-                let t = self.totals_ml();
-                let total: f64 = t.iter().sum();
-                if total > EPS {
-                    let bulk = Slice { amounts: t };
-                    let mu = bulk.effective_props(self.temp_c, self.rho_ref, oil).1;
-                    let f = -(-h * stir * 1.2 / (1. + (mu / 0.01).sqrt())).exp_m1();
-                    for s in &mut self.slices {
-                        let n = s.total();
-                        for i in 0..3 {
-                            s.amounts[i] = (1. - f) * s.amounts[i] + f * n * t[i] / total;
-                        }
-                    }
-                }
-            }
+        for _ in 0..steps {
+            self.advance_stir_field(h, stir, oil);
             // Alternate sweep direction; only paired occupied volumes exchange.
             for p in 0..LAYER_COUNT - 1 {
-                let i = if k % 2 == 0 { p } else { LAYER_COUNT - 2 - p };
+                let i = if self.sweep_parity == 0 {
+                    p
+                } else {
+                    LAYER_COUNT - 2 - p
+                };
                 let (left, right) = self.slices.split_at_mut(i + 1);
                 let a = &mut left[i];
                 let b = &mut right[0];
@@ -280,7 +335,7 @@ impl LayerModel {
                 let (rb, mb) = b.aq_props(self.temp_c, self.rho_ref);
                 // Oil can move upward only by exchanging reference volume
                 // with a denser aqueous parcel above. No solubility exchange.
-                let settle = (1. - stir).powi(2);
+                let settle = (1. - 0.5 * (self.activity[i] + self.activity[i + 1])).powi(2);
                 let v = stokes_scale(rb - oil.0, mb, rb);
                 let f = -(-h * settle * v / DZ_M).exp_m1();
                 let moved = f * a.amounts[2].min(b.aqueous());
@@ -318,6 +373,7 @@ impl LayerModel {
                     b.amounts[0] -= delta;
                 }
             }
+            self.sweep_parity = 1 - self.sweep_parity;
         }
         self.time_s = (self.time_s + dt).min(f32::MAX as f64);
     }

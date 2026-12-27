@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 const NX=24
 const NY=20
 const NZ=24
@@ -40,13 +41,13 @@ func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
 	var mesh=BoxMesh.new();mesh.size=size;var mi=MeshInstance3D.new();mi.mesh=mesh;mi.material_override=m;mi.position=p;add_child(mi);return mi
 func build_scene():
-	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("151e2a");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d2e5f8");e.ambient_light_energy=.8;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;env.environment=e;add_child(env)
+	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("151e2a");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d2e5f8");e.ambient_light_energy=.8;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-52,-30,0);light.light_energy=1.9;light.shadow_enabled=true;add_child(light)
 	camera=Camera3D.new();camera.current=true;camera.fov=44.;add_child(camera)
 	var table=mat(Color("344452"));box(Vector3(13,.14,9),Vector3(0,-.14,0),table)
 	var frame=mat(Color("627989"),.24);frame.metallic=.3
 	box(Vector3(5.1,.2,5.1),ORIGIN-Vector3.UP*.12,frame)
-	var glass=mat(Color(.48,.78,.88,.045),.15);glass.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;glass.cull_mode=BaseMaterial3D.CULL_DISABLED;glass.render_priority=2
+	var glass=LAB_VISUALS.glass(Color(.96,.98,1.,.025),.24)
 	for x in [-2.4,2.4]:
 		for z in [-2.4,2.4]:box(Vector3(.055,4.08,.055),ORIGIN+Vector3(x,2.,z),frame)
 	for y in [0.,4.]:
@@ -71,7 +72,7 @@ func build_ui():
 	var panels=LabShell.create_panels(self,"Ammonia");var v=panels[0];var readings=panels[1]
 	label(v,"Sealed virtual chamber | 25 C",12);label(v,"Molecular diffusion",12)
 	v.add_child(HSeparator.new());stats_label=label(readings,"Starting...",15);status_label=label(readings,"",12,Color("80cdb4"));v.add_child(HSeparator.new())
-	var overlay=CheckButton.new();overlay.text="Show concentration overlay";overlay.button_pressed=true;overlay.toggled.connect(func(on):field_mat.set_shader_parameter("show_overlay",on));v.add_child(overlay)
+	var overlay=CheckButton.new();overlay.text="Show concentration overlay";overlay.button_pressed=not LAB_VISUALS.realistic();overlay.toggled.connect(func(on):field_mat.set_shader_parameter("show_overlay",on));v.add_child(overlay);field_mat.set_shader_parameter("show_overlay",overlay.button_pressed);LAB_VISUALS.watch_mode(self,func(realistic):overlay.button_pressed=not realistic)
 	label(v,"Green to yellow = virtual concentration",12,Color("addb8d"));label(v,"Actual ammonia vapor is colorless.",12)
 	label(v,"Live damp red litmus indicator",14,Color("f3c1c6"));label(v,"Drag strip | Wheel: depth | Shift-drag: vertical",11);readings.add_child(HSeparator.new());reading_label=label(readings,"",13,Color("dae4ef"));button(v,"Reset indicator",func():probe.reset())
 	v.add_child(HSeparator.new());label(v,"Simulation time",13);speed=HSlider.new();speed.min_value=1.;speed.max_value=64.;speed.step=1.;speed.value=1.;speed.custom_minimum_size=Vector2(250,24);v.add_child(speed);var speed_l=label(v,"1x (real time)",12);speed.value_changed.connect(func(n):speed_l.text="%.0fx"%n)

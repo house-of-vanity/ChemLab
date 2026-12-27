@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 # Symbolic chemistry and qualitative condenser transfer; no experimental recipe.
 const B=Vector3(-1.85,1.37,0.)
 const R=Vector3(1.95,.85,0.)
@@ -46,19 +47,19 @@ func tube(a:Vector3,b:Vector3,r:float,m:Material)->MeshInstance3D:
 func sphere(p:Vector3,r:float,m:Material)->MeshInstance3D:
 	var g=SphereMesh.new();g.radius=r;g.height=2.*r;g.radial_segments=64;g.rings=32;return node(g,p,m)
 func glass(c:Color)->StandardMaterial3D:
-	var m=mat(c,.1);m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.cull_mode=BaseMaterial3D.CULL_DISABLED;m.render_priority=3;return m
+	return LAB_VISUALS.glass_standard(c)
 func overlay(c:Color)->StandardMaterial3D:
 	var m=mat(c,.2);m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;m.cull_mode=BaseMaterial3D.CULL_DISABLED;return m
 func nameplate(p:Vector3,t:String):
 	var l=Label3D.new();l.text=t;l.font_size=28;l.pixel_size=.007;l.position=p;l.billboard=BaseMaterial3D.BILLBOARD_ENABLED;l.modulate=Color("d2e8ff");add_child(l)
 func build_scene():
-	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("172231");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d4e6ff");e.ambient_light_energy=.75;env.environment=e;add_child(env)
+	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("172231");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d4e6ff");e.ambient_light_energy=.75;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-47,-28,0);light.light_energy=1.5;light.shadow_enabled=true;add_child(light)
 	cam=Camera3D.new();cam.current=true;cam.fov=43.;add_child(cam)
 	box(Vector3(13,.16,8),Vector3(0.,-.16,0.),mat(Color("344352")))
 	var steel=mat(Color("546b81"),.26);steel.metallic=.3
 	box(Vector3(2.4,.15,2.1),B+Vector3(0.,-1.23,0.),steel);box(Vector3(1.8,.12,1.8),R+Vector3(0.,-.73,0.),steel)
-	var g=glass(Color(.58,.8,.93,.08));var f=sphere(B,1.18,g);f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;var recv=sphere(R,.77,g);recv.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var g=LAB_VISUALS.glass(Color(.96,.98,1.,.035));var f=sphere(B,1.18,g);f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;var recv=sphere(R,.77,g);recv.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var upper=B+Vector3(0.,1.78,0.);var intake=B+Vector3(0.,1.05,0.);tube(intake,upper,.22,g)
 	var out=R+Vector3(0.,1.28,0.);var endpoint=Vector3(1.95,2.35,0.);tube(R+Vector3(0.,.70,0.),endpoint,.17,g)
 	var elbow=Vector3(-.92,3.8,0.);var end=Vector3(1.38,2.84,0.);tube(upper,elbow,.15,g);tube(elbow,end,.15,g);tube(end,endpoint,.15,g)
@@ -90,9 +91,9 @@ func update_visuals():
 	gas_readings.text="VAPOR\nBenzene %.3f | Toluene %.3f"%[state[4],state[5]]
 	receiver_readings.text="RECEIVER\nBenzene %.3f | Toluene %.3f"%[state[6],state[7]]
 	status_label.text="Reacted %.3f | Model time %.2f"%[state[8],state[9]]
-	var n=state[0]+state[2];var f=clampf(n/1.5,0.,1.);reactor_liquid.visible=f>.001;reactor_liquid.scale.y=maxf(.01,f);reactor_liquid.position.y=B.y-.85+.5*f;reactor_mat.albedo_color=Color(.4,.69,.85,.68).lerp(Color(.91,.70,.40,.68),state[2]/maxf(n,.001))
-	var rec=state[6]+state[7];var a=clampf(rec/1.5,0.,1.);receiver_liquid.visible=a>.001;receiver_liquid.scale.y=maxf(.01,a);receiver_liquid.position.y=R.y-.55+.325*a;receiver_mat.albedo_color=Color(.4,.69,.85,.68).lerp(Color(.91,.70,.40,.68),state[7]/maxf(rec,.001))
-	vapor_mesh.visible=state[4]+state[5]>.001;vapor_mat.albedo_color=Color(.91,.72,.42,clampf((state[4]+state[5])*.7,.02,.4));jacket_mat.albedo_color=Color(.24,.63,.95,.23) if condenser.button_pressed else Color(.6,.7,.75,.07)
+	var n=state[0]+state[2];var f=clampf(n/1.5,0.,1.);reactor_liquid.visible=f>.001;reactor_liquid.scale.y=maxf(.01,f);reactor_liquid.position.y=B.y-.85+.5*f;reactor_mat.albedo_color=LAB_VISUALS.neutral_liquid(.32) if LAB_VISUALS.realistic() else Color(.4,.69,.85,.68).lerp(Color(.91,.70,.40,.68),state[2]/maxf(n,.001))
+	var rec=state[6]+state[7];var a=clampf(rec/1.5,0.,1.);receiver_liquid.visible=a>.001;receiver_liquid.scale.y=maxf(.01,a);receiver_liquid.position.y=R.y-.55+.325*a;receiver_mat.albedo_color=LAB_VISUALS.neutral_liquid(.32) if LAB_VISUALS.realistic() else Color(.4,.69,.85,.68).lerp(Color(.91,.70,.40,.68),state[7]/maxf(rec,.001))
+	vapor_mesh.visible=not LAB_VISUALS.realistic() and state[4]+state[5]>.001;vapor_mat.albedo_color=Color(.91,.72,.42,clampf((state[4]+state[5])*.7,.02,.4));jacket_mat.albedo_color=Color(.24,.63,.95,.23) if condenser.button_pressed else Color(.6,.7,.75,.07)
 func update_camera():
 	var p=Vector3(0.,2.,0.);cam.position=p+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;cam.look_at(p,Vector3.UP)
 func _unhandled_input(event):

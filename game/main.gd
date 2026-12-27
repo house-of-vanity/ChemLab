@@ -1,4 +1,5 @@
 extends Node3D
+const LAB_VISUALS=preload("res://lab_visuals.gd")
 const NX=24
 const NY=20
 const NZ=24
@@ -89,7 +90,7 @@ func cylinder(a:Vector3,b:Vector3,radius:float,material:Material)->MeshInstance3
 	mi.quaternion=q
 	return mi
 func glass_material(color:Color)->StandardMaterial3D:
-	var m=mat(color,.12);m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.cull_mode=BaseMaterial3D.CULL_DISABLED;m.metallic=.04;m.disable_receive_shadows=true;m.render_priority=2;return m
+	return LAB_VISUALS.glass_standard(color)
 func radius_at(level:float)->float:
 	var f=clampf(level-.5,0.,float(NY-1));var i=floori(f);var j=mini(i+1,NY-1)
 	return lerpf(profile[i],profile[j],f-float(i))*CELL
@@ -117,14 +118,14 @@ func multi_spheres(count:int,material:Material)->MultiMeshInstance3D:
 	var mesh=SphereMesh.new();mesh.radius=.5;mesh.height=1.;mesh.radial_segments=10;mesh.rings=5;mm.mesh=mesh;mm.instance_count=count;mm.visible_instance_count=0
 	var view=MultiMeshInstance3D.new();view.multimesh=mm;view.material_override=material;view.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(view);return view
 func build_flask(center:Vector3,index:int):
-	var glass=glass_material(Color(.55,.79,.88,.065))
+	var glass=LAB_VISUALS.glass(Color(.96,.98,1.,.035))
 	var body=MeshInstance3D.new();body.mesh=lathe(float(NY),glass,false);body.position=center;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(body)
 	cylinder(center,center+Vector3.UP*.035,radius_at(0.),glass)
-	var rim=glass_material(Color(.65,.87,.96,.45))
+	var rim=LAB_VISUALS.glass(Color(.96,.98,1.,.32),.58)
 	for height in [0.,float(NY)*CELL]:
 		var r=radius_at(height/CELL);var ring=TorusMesh.new();ring.inner_radius=maxf(.01,r-.035);ring.outer_radius=r+.035;ring.rings=12;ring.ring_segments=64
 		var mi=MeshInstance3D.new();mi.mesh=ring;mi.position=center+Vector3(0,height,0);mi.material_override=rim;add_child(mi)
-	var liquid=mat(Color(.025,.42,.60,.93),.16);liquid.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;liquid.cull_mode=BaseMaterial3D.CULL_DISABLED;liquid.metallic=.12;liquid.render_priority=0
+	var liquid=LAB_VISUALS.liquid();liquid.render_priority=0
 	var surface=MeshInstance3D.new();surface.position=center;surface.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(surface)
 	var density=ImageTexture3D.new();var blank:PackedFloat32Array;blank.resize(NX*NY)
 	var images:Array[Image]=[]
@@ -135,11 +136,11 @@ func build_flask(center:Vector3,index:int):
 	var vol=MeshInstance3D.new();vol.mesh=volume;vol.scale=Vector3(NX*CELL,NY*CELL,NZ*CELL);vol.position=center+Vector3.UP*NY*CELL*.5;vol.material_override=mist;vol.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(vol)
 	var droplets_material=mat(Color.WHITE,.22);droplets_material.vertex_color_use_as_albedo=true;droplets_material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	var droplets=multi_spheres(12000,droplets_material)
-	flasks.append({"center":center,"liquid":surface,"liquid_material":liquid,"density":density,"drops":droplets,"level":0.,"target":0.,"last_level":-1.,"index":index})
+	flasks.append({"center":center,"liquid":surface,"liquid_material":liquid,"density":density,"mist":vol,"drops":droplets,"level":0.,"target":0.,"last_level":-1.,"index":index})
 func build_scene():
-	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("131b27");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d0e4fa");e.ambient_light_energy=.7;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;env.environment=e;add_child(env)
+	var env=WorldEnvironment.new();var e=Environment.new();e.background_mode=Environment.BG_COLOR;e.background_color=Color("131b27");e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;e.ambient_light_color=Color("d0e4fa");e.ambient_light_energy=.7;e.tonemap_mode=Environment.TONE_MAPPER_FILMIC;LAB_VISUALS.studio(e);env.environment=e;add_child(env)
 	var light=DirectionalLight3D.new();light.rotation_degrees=Vector3(-50,-25,0);light.light_energy=2.;light.shadow_enabled=true;add_child(light)
-	var glow=OmniLight3D.new();glow.position=Vector3(3,5,4);glow.light_color=Color("77c4ff");glow.light_energy=3.;glow.omni_range=18.;add_child(glow)
+	var glow=OmniLight3D.new();glow.position=Vector3(3,5,4);glow.light_color=Color("f2f6ff");glow.light_energy=3.;glow.omni_range=18.;add_child(glow)
 	camera=Camera3D.new();camera.current=true;camera.fov=44.;add_child(camera)
 	var table=mat(Color("34414e"),.34);box(Vector3(15,.2,7),Vector3(0,-.17,0),table)
 	var steel=mat(Color("78838a"),.24);steel.metallic=.65
@@ -156,7 +157,7 @@ func build_scene():
 	var flame_mat=mat(Color.WHITE);flame_mat.vertex_color_use_as_albedo=true;flame_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;flame_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	flame=multi_spheres(48,flame_mat)
 	build_flask(SOURCE,0);build_flask(RECEIVER,1)
-	var tube_glass=glass_material(Color(.73,.9,.98,.10))
+	var tube_glass=LAB_VISUALS.glass(Color(.96,.98,1.,.06))
 	# 24*5 mm physical tube at 40 world units per metre. Radius = 2.5*CELL.
 	var start=SOURCE+Vector3.UP*4.15;var end=RECEIVER+Vector3.UP*4.15
 	tube_path=PackedVector3Array([SOURCE+Vector3.UP*4.0,start,start.lerp(end,.18),start.lerp(end,.82),end,RECEIVER+Vector3.UP*4.0])
@@ -283,7 +284,9 @@ func update_flask(index:int,stats:PackedFloat32Array,fields:PackedFloat32Array,v
 					var fill=clampf(mass/.000125,0.,1.);var size=.03+.22*pow(fill,1./3.);var pos=center+Vector3((x+.5-NX*.5)*CELL,(y+.5)*CELL,(z+.5-NZ*.5)*CELL)
 					mm.set_instance_transform(count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),pos));mm.set_instance_color(count,Color(.075,.65,.86,.73));count+=1
 	mm.visible_instance_count=count;f.target=column_fill(settled/CAP_G)
-	f.liquid_material.albedo_color=Color(.01,.45,.65,.91).lerp(Color(.09,.69,.96,.91),clampf((stats[2]-20.)/80.,0.,1.))
+	f.liquid_material.albedo_color=LAB_VISUALS.neutral_liquid(.46) if LAB_VISUALS.realistic() else Color(.01,.45,.65,.91).lerp(Color(.09,.69,.96,.91),clampf((stats[2]-20.)/80.,0.,1.))
+	f.mist.visible=not LAB_VISUALS.realistic()
+	f.drops.visible=not LAB_VISUALS.realistic()
 	density_update(f,vap,fields)
 func tube_position(t:float)->Vector3:
 	var total=0.;var distances:PackedFloat32Array=[]
@@ -294,6 +297,7 @@ func tube_position(t:float)->Vector3:
 		left-=distances[i]
 	return tube_path[tube_path.size()-1]
 func update_tube():
+	tube_flow.visible=not LAB_VISUALS.realistic()
 	var vapor:PackedFloat32Array=world.tube_vapor();var water:PackedFloat32Array=world.tube_water();var count=0;var mm=tube_flow.multimesh
 	for i in vapor.size():
 		for sub in 3:
