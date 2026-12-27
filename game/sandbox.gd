@@ -919,11 +919,20 @@ func message(t:String):
 	if feedback!=null:feedback.text=t
 func build_layer_menu(_canvas:Control):
 	var menu_layer=CanvasLayer.new();menu_layer.layer=21;add_child(menu_layer)
+	layer_select.reparent(menu_layer);position_layer_button()
+	get_viewport().size_changed.connect(position_layer_button)
 	layer_menu=PanelContainer.new();menu_layer.add_child(layer_menu);layer_menu.z_index=9;layer_menu.add_theme_stylebox_override("panel",LabShell.panel_style(4.));layer_menu.hide()
 	layer_scroll=ScrollContainer.new();layer_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;layer_menu.add_child(layer_scroll)
 	var list=VBoxContainer.new();list.add_theme_constant_override("separation",2);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layer_scroll.add_child(list)
 	for i in LAYERS.size():
 		var b=button(list,LAYERS[i],choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(158.,36.);b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",13);layer_rows.append(b)
+func position_layer_button():
+	if layer_select==null:return
+	var dims=get_viewport().get_visible_rect().size
+	var width=116. if dims.x>=370. else 96.
+	layer_select.custom_minimum_size=Vector2(width,36.)
+	layer_select.size=Vector2(width,36.)
+	layer_select.position=Vector2(dims.x-width-16.,14.)
 func close_layer_menu():
 	if layer_menu==null:return
 	if layer_tween!=null and layer_tween.is_valid():layer_tween.kill()
@@ -2109,7 +2118,7 @@ func apply_compact(on:bool):
 			var b=tool_buttons[i];b.text=["Move","Connect","Pour"][i] if get_viewport().get_visible_rect().size.x>=650. else "";b.custom_minimum_size=Vector2(36,35)
 		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
 		reset_button.text="";reset_button.custom_minimum_size=Vector2(36,35)
-		layer_select.custom_minimum_size.x=96. if get_viewport().get_visible_rect().size.x>=370. else 80.
+		position_layer_button()
 		layer_select.add_theme_font_size_override("font_size",11)
 		if get_viewport().get_visible_rect().size.x<370.:
 			for b in tool_buttons:b.custom_minimum_size.x=30.
@@ -2123,7 +2132,7 @@ func apply_compact(on:bool):
 		footer_panel.anchor_left=.5;footer_panel.anchor_right=.5;footer_panel.offset_left=-300.;footer_panel.offset_right=300.;footer_panel.offset_top=-145.;footer_panel.offset_bottom=-100.
 		legend.show()
 		for i in tool_buttons.size():tool_buttons[i].text=["Move","Connect","Pour"][i]
-		reset_button.text="Reset";layer_select.custom_minimum_size.x=103.;layer_select.add_theme_font_size_override("font_size",12);close_layer_menu()
+		reset_button.text="Reset";position_layer_button();layer_select.add_theme_font_size_override("font_size",12);close_layer_menu()
 		left_panel.show();right_panel.show()
 
 func reset_view():
