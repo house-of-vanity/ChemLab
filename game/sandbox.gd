@@ -2126,7 +2126,8 @@ func inspector_v3_smoke():
 	ok=ok and LabShell.inspector_mode==1 and card.visible
 	var p=card.position;LabShell.update_inspector(.01);ok=ok and p.distance_to(card.position)<1.
 	LabShell.toggle_world_inspector();LabShell.update_inspector(.01);var initial=card.position;var initial_scale=card.scale.x
-	zoom=zoom*.8;update_camera();LabShell.update_inspector(.01)
+	zoom=zoom*.5;update_camera();LabShell.update_inspector(.01)
+	var zoomed_scale=card.scale.x
 	ok=ok and LabShell.inspector_mode==2 and card.position.distance_to(initial)>.5 and card.scale.x>initial_scale
 	LabShell.inspect_target(self,{},Vector2.ZERO);ok=ok and LabShell.inspector_mode==2
 	LabShell.toggle_world_inspector();LabShell.inspect_target(self,target,click);ok=ok and LabShell.inspector_mode==0
@@ -2136,8 +2137,9 @@ func inspector_v3_smoke():
 	for _i in 120:LabShell.update_inspector(1./120.)
 	var queried=LabShell.sample_queries-q;ok=ok and queried<=9 and queried>=5
 	card.close_button.pressed.emit();ok=ok and LabShell.inspector_mode==0 and not card.visible
-	print("INSPECTOR_V3 ",ok," rows=",all_rows," reused=",before," formula=",formula," queries_per_second=",queried," scale=",initial_scale,"->",card.scale.x)
+	print("INSPECTOR_V3 ",ok," rows=",all_rows," reused=",before," formula=",formula," queries_per_second=",queried," scale=",initial_scale,"->",zoomed_scale)
 	get_tree().quit(0 if ok else 2)
+
 
 func bench_smoke():
 	set_process(false)
