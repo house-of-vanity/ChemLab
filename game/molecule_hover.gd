@@ -154,5 +154,11 @@ func position_pinned(dims:Vector2):
 func position_world(point:Vector2,pixels_per_unit:float):
 	# Perspective-projected billboard: one real GUI surface, no render-to-texture,
 	# naturally changes scale and screen position as camera approaches or orbits.
-	var factor=clampf(pixels_per_unit/82.,.35,2.4)
-	scale=Vector2.ONE*factor;position=point+Vector2(12.,-size.y*factor*.5)
+	var dims=get_viewport().get_visible_rect().size
+	# Avoid inaccessible close/pin controls when a nearby vessel is enlarged.
+	# Keep the world projection whenever the card fits; clamp only at the HUD edge.
+	var cap=maxf(.35,minf(1.9,minf((dims.x-16.)/maxf(1.,size.x),(dims.y-124.)/maxf(1.,size.y))))
+	var factor=clampf(pixels_per_unit/82.,.35,cap)
+	scale=Vector2.ONE*factor
+	var extent=size*factor;var wanted=point+Vector2(12.,-extent.y*.5)
+	position=Vector2(clampf(wanted.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(wanted.y,114.,maxf(114.,dims.y-extent.y-8.)))

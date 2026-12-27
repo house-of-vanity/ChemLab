@@ -393,6 +393,7 @@ func update_inspector(delta:float):
 			if anchor==null or camera==null:hide_touch_summary();return
 			if camera.is_position_behind(anchor):molecule_hover.hide();return
 			var projected=camera.unproject_position(anchor)
+			if not Rect2(Vector2.ZERO,dims).grow(28.).has_point(projected):molecule_hover.hide();return
 			var unit=camera.unproject_position(anchor+camera.global_transform.basis.y).distance_to(projected)
 			molecule_hover.position_world(projected,unit);molecule_hover.show()
 		else:
