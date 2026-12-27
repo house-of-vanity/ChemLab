@@ -59,7 +59,7 @@ static func _bench_material()->StandardMaterial3D:
 	m.roughness_texture=EPOXY_ROUGH
 	m.roughness_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_RED
 	m.normal_enabled=true
-	m.normal_scale=.045
+	m.normal_scale=.014
 	m.normal_texture=EPOXY_NORMAL
 	m.uv1_triplanar=true
 	m.uv1_scale=Vector3(1.7,1.7,1.7)
@@ -179,7 +179,8 @@ func build(environment:Environment):
 	key.light_energy=.94 if forward_quality else .54
 	key.shadow_enabled=true
 	key.directional_shadow_max_distance=27.
-	if forward_quality:key.light_angular_distance=.25
+	key.shadow_opacity=.76
+	if forward_quality:key.light_angular_distance=1.2
 	add_child(key)
 	var fill=OmniLight3D.new();fill.name="Cool fill";fill.position=Vector3(4.,6.,3.)
 	fill.omni_range=19.;fill.light_energy=.72 if forward_quality else .30;fill.light_color=Color("#e0efff")
