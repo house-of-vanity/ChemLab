@@ -25,5 +25,6 @@ static func all()->Array:
 		{"name":"Organic acid / base","vessels":[vessel(0,0,100.)],"setup":[dose(0,"Glycine",0,.15),dose(0,"Bromothymol blue",0,.001),dose(0,"Sodium hydroxide",0,.08)],"notes":[note("Glycine changes charge with pH. Add acid; inspect molecular forms.",0,2.1,"Change pH",dose(0,"Acetic acid",0,1.0))]},
 		{"name":"Ester equilibrium (model)","vessels":[vessel(1,0,60.)],"setup":[dose(0,"Ethyl acetate",0,10.)],"notes":[note("Water and ester exchange molecules in this simplified equilibrium. Watch Contents.",0,2.1),note("Add water; the equilibrium responds.",2.0,0.9,"Add water",dose(0,"Water",0,500.))]},
 		{"name":"Transfer & capacity","vessels":[vessel(0,-1.6,180.),vessel(2,1.6,0.)],"notes":[note("Tap the cup, Pour, then the tube. Choose Fit.",0,2.1)]},
-		{"name":"Heat & fluid motion","vessels":[vessel(0,0,150.)],"notes":[note("Start the stirrer. Switch it off on the hotplate and watch the remaining motion.",0,2.0,"Start stirrer",equipment(0,false,25.,.8))]}
+		{"name":"Heat & fluid motion","vessels":[vessel(0,0,150.)],"notes":[note("Start the stirrer. Switch it off on the hotplate and watch the remaining motion.",0,2.0,"Start stirrer",equipment(0,false,25.,.8))]},
+		{"name":"Metal grains (Al / Ga illustration)","vessels":[],"solid_storyboard":true,"notes":[note("Grain boundaries, schematic only. Not a strength prediction.",0,2.0,"Play illustration",{"kind":4})]}
 	]

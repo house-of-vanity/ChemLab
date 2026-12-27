@@ -7,6 +7,7 @@ pub mod gas;
 pub mod thermal;
 pub mod sandbox_thermal;
 pub mod surface_thermal;
+pub mod solid_material;
 pub mod shear;
 pub mod thermochemistry;
 pub mod gas_exchange;

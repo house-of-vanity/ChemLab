@@ -15,6 +15,7 @@ const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const COMPOSITION=preload("res://lab_composition.gd")
 const SURFACE=preload("res://lab_surface_temperature.gd")
+const SOLID_STORYBOARD=preload("res://lab_solid_storyboard.gd")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
 const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases","Surface Temperature"]
@@ -31,6 +32,7 @@ const CATEGORY={
  "Gases":["Oxygen","Nitrogen","Argon","Carbon dioxide","Ammonia","Methyl chloride"]
 }
 var world
+var solid_storyboard:Node3D
 var camera:Camera3D
 var nodes:Dictionary={}
 var rows:Array=[]
@@ -202,6 +204,7 @@ func _ready():
 	elif "--sandbox-condenser-preview" in args:condenser_preview.call_deferred()
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
+	elif "--sandbox-solid-smoke" in args:solid_smoke.call_deferred()
 	elif "--sandbox-review-smoke" in args:review_smoke.call_deferred()
 	elif "--sandbox-review-preview" in args:review_preview.call_deferred()
 	elif "--sandbox-composition-smoke" in args:composition_smoke.call_deferred()
@@ -1373,6 +1376,9 @@ func update_field_arrows(n:Dictionary,dt:float):
 		readout.text=("Heat flux ~%.2f W"%best) if view_layer==3 else ("%s flux ~%.3f mmol/s"%[data.get("species","Reagent"),best])
 func _process(delta:float):
 	if world==null:return
+	if is_instance_valid(solid_storyboard):
+		if not paused:world.advance_grain_storyboard(delta*rate/12.)
+		solid_storyboard.show_progress(world.grain_storyboard_progress())
 	position_notes()
 	position_context()
 	if not paused:advance_flow(delta)
@@ -1618,6 +1624,7 @@ func reset_lab():
 	load_preset(active_preset)
 func clear_lab():
 	LabShell.hide_touch_summary()
+	if is_instance_valid(solid_storyboard):solid_storyboard.hide();solid_storyboard.queue_free();solid_storyboard=null
 	for job in flow_jobs:
 		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
 	flow_jobs.clear()
@@ -1639,6 +1646,9 @@ func load_preset(index:int):
 	clear_lab()
 	preset_select.select(index)
 	var spec:Dictionary=presets[index]
+	if spec.get("solid_storyboard",false):
+		solid_storyboard=SOLID_STORYBOARD.new();add_child(solid_storyboard)
+		solid_storyboard.position=Vector3(0.,0.,-.25)
 	var ids:Array=[]
 	for v in spec["vessels"]:
 		var id=place_vessel(v["kind"],v["pos"])
@@ -1669,6 +1679,9 @@ func load_preset(index:int):
 	show_drawer(-1)
 	print("LAB_PRESET ",index," build_ms=",(Time.get_ticks_usec()-started)/1000.)
 func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
+	if int(a.get("kind",0))==4:
+		if not is_instance_valid(solid_storyboard):return false
+		world.start_grain_storyboard();message("Illustrative playback; no experimental times or strength values.");return true
 	var target=int(a.get("target",-1))
 	if not ids.is_empty():
 		if target<0 or target>=ids.size():return false
@@ -1911,6 +1924,32 @@ func preset_smoke():
 		ok=ok and world.time()==0. and not paused
 		for n in notes:ok=ok and not n["done"]
 	print("SANDBOX_PRESETS ",ok," count=",presets.size())
+	get_tree().quit(0 if ok else 2)
+func solid_smoke():
+	set_process(false)
+	var idx=-1
+	for i in presets.size():
+		if presets[i].get("solid_storyboard",false):idx=i;break
+	var ok=idx>=0
+	if not ok:print("SANDBOX_SOLID false, missing preset");get_tree().quit(2);return
+	load_preset(idx)
+	ok=ok and is_instance_valid(solid_storyboard) and world.grain_storyboard_progress()==0.
+	ok=ok and world.create_solid_contact(6,3,2,8.,5.)
+	world.step_solid_contact(.1,.2)
+	var ledger:PackedFloat32Array=world.solid_contact_inventory()
+	ok=ok and ledger.size()==2 and absf(ledger[0]+ledger[1]-5.)<.00001
+	ok=ok and ledger[1]>0. and world.solid_contact_field().size()==36
+	ok=ok and solid_storyboard.pieces.size()==28 and notes.size()==1
+	run_note(0)
+	ok=ok and world.grain_storyboard_running()
+	world.advance_grain_storyboard(.5);solid_storyboard.show_progress(world.grain_storyboard_progress())
+	ok=ok and is_equal_approx(world.grain_storyboard_progress(),.5)
+	world.advance_grain_storyboard(.5);solid_storyboard.show_progress(world.grain_storyboard_progress())
+	ok=ok and world.grain_storyboard_progress()==1. and not world.grain_storyboard_running()
+	ok=ok and solid_storyboard.pieces[0].position.distance_to(solid_storyboard.centers[0])>.01
+	reset_lab()
+	ok=ok and world.grain_storyboard_progress()==0. and not notes[0]["done"]
+	print("SANDBOX_SOLID ",ok," grains=",solid_storyboard.pieces.size())
 	get_tree().quit(0 if ok else 2)
 func composition_smoke():
 	set_process(false)
