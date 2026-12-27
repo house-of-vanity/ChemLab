@@ -327,7 +327,53 @@ impl Link{pub fn gas(&self)->bool{self.port_a<2}}
 pub struct Sandbox{
  pub vessels:BTreeMap<u32,Vessel>,pub links:Vec<Link>,pub time:f64,pub boundary:BTreeMap<String,f64>,pub surface:crate::surface_thermal::SurfaceModel,next_id:u32,
 }
+/// Versioned workbench snapshot payload. Stores physical state in f64;
+/// derived transport fields are reinitialized on restore rather than replayed.
+#[derive(Clone, Debug)]
+pub struct ScenarioVessel {
+ pub id:u32,pub kind:VesselKind,pub closure:Closure,pub inv:Inventory,
+ pub temperature:f64,pub slabs:[f64;crate::sandbox_thermal::N],pub heat_target:Option<f64>,pub stir:f64,pub chemistry:bool,
+}
+#[derive(Clone, Debug)]
+pub struct ScenarioLink { pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool }
+#[derive(Clone, Debug)]
+pub struct ScenarioState { pub vessels:Vec<ScenarioVessel>,pub links:Vec<ScenarioLink>,pub time:f64 }
 impl Sandbox{
+ pub fn scenario_state(&self)->ScenarioState{
+  ScenarioState{time:self.time,vessels:self.vessels.values().map(|v|ScenarioVessel{id:v.id,kind:v.kind,closure:v.closure,
+   inv:v.inv.clone(),temperature:v.temperature,slabs:v.thermal.temperatures,heat_target:v.heat_target,stir:v.stir,chemistry:v.chemistry}).collect(),
+   links:self.links.iter().map(|l|ScenarioLink{a:l.a,port_a:l.port_a,b:l.b,port_b:l.port_b,pump_ml_s:l.pump_ml_s,open:l.open}).collect()}
+ }
+ /// Construct transactionally. Do not replay doses or evacuation operations;
+ /// either would truncate or change an existing inventory. The boundary
+ /// ledger starts a new accounting epoch with the restored current inventory.
+ pub fn from_scenario(state:ScenarioState,jet_id:Option<u32>)->Result<Self,&'static str>{
+  if !state.time.is_finite()||state.time<0.||state.time>1e12||state.vessels.len()>MAX_VESSELS||state.links.len()>MAX_VESSELS*2{return Err("Invalid experiment size or time");}
+  let mut result=Self{time:state.time,..Self::default()};
+  let mut jet_found=jet_id.is_none();
+  for saved in state.vessels{
+   if saved.id>1_000_000||result.vessels.contains_key(&saved.id){return Err("Invalid or repeated vessel ID");}
+   if saved.inv.species.len()>256||saved.inv.species.iter().any(|(s,a)|s.is_empty()||s.len()>128||a.iter().any(|n|!n.is_finite()||*n<0.||*n>1e7)){return Err("Invalid inventory");}
+   let jet=jet_id==Some(saved.id);
+   let compatible=saved.kind==VesselKind::Flask&&saved.closure==Closure::Open&&saved.inv.phase_total(Phase::Liquid)<1e-9&&saved.inv.phase_total(Phase::Solid)<1e-9&&saved.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"));
+   if jet {jet_found=true;if saved.kind!=VesselKind::Flask{return Err("Invalid air-jet source");}}
+   let max_temp=if jet&&compatible{120.}else{95.};
+   if !saved.temperature.is_finite()||!(5. ..=120.).contains(&saved.temperature)||saved.slabs.iter().any(|t|!t.is_finite()||!(5. ..=120.).contains(t))||saved.heat_target.is_some_and(|t|!t.is_finite()||!(5. ..=max_temp).contains(&t))||!saved.stir.is_finite()||!(0. ..=1.).contains(&saved.stir){return Err("Invalid thermal or equipment settings");}
+   let mut v=Vessel::new(saved.id,saved.kind);
+   v.closure=saved.closure;v.inv=saved.inv;v.temperature=saved.temperature;v.heat_target=saved.heat_target;v.stir=saved.stir;v.chemistry=saved.chemistry;
+   if !v.volume().is_finite()||v.volume()< -0.001||v.volume()>v.kind.capacity()*0.92||!v.gas_pressure().is_finite()||v.gas_pressure()>1e5{return Err("Invalid vessel inventory volume or pressure");}
+   v.thermal.resize(v.liquid_ml(),v.temperature);v.thermal.temperatures=saved.slabs;
+   v.field.initialize_uniform(&v.inv);v.salt.sync(v.crystal_mass_g()/1000.,0.);v.update_ph();
+   for(s,a)in &v.inv.species{*result.boundary.entry(s.clone()).or_default()-=a.iter().sum::<f64>();}
+   result.next_id=result.next_id.max(v.id+1);result.vessels.insert(v.id,v);
+  }
+  if !jet_found{return Err("Air-jet source is missing");}
+  for link in state.links{
+   if !link.pump_ml_s.is_finite()||link.pump_ml_s.abs()>20.||((link.port_a<2)&&link.pump_ml_s!=0.)||!result.connect(link.a,link.port_a,link.b,link.port_b){return Err("Invalid or conflicting connection");}
+   let index=result.links.len()-1;result.set_valve(index,link.open);if !result.links[index].gas(){result.set_pump(index,link.pump_ml_s);}
+  }
+  Ok(result)
+ }
  pub fn add_vessel(&mut self,kind:VesselKind)->Option<u32>{if self.vessels.len()>=MAX_VESSELS{return None;}let id=self.next_id;self.next_id+=1;let v=Vessel::new(id,kind);for s in AIR{*self.boundary.entry(s.into()).or_default()-=v.inv.get(s,Phase::Gas);}self.vessels.insert(id,v);Some(id)}
  pub fn remove(&mut self,id:u32)->bool{
  let Some(v)=self.vessels.remove(&id)else{return false;};

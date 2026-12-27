@@ -8,9 +8,13 @@ const GESTURES=preload("res://lab_gestures.gd")
 const CAT=preload("res://molecule_catalog.gd")
 const FLOW_INSPECT=preload("res://molecule_flow.gd")
 const PRESETS=preload("res://sandbox_presets.gd")
+const SCENARIO_UI=preload("res://lab_scenario_ui.gd")
+const SCENARIO_STORE=preload("res://lab_scenario_store.gd")
+var scenario_ui
 const HOSE=preload("res://lab_hose.gd")
 const PORT_GEOMETRY=preload("res://lab_ports.gd")
 const PICKING=preload("res://lab_picking.gd")
+const OUTLINE=preload("res://lab_outline.gd")
 const LABWARE=preload("res://labware_models.gd")
 const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
@@ -42,6 +46,8 @@ var jet_drag=false
 var jet_power_drag=false
 var jet_touch=false
 var camera:Camera3D
+var object_outline:MeshInstance3D
+var outline_hit:Dictionary={}
 var nodes:Dictionary={}
 var rows:Array=[]
 var positions:Dictionary={}
@@ -231,6 +237,7 @@ func _ready():
 	refresh_world(true)
 	LabShell.visual_mode_changed.connect(func(on):set_layer(0 if on else 1))
 	LabShell.sandbox_initialized=true
+	scenario_ui=SCENARIO_UI.new();scenario_ui.setup(self,preset_select);scenario_ui.mark_clean()
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
 	if "--sandbox-smoke" in args:smoke.call_deferred()
 	elif "--sandbox-preview" in args:preview.call_deferred()
@@ -261,6 +268,8 @@ func _ready():
 	elif "--sandbox-port-smoke" in args:port_smoke.call_deferred()
 	elif "--sandbox-jet-smoke" in args:jet_smoke.call_deferred()
 	elif "--sandbox-pick-smoke" in args:pick_smoke.call_deferred()
+	elif "--scenario-save-write" in args:scenario_save_smoke.call_deferred(true)
+	elif "--scenario-save-read" in args:scenario_save_smoke.call_deferred(false)
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -282,6 +291,7 @@ func build_world():
 	var env=WorldEnvironment.new();var e=Environment.new();env.environment=e;add_child(env)
 	render_room=RENDER_ROOM.new();render_room.name="Laboratory room";add_child(render_room);render_room.build(e)
 	camera=Camera3D.new();camera.projection=Camera3D.PROJECTION_PERSPECTIVE;camera.fov=44.;camera.current=true;add_child(camera);update_camera()
+	object_outline=OUTLINE.new();add_child(object_outline)
 	# Fine placement guide only when constructing; normal view is a lab bench.
 	grid_lines=Node3D.new();add_child(grid_lines)
 	var line=mat(Color("5b6b70"))
@@ -362,7 +372,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	heater_node.visible=kind in [0,1]
 	if kind!=4:hose_obstacles.append_array(heater_node.find_children("*","MeshInstance3D",true,false))
 	var stir=box(root,Vector3(r*.62,.065,.115),Vector3(0,profile[0].x+.15,0),mat(Color("dfeff3"),.21));stir.hide()
-	var selection=ring(root,r+.19,Vector3(0,.008,0),mat(GREEN));selection.hide()
+	var selection=Node3D.new();root.add_child(selection);selection.hide() # legacy selection slot, replaced by exact silhouette
 	var mmesh=MultiMesh.new();mmesh.transform_format=MultiMesh.TRANSFORM_3D;var gram=BoxMesh.new();gram.size=Vector3.ONE;mmesh.mesh=gram;mmesh.instance_count=160;mmesh.visible_instance_count=0
 	var crystals=MultiMeshInstance3D.new();crystals.multimesh=mmesh;crystals.material_override=mat(Color("9eb5c5"),.25);crystals.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(crystals)
 	var grid=MultiMesh.new();grid.transform_format=MultiMesh.TRANSFORM_3D;grid.use_colors=true;var voxel=BoxMesh.new();voxel.size=Vector3.ONE;grid.mesh=voxel;grid.instance_count=512;grid.visible_instance_count=0
@@ -400,7 +410,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -845,7 +855,9 @@ func build_ui():
 	preset_select=option(leftcol,[])
 	for i in presets.size():preset_select.add_item(presets[i]["name"],i)
 	preset_select.tooltip_text="Load an editable prepared experiment"
-	preset_select.item_selected.connect(load_preset)
+	preset_select.item_selected.connect(func(i):
+		if scenario_ui!=null:scenario_ui.choose(i)
+		else:load_preset(i))
 	preset_select.select(active_preset)
 	palette_tabs=TabContainer.new();palette_tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL;leftcol.add_child(palette_tabs)
 	var parts=VBoxContainer.new();parts.name="Parts";palette_tabs.add_child(parts);parts_panel=parts
@@ -986,7 +998,7 @@ func dose_selected(remove:bool):
 func choose_vessel(id:int):
 	selected=id if nodes.has(id) else -1
 	for key in nodes:
-		nodes[key]["selection"].visible=key==selected
+		nodes[key]["selection"].hide()
 		nodes[key]["tag"].modulate=GREEN if key==selected else Color.WHITE
 	refresh_selection(true)
 func equipment_changed():
@@ -1478,6 +1490,8 @@ func update_field_arrows(n:Dictionary,dt:float):
 		readout.text=("Heat flux ~%.2f W"%best) if view_layer==3 else ("%s flux ~%.3f mmol/s"%[data.get("species","Reagent"),best])
 func _process(delta:float):
 	if world==null:return
+	if scenario_ui!=null:scenario_ui.tick(delta)
+	update_object_outline()
 	if is_instance_valid(solid_storyboard):
 		if not paused:world.advance_grain_storyboard(delta*rate/12.)
 		solid_storyboard.show_progress(world.grain_storyboard_progress())
@@ -1616,8 +1630,10 @@ func find_probe_slot(kind:String,id:int)->int:
 func can_inspect()->bool:
 	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag
 func molecule_target_at(point:Vector2)->Dictionary:
+	outline_hit.clear()
 	if not can_inspect():return {}
 	var hit=physical_pick(point,LabShell.compact_layout)
+	outline_hit=hit.duplicate()
 	var kind=str(hit.get("kind",""))
 	if kind=="jetfoil":return {"kind":"jetfoil","id":hit["id"]}
 	if kind=="jetpump":return {}
@@ -1637,6 +1653,37 @@ func molecule_target_at(point:Vector2)->Dictionary:
 	var gas=pick_atmosphere(point)
 	if gas.x>=0:return {"kind":"vent" if gas.y<0 else "nearfield","id":gas.x,"cell":gas.y}
 	return {}
+# The exact hit carries the actual MeshInstance, but the inspector identity
+# remains the same stable vessel/link dictionary. Pins follow moved objects.
+func outline_for_target(target:Dictionary)->MeshInstance3D:
+	if target.is_empty() or str(target.get("kind",""))=="nearfield":return null
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1));var link=str(target.get("link",""))
+	var hit_kind=str(outline_hit.get("kind",""));var hit_mesh:Variant=outline_hit.get("mesh")
+	if is_instance_valid(hit_mesh):
+		if kind=="link" and str(outline_hit.get("link",""))==link:return hit_mesh
+		if int(outline_hit.get("id",-2))==id:
+			if kind in ["vessel","condenser"] and hit_kind in ["vessel","port","vent","vent_base"]:return hit_mesh
+			if kind=="vent" and hit_kind in ["vent","vent_base"]:return hit_mesh
+			if kind=="jetfoil" and hit_kind=="jetfoil":return hit_mesh
+	if kind=="jetfoil":return jet_foil.foil if is_instance_valid(jet_foil) else null
+	if kind=="link" and hose_nodes.has(link):
+		var n:Dictionary=hose_nodes[link]
+		return n["valve"]["handle"] if target.get("valve",false) else n["tube"]
+	if nodes.has(id):return nodes[id]["vent"] if kind=="vent" else nodes[id]["pick_shell"]
+	return null
+func update_object_outline():
+	if not is_instance_valid(object_outline):return
+	var source:MeshInstance3D=null
+	var active=LabShell.inspector_mode>0
+	if active:
+		source=outline_for_target(LabShell.inspector_target)
+	elif tool==1 and port_hover_id.x>=0 and nodes.has(port_hover_id.x):
+		var p=nodes[port_hover_id.x]["ports"]
+		if port_hover_id.y>=0 and port_hover_id.y<p.size():source=p[port_hover_id.y]
+	elif not LabShell.compact_layout and can_inspect() and world_area(get_viewport().get_mouse_position()) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
+		var h:Variant=outline_hit.get("mesh")
+		if is_instance_valid(h) and str(outline_hit.get("kind",""))!="vent_flow":source=h
+	object_outline.show_target(source,camera,active)
 func link_endpoints(key:String)->Vector4i:
 	var ends=key.split("-");var a=ends[0].split(":");var b=ends[1].split(":")
 	return Vector4i(int(a[0]),int(a[1]),int(b[0]),int(b[1]))
@@ -1804,7 +1851,8 @@ func remove_selected():
 	if selected<0:return
 	var id=selected;world.remove_vessel(id);nodes[id]["root"].queue_free();nodes.erase(id);positions.erase(id);selected=-1;refresh_world(true);show_drawer(-1);message("Vessel removed")
 func reset_lab():
-	load_preset(active_preset)
+	if scenario_ui!=null:scenario_ui.reset()
+	else:load_preset(active_preset)
 func clear_lab():
 	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
 	jet_drag=false;jet_touch=false;jet_power_drag=false
@@ -1829,7 +1877,7 @@ func load_preset(index:int):
 	batch_preset=true
 	active_preset=index;LabShell.sandbox_preset=index
 	clear_lab()
-	preset_select.select(index)
+	if scenario_ui==null:preset_select.select(index)
 	var spec:Dictionary=presets[index]
 	if spec.get("solid_storyboard",false):
 		solid_storyboard=SOLID_STORYBOARD.new();add_child(solid_storyboard)
@@ -1864,7 +1912,96 @@ func load_preset(index:int):
 	# A narrower field of view on phone still fits the assembled apparatus.
 	if ids.size()>=3:zoom=maxf(15.,zoom);update_camera()
 	show_drawer(-1)
+	if scenario_ui!=null:scenario_ui.builtin_loaded()
 	print("LAB_PRESET ",index," build_ms=",(Time.get_ticks_usec()-started)/1000.)
+# Local experiment snapshots use a JSON-safe, versioned scene around the
+# exact Rust graph state. All validation happens before the live scene changes.
+func experiment_vec(v:Vector3)->Array:
+	return [v.x,v.y,v.z]
+func experiment_poses()->Array:
+	var out:Array=[]
+	for id in nodes:
+		var root:Node3D=nodes[id]["root"]
+		out.append({"id":int(id),"pos":experiment_vec(root.position),"rot":experiment_vec(root.rotation)})
+	return out
+func experiment_notes()->Array:
+	var out:Array=[]
+	for n in notes:
+		out.append({"pos":experiment_vec(n["pos"]),"text":str(n["text"]),"button":str(n.get("button","")),"action":n.get("action",{}).duplicate(true),"done":bool(n.get("done",false))})
+	return out
+func experiment_jet()->Dictionary:
+	if not is_instance_valid(jet_foil) or not nodes.has(jet_foil.source_id):return {}
+	var j:Dictionary=world.jet_snapshot()
+	return {"id":jet_foil.source_id,"plate":experiment_vec(jet_foil.plate.position),"on":bool(j.get("on",false)),"direction":float(j.get("direction",1.)),"power":float(j.get("power",1.))}
+func experiment_edit_signature()->String:
+	return JSON.stringify([experiment_poses(),experiment_notes(),experiment_jet(),is_instance_valid(solid_storyboard),view_layer],"",true,true)
+func capture_experiment_scene()->Dictionary:
+	return {"graph":world.scenario_snapshot(),"poses":experiment_poses(),"notes":experiment_notes(),"jet":experiment_jet(),"story":is_instance_valid(solid_storyboard),"layer":view_layer}
+func empty_experiment_scene()->Dictionary:
+	return {"graph":{"time":0.,"vessels":[],"links":[]},"poses":[],"notes":[],"jet":{},"story":false,"layer":0}
+func experiment_number(value:Variant,lo:float,hi:float)->bool:
+	return (value is float or value is int) and is_finite(float(value)) and float(value)>=lo and float(value)<=hi
+func experiment_integer(value:Variant,lo:int,hi:int)->bool:
+	return experiment_number(value,lo,hi) and float(value)==floorf(float(value))
+func experiment_vector(value:Variant,bound:float)->bool:
+	if not value is Array or value.size()!=3:return false
+	for c in value:
+		if not experiment_number(c,-bound,bound):return false
+	return true
+func experiment_vector3(value:Array)->Vector3:
+	return Vector3(float(value[0]),float(value[1]),float(value[2]))
+func experiment_note_valid(n:Variant)->bool:
+	if not n is Dictionary or not experiment_vector(n.get("pos"),10.) or not n.get("text") is String or n["text"].length()>180 or not n.get("button") is String or n["button"].length()>28 or not n.get("done") is bool or not n.get("action") is Dictionary:return false
+	var a:Dictionary=n["action"];var kind=a.get("kind",0)
+	if not experiment_integer(kind,0,8):return false
+	if int(kind) in [1,2,3] and not experiment_integer(a.get("target"),0,1000000):return false
+	match int(kind):
+		0,4:return true
+		1:return a.get("material") is String and not a["material"].is_empty() and a["material"].length()<=128 and experiment_integer(a.get("phase"),0,2) and experiment_number(a.get("amount"),0.,20000.)
+		2:return a.get("heat",false) is bool and experiment_number(a.get("temperature",25.),5.,120.) and experiment_number(a.get("stir",0.),0.,1.)
+		3:return experiment_integer(a.get("mode",0),0,2)
+		8:return a.get("enabled",true) is bool
+	return false
+func restore_experiment_scene(scene:Dictionary)->String:
+	if not scene.get("graph") is Dictionary or not scene.get("poses") is Array or not scene.get("notes") is Array or not scene.get("jet") is Dictionary or not scene.get("story") is bool or not experiment_integer(scene.get("layer"),0,LAYERS.size()-1):return "Invalid experiment layout"
+	var poses:Array=scene["poses"];var saved_notes:Array=scene["notes"];var jet:Dictionary=scene["jet"]
+	if poses.size()>12 or saved_notes.size()>64:return "Experiment is too large"
+	var pose_by_id:Dictionary={}
+	for p in poses:
+		if not p is Dictionary or not experiment_integer(p.get("id"),0,1000000) or not experiment_vector(p.get("pos"),10.) or not experiment_vector(p.get("rot"),10000.):return "Invalid vessel transform"
+		var id=int(p["id"])
+		if pose_by_id.has(id):return "Repeated vessel transform"
+		pose_by_id[id]=p
+	for n in saved_notes:
+		if not experiment_note_valid(n):return "Invalid saved note"
+	var jet_id=-1
+	if not jet.is_empty():
+		if not experiment_integer(jet.get("id"),0,1000000) or not experiment_vector(jet.get("plate"),10.) or not jet.get("on") is bool or not experiment_number(jet.get("power"),0.,1.) or jet.get("direction") not in [-1.,1.]:return "Invalid air-jet apparatus"
+		jet_id=int(jet["id"])
+	var candidate=ClassDB.instantiate("SandboxWorld")
+	var error:String=candidate.restore_scenario(scene["graph"],jet_id)
+	if not error.is_empty():return error
+	var saved_rows:Array=candidate.snapshots()
+	if pose_by_id.size()!=saved_rows.size():return "Vessel layout does not match the inventory"
+	for d in saved_rows:
+		if not pose_by_id.has(int(d["id"])):return "Missing vessel transform"
+	# Only now replace the live graph. No replay of user actions or dose caps.
+	batch_preset=true;clear_lab();world=candidate;LabShell.sandbox_world=world
+	active_preset=0;LabShell.sandbox_preset=0
+	for d in saved_rows:
+		var id=int(d["id"]);var p:Dictionary=pose_by_id[id]
+		build_vessel(id,int(d["kind"]),experiment_vector3(p["pos"]))
+		nodes[id]["root"].rotation=experiment_vector3(p["rot"])
+	if bool(scene["story"]):
+		solid_storyboard=SOLID_STORYBOARD.new();add_child(solid_storyboard);solid_storyboard.position=Vector3(0.,0.,-.25)
+	if jet_id>=0:
+		jet_foil=JET_FOIL.new();add_child(jet_foil);jet_foil.setup(world,jet_id,nodes[jet_id]);jet_foil.plate.position=experiment_vector3(jet["plate"]);jet_foil.sync_geometry(world);world.jet_pump(jet["on"],jet["direction"],jet["power"])
+	for n in saved_notes:
+		var restored:Dictionary=n.duplicate(true);restored["pos"]=experiment_vector3(n["pos"]);restored["running"]=false;notes.append(restored)
+	rebuild_notes();batch_preset=false;refresh_world(true);set_layer(int(scene["layer"]));reset_view();show_drawer(-1)
+	if not saved_rows.is_empty():choose_vessel(int(saved_rows[0]["id"]))
+	return ""
+
 func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 	if int(a.get("kind",0))==4:
 		if not is_instance_valid(solid_storyboard):return false
@@ -2893,7 +3030,7 @@ func card_actions_smoke():
 	card.action_buttons["disconnect"].pressed.emit();ok=ok and not hose_nodes.has("0:1-1:0") and LabShell.inspector_mode==0
 	# The preset control has one entry for every editable experiment, no copied
 	# Labs panel; the persistent mode rail owns exactly one button per layer.
-	ok=ok and preset_select.item_count==presets.size() and layer_rows.size()==LAYERS.size() and layer_rail.visible
+	ok=ok and scenario_ui!=null and scenario_ui.entries.filter(func(e):return e["type"]=="preset").size()==presets.size() and layer_rows.size()==LAYERS.size() and layer_rail.visible
 	print("SANDBOX_CARD_ACTIONS ",ok," presets=",preset_select.item_count," modes=",layer_rows.size())
 	get_tree().quit(0 if ok else 2)
 
@@ -3028,3 +3165,37 @@ func layer_scrub_smoke():
 		ok=ok and rail.nearest(point)==i and layer_rows[i].get_global_rect().size.x>=36.
 	print("LAYER_SCRUB_SMOKE ",ok," selections=",rail.selection_count," modes=",layer_rows.size())
 	get_tree().quit(0 if ok else 2)
+
+# Run with isolated user data in automation. The second invocation verifies a
+# real disk/process restart, not an in-memory object round trip.
+func scenario_save_smoke(write:bool):
+	paused=true
+	var id="0123456789abcdef01234567"
+	var ok=true
+	if write:
+		load_preset(5);paused=true
+		world.dose(0,"Acetic acid",0,.000000123456789);world.set_valve(1,false);world.pump(1,-2.25);world.equipment(0,true,74.,.33,false)
+		var pos=Vector3(-3.2,0.,-.35);nodes[0]["root"].position=pos;positions[0]=pos;nodes[0]["root"].rotation.y=.25;notes[0]["done"]=true;set_layer(3)
+		scenario_ui.check_dirty();ok=ok and scenario_ui.dirty
+		var error=SCENARIO_STORE.write_save(id,"First experiment",capture_experiment_scene(),false);ok=ok and error.is_empty()
+		if not error.is_empty():print(error)
+		scenario_ui.open_saved(id);ok=ok and scenario_ui.active_id==id and not scenario_ui.dirty
+		var unchanged=world.scenario_snapshot();world.step(.001);scenario_ui.check_dirty();ok=ok and not scenario_ui.dirty
+		# Restore the saved exact state before renaming.
+		scenario_ui.open_saved(id);scenario_ui.write_current(id,"Renamed experiment",true);ok=ok and scenario_ui.active_name=="Renamed experiment"
+		# Reject an invalid pose before touching the world.
+		var damaged=capture_experiment_scene();damaged["poses"].pop_back();var before=world.scenario_snapshot();ok=ok and not restore_experiment_scene(damaged).is_empty() and world.scenario_snapshot()==before
+	else:
+		var found=false
+		for entry in scenario_ui.entries:
+			if entry.get("id","")==id:found=true
+		ok=ok and found
+		scenario_ui.open_saved(id);paused=true
+		ok=ok and scenario_ui.active_name=="Renamed experiment" and nodes.size()==3 and notes.size()==2 and bool(notes[0]["done"]) and view_layer==3
+		ok=ok and nodes[0]["root"].position.is_equal_approx(Vector3(-3.2,0.,-.35)) and is_equal_approx(nodes[0]["root"].rotation.y,.25)
+		var graph:Dictionary=world.scenario_snapshot();var v:Dictionary=graph["vessels"][0]
+		ok=ok and absf(float(v["inventory"]["Acetic acid"][0])-.000000123456789)<1e-16 and float(v["heat"])==74. and is_equal_approx(float(v["stir"]),.33) and not bool(v["react"])
+		ok=ok and not graph["links"][1]["open"] and float(graph["links"][1]["pump"])==-2.25
+		ok=ok and scenario_ui.entries.filter(func(e):return e["type"]=="preset").size()==15
+	print("SANDBOX_SCENARIO ",ok," write=",write," id=",scenario_ui.active_id," saved=",SCENARIO_STORE.list_saves().size())
+	get_tree().quit(0 if ok else 1)

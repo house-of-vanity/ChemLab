@@ -1,4 +1,4 @@
-use chemlab_sim::sandbox::{Sandbox,VesselKind,Closure,Phase};
+use chemlab_sim::sandbox::{Sandbox,VesselKind,Closure,Phase,Inventory,ScenarioState,ScenarioVessel,ScenarioLink};
 use godot::prelude::*;
 use chemlab_sim::solid_material::{GrainStoryboard,SolidContactGrid,MaterialPhase};
 // The shared presentation schema uses absolute quantities for phase shares
@@ -24,29 +24,62 @@ fn rate_text(r:f64)->String{
 }
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
-struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,grain_storyboard:GrainStoryboard,solid_contact:Option<SolidContactGrid>,jet:Option<chemlab_sim::jet_foil::JetFoil>,jet_id:Option<u32>}
+struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,grain_storyboard:GrainStoryboard,solid_contact:Option<SolidContactGrid>,jet:Option<chemlab_sim::jet_foil::JetFoil>,jet_id:Option<u32>,scenario_revision:i64}
 #[godot_api]
 impl IRefCounted for SandboxWorld{
- fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),grain_storyboard:GrainStoryboard::default(),solid_contact:None,jet:None,jet_id:None}}
+ fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),grain_storyboard:GrainStoryboard::default(),solid_contact:None,jet:None,jet_id:None,scenario_revision:0}}
+}
+fn scenario_num(value:&Variant)->Option<f64>{value.try_to::<f64>().ok().or_else(||value.try_to::<i64>().ok().map(|n|n as f64)).filter(|n|n.is_finite())}
+fn scenario_int(value:&Variant)->Option<u32>{scenario_num(value).filter(|n|*n>=0.&&*n<=u32::MAX as f64&&n.fract()==0.).map(|n|n as u32)}
+fn scenario_array(values:&[f64])->VarArray{let mut out=VarArray::new();for &v in values{out.push(&v.to_variant());}out}
+fn scenario_fixed<const N:usize>(value:&Variant)->Option<[f64;N]>{let a=value.try_to::<VarArray>().ok()?;if a.len()!=N{return None;}let mut out=[0.;N];for (i,v) in a.iter_shared().enumerate(){out[i]=scenario_num(&v)?;}Some(out)}
+fn decode_scenario(data:&VarDictionary)->Option<ScenarioState>{
+ let vessels=data.get("vessels")?.try_to::<VarArray>().ok()?;let links=data.get("links")?.try_to::<VarArray>().ok()?;
+ if vessels.len()>chemlab_sim::sandbox::MAX_VESSELS||links.len()>chemlab_sim::sandbox::MAX_VESSELS*2{return None;}
+ let mut result=ScenarioState{time:scenario_num(&data.get("time")?)?,vessels:Vec::new(),links:Vec::new()};
+ for value in vessels.iter_shared(){let d=value.try_to::<VarDictionary>().ok()?;let inventory=d.get("inventory")?.try_to::<VarDictionary>().ok()?;let mut inv=Inventory::default();if inventory.len()>256{return None;}
+  for(k,v)in inventory.iter_shared(){let name=k.try_to::<GString>().ok()?.to_string();let amounts=scenario_fixed::<3>(&v)?;inv.species.insert(name,amounts);}
+  let closure=match scenario_int(&d.get("closure")?)?{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return None};
+  let heat=d.get("heat")?;let heat_target=if heat.is_nil(){None}else{Some(scenario_num(&heat)?)};
+  result.vessels.push(ScenarioVessel{id:scenario_int(&d.get("id")?)?,kind:VesselKind::from_index(scenario_int(&d.get("kind")?)? as usize)?,closure,inv,temperature:scenario_num(&d.get("temperature")?)?,slabs:scenario_fixed::<8>(&d.get("slabs")?)?,heat_target,stir:scenario_num(&d.get("stir")?)?,chemistry:d.get("react")?.try_to::<bool>().ok()?});
+ }
+ for value in links.iter_shared(){let d=value.try_to::<VarDictionary>().ok()?;result.links.push(ScenarioLink{a:scenario_int(&d.get("a")?)?,port_a:u8::try_from(scenario_int(&d.get("pa")?)?).ok()?,b:scenario_int(&d.get("b")?)?,port_b:u8::try_from(scenario_int(&d.get("pb")?)?).ok()?,pump_ml_s:scenario_num(&d.get("pump")?)?,open:d.get("open")?.try_to::<bool>().ok()?});}
+ Some(result)
 }
 #[godot_api]
 impl SandboxWorld{
- #[func]fn add_vessel(&mut self,kind:i32)->i32{VesselKind::from_index(kind as usize).and_then(|k|self.world.add_vessel(k)).map_or(-1,|i|i as i32)}
+ fn edited(&mut self,changed:bool)->bool{if changed{self.scenario_revision=self.scenario_revision.wrapping_add(1);}changed}
+ #[func]fn scenario_revision(&self)->i64{self.scenario_revision}
+ #[func]fn scenario_snapshot(&self)->VarDictionary{
+  let state=self.world.scenario_state();let mut result=VarDictionary::new();let mut vessels=VarArray::new();let mut links=VarArray::new();
+  for v in state.vessels{let mut d=VarDictionary::new();let mut inv=VarDictionary::new();for(name,a)in v.inv.species{if a.iter().any(|q|*q>0.){inv.set(name.as_str(),&scenario_array(&a));}}
+   d.set("id",v.id as i64);d.set("kind",v.kind as i32);d.set("closure",v.closure as i32);d.set("inventory",&inv);d.set("temperature",v.temperature);d.set("slabs",&scenario_array(&v.slabs));d.set("heat",&v.heat_target.map(|v|v.to_variant()).unwrap_or(Variant::nil()));d.set("stir",v.stir);d.set("react",v.chemistry);vessels.push(&d.to_variant());}
+  for l in state.links{let mut d=VarDictionary::new();d.set("a",l.a as i64);d.set("pa",l.port_a as i64);d.set("b",l.b as i64);d.set("pb",l.port_b as i64);d.set("pump",l.pump_ml_s);d.set("open",l.open);links.push(&d.to_variant());}
+  result.set("time",state.time);result.set("vessels",&vessels);result.set("links",&links);result
+ }
+ /// Returns empty string on success, otherwise a validation error. No live
+ /// state changes unless the complete graph passed validation.
+ #[func]fn restore_scenario(&mut self,data:VarDictionary,jet_id:i32)->GString{
+  let Some(state)=decode_scenario(&data)else{return GString::from("Malformed experiment state");};
+  let jet=if jet_id<0{None}else{Some(jet_id as u32)};
+  match Sandbox::from_scenario(state,jet){Ok(world)=>{self.world=world;self.jet_id=None;self.jet=None;self.grain_storyboard=Default::default();self.solid_contact=None;self.edited(true);GString::new()},Err(msg)=>GString::from(msg)}
+ }
+ #[func]fn add_vessel(&mut self,kind:i32)->i32{let id=VesselKind::from_index(kind as usize).and_then(|k|self.world.add_vessel(k)).map_or(-1,|i|i as i32);self.edited(id>=0);id}
  #[func]fn prepare_uniform(&mut self,id:i32)->bool{
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
  v.field.initialize_uniform(&v.inv);v.motion=Default::default();true
  }
  #[func]fn liquid_connected(&self,a:i32,b:i32)->bool{self.world.liquid_link_open(a as u32,b as u32)}
- #[func]fn set_valve(&mut self,index:i32,open:bool)->bool{index>=0&&self.world.set_valve(index as usize,open)}
+ #[func]fn set_valve(&mut self,index:i32,open:bool)->bool{let ok=index>=0&&self.world.set_valve(index as usize,open);self.edited(ok)}
  #[func]fn link_valves(&self)->PackedInt32Array{let f:Vec<_>=self.world.links.iter().map(|l|i32::from(l.open)).collect();PackedInt32Array::from(f.as_slice())}
- #[func]fn remove_vessel(&mut self,id:i32)->bool{self.world.remove(id as u32)}
- #[func]fn closure(&mut self,id:i32,c:i32)->bool{let c=match c{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return false};self.world.closure(id as u32,c)}
- #[func]fn dose(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{Phase::from_index(phase as usize).map_or(0.,|p|self.world.add(id as u32,&name.to_string(),p,mmol))}
- #[func]fn take(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{Phase::from_index(phase as usize).map_or(0.,|p|self.world.take(id as u32,&name.to_string(),p,mmol))}
- #[func]fn connect_ports(&mut self,a:i32,pa:i32,b:i32,pb:i32)->bool{if !(0..=3).contains(&pa)||!(0..=3).contains(&pb){return false;}self.world.connect(a as u32,pa as u8,b as u32,pb as u8)}
- #[func]fn disconnect_link(&mut self,i:i32)->bool{self.world.disconnect(i as usize)}
- #[func]fn pump(&mut self,i:i32,rate:f64)->bool{self.world.set_pump(i as usize,rate)}
- #[func]fn pour(&mut self,a:i32,b:i32,ml:f64,sealed:bool)->f64{if sealed{self.world.transfer_liquid(a as u32,b as u32,ml)}else{self.world.pour_open(a as u32,b as u32,ml)}}
+ #[func]fn remove_vessel(&mut self,id:i32)->bool{let ok=self.world.remove(id as u32);self.edited(ok)}
+ #[func]fn closure(&mut self,id:i32,c:i32)->bool{let c=match c{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return false};let ok=self.world.closure(id as u32,c);self.edited(ok)}
+ #[func]fn dose(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{let q=Phase::from_index(phase as usize).map_or(0.,|p|self.world.add(id as u32,&name.to_string(),p,mmol));self.edited(q>0.);q}
+ #[func]fn take(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{let q=Phase::from_index(phase as usize).map_or(0.,|p|self.world.take(id as u32,&name.to_string(),p,mmol));self.edited(q>0.);q}
+ #[func]fn connect_ports(&mut self,a:i32,pa:i32,b:i32,pb:i32)->bool{if !(0..=3).contains(&pa)||!(0..=3).contains(&pb){return false;}let ok=self.world.connect(a as u32,pa as u8,b as u32,pb as u8);self.edited(ok)}
+ #[func]fn disconnect_link(&mut self,i:i32)->bool{let ok=self.world.disconnect(i as usize);self.edited(ok)}
+ #[func]fn pump(&mut self,i:i32,rate:f64)->bool{let ok=self.world.set_pump(i as usize,rate);self.edited(ok)}
+ #[func]fn pour(&mut self,a:i32,b:i32,ml:f64,sealed:bool)->f64{let q=if sealed{self.world.transfer_liquid(a as u32,b as u32,ml)}else{self.world.pour_open(a as u32,b as u32,ml)};self.edited(q>0.);q}
  #[func]fn pour_with_flux(&mut self,a:i32,b:i32,ml:f64,sealed:bool,dt:f64)->VarDictionary{
  let mut result=VarDictionary::new();let before=self.world.vessels.get(&(b as u32)).map(|v|v.inv.clone());
  let accepted=if sealed{self.world.transfer_liquid(a as u32,b as u32,ml)}else{self.world.pour_open(a as u32,b as u32,ml)};
@@ -56,14 +89,14 @@ impl SandboxWorld{
  let rates=after.inv.delta_rates(&before,dt);
  directional_rates(&mut rows,&rates,&format!("{}->{}",a+1,b+1),&format!("{}->{}",b+1,a+1));
  }
- result.set("flux",&rows.sample("Manual transfer","mmol/s","Actual accepted dose","manual",-1));result
+ result.set("flux",&rows.sample("Manual transfer","mmol/s","Actual accepted dose","manual",-1));self.edited(accepted>0.);result
  }
  #[func]fn transfer_limit(&self,a:i32,b:i32,sealed:bool)->f64{self.world.transfer_limit(a as u32,b as u32,sealed)}
  #[func]fn molar_volume(&self,name:GString)->f64{chemlab_sim::sandbox::liquid_volume(&name.to_string()).unwrap_or(0.)}
  #[func]fn equipment(&mut self,id:i32,heat:bool,temp:f64,stir:f64,react:bool)->bool{
  let max_temp=if self.jet_id==Some(id as u32)&&self.jet_source_valid(){120.}else{95.};
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
- if !temp.is_finite()||!stir.is_finite(){return false;}v.heat_target=heat.then_some(temp.clamp(5.,max_temp));v.stir=stir.clamp(0.,1.);v.chemistry=react;true
+ if !temp.is_finite()||!stir.is_finite(){return false;}v.heat_target=heat.then_some(temp.clamp(5.,max_temp));v.stir=stir.clamp(0.,1.);v.chemistry=react;self.edited(true)
  }
  #[func]fn set_link_geometry(&mut self,i:i32,length_m:f64,head_m:f64,route_ok:bool)->bool{i>=0&&self.world.set_link_geometry(i as usize,length_m,head_m,route_ok)}
  #[func]fn set_wall_geometry(&mut self,id:i32,values:PackedFloat32Array){if values.len()==8{self.world.surface.set_fractions(id as u32,std::array::from_fn(|i|values[i] as f64));}}
@@ -85,14 +118,14 @@ impl SandboxWorld{
  let Some(g)=self.solid_contact.as_ref()else{return PackedFloat32Array::new();};
  PackedFloat32Array::from(&[g.inventory(MaterialPhase::Liquid) as f32,g.inventory(MaterialPhase::Solid) as f32][..])
  }
- #[func]fn start_grain_storyboard(&mut self){self.grain_storyboard.start();}
+ #[func]fn start_grain_storyboard(&mut self){self.grain_storyboard.start();self.edited(true);}
  #[func]fn advance_grain_storyboard(&mut self, fraction:f64){self.grain_storyboard.play(fraction);}
  #[func]fn grain_storyboard_progress(&self)->f64{self.grain_storyboard.progress()}
  #[func]fn grain_storyboard_running(&self)->bool{self.grain_storyboard.running()}
 
  #[func]fn jet_enable(&mut self,id:i32){self.jet_id=Some(id as u32);self.jet=Some(chemlab_sim::jet_foil::JetFoil::default());}
- #[func]fn jet_pump(&mut self,on:bool,direction:f64,power:f64){if let Some(j)=self.jet.as_mut(){j.set_pump(on,direction,power);}}
- #[func]fn jet_running(&mut self,on:bool){if let Some(j)=self.jet.as_mut(){j.source_on=on;}}
+ #[func]fn jet_pump(&mut self,on:bool,direction:f64,power:f64){if let Some(j)=self.jet.as_mut(){j.set_pump(on,direction,power);self.edited(true);}}
+ #[func]fn jet_running(&mut self,on:bool){if let Some(j)=self.jet.as_mut(){j.source_on=on;self.edited(true);}}
  #[func]fn jet_move(&mut self,x:f64,y:f64,z:f64){if let Some(j)=self.jet.as_mut(){j.move_plate(x,y,z);}}
  #[func]fn jet_snapshot(&self)->VarDictionary{
  let mut d=VarDictionary::new();let Some(j)=self.jet.as_ref()else{return d;};

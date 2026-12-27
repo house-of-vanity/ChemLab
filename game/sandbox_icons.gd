@@ -22,6 +22,7 @@ static func icon(key:String)->Texture2D:
 	"transfer":'<path d="M7 13h14m-4-4 4 4-4 4M41 35H27m4-4-4 4 4 4M7 21v16h14V21M27 11v16h14V11"/>',
 	"play":'<path d="M15 8v32l25-16z"/>',
 	"pause":'<path d="M15 8v32h7V8zM28 8v32h7V8z"/>',
+	"save":'<path d="M8 5h25l7 7v31H8zM15 5v15h18V5M15 43V30h18v13"/>',
 	"reset":'<path d="M9 16h-6V6m0 10A19 19 0 1 1 8 37M3 16l12-9"/>',
 	"open":'<path d="M11 22h26v19H11zM17 22V13a8 8 0 0 1 16 0"/>',
 	"seal":'<path d="M11 22h26v19H11zM17 22V13a7 7 0 0 1 14 0v9"/>',
