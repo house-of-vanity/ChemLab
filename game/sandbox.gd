@@ -12,6 +12,7 @@ const LABWARE=preload("res://labware_models.gd")
 const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
+const COMPOSITION=preload("res://lab_composition.gd")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
 const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases"]
@@ -201,6 +202,8 @@ func _ready():
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-review-smoke" in args:review_smoke.call_deferred()
 	elif "--sandbox-review-preview" in args:review_preview.call_deferred()
+	elif "--sandbox-composition-smoke" in args:composition_smoke.call_deferred()
+	elif "--sandbox-composition-preview" in args:composition_preview.call_deferred()
 	elif "--sandbox-motion-smoke" in args:motion_smoke.call_deferred()
 	elif "--sandbox-motion-preview" in args:motion_preview.call_deferred()
 	elif "--sandbox-valve-smoke" in args:valve_smoke.call_deferred()
@@ -300,7 +303,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var stir=box(root,Vector3(r*.62,.065,.115),Vector3(0,profile[0].x+.15,0),mat(Color("dfeff3"),.21));stir.hide()
 	var selection=ring(root,r+.19,Vector3(0,.008,0),mat(GREEN));selection.hide()
 	var mmesh=MultiMesh.new();mmesh.transform_format=MultiMesh.TRANSFORM_3D;var gram=BoxMesh.new();gram.size=Vector3.ONE;mmesh.mesh=gram;mmesh.instance_count=160;mmesh.visible_instance_count=0
-	var crystals=MultiMeshInstance3D.new();crystals.multimesh=mmesh;crystals.material_override=mat(Color("9eb5c5"),.25);root.add_child(crystals)
+	var crystals=MultiMeshInstance3D.new();crystals.multimesh=mmesh;crystals.material_override=mat(Color("9eb5c5"),.25);crystals.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(crystals)
 	var grid=MultiMesh.new();grid.transform_format=MultiMesh.TRANSFORM_3D;grid.use_colors=true;var voxel=BoxMesh.new();voxel.size=Vector3.ONE;grid.mesh=voxel;grid.instance_count=512;grid.visible_instance_count=0
 	var grid_node=MultiMeshInstance3D.new();grid_node.multimesh=grid;var gm=mat(Color.WHITE);gm.vertex_color_use_as_albedo=true;gm.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;gm.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;grid_node.material_override=gm;grid_node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(grid_node)
 	var near_mesh=MultiMesh.new();near_mesh.transform_format=MultiMesh.TRANSFORM_3D;near_mesh.use_colors=true
@@ -312,13 +315,13 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	if kind==4:offsets=[Vector3(-1.39,1.09,0),Vector3(1.39,.73,0),Vector3(-1.35,.55,0),Vector3(1.39,.44,0)]
 	for i in range(4):
 		var port=sphere(root,.115,offsets[i],mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
-	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;var sg=SphereMesh.new();sg.radius=.5;sg.height=1.;sg.radial_segments=12;sg.rings=6;sm.mesh=sg;sm.instance_count=32;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;root.add_child(solids)
+	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;sm.mesh=COMPOSITION.granule_mesh();sm.instance_count=COMPOSITION.MAX_GRANULES;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;solids.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(solids)
 	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.72,0),.0062);name.no_depth_test=true
 	var read=text3(root,"",Vector3(0,h+.48,0),.0052);read.modulate=Color("b8d6e0");read.no_depth_test=true
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"ports":ports,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -957,7 +960,9 @@ func set_layer(i:int):
 		layer_select.icon=ICON.icon(LAYER_ICONS[view_layer]);layer_select.text=LAYER_SHORT[view_layer]+" v"
 		for j in layer_rows.size():layer_rows[j].modulate=Color("80c5df") if j==view_layer else Color.WHITE
 	close_layer_menu()
-	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas blue · liquid cyan · solid white"][view_layer]
+	if legend!=null:
+		legend.visible=not LabShell.compact_layout or view_layer in [1,6]
+		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -1025,7 +1030,7 @@ func refresh_world(rebuild=false):
 		pc=clampf(pc,0.,1.)
 		var gc=Color(.42,.73,.96).lerp(Color(.035,.12,.58),pc)
 		gc.a=.65*pc*pc
-		n["gas"].material_override.albedo_color=gc
+		n["gas"].material_override.albedo_color=COMPOSITION.GAS_COLOR if view_layer==6 else gc
 		n["gas"].visible=view_layer in [4,6] and float(d["pressure"])>.001
 		n["cap"].visible=int(n["kind"])!=4
 		n["vent_base"].visible=int(n["kind"])!=4
@@ -1044,17 +1049,14 @@ func refresh_world(rebuild=false):
 		n["stir"].visible=float(d["stir"])>0. or float(d["swirl"])>.001
 		var color=Color(.64,.85,.91,.37)
 		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
+		var tracer=COMPOSITION.tracer_name(d) if view_layer==1 else ""
 		if view_layer in [0,5] and keys.has("Bromothymol blue"):color=indicator_color(float(d["ph"]));color.a=.72
-		elif view_layer==1:
-			var dominant="Water";var high=0.
-			for i in keys.size():
-				if phases[i]==0 and q[i]>high:high=q[i];dominant=keys[i]
-			color=Color(.28,.67,.85,.65) if dominant=="Water" else Color.from_hsv(float(abs(dominant.hash())%360)/360.,.55,.85,.72)
+		elif view_layer==1:color=Color(.24,.65,.78,.70)
 		elif view_layer==2 and float(d["ph"])>=0.:
 			var v=float(d["ph"])/14.;color=Color(.90,.26,.18,.74).lerp(Color(.28,.79,.38,.74),v*2.) if v<.5 else Color(.28,.79,.38,.74).lerp(Color(.14,.36,.95,.74),(v-.5)*2.)
 		elif view_layer==3:color=Color(.28,.55,.95,.65).lerp(Color(1.,.27,.10,.76),clampf((float(d["temperature"])-5.)/90.,0.,1.))
 		elif view_layer==5:color=Color(.64,.85,.91,.37)
-		elif view_layer==6:color=Color(.23,.76,.85,.65)
+		elif view_layer==6:color=COMPOSITION.LIQUID_COLOR
 		var fm:ShaderMaterial=n["fluid_mat"]
 		fm.set_shader_parameter("base_tint",color)
 		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",y)
@@ -1063,9 +1065,10 @@ func refresh_world(rebuild=false):
 			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
 		var real_field=view_layer in [0,5] and keys.has("Bromothymol blue") and visible_fill and int(n["kind"])!=4
-		fm.set_shader_parameter("field_active",real_field)
-		if real_field:update_liquid_field(id,n,profile,bottom,y)
-		var show_field=(view_layer in [1,2]) and f>.0001
+		var composition_field=view_layer==1 and not tracer.is_empty() and visible_fill and int(n["kind"])!=4
+		fm.set_shader_parameter("field_active",real_field or composition_field)
+		if real_field or composition_field:update_liquid_field(id,n,profile,bottom,y)
+		var show_field=view_layer==2 and f>.0001
 		var grid:MultiMesh=n["grid"];grid.visible_instance_count=0
 		if show_field:
 			var samples:PackedFloat32Array=world.field(id)
@@ -1087,20 +1090,21 @@ func refresh_world(rebuild=false):
 			var c:MeshInstance3D=n["condensate"];c.visible=f>.00001
 			c.scale.y=clampf(f*2.5,.02,2.3)
 		n["read"].text=("%.1f C"%d["temperature"] if view_layer==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if view_layer==4 else ("pH %.2f"%d["ph"] if view_layer==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
-		var solid_mesh:MultiMesh=n["solid_mesh"];var solid_index=0
-		for j in keys.size():
-			if phases[j]!=1 or keys[j]=="Sodium chloride" or solid_index>=32:continue
-			var density_color=Color("bdc5ca")
-			if keys[j]=="Iodine":density_color=Color("493652")
-			elif keys[j]=="Sodium hydroxide":density_color=Color("e6edf2")
-			var dia=clampf(pow(maxf(q[j],.0001),1./3.)*.14,.045,r*.75)
-			var theta=solid_index*2.399963;var rad=sqrt(float(solid_index)/32.)*GEOM.radius_at(profile,minf(top,bottom+dia*.5))*.65
-			solid_mesh.set_instance_transform(solid_index,Transform3D(Basis.from_scale(Vector3.ONE*dia),Vector3(cos(theta)*rad,bottom+dia*.5,sin(theta)*rad)));solid_mesh.set_instance_color(solid_index,density_color);solid_index+=1
-		solid_mesh.visible_instance_count=solid_index
-		var grains:PackedFloat32Array=d["grains"];var mm:MultiMesh=n["crystals"];mm.visible_instance_count=mini(160,int(grains.size()/4))
-		for i in mm.visible_instance_count:
-			var j=i*4;var idx=int(grains[j]);var angle=idx*2.399963;var size=Vector3(grains[j+1],grains[j+2],grains[j+3])*22.;var rad=sqrt(float(idx%40)/40.)*GEOM.radius_at(profile,minf(top,bottom+size.y*.5))*.65
-			mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,angle)*Basis.from_scale(size),Vector3(cos(angle)*rad,bottom+size.y*.5,sin(angle)*rad)))
+		if view_layer==1 and int(n["kind"])!=4:
+			n["read"].text=tracer+" | rel. concentration" if not tracer.is_empty() else COMPOSITION.EMPTY_TRACER
+			if f<=.000001:n["read"].text="No liquid tracer"
+		if view_layer==6:
+			var phase_names=PackedStringArray()
+			for j in [0,1,2]:
+				if phases.has(j):phase_names.append(["Liquid","Solid","Gas"][j])
+			n["read"].text=" / ".join(phase_names) if not phase_names.is_empty() else "Empty"
+		var solid_mesh:MultiMesh=n["solid_mesh"]
+		COMPOSITION.fill_solids(solid_mesh,d,profile,view_layer==6)
+		if int(n["kind"])==4:solid_mesh.visible_instance_count=0
+		n["crystal_node"].material_override.albedo_color=COMPOSITION.SOLID_COLOR if view_layer==6 else Color("9eb5c5")
+		var grains:PackedFloat32Array=d["grains"];var mm:MultiMesh=n["crystals"]
+		COMPOSITION.fill_crystals(mm,grains,profile)
+		if int(n["kind"])==4:mm.visible_instance_count=0
 	refresh_selection(rebuild)
 	if rebuild:refresh_links()
 	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | 8^3 local tracer grids"%nodes.size(),last_tick,0. if paused else rate,world.time())
@@ -1215,7 +1219,7 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 		var y=clampi(int(samples[i+1]*8.),0,7)
 		var z=clampi(int((samples[i+2]+1.)*4.),0,7)
 		var ph=float(samples[i+3])
-		var c=indicator_color(ph);c.a=1.
+		var c=COMPOSITION.concentration(float(samples[i+4])) if view_layer==1 else indicator_color(ph);c.a=1.
 		slices[z].set_pixel(x,y,c)
 	var tex:ImageTexture3D=n["field_tex"]
 	if tex==null:
@@ -1763,6 +1767,55 @@ func preset_smoke():
 		for n in notes:ok=ok and not n["done"]
 	print("SANDBOX_PRESETS ",ok," count=",presets.size())
 	get_tree().quit(0 if ok else 2)
+func composition_smoke():
+	set_process(false)
+	var ok=true
+	load_preset(3);world.dose(0,"Acetic acid",0,.1);set_layer(1);refresh_world(true)
+	var field:PackedFloat32Array=world.field(0);var high=0.;var low=INF
+	for i in range(0,field.size(),5):high=maxf(high,field[i+4]);low=minf(low,field[i+4])
+	ok=ok and high>1. and low<1. and nodes[0]["grid"].visible_instance_count==0
+	ok=ok and nodes[0]["fluid_mat"].get_shader_parameter("field_active")==true
+	ok=ok and nodes[0]["read"].text.contains("Acetic acid") and nodes[0]["solid_mesh"].visible_instance_count==0
+	print("COMPOSITION_FIELD ",ok," active=",nodes[0]["fluid_mat"].get_shader_parameter("field_active")," label=",nodes[0]["read"].text)
+	for kind in 4:
+		load_preset(0);var id=place_vessel(kind,Vector3.ZERO)
+		world.dose(id,"Water",0,10./world.molar_volume("Water"));world.dose(id,"Iron",1,5.)
+		set_layer(6);refresh_world(true)
+		var n=nodes[id];var mm:MultiMesh=n["solid_mesh"];var count=mm.visible_instance_count
+		world.dose(id,"Iron",1,50.);refresh_world(true)
+		ok=ok and count>0 and mm.visible_instance_count>=count and n["read"].text.contains("Solid")
+		var profile:PackedVector2Array=n["profile"]
+		for i in mm.visible_instance_count:
+			var t:Transform3D=mm.get_meta("composition_transforms")[i]
+			var bound=t.basis.get_scale().length()*.5
+			var clearance=COMPOSITION.inner_clearance(profile,t.origin.y,bound)
+			var contained=Vector2(t.origin.x,t.origin.z).length()<=clearance+.0001 and t.origin.y-bound>=profile[0].x-.0001
+			if not contained:print("OUTSIDE ",t," bound=",bound," clearance=",clearance," bottom=",profile[0].x)
+			ok=ok and contained
+		var first:Transform3D=mm.get_meta("composition_transforms")[0];refresh_world(true);ok=ok and first.is_equal_approx(mm.get_meta("composition_transforms")[0])
+		print("COMPOSITION_GRAINS kind=",kind," before=",count," after=",mm.visible_instance_count," containment=",ok)
+		world.take(id,"Iron",1,1000.);refresh_world(true);ok=ok and mm.visible_instance_count==0
+	load_preset(4);set_layer(6);refresh_world(true)
+	ok=ok and nodes[0]["crystals"].visible_instance_count>0
+	for t:Transform3D in nodes[0]["crystals"].get_meta("crystal_transforms"):
+		var bound=t.basis.get_scale().length()*.5
+		var profile:PackedVector2Array=nodes[0]["profile"]
+		ok=ok and Vector2(t.origin.x,t.origin.z).length()<=COMPOSITION.inner_clearance(profile,t.origin.y,bound)+.0001 and t.origin.y-bound>=profile[0].x-.0001
+	print("SANDBOX_COMPOSITION ",ok," tracer range=",low,"..",high," crystals=",nodes[0]["crystals"].visible_instance_count)
+	get_tree().quit(0 if ok else 2)
+func composition_preview():
+	set_process(false);load_preset(3)
+	world.dose(0,"Acetic acid",0,.1);world.dose(1,"Acetic acid",0,.1)
+	for _i in 8:world.step(.05)
+	set_layer(1);refresh_world(true)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-composition-test.png"))
+	load_preset(0);var id=place_vessel(0,Vector3.ZERO);world.dose(id,"Water",0,90./world.molar_volume("Water"))
+	world.dose(id,"Iron",1,32.);world.dose(id,"Iodine",1,12.);world.closure(id,0);world.step(.3);set_layer(6);refresh_world(true)
+	zoom=9.;update_camera()
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-phases-test.png"))
+	get_tree().quit(0)
 func transit_smoke():
 	set_process(false);load_preset(5);run_note(0)
 	for _i in 60:world.step(.25)
@@ -2113,7 +2166,7 @@ func apply_compact(on:bool):
 			right_panel.anchor_left=1.;right_panel.offset_left=-304.;right_panel.anchor_top=0.;right_panel.offset_top=115.
 		toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=66.;toolbar_panel.offset_bottom=109.
 		footer_panel.anchor_left=0.;footer_panel.anchor_right=1.;footer_panel.offset_left=8.;footer_panel.offset_right=-8.;footer_panel.offset_top=-101.;footer_panel.offset_bottom=-60.
-		legend.hide()
+		legend.visible=view_layer in [1,6]
 		for i in tool_buttons.size():
 			var b=tool_buttons[i];b.text=["Move","Connect","Pour"][i] if get_viewport().get_visible_rect().size.x>=650. else "";b.custom_minimum_size=Vector2(36,35)
 		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
