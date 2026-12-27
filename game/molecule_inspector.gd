@@ -60,3 +60,19 @@ func _unhandled_key_input(event):
 	if visible and event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:hide();get_viewport().set_input_as_handled()
 
 
+
+
+func set_compact(on:bool):
+	if basis==null:return
+	basis.custom_minimum_size.x=280. if on else 470.
+	var scroll=grid.get_parent()
+	scroll.custom_minimum_size=Vector2(280.,180.) if on else Vector2(470.,240.)
+	grid.columns=2 if on else 3
+	if on:
+		anchor_left=0.;anchor_right=1.;anchor_top=.12;anchor_bottom=.88
+		offset_left=8.;offset_right=-8.;offset_top=0.;offset_bottom=0.
+	else:
+		anchor_left=.5;anchor_right=.5;anchor_top=.5;anchor_bottom=.5
+		offset_left=-260.;offset_right=260.;offset_top=-215.;offset_bottom=215.
+	current_key=""
+	if not records.is_empty():refresh_cards()

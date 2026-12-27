@@ -4,8 +4,14 @@ const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosi
 const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color","Grignard","Organic","Sandbox"]
 var tabs:Array[Button]=[]
 var sandbox_world
+var sandbox_initialized=false
 var sandbox_positions:Dictionary={}
 var switching=false
+var nav_bar:PanelContainer
+var compact_nav:OptionButton
+var compute_panel:PanelContainer
+var compact_layout=false
+signal compact_layout_changed(on:bool)
 signal visual_mode_changed(realistic:bool)
 var realistic_view=true
 
@@ -39,7 +45,7 @@ var solver_measured_rate=0.
 func _ready():
 	layer=20
 	var canvas=full_canvas(self)
-	var bar=PanelContainer.new();canvas.add_child(bar);bar.anchor_right=1.;bar.offset_left=12.;bar.offset_top=9.;bar.offset_right=-12.;bar.offset_bottom=55.
+	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.anchor_right=1.;bar.offset_left=12.;bar.offset_top=9.;bar.offset_right=-12.;bar.offset_bottom=55.
 	bar.add_theme_stylebox_override("panel",panel_style(8.))
 	var row=HBoxContainer.new();row.add_theme_constant_override("separation",4);bar.add_child(row)
 	var brand=heading("CHEMLAB",19,Color("eaf4ff"));brand.custom_minimum_size.x=87.;row.add_child(brand)
@@ -50,8 +56,12 @@ func _ready():
 		b.add_theme_stylebox_override("hover",tab_style(Color("34485d"),Color("7facc7")))
 		b.add_theme_stylebox_override("pressed",tab_style(Color("21546a"),Color("78cce9")))
 		b.tooltip_text="Open "+NAMES[i]+" | starts a fresh experiment";b.pressed.connect(open_tab.bind(i));row.add_child(b);tabs.append(b)
+	compact_nav=OptionButton.new();compact_nav.size_flags_horizontal=Control.SIZE_EXPAND_FILL;compact_nav.fit_to_longest_item=false
+	for name in NAMES:compact_nav.add_item(name)
+	compact_nav.item_selected.connect(open_tab);row.add_child(compact_nav);compact_nav.hide()
 	var mode=CheckButton.new();mode.text="Real";mode.button_pressed=realistic_view;mode.tooltip_text="Realistic appearance when data allows; off shows diagnostic composition colors. Switching experiments resets the model.";mode.toggled.connect(func(on):realistic_view=on;mode.text="Real" if on else "Debug";visual_mode_changed.emit(on));row.add_child(mode)
 	build_compute_overlay(canvas)
+	update_layout_for_device()
 	get_tree().scene_changed.connect(sync_selection)
 	if "--navigation-smoke" in OS.get_cmdline_user_args():navigation_smoke.call_deferred()
 	if "--solver-navigation-smoke" in OS.get_cmdline_user_args():solver_navigation_smoke.call_deferred()
@@ -61,7 +71,7 @@ func build_compute_overlay(canvas:Control):
 	compute_device_available=not OS.has_feature("web") and RenderingServer.get_current_rendering_method()!="gl_compatibility"
 	var config=ConfigFile.new();config.load(COMPUTE_CONFIG)
 	compute_requested_gpu=compute_device_available and bool(config.get_value("compute","prefer_gpu",true))
-	var panel=PanelContainer.new();canvas.add_child(panel)
+	var panel=PanelContainer.new();compute_panel=panel;canvas.add_child(panel)
 	panel.anchor_left=.5;panel.anchor_right=.5;panel.anchor_top=1.;panel.anchor_bottom=1.
 	panel.offset_left=-290.;panel.offset_right=290.;panel.offset_top=-95.;panel.offset_bottom=-12.
 	panel.add_theme_stylebox_override("panel",panel_style(7.))
@@ -145,6 +155,7 @@ func _process(delta):
 	solver_refresh+=delta
 	if solver_refresh>.25:
 		solver_refresh=0.
+		update_layout_for_device()
 		update_molecule_inspector()
 		update_molecule_hover()
 		if Time.get_ticks_usec()-solver_rate_clock>1200000:solver_measured_rate=0.
@@ -167,7 +178,7 @@ func sync_selection():
 	if scene==null:return
 	reset_solver_report(scene)
 	var i=10 if scene.scene_file_path=="res://optics.tscn" else PATHS.find(scene.scene_file_path)
-	if i>=0:tabs[i].set_pressed_no_signal(true)
+	if i>=0:tabs[i].set_pressed_no_signal(true);compact_nav.select(i)
 	switching=false
 
 func open_tab(i:int):
@@ -263,6 +274,7 @@ func molecule_inspector_smoke():
 
 func update_molecule_hover():
 	if molecule_hover==null:return
+	if compact_layout:molecule_hover.hide();return
 	var scene=get_tree().current_scene
 	if scene==null or molecule_inspector.visible or scene.scene_file_path=="res://organic_lab.tscn":
 		molecule_hover.hide();return
@@ -298,3 +310,35 @@ func place_text_tip(panel:PanelContainer,cursor:Vector2):
 	if p.x+extent.x>dims.x-8.:p.x=cursor.x-extent.x-14.
 	if p.y+extent.y>dims.y-8.:p.y=cursor.y-extent.y-14.
 	panel.position=Vector2(clampf(p.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(p.y,60.,maxf(60.,dims.y-extent.y-8.)))
+
+# Scale the UI in CSS/display-independent logical pixels on small screens.
+# Desktop keeps the original 1280x800 canvas.
+func update_layout_for_device():
+	var physical=DisplayServer.window_get_size()
+	var logical=Vector2(physical)
+	if OS.has_feature("web"):
+		logical=Vector2(float(JavaScriptBridge.eval("window.innerWidth")),float(JavaScriptBridge.eval("window.innerHeight")))
+	elif OS.has_feature("mobile"):
+		var dpi=clampf(float(DisplayServer.screen_get_dpi())/160.,1.,4.)
+		logical/=dpi
+	var on=logical.x<940. or logical.y<590.
+	var window=get_window()
+	var target=Vector2i(maxi(320,roundi(logical.x)),maxi(260,roundi(logical.y))) if on else Vector2i(1280,800)
+	var resized=window.content_scale_size!=target
+	if resized:window.content_scale_size=target
+	if compact_nav==null:return
+	if on and get_tree().current_scene!=null:
+		var index=PATHS.find(get_tree().current_scene.scene_file_path)
+		if index>=0 and compact_nav.selected!=index:compact_nav.select(index)
+	if compact_layout==on:
+		if resized and on:compact_layout_changed.emit(on)
+		return
+	compact_layout=on
+	for b in tabs:b.visible=not on
+	compact_nav.visible=on;compute_panel.visible=not on
+	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
+	compact_layout_changed.emit(on)
+func pointer_over_shell(p:Vector2)->bool:
+	for c in [nav_bar,compute_panel,molecule_inspector]:
+		if c!=null and c.visible and c.get_global_rect().has_point(p):return true
+	return false

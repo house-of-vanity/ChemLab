@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use crate::{atmosphere::{DRY_AIR_MOLE_FRACTIONS,IDEAL_GAS_R_J_MOL_K},crystallization::{CrystalPopulation,NACL_CRYSTAL,nacl_solubility_kg_per_kg_water},gas_exchange::henry_co2_mol_kg_pa,chemistry::{organic::{FAMILIES,fractions,mean_charge,MIX_CONSTANTS},aqueous::LiquidMotion,reaction::{Reaction2x2,ESTER_K},aldol::{AldolWorldModel,BaseContext,Nucleophilicity}}};
 pub const MAX_VESSELS:usize=12;
+/// Numerical input domain, not a vessel strength or safety prediction.
+pub const MAX_INPUT_PRESSURE_KPA:f64=1000.;
 pub const WATER_MMOL_PER_ML:f64=1000./18.01528;
 pub const AIR:[&str;4]=["Oxygen","Nitrogen","Argon","Carbon dioxide"];
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
@@ -11,11 +13,11 @@ pub const AIR:[&str;4]=["Oxygen","Nitrogen","Argon","Carbon dioxide"];
 pub enum Phase {Liquid=0,Solid=1,Gas=2}
 impl Phase {pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Liquid),1=>Some(Self::Solid),2=>Some(Self::Gas),_=>None}}}
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
-pub enum VesselKind {Beaker,Flask,Tube,Receiver}
+pub enum VesselKind {Beaker,Flask,Tube,Receiver,Condenser}
 impl VesselKind {
- pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),_=>None}}
- pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.}}
- pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver"}}
+ pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),4=>Some(Self::Condenser),_=>None}}
+ pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.,Self::Condenser=>80.}}
+ pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver",Self::Condenser=>"Condenser"}}
 }
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Closure{Open,Sealed,Vacuum}
@@ -115,8 +117,8 @@ pub struct Vessel{
 }
 impl Vessel{
  fn new(id:u32,kind:VesselKind)->Self{
- let mut v=Self{id,kind,closure:Closure::Open,inv:Inventory::default(),temperature:25.,heat_target:None,stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true};
- let total=v.reference_air_mmol();for (s,f) in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){v.inv.add(s,Phase::Gas,total*f);}v
+ let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),temperature:25.,heat_target:if kind==VesselKind::Condenser{Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true};
+ v
  }
  pub fn volume(&self)->f64{
  let nominal=self.inv.species.iter().map(|(s,a)|a[0]*liquid_volume(s).unwrap_or(0.)+a[1]*solid_volume(s).unwrap_or(0.)).sum::<f64>();
@@ -124,6 +126,12 @@ impl Vessel{
  // Other material coefficients are not yet registered.
  let pressure=self.inv.phase_total(Phase::Gas)*IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15)/(self.kind.capacity()-nominal).max(1.);
  nominal-self.water_ml()*((pressure-101.325)/2.2e6).clamp(-0.01,0.01)
+ }
+ fn allowable_fill_ml(&self)->f64{
+ let volume=(self.kind.capacity()*0.9-self.volume()).max(0.);
+ if self.closure==Closure::Open{return volume;}
+ let required=self.inv.phase_total(Phase::Gas)*IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15)/MAX_INPUT_PRESSURE_KPA;
+ volume.min((self.headspace()-required).max(0.))
  }
  pub fn headspace(&self)->f64{(self.kind.capacity()-self.volume()).max(1.)}
  pub fn gas_pressure(&self)->f64{self.inv.phase_total(Phase::Gas)*IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15)/self.headspace()}
@@ -279,7 +287,11 @@ impl Sandbox{
  let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
  let factor=match p{Phase::Liquid=>liquid_volume(s),Phase::Solid=>solid_volume(s),Phase::Gas=>None};
  let mut accepted=n.min(20_000.);
- if let Some(f)=factor{accepted=accepted.min(((v.kind.capacity()*0.9-v.volume())/f).max(0.));}
+ if let Some(f)=factor{accepted=accepted.min(v.allowable_fill_ml()/f);}
+ if p==Phase::Gas&&v.closure!=Closure::Open{
+ let max=MAX_INPUT_PRESSURE_KPA*v.headspace()/(IDEAL_GAS_R_J_MOL_K*(v.temperature+273.15));
+ accepted=accepted.min((max-v.inv.phase_total(Phase::Gas)).max(0.));
+ }
  if accepted<=0.{return 0.;}
  v.inv.add(s,p,accepted);
  if p==Phase::Liquid{v.field.sync(&v.inv,true);if factor.is_some(){v.motion.turnover=v.motion.turnover.max(0.45);}}
@@ -313,12 +325,28 @@ impl Sandbox{
  if !self.links.iter().any(|l|!l.gas()&&((l.a==a&&l.b==b)||(l.a==b&&l.b==a))){return 0.;}
  self.transfer_liquid_inner(a,b,ml,true)
  }
+ pub fn transfer_limit(&self,a:u32,b:u32,sealed:bool)->f64{
+ if a==b{return 0.;}
+ let Some(src)=self.vessels.get(&a)else{return 0.;};let Some(dst)=self.vessels.get(&b)else{return 0.;};
+ let available=src.liquid_ml().min((dst.kind.capacity()*0.9-dst.volume()).max(0.));
+ if !sealed||dst.closure==Closure::Open{return available;}
+ let mut lo=0.;let mut hi=available;
+ for _ in 0..32{
+ let n=(lo+hi)*0.5;
+ let incoming=src.inv.phase_total(Phase::Gas)*(n/src.headspace()).min(1.);
+ let temp=(dst.temperature*dst.volume()+src.temperature*n)/(dst.volume()+n).max(1e-12);
+ let p=(dst.inv.phase_total(Phase::Gas)+incoming)*IDEAL_GAS_R_J_MOL_K*(temp+273.15)/(dst.headspace()-n).max(1.);
+ if p<=MAX_INPUT_PRESSURE_KPA{lo=n;}else{hi=n;}
+ }
+ lo
+ }
  fn transfer_liquid_inner(&mut self,a:u32,b:u32,ml:f64,sweep:bool)->f64{
  if a==b||!ml.is_finite()||ml<=0.{return 0.;}
  let Some(src)=self.vessels.get(&a)else{return 0.;};let Some(dst)=self.vessels.get(&b)else{return 0.;};
  let volume: f64=src.inv.species.iter().map(|(s,p)|p[0]*liquid_volume(s).unwrap_or(0.)).sum();
  if volume<=0.{return 0.;}
- let n=ml.min(volume).min((dst.kind.capacity()*0.9-dst.volume()).max(0.));
+ let n=ml.min(volume).min(self.transfer_limit(a,b,sweep));
+ if n<=0.{return 0.;}
  let f=n/volume;
  let items:Vec<_>=src.inv.species.iter().map(|(s,p)|(s.clone(),p[0]*f)).collect();
  let source_temp=src.temperature;let dst_volume=dst.volume();
@@ -347,7 +375,10 @@ impl Sandbox{
  let names:std::collections::BTreeSet<_>=a.inv.species.keys().chain(b.inv.species.keys()).cloned().collect();
  for s in names{let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];let na=a.inv.get(&s,Phase::Gas);let nb=b.inv.get(&s,Phase::Gas);let q=((na+nb)*cb/(ca+cb)-nb)*alpha;
  self.vessels.get_mut(&l.a).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&l.b).unwrap().inv.add(&s,Phase::Gas,q);}
- }else if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,l.pump_ml_s*dt);}else if l.pump_ml_s<0.{self.transfer_liquid(l.b,l.a,-l.pump_ml_s*dt);}}
+ }else if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,l.pump_ml_s*dt);}else if l.pump_ml_s<0.{self.transfer_liquid(l.b,l.a,-l.pump_ml_s*dt);}
+ else if self.vessels[&l.a].kind==VesselKind::Condenser&&l.port_a==3{self.transfer_liquid_inner(l.a,l.b,20.*dt,true);}
+ else if self.vessels[&l.b].kind==VesselKind::Condenser&&l.port_b==3{self.transfer_liquid_inner(l.b,l.a,20.*dt,true);}
+ }
  for v in self.vessels.values_mut(){if v.closure==Closure::Open{
  let total=v.reference_air_mmol();let vapor=v.inv.get("Water",Phase::Gas);
  let names:std::collections::BTreeSet<_>=v.inv.species.keys().cloned().chain(AIR.map(str::to_string)).collect();

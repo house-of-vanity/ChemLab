@@ -18,6 +18,7 @@ impl SandboxWorld{
  #[func]fn disconnect_link(&mut self,i:i32)->bool{self.world.disconnect(i as usize)}
  #[func]fn pump(&mut self,i:i32,rate:f64)->bool{self.world.set_pump(i as usize,rate)}
  #[func]fn pour(&mut self,a:i32,b:i32,ml:f64,sealed:bool)->f64{if sealed{self.world.transfer_liquid(a as u32,b as u32,ml)}else{self.world.pour_open(a as u32,b as u32,ml)}}
+ #[func]fn transfer_limit(&self,a:i32,b:i32,sealed:bool)->f64{self.world.transfer_limit(a as u32,b as u32,sealed)}
  #[func]fn molar_volume(&self,name:GString)->f64{chemlab_sim::sandbox::liquid_volume(&name.to_string()).unwrap_or(0.)}
  #[func]fn equipment(&mut self,id:i32,heat:bool,temp:f64,stir:f64,react:bool)->bool{
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};

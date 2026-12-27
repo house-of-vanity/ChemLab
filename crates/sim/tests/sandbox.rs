@@ -4,7 +4,7 @@ fn total(w:&Sandbox,s:&str)->f64{w.vessels.values().map(|v|v.inv.total(s)).sum::
 #[test]
 fn gas_ports_pressure_and_vacuum_are_conservative(){
  let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
- w.closure(a,Closure::Sealed);w.closure(b,Closure::Vacuum);
+ w.closure(a,Closure::Open);w.step(0.1);w.closure(a,Closure::Sealed);w.closure(b,Closure::Vacuum);
  assert!(!w.connect(a,0,b,2));assert!(!w.connect(a,0,a,1));assert!(w.connect(a,0,b,0));assert!(!w.connect(a,0,b,1));
  assert_eq!(w.vessels[&b].gas_pressure(),0.);
  for _ in 0..40{w.step(0.5);}
@@ -16,11 +16,12 @@ fn gas_ports_pressure_and_vacuum_are_conservative(){
 fn transfer_capacity_and_air_contamination(){
  let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Tube).unwrap();
  w.add(a,"Water",Phase::Liquid,150.*WATER_MMOL_PER_ML);
- w.closure(a,Closure::Sealed);w.closure(b,Closure::Vacuum);
+ w.closure(a,Closure::Open);w.step(0.1);w.closure(a,Closure::Sealed);w.closure(b,Closure::Vacuum);
+ let liquid_before=w.vessels[&a].water_ml()+w.vessels[&b].water_ml();
  assert_eq!(w.transfer_liquid(a,b,200.),0.);
  assert!(w.connect(a,2,b,2));let moved=w.transfer_liquid(a,b,200.);
  assert!(moved>44.9&&moved<=45.01);assert!(w.vessels[&b].volume()<50.);
- near(w.vessels[&a].water_ml()+w.vessels[&b].water_ml(),150.,1e-9);
+ near(w.vessels[&a].water_ml()+w.vessels[&b].water_ml(),liquid_before,1e-9);
  assert!(w.vessels[&b].inv.get("Oxygen",Phase::Gas)>0.);
  near(total(&w,"Water"),0.,1e-9);near(total(&w,"Oxygen"),0.,1e-9);
  assert_eq!(w.vessels[&a].closure,Closure::Sealed);
@@ -64,7 +65,7 @@ fn evaluated_salt_solubility_reused_by_any_vessel(){
 }
 #[test]
 fn water_open_pressure_and_air_solubility(){
- let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();w.closure(a,Closure::Open);w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
  for _ in 0..160{w.step(1.);}
  let v=&w.vessels[&a];near(v.gas_pressure(),101.325,0.015);
  let p_o2_kpa=v.inv.get("Oxygen",Phase::Gas)*8.314462618*298.15/v.headspace();
@@ -86,4 +87,36 @@ fn water_bulk_modulus_is_small_and_finite(){
  w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
  let before=w.vessels[&a].volume();w.add(a,"Nitrogen",Phase::Gas,20.);
  let after=w.vessels[&a].volume();assert!(after<before && before-after<0.1);
+}
+
+#[test]
+fn newly_placed_vacuum_network_only_admits_air_when_opened(){
+ let mut w=Sandbox::default();
+ let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Condenser).unwrap();let c=w.add_vessel(VesselKind::Receiver).unwrap();
+ for id in [a,b,c]{assert_eq!(w.vessels[&id].closure,Closure::Vacuum);assert_eq!(w.vessels[&id].gas_pressure(),0.);}
+ assert!(w.connect(a,0,b,0));assert!(w.connect(b,1,c,0));w.step(1.);
+ for id in [a,b,c]{assert_eq!(w.vessels[&id].gas_pressure(),0.);}
+ w.closure(a,Closure::Open);for _ in 0..100{w.step(0.5);}
+ for id in [a,b,c]{near(w.vessels[&id].gas_pressure(),101.325,0.1);}
+ for s in AIR{near(total(&w,s),0.,1e-9);}
+}
+#[test]
+fn condenser_collects_water_and_passively_drains_through_connected_outlet(){
+ let mut w=Sandbox::default();
+ let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Condenser).unwrap();let c=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ w.vessels.get_mut(&a).unwrap().heat_target=Some(80.);
+ assert!(w.connect(a,0,b,0));assert!(w.connect(b,3,c,2));
+ for _ in 0..200{w.step(0.5);}
+ assert!(w.vessels[&a].temperature>79.);
+ assert!(w.vessels[&b].temperature<16.);
+ assert!(w.vessels[&c].water_ml()>0.1);
+ near(total(&w,"Water"),0.,1e-7);
+}
+#[test]
+fn numerical_pressure_limit_on_new_material_inputs(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Tube).unwrap();
+ let accepted=w.add(a,"Nitrogen",Phase::Gas,20000.);
+ assert!(accepted<20000.);near(w.vessels[&a].gas_pressure(),MAX_INPUT_PRESSURE_KPA,0.001);
+ assert_eq!(w.add(a,"Water",Phase::Liquid,10000.),0.);
 }

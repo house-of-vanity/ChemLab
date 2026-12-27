@@ -5,10 +5,12 @@ A single workbench, categorized/searchable material palette and contextual
 inspector. Click grid to place, drag to reposition, click two matching ports to
 connect; Escape/right click cancels. Two top gas ports and two side liquid
 ports per vessel. A tube owns two distinct compatible ports and can be
-removed; liquid pumps have an explicitly signed rate. Open pour and sealed
+removed; liquid pumps have an explicitly signed rate. New vessels and condenser begin evacuated and sealed, not open. Admit room
+air, seal without removing gas, or evacuate explicitly. Open pour and sealed
 transfer are different actions; choose mL, All, or Fit and preview the accepted
 volume and remainder. A 10% nominal headspace is reserved by the reduced
-model. Closed vessel gas is conserved; open gas exchanges with a tracked
+model; known gas and condensed-phase additions and closed transfer previews are
+also limited by an illustrative 1000 kPa input domain (not a strength rating). Closed vessel gas is conserved; open gas exchanges with a tracked
 ambient boundary. Evacuating removes gas from the ledger, not dissolved
 species, which can subsequently desorb. No pressure failure or hazard gameplay.
 
@@ -64,3 +66,39 @@ references in their own docs. Tests verify finite pressure and gas conservation,
 capacity, local transport, salt equilibrium, pure water pH, dissolved oxygen,
 and small water compression. Numerical predictions outside calibrated domains
 are explicitly estimates; symbolic reaction rates are illustrative only.
+
+
+## Workbench UI and direct manipulation
+
+The scene uses a perspective orbit camera and common lathe profiles; the
+horizontal liquid level is the inverse of the integrated interior volume,
+not a height-proportional cylinder. Diagnostics stay inside the same profile.
+A Reset confirmation clears the whole virtual workbench. The selected vessel
+has a distinct ring, name and actual temperature. The Vessel, Contents and
+Transfer inspector tabs keep detailed data out of the primary interaction view.
+Pour mode picks source and destination visually; compatible port markers
+distinguish gas and liquid. A liquid pump is not offered for gas connections.
+
+Condenser is an evacuated glass-jacket component with a prescribed cooling
+reservoir. Its outlet drains collected condensate through a connected liquid
+tube; the gas port uses the existing finite gas exchange. A safe water-only
+test checks cooling, collection in a receiving vessel and total water balance.
+This is a reduced well-mixed transfer model, not a calibrated distillation rate
+or a heat-exchanger CFD model.
+
+Raw screen touch and screen drag feed the reusable lab_gestures recognizer.
+One finger orbits empty space, or moves an already-selected vessel; a tap
+selects/places/connects. Two fingers pan and pinch about their centroid; a
+multitouch release never commits a tap. Native pan/magnify gestures and
+precision wheel factors are handled separately. Synthetic mouse events from
+touch are ignored only in world interaction, leaving ordinary GUI buttons
+accessible. Mobile layout uses CSS logical viewport dimensions on Web and
+collapsible Parts/Materials/Vessel drawers, plus a common compact scene menu.
+Desktop retains its full inspector layout. Browser emulation is not a physical
+iOS/Android device test.
+
+References: [OpenAI game UI frontend skill](https://github.com/openai/plugins/blob/main/plugins/game-studio/skills/game-ui-frontend/SKILL.md),
+[Xbox accessibility guideline 114](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/114),
+[Godot touch](https://docs.godotengine.org/en/stable/classes/class_inputeventscreentouch.html),
+[drag](https://docs.godotengine.org/en/stable/classes/class_inputeventscreendrag.html),
+[gesture](https://docs.godotengine.org/en/4.8/classes/class_inputeventgesture.html).
