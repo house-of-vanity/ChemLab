@@ -167,3 +167,7 @@ func run_gpu_smoke():
 	print("OPTICS_GPU_PARITY max_error=",err)
 	get_tree().quit(0 if err<.00001 else 2)
 func _exit_tree():gpu.cleanup()
+
+func molecule_snapshots()->Array:
+	if state.size()<11:return []
+	return [{"title":"Indicator equilibrium","names":["BTB acid form","BTB base form"],"amounts":[state[3]*state[1],state[4]*state[1]],"basis":"µmol/L · indicator fractions; exact structural forms not registered"}]

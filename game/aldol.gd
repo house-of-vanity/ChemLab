@@ -325,3 +325,6 @@ func run_gpu_smoke():
 		gpu.switch_backend(false,world)
 	print("ALDOL_GPU_SMOKE ",ok," uploads=",gpu.uploads," readbacks=",gpu.readbacks)
 	get_tree().quit(0 if ok else 2)
+
+func molecule_snapshots()->Array:
+	return [{"title":"Reaction vessel","names":SPECIES,"amounts":last_stats.slice(0,5),"basis":"Model equivalents · mole fraction; stereo unspecified"}]

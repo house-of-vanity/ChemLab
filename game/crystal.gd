@@ -376,3 +376,7 @@ func capture_preview():
 
 func _exit_tree():
 	if world!=null:world.cleanup()
+
+func molecule_snapshots()->Array:
+	if last_stats.size()<3:return []
+	return [{"title":"Vessel inventory (all phases)","names":["Water","Dissolved NaCl","Solid NaCl"],"keys":["Water","Sodium chloride","Sodium chloride"],"amounts":last_stats.slice(0,3),"basis":"g · mass %; ionic/solid forms not discrete molecules"}]

@@ -391,7 +391,7 @@ func update_inspector():
 			if d<closest:closest=d;pick=i
 	if pick<0 or pick>=inspector_values.size():
 		inspector_panel.hide();return
-	inspector_text.text=inspector_values[pick]
+	mol_hover_slot=pick;inspector_text.text=inspector_values[pick]
 	inspector_panel.reset_size();inspector_panel.show()
 	var dims=vp.get_visible_rect().size
 	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))
@@ -434,3 +434,14 @@ func run_gpu_comparison():
 	var ok=error<.005 and br[0]>0. and absf(ar[0]-br[0])<maxf(.05,.01*ar[0]) and absf(a[2]-b[2])<.2
 	print("DISTILL_FULL_GPU_PARITY ",ok," CPU_ms=",cpu_ms," GPU_ms=",gpu_ms," mass_g_error=",error," CPU=",a," GPU=",b," receiver_cpu=",ar," receiver_gpu=",br," tube_cpu=",at," tube_gpu=",bt)
 	get_tree().quit(0 if ok else 2)
+
+func molecule_snapshots()->Array:
+	if world==null:return []
+	var s:PackedFloat32Array=world.stats();var r:PackedFloat32Array=world.receiver_stats();var t:PackedFloat32Array=world.tube_stats()
+	if s.size()<2 or r.size()<2 or t.size()<2:return []
+	var keys=["Water","Water"];var names=["Liquid water","Water vapor"]
+	return [{"title":"Boiler","names":names,"keys":keys,"amounts":s.slice(0,2),"basis":"g · mass fraction"},
+	{"title":"Receiver","names":names,"keys":keys,"amounts":r.slice(0,2),"basis":"g · mass fraction"},
+	{"title":"Transfer tube","names":names,"keys":keys,"amounts":t.slice(0,2),"basis":"g · mass fraction"}]
+
+var mol_hover_slot=0

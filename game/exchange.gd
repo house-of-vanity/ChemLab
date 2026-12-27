@@ -330,3 +330,7 @@ func capture_preview():
 
 func _exit_tree():
 	if world!=null:world.cleanup()
+
+func molecule_snapshots()->Array:
+	if state.size()<12:return []
+	return [{"title":"CO2 inventory across phases","names":["CO2 in headspace","CO2 dissolved"],"keys":["Carbon dioxide","Carbon dioxide"],"amounts":[state[2],state[3]],"basis":"µmol · share of tracked CO2, not solution composition"}]

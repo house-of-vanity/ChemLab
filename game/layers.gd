@@ -365,3 +365,7 @@ func run_gpu_smoke():
 	ok=ok and gpu_enabled and absf(after[0]-before[0]-20.)<.001 and absf(after[4]-5.)<.0001
 	print("LAYERS_GPU_SWITCH ",ok," dispatches=",gpu_dispatches," readbacks=",readbacks)
 	get_tree().quit(0 if ok else 2)
+
+func molecule_snapshots()->Array:
+	if state.size()<3:return []
+	return [{"title":"Liquid vessel","names":["Water","Glycerol","Silicone oil (polymer mixture)"],"amounts":state.slice(0,3),"basis":"mL · volume fraction; oil is not a single molecule"}]

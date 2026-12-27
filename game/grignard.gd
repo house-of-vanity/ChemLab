@@ -291,3 +291,26 @@ func capture_preview():
 	var result=get_viewport().get_texture().get_image().save_png("user://chemlab-grignard-preview.png")
 	print("GRIGNARD_PREVIEW ",result)
 	get_tree().quit(result)
+
+func molecule_snapshots()->Array:
+	if world==null:return []
+	var q:PackedFloat32Array=gpu_values.slice(0,40) if gpu_enabled else world.runtime_inventory()
+	if q.size()<30:return []
+	var names=["Magnesium",["Bromobenzene","Bromoethane","Allyl bromide"][bromide.selected],["THF","Diethyl ether","Toluene"][solvent.selected],"Iodine","Organomagnesium (formal)",["Acetone","Acetaldehyde","Benzaldehyde"][carbonyl.selected],"Alkoxide (formal)","Formal donor","Alcohol (formal)","Salt ledger"]
+	var out=[]
+	for i in 3:out.append({"title":["Vessel A","Vessel B","Vessel C"][i],"names":names,"amounts":q.slice(i*10,i*10+10),"basis":"Symbolic model equivalents; unresolved formal species indicated"})
+	return out
+
+func molecule_hover_slot()->int:
+	if camera==null:return -1
+	var cursor=get_viewport().get_mouse_position();var area=get_viewport().get_visible_rect().size
+	if cursor.x<342. or cursor.x>area.x-318. or cursor.y<66.:return -1
+	var origin=camera.project_ray_origin(cursor);var ray=camera.project_ray_normal(cursor)
+	var pick=-1;var nearest=INF
+	for i in 3:
+		var box_bounds=AABB(Vector3((i-1)*2.35-.85,.15,-.85),Vector3(1.7,1.9,1.7))
+		var hit=box_bounds.intersects_ray(origin,ray)
+		if hit is Vector3:
+			var d=origin.distance_to(hit)
+			if d<nearest:nearest=d;pick=i
+	return pick

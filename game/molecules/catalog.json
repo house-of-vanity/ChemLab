@@ -1,0 +1,474 @@
+{
+  "generator": "RDKit 2026.09.3",
+  "molecules": {
+    "Phenol": {
+      "smiles": "Oc1ccccc1",
+      "image": "phenol.png",
+      "groups": [
+        "phenol",
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.392
+    },
+    "Phenolate": {
+      "smiles": "[O-]c1ccccc1",
+      "image": "phenolate.png",
+      "groups": [
+        "phenolate",
+        "aromatic ring"
+      ],
+      "charge": -1,
+      "logp_estimate": null
+    },
+    "EDTA": {
+      "smiles": "O=C(O)CN(CCN(CC(=O)O)CC(=O)O)CC(=O)O",
+      "image": "edta.png",
+      "groups": [
+        "amine",
+        "carboxylic acid",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": -2.071
+    },
+    "Acetone": {
+      "smiles": "CC(C)=O",
+      "image": "acetone.png",
+      "groups": [
+        "ketone",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": 0.595
+    },
+    "Acetone enol": {
+      "smiles": "C=C(C)O",
+      "image": "acetone_enol.png",
+      "groups": [
+        "alkene"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.078
+    },
+    "Acetone enolate": {
+      "smiles": "C=C(C)[O-]",
+      "image": "acetone_enolate.png",
+      "groups": [
+        "alkene"
+      ],
+      "charge": -1,
+      "logp_estimate": null
+    },
+    "Ethyl acetoacetate": {
+      "smiles": "CCOC(=O)CC(C)=O",
+      "image": "ethyl_acetoacetate.png",
+      "groups": [
+        "ketone",
+        "ester",
+        "carbonyl alpha-H",
+        "ether"
+      ],
+      "charge": 0,
+      "logp_estimate": 0.529
+    },
+    "Ethyl acetoacetate enol": {
+      "smiles": "CCOC(=O)C=C(C)O",
+      "image": "ethyl_acetoacetate_enol.png",
+      "groups": [
+        "ester",
+        "ether",
+        "alkene"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.011
+    },
+    "Ethyl acetoacetate enolate": {
+      "smiles": "CCOC(=O)C=C(C)[O-]",
+      "image": "ethyl_acetoacetate_enolate.png",
+      "groups": [
+        "ester",
+        "ether",
+        "alkene"
+      ],
+      "charge": -1,
+      "logp_estimate": null
+    },
+    "Benzaldehyde": {
+      "smiles": "O=Cc1ccccc1",
+      "image": "benzaldehyde.png",
+      "groups": [
+        "aldehyde",
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.499
+    },
+    "Glycine": {
+      "smiles": "NCC(=O)O",
+      "image": "glycine.png",
+      "groups": [
+        "amine",
+        "carboxylic acid",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": -0.97
+    },
+    "Glycine cation": {
+      "smiles": "[NH3+]CC(=O)O",
+      "image": "glycine_cation.png",
+      "groups": [
+        "carboxylic acid",
+        "carbonyl alpha-H"
+      ],
+      "charge": 1,
+      "logp_estimate": null
+    },
+    "Glycine zwitterion": {
+      "smiles": "[NH3+]CC(=O)[O-]",
+      "image": "glycine_zwitterion.png",
+      "groups": [
+        "carboxylate",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": -3.022
+    },
+    "Glycine anion": {
+      "smiles": "NCC(=O)[O-]",
+      "image": "glycine_anion.png",
+      "groups": [
+        "amine",
+        "carboxylate",
+        "carbonyl alpha-H"
+      ],
+      "charge": -1,
+      "logp_estimate": null
+    },
+    "Water": {
+      "smiles": "O",
+      "image": "water.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Acetic acid": {
+      "smiles": "CC(=O)O",
+      "image": "acetic_acid.png",
+      "groups": [
+        "carboxylic acid",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": 0.091
+    },
+    "Ethanol": {
+      "smiles": "CCO",
+      "image": "ethanol.png",
+      "groups": [
+        "alcohol"
+      ],
+      "charge": 0,
+      "logp_estimate": -0.001
+    },
+    "Ethyl acetate": {
+      "smiles": "CCOC(C)=O",
+      "image": "ethyl_acetate.png",
+      "groups": [
+        "ester",
+        "carbonyl alpha-H",
+        "ether"
+      ],
+      "charge": 0,
+      "logp_estimate": 0.569
+    },
+    "Ammonia": {
+      "smiles": "N",
+      "image": "ammonia.png",
+      "groups": [
+        "amine"
+      ],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Ammonium": {
+      "smiles": "[NH4+]",
+      "image": "ammonium.png",
+      "groups": [],
+      "charge": 1,
+      "logp_estimate": null
+    },
+    "Carbon dioxide": {
+      "smiles": "O=C=O",
+      "image": "carbon_dioxide.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": -0.584
+    },
+    "Hydrochloric acid": {
+      "smiles": "Cl",
+      "image": "hydrochloric_acid.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Chloride": {
+      "smiles": "[Cl-]",
+      "image": "chloride.png",
+      "groups": [],
+      "charge": -1,
+      "logp_estimate": null
+    },
+    "Sodium hydroxide": {
+      "smiles": "[Na+].[OH-]",
+      "image": "sodium_hydroxide.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Sulfate": {
+      "smiles": "O=S(=O)([O-])[O-]",
+      "image": "sulfate.png",
+      "groups": [],
+      "charge": -2,
+      "logp_estimate": null
+    },
+    "Sodium chloride": {
+      "smiles": "[Cl-].[Na+]",
+      "image": "sodium_chloride.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Sodium": {
+      "smiles": "[Na+]",
+      "image": "sodium.png",
+      "groups": [],
+      "charge": 1,
+      "logp_estimate": null
+    },
+    "Hydroxide": {
+      "smiles": "[OH-]",
+      "image": "hydroxide.png",
+      "groups": [],
+      "charge": -1,
+      "logp_estimate": null
+    },
+    "Oxygen": {
+      "smiles": "O=O",
+      "image": "oxygen.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Nitrogen": {
+      "smiles": "N#N",
+      "image": "nitrogen.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Iron": {
+      "smiles": "[Fe]",
+      "image": "iron.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Magnesium": {
+      "smiles": "[Mg]",
+      "image": "magnesium.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Iodine": {
+      "smiles": "II",
+      "image": "iodine.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Glycerol": {
+      "smiles": "OCC(O)CO",
+      "image": "glycerol.png",
+      "groups": [
+        "alcohol"
+      ],
+      "charge": 0,
+      "logp_estimate": -1.668
+    },
+    "Benzene": {
+      "smiles": "c1ccccc1",
+      "image": "benzene.png",
+      "groups": [
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.687
+    },
+    "Toluene": {
+      "smiles": "Cc1ccccc1",
+      "image": "toluene.png",
+      "groups": [
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.995
+    },
+    "Methyl chloride": {
+      "smiles": "CCl",
+      "image": "methyl_chloride.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": 0.855
+    },
+    "Aluminium chloride": {
+      "smiles": "[Cl][Al]([Cl])[Cl]",
+      "image": "aluminium_chloride.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": null
+    },
+    "Bromobenzene": {
+      "smiles": "Brc1ccccc1",
+      "image": "bromobenzene.png",
+      "groups": [
+        "aromatic ring"
+      ],
+      "charge": 0,
+      "logp_estimate": 2.449
+    },
+    "Bromoethane": {
+      "smiles": "CCBr",
+      "image": "bromoethane.png",
+      "groups": [],
+      "charge": 0,
+      "logp_estimate": 1.401
+    },
+    "Allyl bromide": {
+      "smiles": "C=CCBr",
+      "image": "allyl_bromide.png",
+      "groups": [
+        "alkene"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.567
+    },
+    "Acetaldehyde": {
+      "smiles": "CC=O",
+      "image": "acetaldehyde.png",
+      "groups": [
+        "aldehyde",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": 0.205
+    },
+    "THF": {
+      "smiles": "C1CCOC1",
+      "image": "thf.png",
+      "groups": [
+        "ether"
+      ],
+      "charge": 0,
+      "logp_estimate": 0.797
+    },
+    "Diethyl ether": {
+      "smiles": "CCOCC",
+      "image": "diethyl_ether.png",
+      "groups": [
+        "ether"
+      ],
+      "charge": 0,
+      "logp_estimate": 1.043
+    },
+    "Benzalacetone": {
+      "smiles": "CC(=O)C=Cc1ccccc1",
+      "image": "benzalacetone.png",
+      "groups": [
+        "ketone",
+        "aromatic ring",
+        "carbonyl alpha-H",
+        "alkene"
+      ],
+      "charge": 0,
+      "logp_estimate": 2.289
+    },
+    "Dibenzalacetone": {
+      "smiles": "O=C(C=Cc1ccccc1)C=Cc1ccccc1",
+      "image": "dibenzalacetone.png",
+      "groups": [
+        "ketone",
+        "aromatic ring",
+        "alkene"
+      ],
+      "charge": 0,
+      "logp_estimate": 3.982
+    },
+    "Lactic acid (stereo A)": {
+      "smiles": "C[C@H](O)C(=O)O",
+      "image": "lactic_acid_(stereo_a).png",
+      "groups": [
+        "carboxylic acid",
+        "alcohol",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": -0.548
+    },
+    "Lactic acid (stereo B)": {
+      "smiles": "C[C@@H](O)C(=O)O",
+      "image": "lactic_acid_(stereo_b).png",
+      "groups": [
+        "carboxylic acid",
+        "alcohol",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": -0.548
+    },
+    "Lactic acid (unassigned)": {
+      "smiles": "CC(O)C(=O)O",
+      "image": "lactic_acid_(unassigned).png",
+      "groups": [
+        "carboxylic acid",
+        "alcohol",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": -0.548
+    },
+    "Citric acid": {
+      "smiles": "O=C(O)CC(O)(CC(=O)O)C(=O)O",
+      "image": "citric_acid.png",
+      "groups": [
+        "carboxylic acid",
+        "alcohol",
+        "carbonyl alpha-H"
+      ],
+      "charge": 0,
+      "logp_estimate": -1.248
+    },
+    "Bicarbonate": {
+      "smiles": "O=C([O-])O",
+      "image": "bicarbonate.png",
+      "groups": [
+        "carboxylic acid",
+        "carboxylate"
+      ],
+      "charge": -1,
+      "logp_estimate": null
+    },
+    "Carbonate": {
+      "smiles": "O=C([O-])[O-]",
+      "image": "carbonate.png",
+      "groups": [
+        "carboxylate"
+      ],
+      "charge": -2,
+      "logp_estimate": null
+    }
+  }
+}

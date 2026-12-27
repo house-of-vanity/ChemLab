@@ -1,7 +1,7 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://local_color.tscn","res://grignard.tscn"]
-const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color","Grignard"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn","res://aldol.tscn","res://local_color.tscn","res://grignard.tscn","res://organic_lab.tscn"]
+const NAMES=["Distill","Acid/base","Ammonia","Corrosion","Ester","Crystals","CO2","Viscosity","Alkylation","Aldol","Color","Grignard","Organic"]
 var tabs:Array[Button]=[]
 var switching=false
 signal visual_mode_changed(realistic:bool)
@@ -13,6 +13,12 @@ var compute_requested_gpu=true
 const COMPUTE_CONFIG="user://compute_backend.cfg"
 var compute_device_available=false
 var compute_toggle:CheckButton
+var molecule_inspector:PanelContainer
+const MOLECULE_INSPECTOR=preload("res://molecule_inspector.gd")
+const MOLECULE_HOVER=preload("res://molecule_hover.gd")
+var molecule_hover:PanelContainer
+var hover_owner:WeakRef
+var hover_properties:Array[String]=[]
 var solver_title:Label
 var solver_metrics:Label
 var solver_details:Label
@@ -47,6 +53,7 @@ func _ready():
 	get_tree().scene_changed.connect(sync_selection)
 	if "--navigation-smoke" in OS.get_cmdline_user_args():navigation_smoke.call_deferred()
 	if "--solver-navigation-smoke" in OS.get_cmdline_user_args():solver_navigation_smoke.call_deferred()
+	if "--molecule-inspector-smoke" in OS.get_cmdline_user_args():molecule_inspector_smoke.call_deferred()
 
 func build_compute_overlay(canvas:Control):
 	compute_device_available=RenderingServer.get_current_rendering_method()!="gl_compatibility"
@@ -61,6 +68,12 @@ func build_compute_overlay(canvas:Control):
 	compute_toggle=CheckButton.new();compute_toggle.text="GPU solver (F9)";compute_toggle.button_pressed=compute_requested_gpu;compute_toggle.disabled=not compute_device_available
 	compute_toggle.tooltip_text="Global simulation backend preference (not the graphics renderer). Supported scenes checkpoint before switching. Actual backend is shown here."
 	compute_toggle.toggled.connect(user_compute_choice);row.add_child(compute_toggle)
+	var inspect=Button.new();inspect.text="Molecules";inspect.tooltip_text="Open the shared structural composition inspector (M).";inspect.pressed.connect(toggle_molecules);row.add_child(inspect)
+	molecule_inspector=MOLECULE_INSPECTOR.new();canvas.add_child(molecule_inspector)
+	molecule_inspector.anchor_left=.5;molecule_inspector.anchor_right=.5;molecule_inspector.anchor_top=.5;molecule_inspector.anchor_bottom=.5
+	molecule_inspector.offset_left=-260.;molecule_inspector.offset_right=260.;molecule_inspector.offset_top=-215.;molecule_inspector.offset_bottom=215.
+	molecule_inspector.hide()
+	molecule_hover=MOLECULE_HOVER.new();canvas.add_child(molecule_hover)
 	solver_title=heading("",14,Color("d9edf9"));row.add_child(solver_title)
 	solver_details=heading("",12,Color("a7cbd4"));column.add_child(solver_details)
 	solver_metrics=heading("",12,Color("a7cbd4"));column.add_child(solver_metrics)
@@ -70,7 +83,23 @@ func user_compute_choice(want_gpu:bool):
 	set_compute_backend(want_gpu)
 	var config=ConfigFile.new();config.set_value("compute","prefer_gpu",want_gpu);config.save(COMPUTE_CONFIG)
 
+func toggle_molecules():
+	if molecule_inspector==null:return
+	molecule_inspector.visible=not molecule_inspector.visible
+	if molecule_inspector.visible:update_molecule_inspector()
+
+func update_molecule_inspector():
+	if molecule_inspector==null or not molecule_inspector.visible:return
+	var scene=get_tree().current_scene
+	if scene==null:return
+	var records=[]
+	if scene.has_method("molecule_snapshots"):records=scene.call("molecule_snapshots")
+	elif scene.has_method("molecule_snapshot"):records=[scene.call("molecule_snapshot")]
+	molecule_inspector.update_snapshots(records)
+
 func _unhandled_key_input(event):
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_M:
+		toggle_molecules();get_viewport().set_input_as_handled()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F9 and compute_device_available:
 		user_compute_choice(not compute_requested_gpu)
 		get_viewport().set_input_as_handled()
@@ -114,6 +143,8 @@ func _process(delta):
 	solver_refresh+=delta
 	if solver_refresh>.25:
 		solver_refresh=0.
+		update_molecule_inspector()
+		update_molecule_hover()
 		if Time.get_ticks_usec()-solver_rate_clock>1200000:solver_measured_rate=0.
 		refresh_solver_overlay()
 
@@ -162,7 +193,7 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 
 func navigation_smoke():
 	while get_tree().current_scene==null:await get_tree().process_frame
-	for i in [0,2,3,4,5,6,7,8,9,10,11,1]:
+	for i in [0,2,3,4,5,6,7,8,9,10,11,12,1]:
 		if get_tree().current_scene.scene_file_path!=PATHS[i]:
 			tabs[i].pressed.emit();await get_tree().scene_changed
 		await get_tree().process_frame
@@ -201,3 +232,55 @@ func solver_navigation_smoke():
 		print("SOLVER_NAVIGATION ",NAMES[i]," before=",first," cpu=",cpu," after=",gpu," state_preserved=",preserved)
 	print("SOLVER_NAVIGATION_FULL ",full," / ",PATHS.size())
 	get_tree().quit(0 if ok else 2)
+
+
+
+
+func molecule_inspector_smoke():
+	while get_tree().current_scene==null:await get_tree().process_frame
+	var good=0
+	for i in PATHS.size():
+		if get_tree().current_scene.scene_file_path!=PATHS[i]:open_tab(i);await get_tree().scene_changed
+		await get_tree().create_timer(.20).timeout
+		molecule_inspector.show();update_molecule_inspector()
+		var items:Array=molecule_inspector.records
+		var ok=not items.is_empty()
+		for j in items.size():
+			var d:Dictionary=items[j]
+			ok=ok and d.has("names") and not d["names"].is_empty() and d["names"].size()==d["amounts"].size()
+			molecule_inspector.selected=j;molecule_inspector.refresh_cards()
+			ok=ok and molecule_inspector.labels.size()==d["names"].size()
+		molecule_inspector.hide()
+		if ok:good+=1
+		print("MOLECULE_INSPECTOR ",NAMES[i]," ",ok)
+	print("MOLECULE_INSPECTOR_FULL ",good," / ",PATHS.size())
+	get_tree().quit(0 if good==PATHS.size() else 2)
+
+
+func update_molecule_hover():
+	if molecule_hover==null:return
+	var scene=get_tree().current_scene
+	if scene==null or molecule_inspector.visible or scene.scene_file_path=="res://organic_lab.tscn":
+		molecule_hover.hide();return
+	if hover_owner==null or hover_owner.get_ref()!=scene:
+		hover_owner=weakref(scene);hover_properties.clear()
+		for prop in scene.get_property_list():hover_properties.append(str(prop.name))
+	var old:Control=null
+	for prop in ["hover","inspector_panel"]:
+		if prop in hover_properties:
+			old=scene.get(prop)
+			if old!=null and old.visible:break
+	var slot=0
+	if "mol_hover_slot" in hover_properties:slot=int(scene.get("mol_hover_slot"))
+	if scene.has_method("molecule_hover_slot"):slot=int(scene.call("molecule_hover_slot"))
+	elif old==null or not old.visible:molecule_hover.hide();return
+	if slot<0 or not scene.has_method("molecule_snapshots"):molecule_hover.hide();return
+	var items:Array=scene.call("molecule_snapshots")
+	if slot>=items.size():molecule_hover.hide();return
+	molecule_hover.set_sample(items[slot])
+	if not molecule_hover.visible:return
+	var dims=get_viewport().get_visible_rect().size
+	var cursor=get_viewport().get_mouse_position()
+	var pos=old.position+Vector2(0.,old.size.y+4.) if old!=null else cursor+Vector2(14.,14.)
+	if pos.y+molecule_hover.size.y>dims.y-8.:pos.y=(old.position.y if old!=null else cursor.y)-molecule_hover.size.y-4.
+	molecule_hover.position=Vector2(clampf(pos.x,6.,maxf(6.,dims.x-molecule_hover.size.x-6.)),clampf(pos.y,60.,maxf(60.,dims.y-molecule_hover.size.y-6.)))

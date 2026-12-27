@@ -506,3 +506,11 @@ func capture_solver_overlay():
 	var path=ProjectSettings.globalize_path("user://chemlab-solver-overlay.png")
 	print("SOLVER_OVERLAY_PREVIEW ",path," result=",get_viewport().get_texture().get_image().save_png(path))
 	get_tree().quit(0)
+
+func molecule_snapshots()->Array:
+	if world==null:return []
+	var s:PackedFloat32Array=world.stats();var b:PackedFloat32Array=world.base_stats()
+	if s.size()<8 or b.size()<2:return []
+	return [{"title":"Dissolved solute ledger","names":["Sulfate family (total)","Sodium ion"],"keys":["Sulfate","Sodium"],"amounts":[s[1],b[0]],"basis":"mmol · solute totals; sulfate protonation not resolved here"},
+	{"title":"Solid phase","names":["Sodium hydroxide"],"amounts":[b[1]],"basis":"mmol · remaining undissolved granules"},
+	{"title":"Solvent","names":["Water"],"amounts":[s[0]],"basis":"mL · water volume"}]

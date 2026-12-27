@@ -8,3 +8,5 @@ pub mod alkylation;
 pub mod aldol;
 
 pub mod grignard;
+
+pub mod organic;

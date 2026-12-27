@@ -128,10 +128,20 @@ func update_inspector():
 			if d<closest:closest=d;pick=i
 	if pick<0 or pick>=inspector_values.size():
 		inspector_panel.hide();return
-	inspector_text.text=inspector_values[pick]
+	mol_hover_slot=1-pick;inspector_text.text=inspector_values[pick]
 	inspector_panel.reset_size();inspector_panel.show()
 	var dims=vp.get_visible_rect().size
 	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))
 
 func _exit_tree():
 	if world!=null:world.cleanup()
+
+func molecule_snapshots()->Array:
+	if world==null:return []
+	var s:PackedFloat32Array=world.stats()
+	if s.size()<10:return []
+	var air=1000000. if s[5]>0. else 0.
+	return [{"title":"Sealed atmosphere","names":["Oxygen","Carbon dioxide","Other air (mixture)"],"amounts":[s[3],s[4],maxf(0.,air-s[3]-s[4])],"basis":"ppm · gas mole fraction"},
+	{"title":"Steel and corrosion product","names":["Iron","FeOOH (solid phase)"],"amounts":[s[9],s[7]],"basis":"mg · mass share of tracked solid phases"}]
+
+var mol_hover_slot=0

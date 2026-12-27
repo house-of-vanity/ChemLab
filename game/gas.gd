@@ -297,3 +297,9 @@ func gpu_play_smoke():
 	var same_state=world.stats()==next
 	print("GPU_LIVE_BATCHES ",dispatches," simulated_s=",before[2]," actual_rate=",rate," uploads=",uploads," readbacks=",readbacks," switch_ok=",same_state and switched_gpu)
 	get_tree().quit(0 if was_gpu and dispatches>0 and uploads==1 and before==cpu_state and absf(next[2]-before[2]-DT)<.0001 and same_state and switched_gpu else 2)
+
+func molecule_snapshots()->Array:
+	if world==null:return []
+	var s:PackedFloat32Array=world.stats()
+	if s.size()<4:return []
+	return [{"title":"Headspace","names":["Ammonia","Background air (mixture)"],"amounts":[s[0],maxf(0.,1000000.-s[0])],"basis":"ppm · mean gas mole fraction"}]

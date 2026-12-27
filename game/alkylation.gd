@@ -178,9 +178,9 @@ func update_hover():
 	var m=get_viewport().get_mouse_position();var area=get_viewport().get_visible_rect().size
 	if m.x<342. or m.x>area.x-318. or m.y<66.:hover.hide();return
 	var a=cam.unproject_position(B);var b=cam.unproject_position(R);var c=cam.unproject_position(Vector3(.23,3.31,0.));var t=""
-	if m.distance_to(a)<90.:t=readings.text
-	elif m.distance_to(b)<70.:t=receiver_readings.text
-	elif m.distance_to(c)<70.:t=gas_readings.text
+	if m.distance_to(a)<90.:t=readings.text;mol_hover_slot=0
+	elif m.distance_to(b)<70.:t=receiver_readings.text;mol_hover_slot=2
+	elif m.distance_to(c)<70.:t=gas_readings.text;mol_hover_slot=1
 	if t.is_empty():hover.hide();return
 	hover_label.text=t;hover.position=Vector2(minf(m.x+12.,area.x-310.),minf(m.y+12.,area.y-135.));hover.show()
 func _process(delta:float):
@@ -190,3 +190,11 @@ func _process(delta:float):
 	update_hover()
 func capture_preview():
 	await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-alkylation-preview.png");print("ALKYLATION_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path));get_tree().quit(0)
+
+func molecule_snapshots()->Array:
+	if state.size()!=10:return []
+	return [{"title":"Reactor (symbolic)","names":["Benzene","Methyl chloride","Toluene","Hydrochloric acid"],"amounts":state.slice(0,4),"basis":"Model equivalents"},
+	{"title":"Vapor (tracked ledger)","names":["Benzene","Toluene"],"amounts":state.slice(4,6),"basis":"Model equivalents"},
+	{"title":"Receiver","names":["Benzene","Toluene"],"amounts":state.slice(6,8),"basis":"Model equivalents"}]
+
+var mol_hover_slot=0
