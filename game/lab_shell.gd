@@ -1,7 +1,7 @@
 extends CanvasLayer
 # A single persistent navigation surface; experiment scenes keep their own solver.
-const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn"]
-const NAMES=["Distillation","Acid / base","Ammonia","Corrosion","Esterification","Crystals","Gas exchange","Viscosity"]
+const PATHS=["res://main.tscn","res://acid.tscn","res://gas.tscn","res://corrosion.tscn","res://ester.tscn","res://crystal.tscn","res://exchange.tscn","res://layers.tscn","res://alkylation.tscn"]
+const NAMES=["Distillation","Acid / base","Ammonia","Corrosion","Esterification","Crystals","Gas exchange","Viscosity","Alkylation"]
 var tabs:Array[Button]=[]
 var switching=false
 
@@ -66,7 +66,7 @@ func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
 
 func navigation_smoke():
 	while get_tree().current_scene==null:await get_tree().process_frame
-	for i in [0,2,3,4,5,6,7,1]:
+	for i in [0,2,3,4,5,6,7,8,1]:
 		if get_tree().current_scene.scene_file_path!=PATHS[i]:
 			tabs[i].pressed.emit();await get_tree().scene_changed
 		await get_tree().process_frame
