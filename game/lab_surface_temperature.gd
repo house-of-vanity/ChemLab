@@ -1,0 +1,132 @@
+extends RefCounted
+const SHADER=preload("res://shaders/surface_temperature.gdshader")
+const GEOM=preload("res://vessel_geometry.gd")
+const LAYER=7
+const BANDS=8
+# Model units approximate lab scale: 45 mm per scene unit. The calculated
+# volume remains independently specified by the vessel capacity.
+const METRES_PER_UNIT=.045
+const MONOTONIC_TOLERANCE=.025
+static func material()->ShaderMaterial:
+	var m=ShaderMaterial.new();m.shader=SHADER;return m
+static func is_glass(m:Material)->bool:
+	return m is ShaderMaterial and m.shader!=null and "lab_glass" in m.shader.resource_path
+static func constant_profile(t:float)->PackedFloat32Array:
+	var values=PackedFloat32Array();values.resize(BANDS);values.fill(t);return values
+static func prepare_wall(n:Dictionary,world,id:int):
+	if n.has("surface_prepared"):return
+	n["surface_prepared"]=true
+	var profile:PackedVector2Array=n["profile"]
+	var total=maxf(.000001,GEOM.volume_until(profile,profile[-1].x));var fractions=PackedFloat32Array()
+	for i in BANDS:
+		var y=float(n["height"])*float(i)/(BANDS-1)
+		fractions.append(clampf(GEOM.volume_until(profile,y)/total,0.,1.))
+	world.set_wall_geometry(id,fractions)
+static func save_part(parts:Array,node:MeshInstance3D,which:int,original:Material):
+	parts.append({"node":node,"slot":which,"original":original})
+static func assign(part:Dictionary,which:Material):
+	var o:MeshInstance3D=part["node"]
+	if not is_instance_valid(o):return
+	var slot=int(part["slot"])
+	if slot<0:o.material_override=which
+	else:o.set_surface_override_material(slot,which)
+static func configure(m:ShaderMaterial,values:PackedFloat32Array,origin:Vector3,axis:Vector3,extent:float,uv=false):
+	m.set_shader_parameter("temperatures",values)
+	m.set_shader_parameter("origin",origin);m.set_shader_parameter("axis",axis.normalized());m.set_shader_parameter("extent",extent)
+	m.set_shader_parameter("by_uv",uv)
+static func vessel_parts(n:Dictionary)->Array:
+	var parts=[]
+	for node in n["root"].find_children("*","MeshInstance3D",true,false):
+		var mesh:MeshInstance3D=node
+		if mesh.mesh==null:continue
+		if is_glass(mesh.material_override):save_part(parts,mesh,-1,mesh.material_override)
+		elif mesh.material_override==null:
+			for i in mesh.mesh.get_surface_count():
+				var m=mesh.get_surface_override_material(i)
+				if is_glass(m):save_part(parts,mesh,i,m)
+	# Caps/plug are in contact with headspace. Keep their original material
+	# recorded; diagnostic colors never replace controls after leaving the layer.
+	if int(n["kind"])!=4:
+		for key in ["cap","vent_base","vent"]:
+			var mesh:MeshInstance3D=n[key];save_part(parts,mesh,-1,mesh.material_override)
+	return parts
+static func apply_vessel(n:Dictionary,world,id:int,on:bool):
+	prepare_wall(n,world,id)
+	if not on:
+		if n.get("surface_active",false):
+			for p in n["surface_parts"]:assign(p,p["original"])
+			if n.has("surface_plate_part"):var p:Dictionary=n["surface_plate_part"];assign(p,p["original"])
+			n["surface_active"]=false
+		return
+	if not n.has("surface_parts"):
+		n["surface_parts"]=vessel_parts(n);n["surface_material"]=material()
+		var board=n["heater"]
+		if is_instance_valid(board.surface_plate):
+			n["surface_plate_part"]={"node":board.surface_plate,"slot":-1,"original":board.surface_plate.material_override}
+			n["surface_plate_material"]=material()
+	var m:ShaderMaterial=n["surface_material"];var r:Node3D=n["root"]
+	var condenser=int(n["kind"])==4
+	var origin=r.global_position;var axis=r.global_basis.y;var extent=float(n["height"])
+	if condenser:origin=r.to_global(Vector3(-1.375,0.,0.));axis=r.global_basis.x;extent=2.75*r.global_basis.x.length()
+	var values:PackedFloat32Array=world.surface_wall(id)
+	configure(m,values,origin,axis,extent)
+	if n.has("surface_plate_part"):
+		configure(n["surface_plate_material"],constant_profile(world.surface_plate(id)),origin,axis,extent)
+		n["surface_plate_part"]["node"].material_override=n["surface_plate_material"]
+	if not n.get("surface_active",false):
+		for p in n["surface_parts"]:assign(p,m)
+		n["surface_active"]=true
+static func apply_hose(n:Dictionary,world,index:int,on:bool):
+	var tube:MeshInstance3D=n["tube"]
+	if not on:
+		if n.get("surface_active",false):
+			for p in n["surface_parts"]:assign(p,p["original"])
+			n["surface_active"]=false
+		return
+	if not n.has("surface_parts"):
+		var parts=[];save_part(parts,tube,-1,tube.material_override)
+		for k in ["a","b"]:var o:MeshInstance3D=n[k];save_part(parts,o,-1,o.material_override)
+		var valve_meshes=n["valve"]["root"].get_children()
+		for o in valve_meshes:
+			if o is MeshInstance3D:save_part(parts,o,-1,o.material_override)
+		n["surface_parts"]=parts;n["surface_materials"]=[]
+		for p in parts:n["surface_materials"].append(material())
+	var values:PackedFloat32Array=world.surface_hose(index)
+	var length_uv=1.
+	if tube.mesh!=null and tube.mesh.get_surface_count()>0:
+		# UV length is exact for any router/bore. Cache by mesh instance, not frame.
+		if n.get("surface_uv_mesh")!=tube.mesh:
+			for uv in tube.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]:length_uv=maxf(length_uv,uv.y)
+			n["surface_uv_mesh"]=tube.mesh;n["surface_uv_length"]=length_uv
+		else:length_uv=float(n["surface_uv_length"])
+	for i in n["surface_parts"].size():
+		var m:ShaderMaterial=n["surface_materials"][i]
+		var t=values if i==0 else constant_profile(values[0] if i==1 else (values[-1] if i==2 else (values[3]+values[4])*.5))
+		configure(m,t,Vector3.ZERO,Vector3.UP,1.,i==0)
+		m.set_shader_parameter("uv_extent",length_uv)
+		if not n.get("surface_active",false):assign(n["surface_parts"][i],m)
+	n["surface_active"]=true
+static func geometry(world,n:Dictionary,index:int,a:Dictionary,pa:int,b:Dictionary,pb:int):
+	var tube:MeshInstance3D=n["tube"]
+	var pts:PackedVector3Array=tube.get_meta("hose_spine",PackedVector3Array())
+	if pts.size()<2 or tube.get_meta("hose_blocked",false):world.set_link_geometry(index,0.,0.,false);return
+	var length=0.
+	for i in range(1,pts.size()):length+=pts[i].distance_to(pts[i-1])
+	var head=pts[0].y-pts[-1].y;var ok=true
+	var forward=int(a["kind"])==4 and pa==3
+	var reverse=int(b["kind"])==4 and pb==3
+	if forward or reverse:
+		# Unprimed drain: no siphon assumption, no rising trap. Traverse in flow direction.
+		var low=pts[0].y if forward else pts[-1].y
+		for q in pts.size():
+			var y=pts[q if forward else pts.size()-1-q].y
+			if y>low+MONOTONIC_TOLERANCE:ok=false
+			low=minf(low,y)
+		var receiver=b if forward else a
+		var liquid_surface:float=receiver["root"].to_global(Vector3(0.,float(receiver["level"]),0.)).y
+		var src_y=pts[0].y if forward else pts[-1].y
+		var dst_y=pts[-1].y if forward else pts[0].y
+		var available=src_y-maxf(dst_y,liquid_surface)
+		head=available if forward else -available
+		ok=ok and available>0.
+	world.set_link_geometry(index,length*METRES_PER_UNIT,head*METRES_PER_UNIT,ok)

@@ -321,11 +321,11 @@ impl Vessel{
  }
 }
 #[derive(Clone,Debug,PartialEq)]
-pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64,pub last_species:BTreeMap<String,[f64;3]>}
+pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64,pub last_species:BTreeMap<String,[f64;3]>,pub path_length_m:f64,pub drain_head_m:f64,pub drain_route_ok:bool}
 impl Link{pub fn gas(&self)->bool{self.port_a<2}}
 #[derive(Clone,Debug,Default)]
 pub struct Sandbox{
- pub vessels:BTreeMap<u32,Vessel>,pub links:Vec<Link>,pub time:f64,pub boundary:BTreeMap<String,f64>,next_id:u32,
+ pub vessels:BTreeMap<u32,Vessel>,pub links:Vec<Link>,pub time:f64,pub boundary:BTreeMap<String,f64>,pub surface:crate::surface_thermal::SurfaceModel,next_id:u32,
 }
 impl Sandbox{
  pub fn add_vessel(&mut self,kind:VesselKind)->Option<u32>{if self.vessels.len()>=MAX_VESSELS{return None;}let id=self.next_id;self.next_id+=1;let v=Vessel::new(id,kind);for s in AIR{*self.boundary.entry(s.into()).or_default()-=v.inv.get(s,Phase::Gas);}self.vessels.insert(id,v);Some(id)}
@@ -367,7 +367,13 @@ impl Sandbox{
  pub fn connect(&mut self,a:u32,pa:u8,b:u32,pb:u8)->bool{
  if a==b||pa>3||pb>3||(pa<2)!=(pb<2)||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b){return false;}
  if self.links.iter().any(|l|[(l.a,l.port_a),(l.b,l.port_b)].iter().any(|x|*x==(a,pa)||*x==(b,pb))){return false;}
- self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.,last_species:BTreeMap::new()});true
+ self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.,last_species:BTreeMap::new(),path_length_m:0.,drain_head_m:0.,drain_route_ok:false});true
+ }
+ /// Geometry from the actual mounted line. Signed head is in a -> b direction.
+ pub fn set_link_geometry(&mut self,i:usize,length_m:f64,head_m:f64,route_ok:bool)->bool{
+  let Some(l)=self.links.get_mut(i)else{return false;};
+  if !length_m.is_finite()||!head_m.is_finite()||length_m<0.{return false;}
+  l.path_length_m=length_m; l.drain_head_m=head_m; l.drain_route_ok=route_ok&&length_m>0.;true
  }
  pub fn set_pump(&mut self,i:usize,rate:f64)->bool{let Some(l)=self.links.get_mut(i)else{return false;};if l.gas()||!rate.is_finite(){return false;}l.pump_ml_s=rate.clamp(-20.,20.);true}
  pub fn set_valve(&mut self,i:usize,open:bool)->bool{
@@ -420,6 +426,27 @@ impl Sandbox{
  let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.thermal.resize(dst_liquid,dst.temperature);dst.thermal.resize(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
  let src=self.vessels.get_mut(&a).unwrap();src.thermal.resize(src.liquid_ml(),src.temperature);src.field.sync(&src.inv,false);src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
  }
+ fn advance_surface(&mut self,dt:f64){
+  let mut incoming:BTreeMap<u32,(f64,f64,bool)>=BTreeMap::new();
+  let keys:Vec<_>=self.links.iter().map(|l|(l.a,l.port_a,l.b,l.port_b)).collect();
+  let ids:Vec<_>=self.vessels.keys().copied().collect();self.surface.retain(&ids,&keys);
+  for l in &self.links{
+   let rate=if l.gas(){l.last_gas_mmol_s}else{l.last_liquid_ml_s};
+   let (source,dest,port)=if rate>=0.{(l.a,l.b,l.port_b)}else{(l.b,l.a,l.port_a)};
+   let inlet=self.vessels[&source].temperature;
+   let fluid=self.surface.update_hose((l.a,l.port_a,l.b,l.port_b),inlet,rate,l.gas(),l.path_length_m,l.open,dt);
+   // A conservative sensible estimate: the bulk model currently gives no separate
+   // gas temperature. Use actual entering flow and source bulk, not a fictional stream.
+   if l.open&&l.gas()&&rate.abs()>1e-8&&l.path_length_m>0.{
+    let arriving=fluid[if rate>=0.{crate::surface_thermal::BANDS-1}else{0}];
+    let x=incoming.entry(dest).or_insert((0.,0.,port==0));x.0+=rate.abs();x.1+=arriving*rate.abs();
+   }
+  }
+  for v in self.vessels.values(){
+   if v.kind==VesselKind::Condenser{let (rate,heat,left)=incoming.get(&v.id).copied().unwrap_or((0.,0.,true)); self.surface.update_condenser(v.id,if rate>0.{heat/rate}else{crate::surface_thermal::ROOM_C},rate,left,v.heat_target,dt);}
+   else{let gas_temp=incoming.get(&v.id).filter(|x|x.0>1e-8).map_or(v.temperature,|x|x.1/x.0);self.surface.update_wall(v.id,v.thermal.temperatures,v.liquid_ml()/v.kind.capacity(),gas_temp,v.gas_pressure()>0.1,v.heat_target,dt);}
+  }
+ }
  pub fn step(&mut self,dt:f64){
  if !dt.is_finite()||dt<=0.{return;}let dt=dt.min(2.);
  for v in self.vessels.values_mut(){v.advance(dt);}
@@ -447,8 +474,8 @@ impl Sandbox{
  }else{
  let moved=if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,l.pump_ml_s*dt)}
  else if l.pump_ml_s<0.{-self.transfer_liquid(l.b,l.a,-l.pump_ml_s*dt)}
- else if self.vessels[&l.a].kind==VesselKind::Condenser&&l.port_a==3{self.transfer_liquid_inner(l.a,l.b,20.*dt,true)}
- else if self.vessels[&l.b].kind==VesselKind::Condenser&&l.port_b==3{-self.transfer_liquid_inner(l.b,l.a,20.*dt,true)}
+ else if self.vessels[&l.a].kind==VesselKind::Condenser&&l.port_a==3{self.transfer_liquid_inner(l.a,l.b,crate::surface_thermal::gravity_rate_ml_s(l.drain_head_m,l.drain_route_ok)*dt,true)}
+ else if self.vessels[&l.b].kind==VesselKind::Condenser&&l.port_b==3{-self.transfer_liquid_inner(l.b,l.a,crate::surface_thermal::gravity_rate_ml_s(-l.drain_head_m,l.drain_route_ok)*dt,true)}
  else{0.};
  self.links[i].last_liquid_ml_s=moved/dt;
  }
@@ -470,6 +497,7 @@ impl Sandbox{
  v.ambient_flow_mmol_s=(v.inv.phase_total(Phase::Gas)-before)/dt;
  for (s,r) in v.inv.delta_rates(&before_inv,dt){if r[2].abs()>1e-12{v.ambient_species.insert(s,r[2]);}}
  }v.nearfield.advance(dt,&v.ambient_species);v.update_ph();}
+ self.advance_surface(dt);
  self.time+=dt;
  }
 }

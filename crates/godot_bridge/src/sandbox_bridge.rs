@@ -63,6 +63,12 @@ impl SandboxWorld{
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
  if !temp.is_finite()||!stir.is_finite(){return false;}v.heat_target=heat.then_some(temp.clamp(5.,95.));v.stir=stir.clamp(0.,1.);v.chemistry=react;true
  }
+ #[func]fn set_link_geometry(&mut self,i:i32,length_m:f64,head_m:f64,route_ok:bool)->bool{i>=0&&self.world.set_link_geometry(i as usize,length_m,head_m,route_ok)}
+ #[func]fn set_wall_geometry(&mut self,id:i32,values:PackedFloat32Array){if values.len()==8{self.world.surface.set_fractions(id as u32,std::array::from_fn(|i|values[i] as f64));}}
+ #[func]fn surface_wall(&self,id:i32)->PackedFloat32Array{let p:Vec<_>=self.world.surface.wall(id as u32).into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
+ #[func]fn surface_plate(&self,id:i32)->f64{self.world.surface.plate(id as u32)}
+ #[func]fn surface_hose(&self,i:i32)->PackedFloat32Array{let a=self.world.links.get(i as usize).map(|l|self.world.surface.hose((l.a,l.port_a,l.b,l.port_b))).unwrap_or([25.;8]);let p:Vec<_>=a.into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
+ #[func]fn gravity_drain_state(&self,i:i32)->i32{let Some(l)=self.world.links.get(i as usize)else{return 0;};if l.gas()||l.pump_ml_s!=0.{return 0;}let sign=if self.world.vessels[&l.a].kind==VesselKind::Condenser&&l.port_a==3{1.}else if self.world.vessels[&l.b].kind==VesselKind::Condenser&&l.port_b==3{-1.}else{return 0;};if l.drain_route_ok&&l.drain_head_m*sign>0.{1}else{-1}}
  #[func]fn step(&mut self,dt:f64){self.world.step(dt);}
  #[func]fn time(&self)->f64{self.world.time}
  #[func]fn links(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.a as f32,l.port_a as f32,l.b as f32,l.port_b as f32,l.pump_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
