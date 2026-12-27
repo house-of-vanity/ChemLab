@@ -1,26 +1,38 @@
-# Grignard · molecular map
+# Grignard: closed inventory runtime
 
-A symbolic, educational reaction network showing molecular identities, formal atom
-conservation, a magnesium alkoxide intermediate, and the protonated alcohol.
-The selected halide/carbonyl pair gives a predictable formal product formula.
-The diagram's carrier identity (THF / diethyl ether) is metadata only. Iodine is
-cataloged without activity or activation kinetics. Tokens are not physical doses,
-concentrations, volume, or experimental mole quantities.
+This is an educational, normalized-extent model. The same Rust inventory
+type can be reused by other virtual experiments. Play advances the
+formal reaction extents continuously; the four compartments include three
+visible vessels and an explicit reserve. Mass and element inventories are
+conservative throughout, not copied between vessels. Mg and other species
+visuals scale from inventory. Real view is neutral; Debug colors encode
+formal species fractions, not measured spectroscopy.
 
-The default identity is 2-phenylpropan-2-ol (C9H12O), also known as
-alpha,alpha-dimethylbenzyl alcohol: [NIST Chemistry WebBook,
-CAS 617-94-7](https://webbook.nist.gov/cgi/cbook.cgi?ID=C617947&Mask=2).
-This is an experimental reference for product identity, not reaction performance.
-The idealization follows the structural interpretation of carbonyl addition
-and alkoxide protonation described in [OpenStax Organic Chemistry 19.7](https://chem.libretexts.org/Bookshelves/Organic_Chemistry/Organic_Chemistry_%28OpenStax%29/19%3A_Aldehydes_and_Ketones-_Nucleophilic_Addition_Reactions/19.07%3A_Nucleophilic_Addition_of_Hydride_and_Grignard_Reagents-_Alcohol_Formation).
+## Independently sourced reference data
 
-The final view puts the ideal product and formal MgBrOH atom ledger in separate
-illustrative compartments, not calculated aqueous/organic layers. That formula
-is only a conserved representation of the remaining atoms, not actual salt
-speciation. No extraction solvent choice, purification method, real operating
-conditions, water-sensitive side reactions, yields, or separation efficiencies
-are predicted. Actual solution speciation and phase partition need independently
-validated models before being represented as physical predictions.
+- [CIAAW standard atomic weights](https://www.ciaaw.org/atomic_weights4.htm)
+  supply the formula-mass weights.
+- [NIST bromobenzene](https://webbook.nist.gov/cgi/cbook.cgi?ID=C108861):
+  157.008 g/mol; [NIST acetone](https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641):
+  58.0791 g/mol.
+- [NIST THF](https://webbook.nist.gov/cgi/cbook.cgi?ID=C109999): 72.1057 g/mol;
+  [NIST diethyl ether](https://webbook.nist.gov/cgi/cbook.cgi?Name=diethyl+ether):
+  74.1216 g/mol; [NIST toluene](https://webbook.nist.gov/cgi/cbook.cgi?ID=C108883):
+  92.1384 g/mol. Toluene is a catalog identity, not a validated reaction medium.
+- [NIST 2-phenylpropan-2-ol](https://webbook.nist.gov/cgi/cbook.cgi?ID=C617947):
+  C9H12O, formal identity of default product.
 
-Tests cover product identity, element conservation for all 18 catalog selections,
-transfer between compartment ledgers, invalid choices, and termination.
+Tests compare five formula masses independently against NIST to 0.01 g/mol;
+27 catalog combinations are checked at 600 fractional states each for atom
+and mass conservation, nonnegative stocks, and no duplication in transfers.
+
+## Boundaries
+
+The time coordinate is dimensionless, not a calibrated reaction time.
+No working quantities, realistic yields, ignition behavior, iodine activation,
+air/solvent compatibility, heat generation, vapor pressure, optical spectra,
+gas-liquid coupling, isolation, purification or partition efficiency are
+predicted. The formal salt ledger is bookkeeping; the last vessel shows an
+inventory transfer, not a calculated physical phase. Rendered fill heights
+are normalized inventory proxies, not calculated liquid volumes. The common
+inventory solver is currently CPU; GPU rendering is not GPU chemistry.

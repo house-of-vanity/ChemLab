@@ -889,3 +889,5 @@ mod tests {
         assert_eq!(c.energy, e);
     }
 }
+
+pub mod compartment;

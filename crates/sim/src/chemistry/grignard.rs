@@ -48,7 +48,7 @@ pub const CARBONYLS: [Reactant; 3] = [
         atoms: Atoms([7, 6, 1, 0, 0]),
     },
 ];
-pub const SOLVENTS: [&str; 2] = ["Tetrahydrofuran · C4H8O", "Diethyl ether · C4H10O"];
+pub const SOLVENTS: [&str; 3] = ["Tetrahydrofuran | C4H8O", "Diethyl ether | C4H10O", "Toluene | C7H8 (catalog)"];
 pub const MAGNESIUM: Atoms = Atoms([0, 0, 0, 1, 0]);
 pub const PROTON_DONOR: Atoms = Atoms([0, 2, 1, 0, 0]);
 pub const SALT_LEDGER: Atoms = Atoms([0, 1, 1, 1, 1]); // formal MgBrOH bookkeeping, not physical speciation
@@ -183,7 +183,7 @@ impl GrignardModel {
         let alk = Self::formula(self.alkoxide());
         let product = Self::formula(self.alcohol());
         format!(
-            "Molecular transformation (idealized)\n{} + Mg → {}\n{} + {} → {}\n{} + H₂O → {} + MgBrOH*\n*formal balance only; not salt speciation.",
+            "Molecular transformation (idealized)\n{} + Mg -> {}\n{} + {} -> {}\n{} + H2O -> {} + MgBrOH*\n*formal balance only; not salt speciation.",
             self.bromide().formula,
             reagent,
             reagent,
@@ -193,4 +193,76 @@ impl GrignardModel {
             product
         )
     }
+}
+
+// Runtime: normalized formal equivalents, not experimental amounts, rates or
+// predicted purification. The fourth compartment is an explicit reserve.
+use crate::compartment::Inventory;
+pub const SPECIES_COUNT: usize = 10;
+pub type Network = Inventory<4, SPECIES_COUNT>;
+pub const MG:usize=0; pub const HALIDE:usize=1; pub const CARRIER:usize=2;
+pub const IODINE:usize=3; pub const ORGANOMAGNESIUM:usize=4;
+pub const CARBONYL:usize=5; pub const ALKOXIDE:usize=6; pub const DONOR:usize=7;
+pub const ALCOHOL:usize=8; pub const SALT:usize=9;
+pub const RUN_STAGES:usize=6;
+pub const ATOMIC_MASS_G_MOL:[f64;6]=[12.011,1.008,15.999,24.305,79.904,126.90447];
+pub fn formula_mass(atoms:[f64;6])->f64 {
+    atoms.into_iter().zip(ATOMIC_MASS_G_MOL).map(|(a,m)|a*m).sum()
+}
+#[derive(Clone, Debug)]
+pub struct GrignardRuntime {
+    pub identity: GrignardModel,
+    pub time: f64,
+    nodes: Vec<Network>,
+}
+impl Default for GrignardRuntime {
+    fn default()->Self { Self::new(GrignardModel::default()) }
+}
+impl GrignardRuntime {
+    pub fn new(identity:GrignardModel)->Self {
+        let mut n=Network::default();
+        for s in [MG,HALIDE,CARRIER,IODINE,CARBONYL,DONOR] { n.amounts[3][s]=1.; }
+        let mut nodes=vec![n.clone()];
+        for s in [MG,HALIDE,CARRIER] { assert!(n.transfer(3,0,s,1.)); }
+        nodes.push(n.clone());
+        // Iodine is a tracked spectator token, not a calibrated catalyst model.
+        assert!(n.transfer(3,0,IODINE,1.));
+        let mut r=[0.;SPECIES_COUNT];r[MG]=-1.;r[HALIDE]=-1.;r[ORGANOMAGNESIUM]=1.;
+        assert!(n.react(0,r,1.));nodes.push(n.clone());
+        // Explicit virtual transfer, not physical isolation or purification.
+        for s in [CARRIER,ORGANOMAGNESIUM] { assert!(n.transfer(0,1,s,1.)); }
+        nodes.push(n.clone());
+        assert!(n.transfer(3,1,CARBONYL,1.));
+        let mut r=[0.;SPECIES_COUNT];r[ORGANOMAGNESIUM]=-1.;r[CARBONYL]=-1.;r[ALKOXIDE]=1.;
+        assert!(n.react(1,r,1.));nodes.push(n.clone());
+        assert!(n.transfer(3,1,DONOR,1.));
+        let mut r=[0.;SPECIES_COUNT];r[ALKOXIDE]=-1.;r[DONOR]=-1.;r[ALCOHOL]=1.;r[SALT]=1.;
+        assert!(n.react(1,r,1.));nodes.push(n.clone());
+        assert!(n.transfer(1,2,SALT,1.));nodes.push(n.clone());
+        Self {identity,time:0.,nodes}
+    }
+    pub fn select(&mut self,b:usize,c:usize,s:usize)->bool {
+        if self.time!=0. {return false;}
+        let mut identity=self.identity.clone();
+        if !identity.select(b,c,s){return false;}
+        *self=Self::new(identity);true
+    }
+    pub fn advance(&mut self, dt:f64) {
+        if dt.is_finite() && dt>0. { self.time=(self.time+dt).min(RUN_STAGES as f64); }
+    }
+    pub fn stage(&self)->usize { (self.time.floor() as usize).min(RUN_STAGES) }
+    pub fn snapshot(&self)->Network {
+        let s=self.stage();
+        if s==RUN_STAGES { return self.nodes[s].clone(); }
+        self.nodes[s].extent_between(&self.nodes[s+1],self.time-s as f64)
+    }
+    pub fn formulas(&self)->[[f64;6];SPECIES_COUNT] {
+        let a=|v:Atoms| {let a=v.0;[a[0] as f64,a[1] as f64,a[2] as f64,a[3] as f64,a[4] as f64,0.]};
+        [a(MAGNESIUM),a(self.identity.bromide().atoms),
+        match self.identity.solvent {0=>[4.,8.,1.,0.,0.,0.],1=>[4.,10.,1.,0.,0.,0.],_=>[7.,8.,0.,0.,0.,0.]},
+        [0.,0.,0.,0.,0.,2.],a(self.identity.organomagnesium()),
+        a(self.identity.carbonyl().atoms),a(self.identity.alkoxide()),a(PROTON_DONOR),
+        a(self.identity.alcohol()),a(SALT_LEDGER)]
+    }
+    pub fn atom_totals(&self)->[f64;6] { self.snapshot().elements(&self.formulas()) }
 }

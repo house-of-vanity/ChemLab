@@ -1,4 +1,4 @@
-use chemlab_sim::chemistry::grignard::GrignardModel;
+use chemlab_sim::chemistry::grignard::{GrignardModel, GrignardRuntime};
 use godot::classes::{IRefCounted, RefCounted};
 use godot::prelude::*;
 #[derive(GodotClass)]
@@ -6,6 +6,7 @@ use godot::prelude::*;
 struct GrignardWorld {
     base: Base<RefCounted>,
     model: GrignardModel,
+    runtime: GrignardRuntime,
 }
 #[godot_api]
 impl IRefCounted for GrignardWorld {
@@ -13,6 +14,7 @@ impl IRefCounted for GrignardWorld {
         Self {
             base,
             model: GrignardModel::default(),
+            runtime: GrignardRuntime::default(),
         }
     }
 }
@@ -21,11 +23,11 @@ impl GrignardWorld {
     #[func]
     fn reset(&mut self) {
         self.model = GrignardModel::default();
+        self.runtime=GrignardRuntime::default();
     }
     #[func]
     fn select(&mut self, bromide: i32, carbonyl: i32, solvent: i32) -> bool {
-        self.model
-            .select(bromide as usize, carbonyl as usize, solvent as usize)
+        self.model.select(bromide as usize, carbonyl as usize, solvent as usize) && self.runtime.select(bromide as usize, carbonyl as usize, solvent as usize)
     }
     #[func]
     fn next(&mut self) -> bool {
@@ -50,6 +52,18 @@ impl GrignardWorld {
             )
             .as_str(),
         )
+    }
+    #[func]
+    fn runtime_step(&mut self, dt:f32) { self.runtime.advance(dt as f64); }
+    #[func]
+    fn runtime_time(&self)->f32 { self.runtime.time as f32 }
+    #[func]
+    fn runtime_inventory(&self)->PackedFloat32Array {
+        PackedFloat32Array::from(self.runtime.snapshot().amounts.iter().flatten().map(|q| *q as f32).collect::<Vec<_>>().as_slice())
+    }
+    #[func]
+    fn runtime_atoms(&self)->PackedFloat32Array {
+        PackedFloat32Array::from(self.runtime.atom_totals().map(|q|q as f32).as_slice())
     }
     #[func]
     fn atom_ledger(&self) -> PackedInt32Array {
