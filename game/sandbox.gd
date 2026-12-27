@@ -14,7 +14,9 @@ const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
-const LAYERS=["Real","Composition","pH","Temperature","Gas pressure","Motion","Phases"]
+const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases"]
+const LAYER_SHORT=["NORMAL","COMP.","pH","TEMP.","GAS P.","MOTION","PHASES"]
+const LAYER_ICONS=["normal","composition","ph","temperature","pressure","motion","phases"]
 const GAS=Color("70c7e6")
 const LIQUID=Color("e9b36b")
 const GREEN=Color("78d7b0")
@@ -66,7 +68,11 @@ var last_tick=0.
 var view_layer=0
 var ui_loading=false
 var tool_buttons:Array[Button]=[]
-var layer_select:OptionButton
+var layer_select:Button
+var layer_menu:PanelContainer
+var layer_rows:Array[Button]=[]
+var layer_scroll:ScrollContainer
+var layer_tween:Tween
 var palette_tabs:TabContainer
 var categories:OptionButton
 var search:LineEdit
@@ -201,6 +207,7 @@ func _ready():
 	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
 	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
 	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
+	elif "--sandbox-layer-smoke" in args:layer_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
 	elif "--sandbox-bench-smoke" in args:bench_smoke.call_deferred()
 
@@ -758,11 +765,12 @@ func build_ui():
 	var tools=HBoxContainer.new();top.add_child(tools)
 	for i in range(3):
 		var b=button(tools,["Move","Connect","Pour"][i],set_tool.bind(i));b.icon=ICON.icon(["move","connect","transfer"][i]);b.toggle_mode=true;tool_buttons.append(b)
-	layer_select=option(tools,LAYERS);layer_select.custom_minimum_size.x=98.;layer_select.item_selected.connect(set_layer)
 	play_button=button(tools,"",func():paused=not paused;play_button.icon=ICON.icon("play" if paused else "pause"));play_button.icon=ICON.icon("pause");play_button.tooltip_text="Pause / resume simulation"
 	var rates=option(tools,["1x","4x","8x"]);rate_box=rates;rates.item_selected.connect(func(i):rate=[1.,4.,8.][i])
 	var reset=button(tools,"Reset",func():reset_dialog.popup_centered());reset_button=reset;reset.icon=ICON.icon("reset")
 	reset.tooltip_text="Clear the whole workbench"
+	layer_select=button(tools,"",toggle_layer_menu);layer_select.custom_minimum_size=Vector2(103,36);layer_select.size_flags_horizontal=Control.SIZE_SHRINK_END;layer_select.add_theme_font_size_override("font_size",12);layer_select.add_theme_constant_override("icon_max_width",20);layer_select.tooltip_text="Visualization layers"
+	build_layer_menu(canvas)
 	reset_dialog=ConfirmationDialog.new();reset_dialog.title="Reset laboratory?";reset_dialog.dialog_text="Restore this experiment to its starting state?";reset_dialog.confirmed.connect(reset_lab);add_child(reset_dialog)
 	var status=PanelContainer.new();footer_panel=status;canvas.add_child(status);status.anchor_left=.5;status.anchor_right=.5;status.anchor_top=1.;status.anchor_bottom=1.;status.offset_left=-300.;status.offset_right=300.;status.offset_top=-145.;status.offset_bottom=-100.;status.add_theme_stylebox_override("panel",LabShell.panel_style(6.))
 	var footer=VBoxContainer.new();status.add_child(footer);feedback=label(footer,"",12,GREEN);legend=label(footer,"",11,Color("b6cada"))
@@ -909,9 +917,37 @@ func transfer_selected(sealed:bool):
 	start_pour(selected,to,minf(transfer_amount.value,transfer_fit),sealed)
 func message(t:String):
 	if feedback!=null:feedback.text=t
+func build_layer_menu(_canvas:Control):
+	var menu_layer=CanvasLayer.new();menu_layer.layer=21;add_child(menu_layer)
+	layer_menu=PanelContainer.new();menu_layer.add_child(layer_menu);layer_menu.z_index=9;layer_menu.add_theme_stylebox_override("panel",LabShell.panel_style(4.));layer_menu.hide()
+	layer_scroll=ScrollContainer.new();layer_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;layer_menu.add_child(layer_scroll)
+	var list=VBoxContainer.new();list.add_theme_constant_override("separation",2);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layer_scroll.add_child(list)
+	for i in LAYERS.size():
+		var b=button(list,LAYERS[i],choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(158.,36.);b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",13);layer_rows.append(b)
+func close_layer_menu():
+	if layer_menu==null:return
+	if layer_tween!=null and layer_tween.is_valid():layer_tween.kill()
+	layer_menu.hide()
+func toggle_layer_menu():
+	if layer_menu.visible:close_layer_menu();return
+	var dims=get_viewport().get_visible_rect().size;var b=layer_select.get_global_rect()
+	var width=182.;var height=minf(7.*38.+8.,maxf(80.,dims.y-b.end.y-12.))
+	layer_scroll.custom_minimum_size=Vector2(width-8.,height-8.)
+	layer_menu.size=Vector2(width,height)
+	var dest=Vector2(clampf(b.end.x-width,8.,dims.x-width-8.),b.end.y+4.)
+	layer_menu.position=dest-Vector2(0,8.);layer_menu.modulate.a=0.;layer_menu.show()
+	if layer_tween!=null and layer_tween.is_valid():layer_tween.kill()
+	layer_tween=create_tween().set_parallel(true)
+	layer_tween.tween_property(layer_menu,"position",dest,.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	layer_tween.tween_property(layer_menu,"modulate:a",1.,.12)
+func choose_layer(i:int):
+	set_layer(i);print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
-	if layer_select!=null:layer_select.select(view_layer)
+	if layer_select!=null:
+		layer_select.icon=ICON.icon(LAYER_ICONS[view_layer]);layer_select.text=LAYER_SHORT[view_layer]+" "+char(9662)
+		for j in layer_rows.size():layer_rows[j].modulate=Color("80c5df") if j==view_layer else Color.WHITE
+	close_layer_menu()
 	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas blue · liquid cyan · solid white"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
@@ -1981,11 +2017,13 @@ func world_area(pos:Vector2)->bool:
 	if note_dialog!=null and note_dialog.visible:return false
 	if transfer_dialog!=null and transfer_dialog.visible:return false
 	if context_panel!=null and context_panel.visible and context_panel.get_global_rect().has_point(pos):return false
-	for p in [left_panel,right_panel,toolbar_panel,footer_panel,mobile_dock,reset_dialog]:
+	for p in [left_panel,right_panel,toolbar_panel,layer_menu,footer_panel,mobile_dock,reset_dialog]:
 		if p is Control and p.visible and p.get_global_rect().has_point(pos):return false
 	return not reset_dialog.visible
 func _input(event):
 	if camera==null or world==null or event.device==InputEvent.DEVICE_ID_EMULATION:return
+	if is_instance_valid(layer_menu) and layer_menu.visible and ((event is InputEventMouseButton and event.pressed) or (event is InputEventScreenTouch and event.pressed)):
+		if not layer_menu.get_global_rect().has_point(event.position) and not layer_select.get_global_rect().has_point(event.position):close_layer_menu()
 	var action:Dictionary={}
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -2071,7 +2109,12 @@ func apply_compact(on:bool):
 			var b=tool_buttons[i];b.text=["Move","Connect","Pour"][i] if get_viewport().get_visible_rect().size.x>=650. else "";b.custom_minimum_size=Vector2(36,35)
 		for i in tool_buttons.size():tool_buttons[i].tooltip_text=["Move / select","Connect ports","Pour between vessels"][i]
 		reset_button.text="";reset_button.custom_minimum_size=Vector2(36,35)
-		layer_select.custom_minimum_size.x=75.
+		layer_select.custom_minimum_size.x=96. if get_viewport().get_visible_rect().size.x>=370. else 80.
+		layer_select.add_theme_font_size_override("font_size",11)
+		if get_viewport().get_visible_rect().size.x<370.:
+			for b in tool_buttons:b.custom_minimum_size.x=30.
+			reset_button.custom_minimum_size.x=30.;play_button.custom_minimum_size.x=30.
+		close_layer_menu()
 		show_drawer(mobile_drawer)
 	else:
 		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.offset_left=10.;left_panel.offset_right=266.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
@@ -2080,7 +2123,7 @@ func apply_compact(on:bool):
 		footer_panel.anchor_left=.5;footer_panel.anchor_right=.5;footer_panel.offset_left=-300.;footer_panel.offset_right=300.;footer_panel.offset_top=-145.;footer_panel.offset_bottom=-100.
 		legend.show()
 		for i in tool_buttons.size():tool_buttons[i].text=["Move","Connect","Pour"][i]
-		reset_button.text="Reset";layer_select.custom_minimum_size.x=98.
+		reset_button.text="Reset";layer_select.custom_minimum_size.x=103.;layer_select.add_theme_font_size_override("font_size",12);close_layer_menu()
 		left_panel.show();right_panel.show()
 
 func reset_view():
@@ -2190,4 +2233,14 @@ func bench_smoke():
 	refresh_world(true)
 	ok=ok and notes[0]["done"] and float(row_for(0)["ph"])<5.
 	print("BENCH_SMOKE ",ok," target/stir move checks; note pH=",row_for(0)["ph"])
+	get_tree().quit(0 if ok else 2)
+
+
+func layer_smoke():
+	set_process(false);await get_tree().process_frame
+	var ok=layer_rows.size()==7
+	for i in LAYERS.size():
+		toggle_layer_menu();ok=ok and layer_menu.visible
+		layer_rows[i].pressed.emit();ok=ok and not layer_menu.visible and view_layer==i and layer_select.icon==ICON.icon(LAYER_ICONS[i])
+	print("LAYER_SELECTOR_SMOKE ",ok," modes=",layer_rows.size())
 	get_tree().quit(0 if ok else 2)

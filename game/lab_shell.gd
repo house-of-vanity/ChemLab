@@ -86,7 +86,6 @@ func _ready():
 	compact_nav=OptionButton.new();compact_nav.size_flags_horizontal=Control.SIZE_EXPAND_FILL;compact_nav.fit_to_longest_item=false
 	for name in NAMES:compact_nav.add_item(name)
 	compact_nav.item_selected.connect(open_tab);row.add_child(compact_nav);compact_nav.hide()
-	var mode=CheckButton.new();mode.text="Real";mode.button_pressed=realistic_view;mode.tooltip_text="Realistic appearance when data allows; off shows diagnostic composition colors. Switching experiments resets the model.";mode.toggled.connect(func(on):realistic_view=on;mode.text="Real" if on else "Debug";visual_mode_changed.emit(on));row.add_child(mode)
 	scene_load_status=heading("",12,Color("d4eef5"))
 	scene_load_status.anchor_left=.5;scene_load_status.anchor_right=.5;scene_load_status.offset_left=-100.;scene_load_status.offset_right=100.;scene_load_status.offset_top=57.;scene_load_status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;canvas.add_child(scene_load_status);scene_load_status.hide()
 	build_compute_overlay(canvas)
