@@ -106,7 +106,7 @@ fn condenser_collects_water_and_passively_drains_through_connected_outlet(){
  let a=w.add_vessel(VesselKind::Flask).unwrap();let b=w.add_vessel(VesselKind::Condenser).unwrap();let c=w.add_vessel(VesselKind::Receiver).unwrap();
  w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
  w.vessels.get_mut(&a).unwrap().heat_target=Some(80.);
- assert!(w.connect(a,0,b,0));assert!(w.connect(b,3,c,2));
+ assert!(w.connect(a,0,b,0));assert!(w.connect(b,3,c,2));assert!(w.set_link_geometry(1,0.2,0.02,true));
  // The spatial thermostat takes longer to warm the upper layers.
  for _ in 0..400{w.step(0.5);}
  assert!(w.vessels[&a].temperature>79., "hot flask: {}",w.vessels[&a].temperature);
@@ -199,7 +199,7 @@ fn closing_liquid_valve_blocks_pump_and_manual_sealed_transfer(){
 #[test]
 fn condenser_drains_only_through_open_valve(){
  let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Condenser).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
- w.add(a,"Water",Phase::Liquid,2.*WATER_MMOL_PER_ML);assert!(w.connect(a,3,b,2));
+ w.add(a,"Water",Phase::Liquid,2.*WATER_MMOL_PER_ML);assert!(w.connect(a,3,b,2));assert!(w.set_link_geometry(0,0.2,0.02,true));
  assert!(w.set_valve(0,false));w.step(0.5);assert_eq!(w.vessels[&b].inv.total("Water"),0.);
  assert!(w.set_valve(0,true));w.step(0.5);assert!(w.links[0].last_liquid_ml_s>0.);assert!(w.vessels[&b].inv.total("Water")>0.);
  near(total(&w,"Water"),0.,1e-8);
@@ -227,4 +227,15 @@ fn vent_nearfield_only_tracks_emissions_without_double_counting_main_ledger(){
  for _ in 0..50{w.step(0.2);}
  let f=&w.vessels[&a].nearfield;near(f.total("Carbon dioxide")+f.escaped["Carbon dioxide"],emitted,1e-9);
  near(total(&w,"Carbon dioxide"),0.,1e-9);
+}
+
+#[test]
+fn gravity_drain_retains_water_until_a_downhill_route_exists(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Condenser).unwrap();let b=w.add_vessel(VesselKind::Receiver).unwrap();
+ w.add(a,"Water",Phase::Liquid,2.*WATER_MMOL_PER_ML);assert!(w.connect(b,2,a,3));
+ w.step(0.5); assert_eq!(w.vessels[&b].inv.total("Water"),0.);
+ assert!(w.set_link_geometry(0,0.2,0.02,true));w.step(0.5);assert_eq!(w.vessels[&b].inv.total("Water"),0.);
+ assert!(w.set_link_geometry(0,0.2,-0.02,false));w.step(0.5);assert_eq!(w.vessels[&b].inv.total("Water"),0.);
+ assert!(w.set_link_geometry(0,0.2,-0.02,true));w.step(0.1);assert!(w.links[0].last_liquid_ml_s<0.);assert!(w.vessels[&b].inv.total("Water")>0.);
+ assert!(w.set_valve(0,false));let held=w.vessels[&b].inv.total("Water");w.step(0.5);near(w.vessels[&b].inv.total("Water"),held,1e-8);near(total(&w,"Water"),0.,1e-8);
 }

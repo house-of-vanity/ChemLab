@@ -56,7 +56,7 @@ impl SurfaceModel{
  pub fn update_wall(&mut self,id:u32,local_liquid:Bands,fill:f64,gas_temp:f64,gas_present:bool,heater:Option<f64>,dt:f64){
   let f=self.fractions.get(&id).copied().unwrap_or_else(||std::array::from_fn(|i|i as f64/(BANDS-1) as f64));
   let wet=std::array::from_fn(|i|fill>0.00001&&f[i]<=fill);
-  let medium=std::array::from_fn(|i|{if !wet[i]{gas_temp}else{let p=(f[i]/fill*BANDS as f64-.5).clamp(0.,(BANDS-1) as f64);let lo=p.floor() as usize;let hi=(lo+1).min(BANDS-1);local_liquid[lo]+(local_liquid[hi]-local_liquid[lo])*(p-lo as f64)}});
+  let medium=std::array::from_fn(|i|{if !wet[i]{gas_temp}else{let p=(f[i]/fill*BANDS as f64-0.5).clamp(0.,(BANDS-1) as f64);let lo=p.floor() as usize;let hi=(lo+1).min(BANDS-1);local_liquid[lo]+(local_liquid[hi]-local_liquid[lo])*(p-lo as f64)}});
   self.walls.insert(id,wall_step(self.wall(id),medium,wet,gas_present,dt));
   self.plates.insert(id,relax(self.plate(id),heater.unwrap_or(ROOM_C),dt,7.));
  }
