@@ -945,7 +945,7 @@ func choose_layer(i:int):
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
 	if layer_select!=null:
-		layer_select.icon=ICON.icon(LAYER_ICONS[view_layer]);layer_select.text=LAYER_SHORT[view_layer]+" "+char(9662)
+		layer_select.icon=ICON.icon(LAYER_ICONS[view_layer]);layer_select.text=LAYER_SHORT[view_layer]+" v"
 		for j in layer_rows.size():layer_rows[j].modulate=Color("80c5df") if j==view_layer else Color.WHITE
 	close_layer_menu()
 	if legend!=null:legend.text=["Physical appearance","Local tracer concentration | coarse grid","Acidic red · neutral green · basic blue (local)","Cool blue · warm amber (bulk)","Gas pressure: transparent vacuum to deep blue (log kPa)","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas blue · liquid cyan · solid white"][view_layer]
