@@ -19,6 +19,7 @@ var radius=.92
 var heat_on=false
 var stir_on=false
 var setpoint=25.
+var temp_max=95.
 var stir_setting=.60
 var surface_plate:MeshInstance3D
 var heat_button:MeshInstance3D
@@ -49,10 +50,14 @@ class FaceArtwork extends Control:
 		# measured temperature. Dim digits remain readable while power is off.
 		draw_rect(Rect2(85,30,92,47),Color("101c1b"))
 		draw_rect(Rect2(85,30,92,47),Color("83949a"),false,2.)
-		var tens=int(value/10);var ones=value%10
-		for i in 2:
-			digit(Vector2(94+i*29,35),tens if i==0 else ones,active)
-		draw_string(ThemeDB.fallback_font,Vector2(151,46),"°C",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("a7c7b1"))
+		if value>=100:
+			for i in 3:
+				digit(Vector2(90+i*27,35),int(value/pow(10,2-i))%10,active)
+		else:
+			var tens=int(value/10);var ones=value%10
+			for i in 2:
+				digit(Vector2(94+i*29,35),tens if i==0 else ones,active)
+			draw_string(ThemeDB.fallback_font,Vector2(151,46),"°C",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("a7c7b1"))
 		for i in 2:
 			var x=12+i*184
 			draw_rect(Rect2(x,96,60,21),Color("253139"))
@@ -131,11 +136,11 @@ func slider_value(kind:int,camera:Camera3D,screen:Vector2)->float:
 	var p=ray_point(camera,screen)
 	if not is_finite(p.x):return setpoint if kind==TEMP_SLIDER else stir_setting
 	var t=clampf((p.x-(88. if kind==TEMP_SLIDER else 264.))/82.,0.,1.)
-	return roundf(5.+90.*t) if kind==TEMP_SLIDER else maxf(.05,snappedf(t,.05))
+	return roundf(5.+(temp_max-5.)*t) if kind==TEMP_SLIDER else maxf(.05,snappedf(t,.05))
 func sync_state(heat:bool,target:float,stir:float):
 	var old=[heat_on,stir_on,setpoint,stir_setting]
 	heat_on=heat;stir_on=stir>0.
-	if heat_on:setpoint=clampf(target,5.,95.)
+	setpoint=clampf(target if heat_on else setpoint,5.,temp_max)
 	if stir_on:stir_setting=clampf(stir,.05,1.)
 	if old!=[heat_on,stir_on,setpoint,stir_setting]:update_visuals()
 func update_visuals():
@@ -144,7 +149,7 @@ func update_visuals():
 	stir_button.position.y=FACE_Y+(.027 if stir_on else .044)
 	heat_light.emission_energy_multiplier=.7 if heat_on else 0.
 	stir_light.emission_energy_multiplier=.7 if stir_on else 0.
-	heat_knob.position=pixel_to_local(Vector2(88.+82.*(setpoint-5.)/90.,103.),.042)
+	heat_knob.position=pixel_to_local(Vector2(88.+82.*(setpoint-5.)/(temp_max-5.),103.),.042)
 	stir_knob.position=pixel_to_local(Vector2(264.+82.*stir_setting,103.),.042)
 	artwork.value=int(roundf(setpoint));artwork.active=heat_on;artwork.stirring=stir_on;artwork.queue_redraw()
 	display.render_target_update_mode=SubViewport.UPDATE_ONCE
