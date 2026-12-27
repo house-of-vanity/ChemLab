@@ -1,5 +1,6 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
+const SMALL_GPU=preload("res://gpu_small_physics.gd")
 const RUST_SHADER=preload("res://shaders/rust_coupon.gdshader")
 const SECONDS_PER_DAY=86400.
 const YEAR=365.*86400.
@@ -21,7 +22,13 @@ var rate=86400.
 var refresh=0.
 func _ready():
 	if not ClassDB.class_exists("CorrosionWorld"):push_error("CorrosionWorld missing");get_tree().quit(1);return
-	world=ClassDB.instantiate("CorrosionWorld");world.reset(false);build_scene();build_ui();build_inspector();inspector_bounds=[AABB(Vector3(-1.25,.68,-.78),Vector3(2.5,.65,1.56)),AABB(Vector3(-2.5,.2,-2.),Vector3(5.,3.1,4.))];update_camera();update_visuals()
+	world=SMALL_GPU.new()
+	world.configure(ClassDB.instantiate("CorrosionWorld"),2,bool(LabShell.get("compute_requested_gpu")))
+	if LabShell.has_signal("compute_backend_changed"):LabShell.connect("compute_backend_changed",func(want):world.select_backend(want);update_visuals())
+	world.reset(false);build_scene();build_ui();build_inspector();inspector_bounds=[AABB(Vector3(-1.25,.68,-.78),Vector3(2.5,.65,1.56)),AABB(Vector3(-2.5,.2,-2.),Vector3(5.,3.1,4.))];update_camera();update_visuals()
+	if "--small-gpu-smoke" in OS.get_cmdline_user_args():
+		get_tree().quit(0 if world.parity_test() else 2)
+		return
 	if "--corrosion-smoke" in OS.get_cmdline_user_args():
 		world.advance(YEAR);var a:PackedFloat32Array=world.stats();world.reset(true);world.advance(YEAR);var b:PackedFloat32Array=world.stats();print("CORROSION_SMOKE_OK air=",a," vacuum=",b);get_tree().quit(0 if a[1]>0. and b[1]==0. else 2)
 	if "--corrosion-preview" in OS.get_cmdline_user_args():world.advance(YEAR*.65);paused=true;update_visuals();capture_preview.call_deferred()
@@ -84,6 +91,7 @@ func _process(delta:float):
 	update_inspector()
 func update_visuals():
 	var s:PackedFloat32Array=world.stats();if s.size()<10:return
+	world.report(self,0. if paused else rate,s[0])
 	inspector_values=["Steel coupon | bulk model\nFe remaining %.3f mg | Fe lost %.3f mg\nFeOOH %.3f mg | loss %.4f um\nReference temperature %.1f C"%[s[9],s[2],s[7],s[1],s[6]],"Sealed atmosphere | bulk model\nO2 %.3f%% | CO2 %.1f ppm\nPressure %.2f kPa | T %.1f C"%[s[3]/10000.,s[4],s[5]/1000.,s[6]]]
 	atmosphere_label.text="O2 %.3f%% | CO2 %.1f ppm\nP %.2f kPa | T %.1f C"%[s[3]/10000.,s[4],s[5]/1000.,s[6]]
 	stats_label.text="Elapsed %.2f days\nMetal loss %.4f um\nIron lost %.4f mg\nOxide %.4f mg\nIron remaining %.3f mg"%[s[0]/SECONDS_PER_DAY,s[1],s[2],s[7],s[9]]
@@ -124,3 +132,6 @@ func update_inspector():
 	inspector_panel.reset_size();inspector_panel.show()
 	var dims=vp.get_visible_rect().size
 	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))
+
+func _exit_tree():
+	if world!=null:world.cleanup()

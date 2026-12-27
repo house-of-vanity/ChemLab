@@ -184,3 +184,33 @@ fn external_scalar_backend_rejects_bad_mass_and_is_transactional() {
     assert!((w.total_moles()-mass).abs()<1e-20);
     assert_eq!(w.elapsed_s,0.05);
 }
+
+#[test]
+fn resident_checkpoint_preserves_many_ticks_and_rejects_peak_creation() {
+    let mut device_checkpoint=GasDiffusionWorld::new();
+    let mut cpu=GasDiffusionWorld::new();
+    let initial_mass=cpu.total_moles();
+    for _ in 0..200 {cpu.step(0.05);}
+    let snapshot=cpu.scalar_ppm();
+    // Readback can contain many completed GPU batches, not just one
+    // CPU integration call (which intentionally caps a single call at 1 s).
+    assert!(device_checkpoint.apply_scalar_ppm(&snapshot,10.));
+    close("resident time",device_checkpoint.elapsed_s,10.,1e-10,0.);
+    close("resident mass",device_checkpoint.total_moles(),initial_mass,1e-20,1e-10);
+    for (a,b) in device_checkpoint.scalar_ppm().iter().zip(&snapshot) {
+        close("resident concentration",*a as f64,*b as f64,1e-7,1e-6);
+    }
+    let before=device_checkpoint.fields();
+    let mut bad=vec![0.;N];
+    bad[0]=snapshot.iter().sum::<f32>();
+    assert!(!device_checkpoint.apply_scalar_ppm(&bad,0.05));
+    assert!(!device_checkpoint.apply_scalar_ppm(&snapshot,10.1));
+    assert!(!device_checkpoint.apply_scalar_ppm(&snapshot,f64::NAN));
+    assert_eq!(device_checkpoint.fields(),before);
+    assert_eq!(device_checkpoint.elapsed_s,10.);
+    // Resume the same CPU solution from a validated GPU checkpoint.
+    cpu.step(0.05);device_checkpoint.step(0.05);
+    for (a,b) in device_checkpoint.scalar_ppm().iter().zip(cpu.scalar_ppm()) {
+        close("resumed concentration",*a as f64,b as f64,1e-7,1e-6);
+    }
+}

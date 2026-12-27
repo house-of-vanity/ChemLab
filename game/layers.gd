@@ -1,5 +1,18 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
+const GPU_LAYERS=preload("res://gpu_layers.gd")
+var gpu=GPU_LAYERS.new()
+var gpu_enabled:=false
+var resident:=false
+var pending_ticks:Array[Vector2]=[]
+var pending_time:=0.
+var tick_ms:=0.
+var interval_model:=0.
+var interval_wall:=0.
+var achieved:=0.
+var actual_backend:="CPU"
+var gpu_dispatches:=0
+var readbacks:=0
 ## A rounded flask whose color comes only from the solver's vertical composition.
 const CX = Vector3(0.,2.28,0.)
 const RADIUS = 1.86
@@ -52,9 +65,12 @@ func _ready():
 	build_ui()
 	LAB_VISUALS.watch_mode(self,set_visual_mode);set_visual_mode(LabShell.realistic_view)
 	update_camera()
+	if LabShell.has_signal("compute_backend_changed"):LabShell.connect("compute_backend_changed",set_backend)
+	set_backend(bool(LabShell.get("compute_requested_gpu")))
 	update_readings()
 	var args=OS.get_cmdline_user_args()
-	if "--layers-smoke" in args:run_smoke()
+	if "--layers-gpu-smoke" in args:run_gpu_smoke()
+	elif "--layers-smoke" in args:run_smoke()
 	elif "--layers-preview" in args:capture_preview.call_deferred()
 	elif "--layers-debug-preview" in args:LabShell.realistic_view=false;LabShell.visual_mode_changed.emit(false);capture_preview.call_deferred()
 
@@ -140,13 +156,13 @@ func build_ui():
 	var t=label(v,"Temperature: 25 C",13);temp=slider(v,20.,30.,.5,25.,"Temperature changes the liquid density and viscosity in the calibrated range.");temp.value_changed.connect(func(x):
 		t.text="Temperature: %.1f C"%x
 		if not resetting:
-			world.set_temperature(x)
+			flush_checkpoint(true);world.set_temperature(x)
 			update_readings())
 	stir_button=CheckButton.new();stir_button.text="Stir liquid";stir_button.tooltip_text="Drive bottom agitation. Only neighboring liquid volumes exchange; upper layers may remain inactive.";v.add_child(stir_button)
 	var drive=label(v,"Drive: 100%",13);stir_strength=slider(v,0.,1.,.05,1.,"Normalized drive strength at the bottom, not calibrated motor power.");stir_strength.value_changed.connect(func(n):drive.text="Drive: %.0f%%"%(n*100.))
 	flow_overlay=CheckButton.new();flow_overlay.text="Show local flow overlay";flow_overlay.button_pressed=true;flow_overlay.tooltip_text="Visualizes computed local activity, not actual molecular motion or a 3D flow field.";flow_overlay.toggled.connect(func(on):liquid_material.set_shader_parameter("show_flow",on and not LabShell.realistic_view));v.add_child(flow_overlay)
 	var sl=label(v,"Model time: 1x",13);speed=slider(v,1.,30.,1.,1.,"Advance reduced-order model time. Separation rate is not calibrated to a real flask.");speed.value_changed.connect(func(n):sl.text="Model time: %.0fx"%n)
-	var actions=HBoxContainer.new();v.add_child(actions);pause_button=button(actions,"Pause","Pause or resume time.",toggle_pause);button(actions,"Step","Advance one model second.",func():world.advance(1.,stir_strength.value if stir_button.button_pressed else 0.);update_readings());var reset_row=HBoxContainer.new();v.add_child(reset_row);button(reset_row,"Reset flask","Restore three starting layers.",reset_experiment);button(reset_row,"Empty","Clear virtual inventory.",empty_experiment);button(v,"Viscous oil + thin water","Test far-field stirring in a nearly full viscous flask; density still causes water to sink.",oil_preset)
+	var actions=HBoxContainer.new();v.add_child(actions);pause_button=button(actions,"Pause","Pause or resume time.",toggle_pause);button(actions,"Step","Advance one model second.",func():advance_model(1.,stir_strength.value if stir_button.button_pressed else 0.);update_readings());var reset_row=HBoxContainer.new();v.add_child(reset_row);button(reset_row,"Reset flask","Restore three starting layers.",reset_experiment);button(reset_row,"Empty","Clear virtual inventory.",empty_experiment);button(v,"Viscous oil + thin water","Test far-field stirring in a nearly full viscous flask; density still causes water to sink.",oil_preset)
 	label(v,"Drag: orbit | Wheel: zoom",11,Color("91a6b9"));label(v,"Hover over flask for local composition.",11,Color("91a6b9"))
 	var strip=HBoxContainer.new();strip.add_theme_constant_override("separation",1);strip.custom_minimum_size.y=13.;r.add_child(strip)
 	for i in NAMES.size():var s=ColorRect.new();s.color=COLORS[i];s.size_flags_horizontal=Control.SIZE_EXPAND_FILL;s.mouse_filter=Control.MOUSE_FILTER_IGNORE;strip.add_child(s);legend.append(s)
@@ -159,13 +175,14 @@ func set_visual_mode(realistic:bool):
 	liquid_material.set_shader_parameter("show_flow",not realistic and flow_overlay.button_pressed)
 	flow_overlay.disabled=realistic
 func add_liquid(i:int):
+	flush_checkpoint(true)
 	var accepted:float=world.add_liquid(i,quantity.value)
 	feedback.text="Added %.1f mL %s"%[accepted,NAMES[i]] if accepted>0. else "Flask full"
 	update_readings()
 func toggle_pause():
 	paused=not paused;pause_button.text="Resume" if paused else "Pause"
 func reset_experiment():
-	resetting=true;world.reset();temp.value=25.;stir_button.button_pressed=false;paused=false;pause_button.text="Pause";resetting=false;feedback.text="Flask reset";update_readings()
+	resident=false;pending_ticks.clear();pending_time=0.;resetting=true;world.reset();temp.value=25.;stir_button.button_pressed=false;paused=false;pause_button.text="Pause";resetting=false;feedback.text="Flask reset";update_readings()
 
 func empty_experiment():
 	reset_experiment();world.reset_empty();update_readings()
@@ -217,6 +234,7 @@ func rebuild_liquid():
 	liquid.mesh=lathe(profile,colors,true)
 
 func update_readings():
+	flush_checkpoint(false)
 	state=world.stats();field=world.fields();agitation=world.stir_fields()
 	if state.size()<15 or field.is_empty():return
 	var total=state[0]+state[1]+state[2]
@@ -227,7 +245,8 @@ func update_readings():
 	if not hover.visible:
 		var top_i=clampi(int(40.*(fill_height(fill_fraction)+LIQUID_RADIUS)/(2.*LIQUID_RADIUS)),0,39)
 		local_reading.text="Aqueous mixing %.0f%%\nOil separation %.0f%%\nStir activity bottom %.1f%% | top %.1f%%"%[100.*state[13],100.*state[14],100.*agitation[0],100.*agitation[3*top_i]]
-	time_label.text="Time %.2f s | %d FPS"%[state[4],Engine.get_frames_per_second()]
+	time_label.text="%s | Time %.2f s | %d FPS"%[actual_backend,state[4],Engine.get_frames_per_second()]
+	if LabShell.has_method("report_solver"):LabShell.report_solver(self,actual_backend,"40 layers | 3 mm | 2 liquid phases",tick_ms,achieved,state[4])
 	rebuild_liquid()
 
 func update_camera():
@@ -252,7 +271,13 @@ func update_hover():
 func _process(delta:float):
 	if world==null:return
 	var stirring=stir_button.button_pressed
-	if not paused:world.advance(delta*speed.value,stir_strength.value if stirring else 0.)
+	interval_wall+=delta
+	if not paused:
+		var dt=delta*speed.value
+		advance_model(dt,stir_strength.value if stirring else 0.)
+		interval_model+=dt
+	if interval_wall>=.5:
+		achieved=interval_model/interval_wall;interval_model=0.;interval_wall=0.
 	stir_visual.visible=stirring
 	if stirring and not paused:spin=fmod(spin+delta*8.*stir_strength.value,TAU);stir_visual.rotation.y=spin
 	refresh+=delta
@@ -265,4 +290,78 @@ func run_smoke():
 	var after:PackedFloat32Array=world.stats();var ok=before.size()>=15 and after.size()>=15 and world.fields().size()==240 and world.stir_fields().size()==120 and accepted>=0. and absf(after[0]-before[0]-accepted)<.1 and absf(after[1]-before[1])<.1 and absf(after[2]-before[2])<.1
 	print("LAYERS_SMOKE ",ok," before=",before," after=",after);get_tree().quit(0 if ok else 2)
 func capture_preview():
-	stir_button.button_pressed=true;world.advance(4.,1.);update_readings();await get_tree().create_timer(1.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-layers-debug-preview.png" if "--layers-debug-preview" in OS.get_cmdline_user_args() else "user://chemlab-layers-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("LAYERS_PREVIEW ",path," error=",result);get_tree().quit(0 if result==OK else 2)
+	stir_button.button_pressed=true;advance_model(4.,1.);update_readings();await get_tree().create_timer(1.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-layers-debug-preview.png" if "--layers-debug-preview" in OS.get_cmdline_user_args() else "user://chemlab-layers-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("LAYERS_PREVIEW ",path," error=",result);get_tree().quit(0 if result==OK else 2)
+
+func set_backend(want_gpu:bool):
+	if not want_gpu:
+		flush_checkpoint(true);gpu_enabled=false;actual_backend="CPU";return
+	if not gpu.available and not gpu.setup():
+		gpu_enabled=false;actual_backend="CPU (GPU unavailable)";return
+	gpu_enabled=true;actual_backend="CPU checkpoint (GPU pending)"
+func advance_model(dt:float,stir:float):
+	if dt<=0.:return
+	var start=Time.get_ticks_usec()
+	if gpu_enabled:
+		if not resident:
+			resident=gpu.upload(world.gpu_state(),world.gpu_constants())
+		if resident and gpu.advance(dt,stir):
+			pending_ticks.append(Vector2(dt,stir));pending_time+=dt;gpu_dispatches+=1
+			tick_ms=(Time.get_ticks_usec()-start)/1000.;return
+		flush_checkpoint(true);gpu_enabled=false;actual_backend="CPU fallback (GPU dispatch failed)"
+	world.advance(dt,stir)
+	tick_ms=(Time.get_ticks_usec()-start)/1000.
+func flush_checkpoint(release:bool):
+	if resident and pending_time>0.:
+		var checkpoint=gpu.readback();readbacks+=1
+		if not world.apply_gpu_state(checkpoint,pending_time):
+			print("LAYERS_GPU_FALLBACK checkpoint rejected; replay ",pending_ticks.size()," ticks")
+			for job in pending_ticks:world.advance(job.x,job.y)
+			gpu_enabled=false;actual_backend="CPU fallback (GPU checkpoint rejected)";release=true
+		else:actual_backend="GPU resident"
+		pending_ticks.clear();pending_time=0.
+	if release:resident=false
+func _exit_tree():
+	gpu.cleanup()
+
+func compare_cpu_gpu(cpu,device,segments:Array)->bool:
+	if not gpu.upload(device.gpu_state(),device.gpu_constants()):return false
+	var start=Time.get_ticks_usec();var elapsed=0.
+	for seg in segments:
+		cpu.advance(seg.x,seg.y);elapsed+=seg.x
+	var cpu_us=Time.get_ticks_usec()-start
+	start=Time.get_ticks_usec()
+	for seg in segments:
+		if not gpu.advance(seg.x,seg.y):return false
+	# All ticks completed on device; a single final checkpoint.
+	if not device.apply_gpu_state(gpu.readback(),elapsed):print("LAYERS_GPU_CHECKPOINT_REJECT");return false
+	var gpu_us=Time.get_ticks_usec()-start
+	var a:PackedFloat32Array=cpu.gpu_state();var b:PackedFloat32Array=device.gpu_state()
+	var amount_error=0.;var activity_error=0.;var phase_error=0.
+	for i in 40:
+		for j in 3:amount_error=maxf(amount_error,absf(a[8*i+j]-b[8*i+j]))
+		activity_error=maxf(activity_error,absf(a[8*i+3]-b[8*i+3]))
+		phase_error=maxf(phase_error,absf(wrapf(a[8*i+4]-b[8*i+4],-PI,PI)))
+	var sa:PackedFloat32Array=cpu.stats();var sb:PackedFloat32Array=device.stats()
+	var mix_error=absf(sa[13]-sb[13]);var sep_error=absf(sa[14]-sb[14])
+	var ok=amount_error<.025 and activity_error<.0005 and phase_error<.01 and mix_error<.001 and sep_error<.001 and absf(sa[4]-sb[4])<.001
+	print("LAYERS_GPU_PARITY ",ok," duration=",elapsed," CPU_us=",cpu_us," GPU_us=",gpu_us," amount_ml_error=",amount_error," activity_error=",activity_error," phase_error=",phase_error," mix_error=",mix_error," separation_error=",sep_error)
+	return ok
+func run_gpu_smoke():
+	if not gpu.available and not gpu.setup():print("LAYERS_GPU_UNAVAILABLE");get_tree().quit(2);return
+	var ok=true
+	for temperature in [20.,25.,30.]:
+		var cpu=ClassDB.instantiate("LayerWorld");var device=ClassDB.instantiate("LayerWorld")
+		for w in [cpu,device]:w.set_temperature(temperature)
+		ok=compare_cpu_gpu(cpu,device,[Vector2(20.,1.),Vector2(60.,0.),Vector2(15.,.4)]) and ok
+	# Verify backend switches, source events and preserved elapsed time.
+	reset_experiment();set_backend(true);advance_model(1.,.75);advance_model(1.,.3);flush_checkpoint(true)
+	ok=ok and gpu_enabled and absf(world.stats()[4]-2.)<.0001
+	set_backend(false);advance_model(1.,0.);set_backend(true)
+	advance_model(1.,.6);flush_checkpoint(true)
+	ok=ok and gpu_enabled and absf(world.stats()[4]-4.)<.0001
+	var before:PackedFloat32Array=world.stats()
+	world.add_liquid(0,20.);advance_model(1.,.6);flush_checkpoint(true)
+	var after:PackedFloat32Array=world.stats()
+	ok=ok and gpu_enabled and absf(after[0]-before[0]-20.)<.001 and absf(after[4]-5.)<.0001
+	print("LAYERS_GPU_SWITCH ",ok," dispatches=",gpu_dispatches," readbacks=",readbacks)
+	get_tree().quit(0 if ok else 2)

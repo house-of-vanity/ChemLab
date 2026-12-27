@@ -108,6 +108,16 @@ impl ChemWorld {
         face >= 0 && self.pair.tube.set_face_open(face as usize, open)
     }
     #[func]
+    fn gpu_snapshot(&mut self)->PackedFloat32Array {
+        PackedFloat32Array::from(self.pair.gpu_snapshot().as_slice())
+    }
+    #[func]
+    fn gpu_face_mask(&self)->i32 { self.pair.gpu_face_mask() as i32 }
+    #[func]
+    fn apply_gpu_checkpoint(&mut self,values:PackedFloat32Array,dt:f32,flow:f32)->bool {
+        self.pair.apply_gpu_checkpoint(values.as_slice(),dt as f64,flow)
+    }
+    #[func]
     fn flask_profile(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(flask_profile().as_slice())
     }

@@ -100,7 +100,9 @@ impl Cell {
 /// final mass determines the ULP; quantization is below grid mass resolution.
 fn common_mass_transfer(a: f32, b: f32, wanted: f32) -> f32 {
     let d = wanted.min(a).max(0.);
-    if d <= 0. {
+    // Below 1e-25 kg, a transfer is far below the cell inventory precision.
+    // Keep the CPU and GPU contract identical and avoid subnormal ULPs.
+    if d <= 1e-25 {
         return 0.;
     }
     let largest = a.max(b + d);
@@ -173,7 +175,7 @@ struct Geometry {
     walls: Vec<usize>,
     /// Bottom-to-top order: lower cell first, upper cell second.
     vertical: Vec<(usize, usize)>,
-    horizontal: Vec<(usize, usize)>,
+    horizontal_passes: [Vec<(usize, usize)>; 4],
     neighbors: Vec<[Option<usize>; 6]>,
     neck: Vec<usize>,
 }
@@ -184,7 +186,7 @@ impl Geometry {
             active: Vec::new(),
             walls: Vec::new(),
             vertical: Vec::new(),
-            horizontal: Vec::new(),
+            horizontal_passes: std::array::from_fn(|_| Vec::new()),
             neighbors: vec![[None; 6]; N],
             neck: Vec::new(),
         };
@@ -230,7 +232,7 @@ impl Geometry {
                     .flatten()
                     {
                         if g.mask[j] {
-                            g.horizontal.push((i, j))
+                            let pass=if j==i+1 {x%2} else {2+z%2}; g.horizontal_passes[pass].push((i,j));
                         }
                     }
                     if flask && y == NY - 1 {
@@ -481,15 +483,15 @@ impl World {
         }
         // Lateral liquid leveling on the same time scale, not a pressure solve.
         let leveling = (4.0 * dt).min(0.15);
-        for k in 0..self.geometry.horizontal.len() {
-            let (a, b) = self.geometry.horizontal[k];
-            let dm = (self.cells[a].water - self.cells[b].water) * leveling;
-            if dm > 0. {
-                self.move_water(a, b, dm)
-            } else {
-                self.move_water(b, a, -dm)
+        // Four disjoint face colors let the reference and device backend
+        // advance each lateral pair with the identical dependency ordering.
+        for pass in 0..4 {
+            for k in 0..self.geometry.horizontal_passes[pass].len() {
+                let (a,b)=self.geometry.horizontal_passes[pass][k];
+                let dm=(self.cells[a].water-self.cells[b].water)*leveling;
+                if dm>0. {self.move_water(a,b,dm);} else {self.move_water(b,a,-dm);}
+                self.diffuse_vapor(a,b,dt);
             }
-            self.diffuse_vapor(a, b, dt);
         }
         // Diffusion remains bidirectional in y, including downward from gas
         // trapped at the top. Buoyancy is a separate upward advection pass.
@@ -720,6 +722,7 @@ pub struct FlaskPair {
     pub receiver: World,
     pub tube: Tube,
     pub transfer_rate: f32,
+    gpu_boundary_previous: [f64;3],
 }
 impl Default for FlaskPair {
     fn default() -> Self {
@@ -733,7 +736,70 @@ impl FlaskPair {
             receiver: World::new_flask(false),
             tube: Tube::new(),
             transfer_rate: 0.,
+            gpu_boundary_previous: [0.;3],
         }
+    }
+    /// Pack device-resident cells as two vec4s (liquid,vapor,energy,mask;
+    /// cumulative boundary energy,scratch,spare,wall). Entire apparatus,
+    /// including the actual tube volume, keeps the same geometry as CPU.
+    pub fn gpu_snapshot(&mut self)->Vec<f32> {
+        self.gpu_boundary_previous=[0.;3];
+        let mut out=Vec::with_capacity((2*N+TUBE_SEGMENTS)*8);
+        for world in [&self.source,&self.receiver] {
+            for (i,c) in world.cells.iter().enumerate() {
+                let active=world.geometry.mask[i];
+                let wall=active && world.geometry.neighbors[i].iter().flatten().count()<6;
+                out.extend_from_slice(&[c.water,c.vapor,c.energy,if active {1.}else{0.},
+                    0.,0.,0.,if wall {1.}else{0.}]);
+            }
+        }
+        for c in &self.tube.segments {
+            out.extend_from_slice(&[c.water,c.vapor,c.energy,1.,0.,0.,0.,1.]);
+        }
+        out
+    }
+    pub fn gpu_face_mask(&self)->u32 {
+        self.tube.faces_open.iter().enumerate().fold(0,|mask,(i,open)| if *open {mask|(1<<i)}else{mask})
+    }
+    /// Validate checkpoint transactionally. GPU metering is independently
+    /// compared with the change in conserved total enthalpy, rather than
+    /// treating the new total as its own boundary-energy ledger.
+    pub fn apply_gpu_checkpoint(&mut self,values:&[f32],dt:f64,flow:f32)->bool {
+        if values.len()!=(2*N+TUBE_SEGMENTS)*8 || !dt.is_finite() || !(0. ..=10.).contains(&dt)
+            || !flow.is_finite() {eprintln!("distill GPU checkpoint shape/dt/flow: {} dt={} flow={}",values.len(),dt,flow);return false;}
+        let mut next=Vec::with_capacity(2*N+TUBE_SEGMENTS);
+        let mut boundary=[0.;3];
+        let mut mass=[0.;2];let mut energy=[0.;2];
+        for (i,p) in values.chunks_exact(8).enumerate() {
+            let (old,active,wall,vol,kind)=if i<N {
+                let w=&self.source;
+                (w.cells[i],w.geometry.mask[i],w.geometry.mask[i]&&w.geometry.neighbors[i].iter().flatten().count()<6,VOLUME,0)
+            } else if i<2*N {
+                let j=i-N;let w=&self.receiver;
+                (w.cells[j],w.geometry.mask[j],w.geometry.mask[j]&&w.geometry.neighbors[j].iter().flatten().count()<6,VOLUME,1)
+            } else { (self.tube.segments[i-2*N],true,true,TUBE_VOLUME,2) };
+            if p.iter().any(|q|!q.is_finite()) || p[3]!=(if active {1.}else{0.}) || p[7]!=(if wall {1.}else{0.})
+                || (!active && p[..7].iter().any(|q|*q!=0.))
+                || p[0]<0. || p[0]>1000.*vol+1e-10 || p[1]<0. {eprintln!("distill GPU invalid cell {} {:?}, active={} wall={} capacity={}",i,p,active,wall,1000.*vol);return false;}
+            let c=Cell{water:p[0],vapor:p[1],energy:p[2]};
+            if !c.temp_for(vol).is_finite(){eprintln!("distill GPU nonfinite temperature {} {:?}",i,c);return false;}
+            mass[0]+=old.water as f64+old.vapor as f64; mass[1]+=c.water as f64+c.vapor as f64;
+            energy[0]+=old.energy as f64; energy[1]+=c.energy as f64;boundary[kind]+=p[4] as f64;
+            next.push(c);
+        }
+        let delta: [f64;3]=std::array::from_fn(|i|boundary[i]-self.gpu_boundary_previous[i]);
+        let net=delta.iter().sum::<f64>();
+        if (mass[1]-mass[0]).abs()>1e-6 || (energy[1]-energy[0]-net).abs()>0.05+2e-6*net.abs(){
+            eprintln!("distill GPU checkpoint rejected: mass {} kg, energy {} J",mass[1]-mass[0],energy[1]-energy[0]-net);
+            return false;
+        }
+        self.source.cells.copy_from_slice(&next[..N]);
+        self.receiver.cells.copy_from_slice(&next[N..2*N]);
+        self.tube.segments.copy_from_slice(&next[2*N..]);
+        self.source.external_energy+=delta[0];self.receiver.external_energy+=delta[1];self.tube.external_energy+=delta[2];
+        self.gpu_boundary_previous=boundary;
+        self.source.elapsed+=dt;self.receiver.elapsed+=dt;self.transfer_rate=flow;
+        true
     }
     pub fn prepare(&mut self, dt: f32, heater: f32, cooling: f32) {
         let dt = dt.clamp(0., 1.);

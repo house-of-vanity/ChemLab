@@ -172,6 +172,35 @@ impl AldolWorldModel {
         }
         self.time = (self.time + dt).min(1e8);
     }
+    /// The currently documented illustrative constants, exported to the
+    /// device so the GPU and CPU cannot silently choose different rates.
+    pub fn gpu_constants() -> [f32;2] {
+        [K1 as f32,K2 as f32]
+    }
+    pub fn apply_gpu_state(&mut self, values: &[f32]) -> bool {
+        if values.len()!=8 || values.iter().any(|v|!v.is_finite()) ||
+            values[..5].iter().any(|&v|v<0.) || values[5] as f64+1e-5<self.time {
+            return false;
+        }
+        let [b,a,m,d,w]=self.amounts;
+        let dx=values[6] as f64-self.extent[0];
+        let dy=values[7] as f64-self.extent[1];
+        // Extents are monotonic; minor floating point drift is acceptable
+        // only within the tested checkpoint tolerance.
+        if dx < -2e-5 || dy < -2e-5 {return false;}
+        let x=dx.max(0.).min(a).min(b);
+        let y=dy.max(0.).min(m+x).min((b-x).max(0.));
+        let next=[b-x-y,a-x,m+x-y,d+y,w+x+y];
+        if (x-dx).abs()>2e-5 || (y-dy).abs()>2e-5 ||
+            next.iter().zip(values).any(|(x,y)|(x-*y as f64).abs()>2e-5*(1.+x.abs())) {
+            return false;
+        }
+        self.amounts=next;
+        self.extent[0]+=x;
+        self.extent[1]+=y;
+        self.time=self.time.max(values[5] as f64);
+        true
+    }
     pub fn stats(&self) -> [f32; 8] {
         [
             self.amounts[0],

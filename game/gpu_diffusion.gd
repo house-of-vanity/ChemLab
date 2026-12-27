@@ -30,7 +30,12 @@ var mask_buffer:RID
 var dims:Vector3i
 var n:int
 var available=false
+var resident=false
+var current=0
+var uploads=0
+var readbacks=0
 func setup(size:Vector3i,mask:PackedInt32Array)->bool:
+	if rd!=null:cleanup()
 	if RenderingServer.get_current_rendering_method()=="gl_compatibility":return false
 	dims=size;n=size.x*size.y*size.z
 	if n<=0 or mask.size()!=n:return false
@@ -51,24 +56,43 @@ func setup(size:Vector3i,mask:PackedInt32Array)->bool:
 			u.add_id([buffers[i],buffers[1-i],mask_buffer][j]);uniforms.append(u)
 		sets.append(rd.uniform_set_create(uniforms,shader,0))
 	available=pipeline.is_valid() and sets[0].is_valid() and sets[1].is_valid()
+	if not available:cleanup()
 	return available
-func solve(field:PackedFloat32Array,coefficient:float,steps:int)->PackedFloat32Array:
-	if not available or field.size()!=n or coefficient<0. or coefficient>1./6. or steps<1 or steps>512:return PackedFloat32Array()
+func upload(field:PackedFloat32Array)->bool:
+	if not available or field.size()!=n:return false
 	var bytes=field.to_byte_array()
-	if rd.buffer_update(buffers[0],0,bytes.size(),bytes)!=OK:return PackedFloat32Array()
+	if rd.buffer_update(buffers[0],0,bytes.size(),bytes)!=OK:return false
+	resident=true;current=0;uploads+=1
+	return true
+
+# Dispatch many complete stencil steps without returning the scalar field to
+# the host. The last written buffer remains authoritative across dispatches.
+func advance(coefficient:float,steps:int)->bool:
+	if not available or not resident or not is_finite(coefficient) or coefficient<0. or coefficient>1./6. or steps<1 or steps>512:return false
 	var pc=PackedFloat32Array([dims.x,dims.y,dims.z,coefficient]).to_byte_array()
 	var cl=rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(cl,pipeline)
 	for i in steps:
-		rd.compute_list_bind_uniform_set(cl,sets[i%2],0)
+		rd.compute_list_bind_uniform_set(cl,sets[current],0)
 		rd.compute_list_set_push_constant(cl,pc,pc.size())
 		rd.compute_list_dispatch(cl,ceili(n/128.),1,1)
+		current=1-current
 		if i<steps-1:rd.compute_list_add_barrier(cl)
 	rd.compute_list_end()
 	rd.submit();rd.sync()
-	return rd.buffer_get_data(buffers[steps%2]).to_float32_array()
+	return true
+
+func snapshot()->PackedFloat32Array:
+	if not available or not resident:return PackedFloat32Array()
+	readbacks+=1
+	return rd.buffer_get_data(buffers[current]).to_float32_array()
+
+# Retain the one-shot adapter for the shared grid benchmark.
+func solve(field:PackedFloat32Array,coefficient:float,steps:int)->PackedFloat32Array:
+	if not upload(field) or not advance(coefficient,steps):return PackedFloat32Array()
+	return snapshot()
 func cleanup():
-	available=false
+	available=false;resident=false;current=0
 	if rd!=null:
 		for rid in sets+buffers+[pipeline,shader,mask_buffer]:
 			if rid.is_valid():rd.free_rid(rid)

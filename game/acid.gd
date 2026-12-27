@@ -19,7 +19,6 @@ var resident_steps=0
 var resident_replay:Array[Vector2]=[]
 var resident_readbacks=0
 var backend_label="CPU reference"
-var backend_toggle:CheckButton
 const VOLUME_SHADER=preload("res://shaders/lab_chemistry_volume.gdshader")
 const SPATIAL_PROBE=preload("res://spatial_probe.gd")
 var world
@@ -76,8 +75,9 @@ func _ready():
 	var args=OS.get_cmdline_user_args()
 	if "--acid-smoke" not in args and "--base-smoke" not in args and "--local-color-smoke" not in args and "--navigation-smoke" not in args:
 		gpu_available=gpu.setup(Vector3i(NX,NY,NZ),world.transport_constants(),world.mobility_table())
-		gpu_enabled=gpu_available
-	backend_toggle.button_pressed=gpu_enabled;backend_toggle.disabled=not gpu_available
+		gpu_enabled=gpu_available and LabShell.compute_requested_gpu
+	LabShell.compute_backend_changed.connect(set_compute_backend)
+	backend_label="GPU simulation" if gpu_enabled else "CPU reference"
 	if "--liquid-resident-smoke" in args or "--liquid-resident-base-smoke" in args:
 		run_resident_comparison("--liquid-resident-base-smoke" in args)
 		return
@@ -87,6 +87,8 @@ func _ready():
 	if "--liquid-full-gpu-smoke" in args:
 		run_full_gpu_comparison()
 		return
+	if "--solver-overlay-preview" in args:
+		world.add_acid(1.,24,24);capture_solver_overlay.call_deferred()
 	if "--liquid-transition-smoke" in args:
 		resident_transition_smoke()
 		return
@@ -193,7 +195,6 @@ func build_ui():
 	label(v,"Left drag: move | Wheel: depth | Shift-drag: vertical",11)
 	button(v,"Reset indicator position",func():live_probe.reset())
 	readings.add_child(HSeparator.new());sample_label=label(readings,"Live indicator",13,Color("e5edf3"));v.add_child(HSeparator.new())
-	backend_toggle=CheckButton.new();backend_toggle.text="GPU field transport";backend_toggle.tooltip_text="GPU resident transport, stirring, pellets and equilibrium. CPU reference if off or GPU validation fails.";backend_toggle.toggled.connect(func(on):gpu_enabled=on and gpu_available and gpu_resident_supported);v.add_child(backend_toggle)
 	label(v,"Simulation time",13);speed=slider(v,.25,16.,.25,1.);var speed_l=label(v,"1.00x (real time)",12);speed.value_changed.connect(func(value):speed_l.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
 	var wait_button=button(v,"Wait 10 min (still)",func():wait_remaining=600. if wait_remaining<=0. else 0.;stir_toggle.button_pressed=false;paused=false;pause_button.text="Pause");wait_button.tooltip_text="Advance actual simulated time using larger stable steps after the liquid settles; click again to cancel."
 	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
@@ -252,7 +253,7 @@ func _process(delta:float):
 					var advanced:float=DT*batches
 					accumulator-=advanced;sim_elapsed+=advanced;rate_steps+=advanced;frame_sim+=advanced;count+=batches
 					tick_ms=float(Time.get_ticks_usec()-begin)/1000./batches
-				else:gpu_resident_supported=false;gpu_enabled=false;backend_toggle.set_pressed_no_signal(false);flush_resident(true)
+				else:gpu_resident_supported=false;gpu_enabled=false;flush_resident(true)
 		while not resident_active and accumulator>=DT and count<24 and Time.get_ticks_usec()-begin<8500:
 			var started=Time.get_ticks_usec();step_world(DT,stirring);tick_ms=float(Time.get_ticks_usec()-started)/1000.;accumulator-=DT;sim_elapsed+=DT;rate_steps+=DT;frame_sim+=DT;count+=1
 		stir_bar.rotation.y+=delta*speed.value*stirring*16.
@@ -274,6 +275,7 @@ func update_visuals():
 	inspector_values=["Beaker | bulk aqueous model\nH2O volume %.2f mL\nTotal sulfate %.4f mmol | Na+ %.4f mmol\nMixed pH %.3f (predicted)\nMean T %.3f C | peak %.3f C"%[s[0],s[1],base[0],s[2],s[3],s[4]]]
 	stats_label.text="Vol %.2f mL | sulfate %.4f mmol\nSodium %.4f | solid %.4f mmol\nMixed pH %.3f (pred.)\nT %.3f C | peak %.3f C\nHeat %+.4f J | SD %.5f M"%[s[0],s[1],base[0],base[1],s[2],s[3],s[4],s[6],s[7]]
 	time_label.text="%s | %.2f ms/tick\n2.50 mm cells | Time %.1f s\nActual %.2fx | %d FPS"%[backend_label,tick_ms,s[5],achieved,Engine.get_frames_per_second()]
+	LabShell.report_solver(self,backend_label,"48×40×48 | 2.5 mm | Δt 50 ms",tick_ms,achieved,s[5])
 	if wait_remaining>0.:time_label.text+="\nWaiting: %.0f model s remaining"%wait_remaining
 	var show_btb:bool=mode.selected==4
 	var fields:PackedFloat32Array=world.visual_fields(show_btb)
@@ -348,7 +350,7 @@ func gpu_step(w,dt:float)->bool:
 func step_world(dt:float,stir:float):
 	if gpu_enabled and gpu_resident_supported and absf(dt-DT)<.000001:
 		if resident_batch(1,stir):return
-		gpu_enabled=false;backend_toggle.set_pressed_no_signal(false);flush_resident(true)
+		gpu_enabled=false;flush_resident(true)
 	backend_label="CPU reference"
 	world.step(dt,stir)
 func run_gpu_comparison():
@@ -401,7 +403,7 @@ func flush_resident(release:bool):
 			print("LIQUID_RESIDENT_FALLBACK replay_ticks=",resident_steps)
 			for job in resident_replay:
 				for i in int(job.x):world.step(DT,job.y)
-			release=true;gpu_resident_supported=false;gpu_enabled=false;backend_toggle.set_pressed_no_signal(false);backend_toggle.disabled=true;backend_label="CPU checkpoint fallback"
+			release=true;gpu_resident_supported=false;gpu_enabled=false;backend_label="CPU checkpoint fallback"
 		resident_steps=0;resident_replay.clear()
 	if release:resident_active=false
 func run_resident_comparison(base_case:bool=false):
@@ -452,8 +454,8 @@ func resident_transition_smoke():
 	step_world(DT,0.)
 	step_world(DT,1.);flush_resident(true)
 	ok=ok and world.has_solid() and absf(world.stats()[5]-.6)<.00001
-	gpu_enabled=false;step_world(DT,1.);ok=ok and absf(world.stats()[5]-.65)<.00001
-	gpu_enabled=true;reset_experiment()
+	LabShell.set_compute_backend(false);step_world(DT,1.);ok=ok and absf(world.stats()[5]-.65)<.00001
+	LabShell.set_compute_backend(true);reset_experiment()
 	ok=ok and absf(world.stats()[0]-200.)<.0005 and world.stats()[5]==0.
 	ok=ok and resident_batch(4);flush_resident(true)
 	ok=ok and absf(world.stats()[5]-.2)<.00001 and gpu_resident_supported
@@ -490,3 +492,17 @@ func run_full_gpu_comparison():
 	var ok=err<.0005 and max_fill<.002 and max_conc<.0002 and max_temp<.025 and max_ph<.05 and base_error<.000001 and absf(sa[1]-sb[1])<.000001
 	print("LIQUID_FULL_GPU_PARITY ",ok," CPU_ms=",cpu_ms," GPU_ms=",gpu_ms," volume_error=",err," fill_error=",max_fill," conc_M_error=",max_conc," temp_C_error=",max_temp," pH_error=",max_ph," sodium_mmol_error=",base_error," base_CPU=",base_a," base_GPU=",base_b)
 	get_tree().quit(0 if ok else 2)
+
+func set_compute_backend(want_gpu:bool):
+	if not want_gpu:flush_resident(true)
+	gpu_enabled=want_gpu and gpu_available and gpu_resident_supported
+	if gpu_enabled:backend_label="GPU simulation"
+	else:backend_label="CPU reference" if not want_gpu else "CPU fallback | GPU unavailable"
+	update_visuals()
+
+func capture_solver_overlay():
+	await get_tree().create_timer(1.0).timeout
+	await RenderingServer.frame_post_draw
+	var path=ProjectSettings.globalize_path("user://chemlab-solver-overlay.png")
+	print("SOLVER_OVERLAY_PREVIEW ",path," result=",get_viewport().get_texture().get_image().save_png(path))
+	get_tree().quit(0)

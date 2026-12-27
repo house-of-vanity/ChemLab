@@ -120,3 +120,22 @@ fn virtual_addition_preserves_element_accounting() {
         close(x, y, 1e-9);
     }
 }
+
+
+#[test]
+fn gpu_checkpoint_preserves_stoichiometry_and_rejects_bad_state() {
+    use chemlab_sim::chemistry::aldol::{AldolWorldModel,BaseContext};
+    let mut cpu=AldolWorldModel::default();
+    let mut target=cpu.clone();
+    let atoms=cpu.atoms();
+    for _ in 0..240 {
+        cpu.advance(0.1,BaseContext::from_ui(2,true));
+        assert!(target.apply_gpu_state(&cpu.stats()));
+    }
+    for (a,b) in atoms.into_iter().zip(target.atoms()) {assert!((a-b).abs()<1e-10);}
+    for (a,b) in cpu.amounts.into_iter().zip(target.amounts) {assert!((a-b).abs()<1e-6);}
+    let mut bad=target.stats();bad[0]+=0.01;
+    assert!(!target.apply_gpu_state(&bad));
+    bad=target.stats();bad[5]-=1.;
+    assert!(!target.apply_gpu_state(&bad));
+}

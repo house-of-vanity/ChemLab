@@ -30,3 +30,5 @@ Color now defaults to a spatial indicator reaction: liquid and solid reagent add
 - [Grignard molecular diagram](docs/grignard.md): three vessels and reaction ledger; no calibrated kinetics or phase partition.
 
 - [GPU/CPU compute benchmarks](docs/compute.md): batched conservative aqueous transport at 2.5 mm plus scalar diffusion.
+
+All 12 experiments provide separate CPU-reference and GPU compute backends. F9 or the bottom Solver toggle selects the backend globally; the overlay shows the actual backend (not graphics renderer), solver settings, measured time rate and FPS. See [GPU/CPU validation](docs/compute.md).

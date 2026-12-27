@@ -103,6 +103,32 @@ impl CorrosionModel {
         self.atmosphere = self.initial_atmosphere.clone();
         self.atmosphere.consume(GasComponent::Oxygen, 0.75 * extent);
     }
+    /// GPU cumulative reaction extent in micromoles, preserving the fixed
+    /// first-year reference inventory and the measured-rate boundary.
+    pub fn gpu_state(&self)->[f32;16] {
+        let annual=FIRST_YEAR_REFERENCE_PENETRATION_M*COUPON_AREA_M2*STEEL_DENSITY_KG_M3/FE_KG_MOL;
+        [self.elapsed_s as f32,(self.oxide_mol*1e6) as f32,
+         (self.initial_iron_mol*1e6) as f32,(self.oxygen_initial_mol()*1e6) as f32,
+         (self.initial_moisture_mol*1e6) as f32,(annual*1e6) as f32,YEAR_S as f32,
+         0.,0.,0.,0.,0.,0.,0.,0.,0.]
+    }
+    pub fn accept_gpu_state(&mut self,snapshot:&[f32])->bool {
+        if snapshot.len()!=16 || snapshot.iter().any(|x|!x.is_finite()){return false;}
+        let old=self.gpu_state();
+        let limit=self.initial_iron_mol.min(self.oxygen_initial_mol()/0.75).min(self.initial_moisture_mol/0.5);
+        let extent=snapshot[1] as f64/1e6;
+        if snapshot[0]+2.<old[0] || snapshot[0]>YEAR_S as f32 || extent<0. ||
+           extent>limit+1e-10 || snapshot[1]+1e-4<old[1] ||
+           (snapshot[2]-old[2]).abs()>1e-3 || (snapshot[3]-old[3]).abs()>1e-3 ||
+           (snapshot[4]-old[4]).abs()>1e-3 {return false;}
+        self.elapsed_s=snapshot[0] as f64;
+        self.oxide_mol=extent.min(limit);
+        self.iron_remaining_mol=(self.initial_iron_mol-self.oxide_mol).max(0.);
+        self.moisture_remaining_mol=(self.initial_moisture_mol-0.5*self.oxide_mol).max(0.);
+        self.atmosphere=self.initial_atmosphere.clone();
+        self.atmosphere.consume(GasComponent::Oxygen,0.75*self.oxide_mol);
+        true
+    }
     /// [elapsed seconds, penetration um, iron loss mg, oxygen ppm, CO2 ppm,
     /// ideal total pressure Pa, fixed temp C, proxy oxide mg, O2 mol, Fe mg].
     pub fn stats(&self) -> [f32; 10] {

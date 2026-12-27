@@ -26,6 +26,10 @@ impl AlkylationWorld {
         self.world.advance(dt, catalyst, transfer, condenser);
     }
     #[func]
+    fn accept_compute_snapshot(&mut self, values: PackedFloat32Array, dt:f64)->bool {
+        self.world.accept_compute_snapshot(values.as_slice(),dt)
+    }
+    #[func]
     fn stats(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stats().as_slice())
     }

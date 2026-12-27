@@ -94,3 +94,15 @@ fn invalid_commands_rejected_capacity_and_conservation() {
     close(w.total_salt_kg(), accepted + 0.038, 1e-14);
     close(w.dissolved_kg() + w.solid_kg(), w.total_salt_kg(), 1e-14);
 }
+
+#[test]
+fn gpu_checkpoint_is_conservative_and_transactional(){
+    use chemlab_sim::crystallization::CrystallizationModel;
+let mut model=CrystallizationModel::default();let original=model.stats();
+    let mut invalid=model.gpu_state();invalid[3]=invalid[2]+1.;
+    assert!(!model.accept_gpu_state(&invalid));assert_eq!(model.stats(),original);
+    let mut expected=model.clone();expected.advance(120.);
+    assert!(model.accept_gpu_state(&expected.gpu_state()));
+    assert!((model.dissolved_kg()-expected.dissolved_kg()).abs()<1e-8);
+    assert_eq!(model.total_salt_kg(),expected.total_salt_kg());
+}

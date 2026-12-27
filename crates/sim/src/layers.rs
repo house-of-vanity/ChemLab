@@ -256,6 +256,82 @@ impl LayerModel {
             .flat_map(|(a, p)| [*a as f32, p.cos() as f32, p.sin() as f32])
             .collect()
     }
+    /// Device-resident column layout: two vec4s per layer.
+    /// Amounts are reference mL; agitation and phase are unscaled. The
+    /// first layer stores the sweep parity so a checkpoint can change backend.
+    pub fn gpu_state(&self) -> Vec<f32> {
+        self.slices.iter().enumerate().flat_map(|(i,s)| [
+            s.amounts[0] as f32,s.amounts[1] as f32,s.amounts[2] as f32,
+            self.activity[i] as f32,self.phase[i] as f32,
+            if i==0 {self.sweep_parity as f32} else {0.},0.,0.
+        ]).collect()
+    }
+    /// Temperature-dependent properties and common parameters evaluated once
+    /// when the host changes the temperature; no CPU cell integration.
+    pub fn gpu_constants(&self) -> [f32;18] {
+        let t=self.temp_c;
+        let w=water_liquid_properties(t+273.15).unwrap();
+        let oil=oil_properties(t).unwrap();
+        let a=0.705-0.0017*t;
+        let b=(4.9+0.036*t)*a.powf(2.5);
+        let rw=1000.*(1.-((t-3.98)/615.).abs().powf(1.71));
+        let rg=1273.-0.612*t;
+        let coeff=1.78e-6*t*t-1.82e-4*t+1.41e-2;
+        let ln_mu_w=1.790_f64.ln()+(-1230.-t)*t/(36100.+360.*t);
+        let ln_mu_g=12100_f64.ln()+(-1233.+t)*t/(9900.+70.*t);
+        let diffusion_scale=(t+273.15)/298.15*water_liquid_properties(298.15).unwrap().dynamic_viscosity_pa_s/w.dynamic_viscosity_pa_s;
+        [self.rho_ref[0],self.rho_ref[1],w.density_kg_m3,w.dynamic_viscosity_pa_s,oil.0,oil.1,diffusion_scale,
+         rw,rg,coeff,ln_mu_w,ln_mu_g,a,b,DZ_M,G,EPS,t].map(|x|x as f32)
+    }
+    /// Accept a checkpoint transactionally. Each layer's reference volume and
+    /// each species' global amount are invariants of all three flux mechanisms.
+    /// Check f32 error before repairing roundoff in the host checkpoint only.
+    pub fn apply_gpu_state(&mut self, values:&[f32], elapsed:f64)->bool {
+        if values.len()!=LAYER_COUNT*8 || !elapsed.is_finite() || elapsed<=0. {return false;}
+        if values.iter().any(|q|!q.is_finite()) || !(values[5]==0. || values[5]==1.) {return false;}
+        let expected=self.totals_ml();
+        let mut candidate=self.slices;
+        let mut activity=self.activity;
+        let mut phase=self.phase;
+        let mut raw=[0.;3];
+        for i in 0..LAYER_COUNT {
+            let v=&values[8*i..8*i+8];
+            if v[..3].iter().any(|q|*q<0.) || !(0. ..=1.000001).contains(&v[3]) ||
+                v[4]<0. || v[4]>std::f32::consts::TAU+1e-5 {return false;}
+            let amount=[v[0] as f64,v[1] as f64,v[2] as f64];
+            let volume=amount.iter().sum::<f64>();
+            let old=self.slices[i].total();
+            if (volume-old).abs()>old*5e-5+1e-6 || volume>slice_capacity_ml(i)+1e-3 {return false;}
+            if old>EPS && volume<=EPS {return false;}
+            if old<=EPS && volume>1e-6 {return false;}
+            for j in 0..3 {
+                raw[j]+=amount[j];
+                candidate[i].amounts[j]=if volume>EPS {amount[j]*old/volume} else {0.};
+            }
+            activity[i]=(v[3] as f64).clamp(0.,1.);
+            phase[i]=(v[4] as f64).rem_euclid(std::f64::consts::TAU);
+        }
+        for j in 0..3 {
+            if (raw[j]-expected[j]).abs()>expected[j]*5e-5+1e-6 {return false;}
+        }
+        let mut delta=expected;
+        for c in candidate {for j in 0..3 {delta[j]-=c.amounts[j];}}
+        // Move tiny residuals locally between species without changing a row's
+        // volume. This is validation/checkpoint normalization, not physics.
+        for j in 0..3 {for k in 0..3 {
+            if delta[j]>=0. || delta[k]<=0. {continue;}
+            for c in &mut candidate {
+                let v=(-delta[j]).min(delta[k]).min(c.amounts[j]);
+                if v<=0. {continue;}
+                c.amounts[j]-=v;c.amounts[k]+=v;delta[j]+=v;delta[k]-=v;
+            }
+        }}
+        if delta.iter().any(|q|q.abs()>1e-8) {return false;}
+        self.slices=candidate;self.activity=activity;self.phase=phase;
+        self.sweep_parity=values[5] as usize;
+        self.time_s=(self.time_s+elapsed).min(f32::MAX as f64);
+        true
+    }
     fn advance_stir_field(&mut self, h: f64, stir: f64, oil: (f64, f64)) {
         let old = self.activity;
         for i in 0..LAYER_COUNT {

@@ -1,6 +1,17 @@
 extends Node3D
 ## Virtual molecular diagrams: no process parameters or lab workflow.
 const VIS=preload("res://lab_visuals.gd")
+const GPU_LEDGER=preload("res://gpu_organic_ledger.gd")
+var gpu=GPU_LEDGER.new()
+var gpu_enabled=false
+var gpu_values=PackedFloat32Array()
+var pending_dt=0.
+var tick_ms=0.
+var actual_rate=0.
+var previous_time=0.
+var refresh=0.
+var rate_wall=0.
+
 const BROMIDES=["Bromobenzene | C6H5Br","Bromoethane | C2H5Br","Allyl bromide | C3H5Br"]
 const CARBONYLS=["Acetone | C3H6O","Acetaldehyde | C2H4O","Benzaldehyde | C7H6O"]
 const SOLVENTS=["THF | C4H8O","Diethyl ether | C4H10O","Toluene | C7H8 (catalog)"]
@@ -47,19 +58,76 @@ func _ready():
 	build_scene()
 	build_ui()
 	update_camera()
+	if LabShell.has_signal("compute_backend_changed"):LabShell.connect("compute_backend_changed",set_backend)
+	set_backend(bool(LabShell.get("compute_requested_gpu")))
 	update_state()
+	if "--grignard-gpu-smoke" in OS.get_cmdline_user_args():run_gpu_smoke();return
 	VIS.watch_mode(self,func(_realistic):update_state())
-	if "--grignard-smoke" in OS.get_cmdline_user_args():run_smoke()
+	if "--grignard-smoke" in OS.get_cmdline_user_args():set_backend(false);run_smoke()
 	if "--grignard-preview" in OS.get_cmdline_user_args():
-		world.runtime_step(6.)
+		set_backend(false);world.runtime_step(6.)
 		update_state()
 		capture_preview.call_deferred()
 
 func _process(delta):
-	if playing:
-		world.runtime_step(delta*playback_rate)
+	if playing:advance_runtime(delta*playback_rate)
+	rate_wall+=delta;refresh+=delta
+	if refresh>.05:
+		refresh=0.;update_state()
 		if world.runtime_time()>=6.:playing=false
-		update_state()
+func state_values()->PackedFloat32Array:
+	var values:PackedFloat32Array=world.runtime_inventory()
+	values.append(world.runtime_time());values.append_array(world.runtime_atoms())
+	return values
+func set_backend(use_gpu:bool):
+	if gpu_enabled:flush_compute()
+	gpu.cleanup();gpu_enabled=false;gpu_values=PackedFloat32Array()
+	if use_gpu:
+		gpu_values=state_values()
+		gpu_enabled=gpu.setup(1,gpu_values,world.compute_catalog())
+	report_compute()
+func flush_compute():
+	if not gpu_enabled or pending_dt<=0.:return
+	var result=gpu.readback()
+	if world.accept_compute_snapshot(result,pending_dt):
+		gpu_values=result
+	else:
+		world.runtime_step(pending_dt);gpu.cleanup();gpu_enabled=false;gpu_values=PackedFloat32Array()
+		print("GRIGNARD_GPU_FALLBACK invalid checkpoint")
+	pending_dt=0.
+func advance_runtime(dt:float):
+	var begin=Time.get_ticks_usec()
+	if gpu_enabled:gpu.step(dt);pending_dt+=dt
+	else:world.runtime_step(dt)
+	tick_ms=float(Time.get_ticks_usec()-begin)/1000.
+func report_compute():
+	if LabShell.has_method("report_solver"):
+		LabShell.call("report_solver",self,"GPU" if gpu_enabled else "CPU","40 amounts / 7 formal endpoints | f32" if gpu_enabled else "40 amounts / 7 formal endpoints | f64",tick_ms,actual_rate,float(world.runtime_time()))
+func run_gpu_smoke():
+	set_backend(false);world.reset()
+	var reference=ClassDB.instantiate("GrignardWorld")
+	set_backend(true)
+	if not gpu_enabled:print("GRIGNARD_GPU_UNAVAILABLE");get_tree().quit(2);return
+	var maxerr=0.
+	for i in 180:
+		advance_runtime(.037);reference.runtime_step(.037)
+		if i%10==9:flush_compute()
+		if not gpu_enabled:break
+	var expected:PackedFloat32Array=reference.runtime_inventory()
+	var actual:PackedFloat32Array=gpu_values.slice(0,40)
+	for i in mini(expected.size(),actual.size()):maxerr=maxf(maxerr,absf(expected[i]-actual[i]))
+	var ok=gpu_enabled and maxerr<.0002 and absf(world.runtime_time()-reference.runtime_time())<.00002
+	# Switch from a nonterminal state, not just at the final endpoint.
+	set_backend(false);world.reset();reference.reset();set_backend(true)
+	advance_runtime(1.37);reference.runtime_step(1.37);set_backend(false)
+	advance_runtime(.31);reference.runtime_step(.31);set_backend(true)
+	advance_runtime(.29);reference.runtime_step(.29);flush_compute()
+	expected=reference.runtime_inventory();actual=gpu_values.slice(0,40)
+	for i in mini(expected.size(),actual.size()):maxerr=maxf(maxerr,absf(expected[i]-actual[i]))
+	ok=ok and gpu_enabled and actual.size()==40 and maxerr<.0002 and absf(world.runtime_time()-reference.runtime_time())<.00002
+	print("GRIGNARD_GPU_PARITY ",ok," max_error=",maxerr)
+	get_tree().quit(0 if ok else 2)
+func _exit_tree():gpu.cleanup()
 
 func mat(color:Color,roughness:float=.4)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=color;m.roughness=roughness;return m
@@ -143,25 +211,32 @@ No calibrated phase equilibrium, density or kinetic model.",12,Color("91a6b9"))
 
 func update_selection():
 	if world==null or bromide==null or carbonyl==null or solvent==null:return
-	world.select(bromide.selected,carbonyl.selected,solvent.selected)
+	flush_compute()
+	if world.select(bromide.selected,carbonyl.selected,solvent.selected) and gpu_enabled:set_backend(true)
 	update_state()
 func reset_diagram():
 	var bs=bromide.selected;var cs=carbonyl.selected;var ss=solvent.selected
-	playing=false;world.reset();world.select(bs,cs,ss);update_state()
+	var want_gpu=gpu_enabled
+	playing=false;gpu.cleanup();gpu_enabled=false;pending_dt=0.;gpu_values=PackedFloat32Array()
+	world.reset();world.select(bs,cs,ss);previous_time=0.;actual_rate=0.
+	set_backend(want_gpu);update_state()
 func update_state():
+	flush_compute()
 	var t:float=world.runtime_time()
+	if rate_wall>0.:actual_rate=maxf(0.,(t-previous_time)/rate_wall)
+	previous_time=t;rate_wall=0.;report_compute()
 	var stage:int=mini(6,floori(t))
 	board.text=world.board()
 	status.text="%s  |  %.0f%%"%[STAGES[stage],t/6.*100.]
 	explanation.text=EXPLANATIONS[stage]
 	product.text=world.product()
-	var ledger:PackedFloat32Array=world.runtime_atoms()
+	var ledger:PackedFloat32Array=gpu_values.slice(41,47) if gpu_enabled else world.runtime_atoms()
 	atoms.text="Conserved atom equivalents\nC %.2f  H %.2f  O %.2f\nMg %.2f  Br %.2f  I %.2f"%[ledger[0],ledger[1],ledger[2],ledger[3],ledger[4],ledger[5]]
 	bromide.disabled=t>0. or playing;carbonyl.disabled=bromide.disabled;solvent.disabled=bromide.disabled
 	progress.value=t
 	next_button.disabled=stage==6
 	next_button.text="Finished" if stage==6 else ("Pause" if playing else "Play")
-	var q:PackedFloat32Array=world.runtime_inventory()
+	var q:PackedFloat32Array=gpu_values.slice(0,40) if gpu_enabled else world.runtime_inventory()
 	var lines:Array[String]=[]
 	for i in 3:
 		var displayed:float=0.

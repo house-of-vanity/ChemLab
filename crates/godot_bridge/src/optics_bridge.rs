@@ -55,6 +55,14 @@ impl OpticalWorld {
         self.path_cm = value;
         true
     }
+    #[func]
+    fn gpu_inputs(&self)->PackedFloat32Array {
+        let r=BTB_ABSORPTION_REFERENCE;
+        let eps=|i:usize|r[i].epsilon_m2_mol(BROMOTHYMOL_BLUE_MOLAR_MASS_KG_MOL).unwrap() as f32;
+        PackedFloat32Array::from([self.ph as f32,self.concentration_umol_l as f32,self.path_cm as f32,
+            chemlab_sim::optics::BROMOTHYMOL_BLUE_PKA as f32,eps(0),eps(1),
+            r[0].ph as f32,r[1].ph as f32,r[0].wavelength_nm as f32,r[1].wavelength_nm as f32,0.,0.].as_slice())
+    }
     /// Fixed reference measurements are at different pH conditions, not an
     /// arbitrary-slider-pH spectrum. UI should label them accordingly.
     #[func]

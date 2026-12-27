@@ -1,5 +1,7 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
+const REACTION_GPU=preload("res://gpu_lumped_reactions.gd")
+var gpu=REACTION_GPU.new()
 # Symbolic cross-aldol pathway with conserved virtual inventories.
 const SPECIES = ["Benzaldehyde", "Acetone", "Benzalacetone", "Dibenzalacetone", "Water"]
 const FORMULAS = ["C7H6O", "C3H6O", "C10H10O", "C17H14O", "H2O"]
@@ -36,15 +38,21 @@ func _ready():
 		get_tree().quit(1)
 		return
 	world = ClassDB.instantiate("AldolWorld")
+	gpu.setup(1,world)
+	gpu.switch_backend(LabShell.compute_requested_gpu,world)
+	LabShell.compute_backend_changed.connect(set_compute_backend)
 	build_scene()
 	build_ui()
 	update_camera()
 	update_readings()
 	var args = OS.get_cmdline_user_args()
-	if "--aldol-smoke" in args:
+	if "--aldol-gpu-smoke" in args:
+		run_gpu_smoke()
+	elif "--aldol-smoke" in args:
+		gpu.switch_backend(false,world)
 		run_smoke()
 	elif "--aldol-preview" in args:
-		world.advance(3.,2,true)
+		gpu.advance(world,3.,2,true)
 		update_readings()
 		capture_preview.call_deferred()
 
@@ -212,13 +220,15 @@ func build_ui():
 	var layer=CanvasLayer.new();layer.layer=12;add_child(layer);hover=PanelContainer.new();hover.mouse_filter=Control.MOUSE_FILTER_IGNORE;hover.add_theme_stylebox_override("panel",LabShell.panel_style(8.));layer.add_child(hover);hover_label=label(hover,"",12);hover.hide()
 
 func reset_experiment(i:int):
-	world.reset(i);paused=true;pause_button.text="Play";feedback.text="Mixture reset.";update_readings()
+	gpu.checkpoint(world)
+	world.reset(i);gpu.after_input(world);paused=true;pause_button.text="Play";feedback.text="Mixture reset.";update_readings()
 func toggle_pause():
 	paused=not paused;pause_button.text="Play" if paused else "Pause"
 func add_species(i:int):
-	var accepted:float=world.add_species(i,amount.value);feedback.text="Added %.2f %s"%[accepted,SPECIES[i]] if accepted>0. else "Vessel at model capacity.";update_readings()
+	gpu.checkpoint(world)
+	var accepted:float=world.add_species(i,amount.value);gpu.after_input(world);feedback.text="Added %.2f %s"%[accepted,SPECIES[i]] if accepted>0. else "Vessel at model capacity.";update_readings()
 func advance(dt:float):
-	world.advance(dt,base_kind.selected,compatible.button_pressed)
+	gpu.advance(world,dt,base_kind.selected,compatible.button_pressed)
 
 func update_camera():
 	var pivot = Vector3(0., 1.45, 0.)
@@ -245,8 +255,10 @@ func _process(delta:float):
 	if display_refresh>.10:display_refresh=0.;update_readings()
 	update_hover()
 func update_readings():
+	gpu.checkpoint(world)
 	last_stats=world.stats()
 	if last_stats.size()!=8:return
+	LabShell.report_solver(self,gpu.actual(),"1 vessel | 5 species | virtual",gpu.last_ms,0. if paused else speed.value,last_stats[5])
 	var total=0.
 	for i in 5:total+=last_stats[i]
 	var tint=Color(0.,0.,0.,1.)
@@ -278,3 +290,38 @@ func run_smoke():
 	print("ALDOL_SMOKE ",ok," blocked=",blocked," mono=",first," both=",both);get_tree().quit(0 if ok else 2)
 func capture_preview():
 	await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-aldol-preview.png");var result=get_viewport().get_texture().get_image().save_png(path);print("ALDOL_PREVIEW ",path," error=",result);get_tree().quit(0 if result==OK else 2)
+
+
+func set_compute_backend(want:bool):
+	gpu.switch_backend(want,world)
+	update_readings()
+
+func _exit_tree():
+	gpu.cleanup()
+
+func run_gpu_smoke():
+	if not gpu.available:
+		print("ALDOL_GPU_SMOKE unavailable");get_tree().quit(2);return
+	var cpu=ClassDB.instantiate("AldolWorld")
+	var ok=true
+	for i in [0,1,2,3]:
+		world.reset(i);cpu.reset(i);gpu.switch_backend(true,world);gpu.after_input(world)
+		for j in 240:
+			var kind:int=0 if j<10 else 2
+			var gate:bool=j>=20
+			gpu.advance(world,.1,kind,gate);cpu.advance(.1,kind,gate)
+			if j%8==7:ok=gpu.checkpoint(world) and ok
+		gpu.checkpoint(world)
+		var a:PackedFloat32Array=world.gpu_state();var b:PackedFloat32Array=cpu.gpu_state()
+		for q in 8:ok=ok and absf(a[q]-b[q])<.001
+		gpu.switch_backend(false,world)
+		world.add_species(0,.25);cpu.add_species(0,.25)
+		world.advance(.5,2,true);cpu.advance(.5,2,true)
+		gpu.switch_backend(true,world)
+		for j in 16:gpu.advance(world,.1,2,true);cpu.advance(.1,2,true)
+		ok=gpu.checkpoint(world) and ok
+		a=world.gpu_state();b=cpu.gpu_state()
+		for q in 8:ok=ok and absf(a[q]-b[q])<.001
+		gpu.switch_backend(false,world)
+	print("ALDOL_GPU_SMOKE ",ok," uploads=",gpu.uploads," readbacks=",gpu.readbacks)
+	get_tree().quit(0 if ok else 2)

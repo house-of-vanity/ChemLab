@@ -41,6 +41,18 @@ impl LayerWorld {
         self.world.advance(dt, stir);
     }
     #[func]
+    fn gpu_state(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.gpu_state().as_slice())
+    }
+    #[func]
+    fn gpu_constants(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.gpu_constants().as_slice())
+    }
+    #[func]
+    fn apply_gpu_state(&mut self, state: PackedFloat32Array, elapsed: f64) -> bool {
+        self.world.apply_gpu_state(state.as_slice(), elapsed)
+    }
+    #[func]
     fn stir_fields(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stir_fields().as_slice())
     }

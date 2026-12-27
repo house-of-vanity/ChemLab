@@ -54,6 +54,14 @@ impl GrignardWorld {
         )
     }
     #[func]
+    fn compute_catalog(&self)->PackedFloat32Array {
+        PackedFloat32Array::from(self.runtime.compute_catalog().as_slice())
+    }
+    #[func]
+    fn accept_compute_snapshot(&mut self, values:PackedFloat32Array,dt:f64)->bool {
+        self.runtime.accept_compute_snapshot(values.as_slice(),dt)
+    }
+    #[func]
     fn runtime_step(&mut self, dt:f32) { self.runtime.advance(dt as f64); }
     #[func]
     fn runtime_time(&self)->f32 { self.runtime.time as f32 }

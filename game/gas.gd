@@ -9,7 +9,11 @@ const ORIGIN=Vector3(0,.25,0)
 const SPATIAL_PROBE=preload("res://spatial_probe.gd")
 const GPU_DIFFUSION=preload("res://gpu_diffusion.gd")
 var gpu=GPU_DIFFUSION.new()
-var gpu_min_batch=999
+var gpu_enabled=false
+var pending_ticks=0
+var stencil_count=0
+var stencil_coefficient=0.
+var gpu_failure=false
 var gpu_batches=0
 var last_backend="CPU reference"
 const GAS_SHADER=preload("res://shaders/gas_volume.gdshader")
@@ -37,16 +41,20 @@ var rate=0.
 func _ready():
 	if not ClassDB.class_exists("GasWorld"):push_error("GasWorld missing");get_tree().quit(1);return
 	world=ClassDB.instantiate("GasWorld");build_scene();build_ui();build_inspector();inspector_bounds=[AABB(ORIGIN+Vector3(-2.4,0,-2.4),Vector3(4.8,4.,4.8))];update_camera();update_visuals()
-	if "--gas-smoke" not in OS.get_cmdline_user_args():
-		if gpu.setup(Vector3i(NX,NY,NZ),world.active_mask()):calibrate_gpu()
-	if "--gpu-diffusion-smoke" in OS.get_cmdline_user_args():
-		print("GPU_DIFFUSION_GATE ",gpu_min_batch)
-		get_tree().quit(0 if gpu.available and parity_gpu() and masked_gpu_test() else 2)
-	if "--gas-smoke" in OS.get_cmdline_user_args():
+	var args=OS.get_cmdline_user_args()
+	var plan:PackedFloat32Array=world.diffusion_plan(DT)
+	stencil_count=int(plan[0]);stencil_coefficient=plan[1]
+	LabShell.compute_backend_changed.connect(set_backend)
+	if "--gas-smoke" in args:
 		for i in 1000:world.step(DT)
-		var s:PackedFloat32Array=world.stats();print("GAS_SMOKE_OK stats=",s);get_tree().quit(0 if s[0]>0. and s[1]<5. else 2)
-	if "--gpu-play-smoke" in OS.get_cmdline_user_args():speed.value=64.;gpu_play_smoke.call_deferred()
-	if "--gas-preview" in OS.get_cmdline_user_args():speed.value=12.;capture_preview.call_deferred()
+		var s:PackedFloat32Array=world.stats();print("GAS_SMOKE_OK stats=",s);get_tree().quit(0 if s[0]>0. and s[1]<5. else 2);return
+	if "--gpu-diffusion-smoke" in args:
+		var ok=parity_gpu() and masked_gpu_test()
+		print("GPU_DIFFUSION_GATE ",ok)
+		get_tree().quit(0 if ok else 2);return
+	set_backend(LabShell.compute_requested_gpu or "--gpu-play-smoke" in args)
+	if "--gpu-play-smoke" in args:speed.value=64.;gpu_play_smoke.call_deferred()
+	if "--gas-preview" in args:speed.value=12.;capture_preview.call_deferred()
 func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func box(size:Vector3,p:Vector3,m:Material)->MeshInstance3D:
@@ -87,7 +95,7 @@ func build_ui():
 	label(v,"Green to yellow = virtual concentration",12,Color("addb8d"));label(v,"Actual ammonia vapor is colorless.",12)
 	label(v,"Live damp red litmus indicator",14,Color("f3c1c6"));label(v,"Drag strip | Wheel: depth | Shift-drag: vertical",11);readings.add_child(HSeparator.new());reading_label=label(readings,"",13,Color("dae4ef"));button(v,"Reset indicator",func():probe.reset())
 	v.add_child(HSeparator.new());label(v,"Simulation time",13);speed=HSlider.new();speed.min_value=1.;speed.max_value=64.;speed.step=1.;speed.value=1.;speed.custom_minimum_size=Vector2(250,24);v.add_child(speed);var speed_l=label(v,"1x (real time)",12);speed.value_changed.connect(func(n):speed_l.text="%.0fx"%n)
-	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",func():world.reset();probe.reset();accumulator=0.;update_visuals())
+	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"1x",func():speed.value=1.);button(row,"Reset experiment",reset_experiment)
 	overlay.tooltip_text="Color overlay represents the modeled NH3 concentration, not visible gas color."
 	speed.tooltip_text="Target simulation-time multiplier. The actual achieved rate can be lower."
 	reading_label.mouse_filter=Control.MOUSE_FILTER_PASS;reading_label.tooltip_text="Local virtual probe concentration and qualitative indicator response; no exposure calibration."
@@ -105,35 +113,84 @@ func _process(delta:float):
 	if world==null:return
 	rate_window+=delta
 	if not paused:
-		accumulator=minf(accumulator+delta*speed.value,3.);var count=0;var begin=Time.get_ticks_usec()
-		var batch:int=mini(20,floori(accumulator/DT))
-		# A short accumulation window lets high speed use the measured GPU batch.
-		var wait_batch:bool=gpu_min_batch<999 and speed.value>=gpu_min_batch*DT/.025 and batch<gpu_min_batch
-		if batch>=gpu_min_batch:
-			var start=Time.get_ticks_usec()
-			var dt:float=batch*DT
-			if gpu_step(world,dt):
-				gpu_batches+=1;last_backend="GPU diffusion";accumulator-=dt;frame_sim+=dt;rate_sim+=dt;count+=batch
-				tick_ms=float(Time.get_ticks_usec()-start)/1000./batch
+		accumulator=minf(accumulator+delta*speed.value,3.)
+		var batch:int=mini(64,floori(accumulator/DT))
+		var count=0;var begin=Time.get_ticks_usec()
+		if gpu_enabled and batch>0:
+			# Group complete fixed CPU-equivalent ticks into one compute list.
+			# No field upload/download at the physics-tick boundary.
+			if gpu.advance(stencil_coefficient,stencil_count*batch):
+				pending_ticks+=batch;gpu_batches+=1;count=batch
+				var dt:float=batch*DT
+				accumulator-=dt;rate_sim+=dt;frame_sim+=dt
+				tick_ms=float(Time.get_ticks_usec()-begin)/1000./batch
+				if pending_ticks>=128:commit_gpu_checkpoint()
 			else:
-				gpu_min_batch=999;last_backend="CPU fallback"
-		while not wait_batch and accumulator>=DT and count<64 and Time.get_ticks_usec()-begin<8000:
-			last_backend="CPU reference";var start=Time.get_ticks_usec();world.step(DT);tick_ms=float(Time.get_ticks_usec()-start)/1000.;accumulator-=DT;frame_sim+=DT;rate_sim+=DT;count+=1
+				restore_cpu_checkpoint()
+		while not gpu_enabled and accumulator>=DT and count<64 and Time.get_ticks_usec()-begin<8000:
+			var start=Time.get_ticks_usec();world.step(DT);tick_ms=float(Time.get_ticks_usec()-start)/1000.
+			accumulator-=DT;frame_sim+=DT;rate_sim+=DT;count+=1
 	if rate_window>.5:rate=rate_sim/rate_window;rate_sim=0.;rate_window=0.
 	refresh+=delta
 	if refresh>.1:refresh=0.;update_visuals()
-	probe.refresh_samples(frame_sim);frame_sim=0.;reading_label.text=probe.summary()
+	# GPU-side time is paired with its validated display checkpoint rather
+	# than repeatedly integrating against stale CPU concentrations.
+	if not gpu_enabled or pending_ticks==0:
+		probe.refresh_samples(frame_sim);frame_sim=0.
+	else:
+		probe.refresh_samples(0.)
+	reading_label.text=probe.summary()
 	update_inspector()
+
+func restore_cpu_checkpoint():
+	# Nothing is lost if validation or dispatch fails: the CPU still owns
+	# the previous accepted display checkpoint, plus the exact pending tick count.
+	for i in pending_ticks:world.step(DT)
+	pending_ticks=0;gpu_enabled=false;gpu_failure=true;last_backend="CPU fallback"
+	gpu.cleanup()
+
+func commit_gpu_checkpoint()->bool:
+	if not gpu_enabled or pending_ticks==0:return true
+	var values=gpu.snapshot()
+	if not world.apply_scalar_ppm(values,DT*pending_ticks):
+		restore_cpu_checkpoint()
+		return false
+	pending_ticks=0
+	return true
+
+func set_backend(want_gpu:bool):
+	if not want_gpu:
+		commit_gpu_checkpoint()
+		gpu_enabled=false;last_backend="CPU reference";gpu_failure=false
+	elif not gpu_enabled:
+		gpu_failure=false
+		if not gpu.available and not gpu.setup(Vector3i(NX,NY,NZ),world.active_mask()):
+			gpu_failure=true;last_backend="CPU fallback (GPU unavailable)"
+		elif not gpu.upload(world.scalar_ppm()):
+			restore_cpu_checkpoint()
+		else:
+			pending_ticks=0;gpu_enabled=true;last_backend="GPU resident diffusion"
+	update_visuals()
+
+func reset_experiment():
+	# Reset is explicit; discard pending old-state ticks and initialize the
+	# selected backend from the exact fixed sealed reference state.
+	pending_ticks=0;world.reset();probe.reset();accumulator=0.;frame_sim=0.;rate_sim=0.;rate=0.
+	if gpu_enabled and not gpu.upload(world.scalar_ppm()):restore_cpu_checkpoint()
+	update_visuals()
+
 func update_visuals():
+	commit_gpu_checkpoint()
 	var s:PackedFloat32Array=world.stats();if s.size()<4:return
 	inspector_values=["Sealed chamber | NH3 in air\nMean %.4f ppm | peak %.4f ppm\nNH3 total %.3f nmol\nReference temperature 25 C"%[s[0],s[1],s[3]*1e9]]
 	stats_label.text="Mean  %.4f ppm | Peak %.4f ppm\nGas amount %.3f nmol\nTime %.2f s"%[s[0],s[1],s[3]*1e9,s[2]]
 	status_label.text="%s | %.3f ms/tick\nActual %.1fx | %d FPS"%[last_backend,tick_ms,rate,Engine.get_frames_per_second()]
-	var f:PackedFloat32Array=world.fields();if f.size()!=NX*NY*NZ*4:return
-	var slice=PackedFloat32Array();slice.resize(NX*NY);var images:Array[Image]=[]
+	LabShell.report_solver(self,last_backend,"%dx%dx%d | 5 mm | dt %.2f s"%[NX,NY,NZ,DT],tick_ms,rate,s[2])
+	var f:PackedFloat32Array=world.scalar_ppm();if f.size()!=NX*NY*NZ:return
+	var images:Array[Image]=[]
 	for z in NZ:
-		for i in NX*NY:var off=4*(i+z*NX*NY);slice[i]=f[off+1] if f[off]>.5 else 0.
-		images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,slice.to_byte_array()))
+		var off=z*NX*NY
+		images.append(Image.create_from_data(NX,NY,false,Image.FORMAT_RF,f.slice(off,off+NX*NY).to_byte_array()))
 	density.update(images)
 func capture_preview():
 	await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-gas-preview.png");print("GAS_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path));get_tree().quit(0)
@@ -170,43 +227,34 @@ func update_inspector():
 	var dims=vp.get_visible_rect().size
 	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))
 
-func gpu_step(w,dt:float)->bool:
-	var plan:PackedFloat32Array=w.diffusion_plan(dt)
-	if plan.size()!=3:return false
-	var values:PackedFloat32Array=gpu.solve(w.scalar_ppm(),plan[1],int(plan[0]))
-	return w.apply_scalar_ppm(values,plan[2])
-
 func parity_gpu()->bool:
 	var cpu=ClassDB.instantiate("GasWorld")
 	var device=ClassDB.instantiate("GasWorld")
-	for j in 4:
-		cpu.step(.8)
-		if not gpu_step(device,.8):return false
+	var kernel=GPU_DIFFUSION.new()
+	if not kernel.setup(Vector3i(NX,NY,NZ),device.active_mask()):return false
+	if not kernel.upload(device.scalar_ppm()):kernel.cleanup();return false
+	var plan:PackedFloat32Array=cpu.diffusion_plan(DT)
+	# Exercise odd/even buffers and more than one dispatch without an upload.
+	for batch in [1,3,7,9,23,17,40]:
+		for t in batch:cpu.step(DT)
+		if not kernel.advance(plan[1],int(plan[0])*batch):kernel.cleanup();return false
+	var values=kernel.snapshot()
+	var uploads:int=kernel.uploads
+	var readbacks:int=kernel.readbacks
+	kernel.cleanup()
+	if not device.apply_scalar_ppm(values,DT*100.):return false
 	var a:PackedFloat32Array=cpu.scalar_ppm()
 	var b:PackedFloat32Array=device.scalar_ppm()
 	var err=0.
 	for i in a.size():err=maxf(err,absf(a[i]-b[i]))
-	print("GPU_DIFFUSION_PARITY max_ppm=",err," mass_CPU=",cpu.stats()[3]," mass_GPU=",device.stats()[3])
+	print("GPU_RESIDENT_DIFFUSION_PARITY max_ppm=",err," mass_CPU=",cpu.stats()[3]," mass_GPU=",device.stats()[3]," uploads=",uploads," readbacks=",readbacks)
+	if err>=.00002 or uploads!=1 or readbacks!=1 or absf(cpu.stats()[2]-device.stats()[2])>.00001:return false
+	# The accepted checkpoint must be a complete state from which CPU resumes.
+	for i in 10:cpu.step(DT);device.step(DT)
+	a=cpu.scalar_ppm();b=device.scalar_ppm()
+	err=0.
+	for i in a.size():err=maxf(err,absf(a[i]-b[i]))
 	return err<.00002
-
-func calibrate_gpu():
-	if not parity_gpu():gpu.cleanup();return
-	# Measure full upload, dispatch, readback and validated CPU application.
-	# Warm-up happened in parity_gpu; select GPU only for actual speedup.
-	for ticks in [1,4,8,16,20]:
-		var cpu=ClassDB.instantiate("GasWorld")
-		var device=ClassDB.instantiate("GasWorld")
-		var dt:float=ticks*DT
-		var start=Time.get_ticks_usec()
-		for j in 8:cpu.step(dt)
-		var cpu_us:float=float(Time.get_ticks_usec()-start)/8.
-		start=Time.get_ticks_usec()
-		for j in 8:
-			if not gpu_step(device,dt):gpu.cleanup();return
-		var gpu_us:float=float(Time.get_ticks_usec()-start)/8.
-		print("GPU_DIFFUSION_BENCH ticks=",ticks," cpu_us=",cpu_us," gpu_us=",gpu_us)
-		if gpu_min_batch==999 and gpu_us*1.10<cpu_us:gpu_min_batch=ticks
-	print("GPU_DIFFUSION_AUTO threshold=",gpu_min_batch)
 
 func _exit_tree():gpu.cleanup()
 
@@ -234,5 +282,18 @@ func masked_gpu_test()->bool:
 
 func gpu_play_smoke():
 	await get_tree().create_timer(2.).timeout
-	print("GPU_LIVE_BATCHES ",gpu_batches," simulated_s=",world.stats()[2]," actual_rate=",rate)
-	get_tree().quit(0 if gpu_batches>0 else 2)
+	var was_gpu=gpu_enabled
+	commit_gpu_checkpoint()
+	var before:PackedFloat32Array=world.stats()
+	var dispatches=gpu_batches
+	var uploads:int=gpu.uploads
+	var readbacks:int=gpu.readbacks
+	set_backend(false)
+	var cpu_state:PackedFloat32Array=world.stats()
+	world.step(DT)
+	var next:PackedFloat32Array=world.stats()
+	set_backend(true)
+	var switched_gpu=gpu_enabled
+	var same_state=world.stats()==next
+	print("GPU_LIVE_BATCHES ",dispatches," simulated_s=",before[2]," actual_rate=",rate," uploads=",uploads," readbacks=",readbacks," switch_ok=",same_state and switched_gpu)
+	get_tree().quit(0 if was_gpu and dispatches>0 and uploads==1 and before==cpu_state and absf(next[2]-before[2]-DT)<.0001 and same_state and switched_gpu else 2)

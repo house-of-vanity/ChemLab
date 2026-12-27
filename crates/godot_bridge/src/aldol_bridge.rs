@@ -34,6 +34,18 @@ impl AldolWorld {
             .advance(dt, BaseContext::from_ui(base_kind, compatible));
     }
     #[func]
+    fn gpu_state(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.stats().as_slice())
+    }
+    #[func]
+    fn apply_gpu_state(&mut self, values: PackedFloat32Array) -> bool {
+        self.world.apply_gpu_state(values.as_slice())
+    }
+    #[func]
+    fn gpu_constants(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(AldolWorldModel::gpu_constants().as_slice())
+    }
+    #[func]
     fn stats(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stats().as_slice())
     }

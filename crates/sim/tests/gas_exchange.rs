@@ -164,3 +164,15 @@ fn exact_long_step_matches_many_short_steps_and_invalid_time_is_ignored() {
         1e-12,
     );
 }
+
+#[test]
+fn gpu_checkpoint_is_conservative_and_transactional(){
+    use chemlab_sim::gas_exchange::GasExchange;
+let mut model=GasExchange::default();let original=model.stats();
+    let mut invalid=model.gpu_state();invalid[2]+=1.;
+    assert!(!model.accept_gpu_state(&invalid));assert_eq!(model.stats(),original);
+    let mut expected=model.clone();expected.advance(120.);
+    assert!(model.accept_gpu_state(&expected.gpu_state()));
+    assert!((model.dissolved_co2_mol()-expected.dissolved_co2_mol()).abs()<1e-10);
+    assert!((model.total_co2_mol()-expected.total_co2_mol()).abs()<1e-16);
+}

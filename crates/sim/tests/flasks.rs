@@ -296,3 +296,38 @@ fn pair_heating_cooling_at_real_time_ticks_and_cpu_staged_backend_conserve_budge
     assert_eq!(a.receiver.packed(), b.receiver.packed());
     assert_eq!(a.tube.stats(), b.tube.stats());
 }
+
+
+#[test]
+fn gpu_checkpoint_is_transactional_and_boundary_meter_is_incremental() {
+    let mut device=FlaskPair::new();
+    let mut reference=device.clone();
+    let initial=device.gpu_snapshot();
+    let initial_totals=pair_totals(&device);
+    assert_eq!(device.gpu_face_mask(),(1<<25)-1);
+    assert!(device.tube.set_face_open(12,false));
+    assert_eq!(device.gpu_face_mask(),((1<<25)-1)&!(1<<12));
+    assert!(device.tube.set_face_open(12,true));
+    let mut bad=initial.clone();
+    bad[0]=0.1; // solid cell, impossible amount
+    assert!(!device.apply_gpu_checkpoint(&bad,0.05,0.));
+    assert_eq!(pair_totals(&device).mass(),initial_totals.mass());
+    let wet=initial.chunks_exact(8).position(|p|p[0]>0.).unwrap();
+    bad=initial.clone();bad[wet*8+2]+=1.; // unmetered added energy
+    assert!(!device.apply_gpu_checkpoint(&bad,0.05,0.));
+    assert_eq!(device.source.elapsed,0.);
+    for _ in 0..2 {
+        reference.step_cpu(0.05,1000.,1.);
+        let mut checkpoint=reference.gpu_snapshot();
+        let receiver=reference.receiver.cells.iter().enumerate().find(|(i,_)|reference.receiver.is_active(*i)).unwrap().0;
+        checkpoint[wet*8+4]=reference.source.external_energy as f32;
+        checkpoint[(N+receiver)*8+4]=reference.receiver.external_energy as f32;
+        checkpoint[(2*N)*8+4]=reference.tube.external_energy as f32;
+        assert!(device.apply_gpu_checkpoint(&checkpoint,0.05,reference.transfer_rate));
+        assert_eq!(device.source.packed(),reference.source.packed());
+        assert_eq!(device.receiver.packed(),reference.receiver.packed());
+        assert_eq!(device.tube.stats(),reference.tube.stats());
+        close("GPU checkpoint meter",device.source.external_energy,reference.source.external_energy,1e-5,0.);
+        assert_budget(initial_totals,pair_totals(&device),ENERGY_ABS_J,0.);
+    }
+}

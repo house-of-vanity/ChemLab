@@ -33,6 +33,14 @@ impl ExchangeWorld {
         self.world.advance(dt);
     }
     #[func]
+    fn gpu_state(&self)->PackedFloat32Array {
+        PackedFloat32Array::from(self.world.gpu_state().as_slice())
+    }
+    #[func]
+    fn accept_gpu_state(&mut self,state:PackedFloat32Array)->bool {
+        self.world.accept_gpu_state(state.as_slice())
+    }
+    #[func]
     fn stats(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stats().as_slice())
     }

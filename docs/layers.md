@@ -13,3 +13,31 @@ Physical flask radius 0.06 m; cell interface heights are equally spaced. Render 
 - Fixed-volume conservative reference parcels: reference mL are pure volumes at 25 C, hence mass conserved with fixed species reference densities. Local aqueous density includes evaluated contraction in the property correlation, but physical geometrical contraction/expansion is not modeled. Model starts as three distinct layers, not a three-phase equilibrium; diffusion only mixes the aqueous species. Aqueous density inversions overturn by exchange of whole parcels, not sorting molecular species. Oil rises only by exchanging volume with aqueous liquid above. No artificial reverse segregation of water/glycerol.
 - Low Reynolds transport scale: rigid-sphere Stokes terminal velocity (2/9)g Delta-rho r^2 / mu with assumed radius 0.15 mm and Re <= 0.5. This is an effective mobility scale, not a prediction of droplet-size distribution, coalescence, emulsification, actual settling time or turbulent CFD. The bottom stirrer now drives an upstream, local activity field with viscosity-dependent mobility and damping. Activity is transported from the previous neighboring layer; pairwise exchange is conservative, red/black, and equal-volume. Under fixed virtual drive, high viscosity suppresses the upper active region. This is a reduced-order closure, not measured impeller hydraulics or a vector velocity field. Experimental evidence of isolated zones in viscous Newtonian stirred tanks: https://www.sciencedirect.com/science/article/abs/pii/S0009250903005451 and https://www.jstage.jst.go.jp/article/jcej/34/5/34_5_574/_article . The qualitative trend is supported, not quantitative calibration to this flask. Density overturning and molecular diffusion remain active even outside the stir field. The visual flow overlay is calculated local activity and phase, not literal fluid trajectory. The game clock is useful for comparison but kinetics are not experimentally calibrated.
 - The color visualization describes volume-averaged composition; no molecule/particle dynamics. Mixed-cell effective viscosity is a logarithmic phase-weighted diagnostic only (not emulsion rheology), local aqueous viscosity used by transport. The aqueous mixing index uses normalized composition variance and oil separation index uses vertical inversion pairs; these are diagnostic quantities, not physical kinetic constants.
+
+
+## GPU backend
+
+The Viscosity scene accepts the global CPU/GPU solver preference. The GPU
+backend stores all 40 layer inventories, stirring activity, rotation phase
+and sweep parity in one persistent device buffer. The same ordered reduced
+model is used: propagation from the prior agitation state, red/black equal
+parcel exchange, alternating face sweep, low-Reynolds settling, and molecular
+diffusion. One GPU invocation owns the column; ordered dependencies preclude
+a parallel face pass without changing the existing discretization. This small
+model therefore does not promise a GPU speedup. It does avoid host simulation
+between ticks.
+
+The temperature-dependent reference constants are evaluated at input time on
+the CPU; the GPU evaluates local mixture density, viscosity and flux functions.
+The stable small-argument exponential difference prevents Fick transport from
+rounding to zero in float32. At display refresh or an input/backend transition,
+the CPU checks each slice volume, total species inventories, agitation and
+phase; only roundoff-sized residuals are repaired in the host checkpoint
+without changing slice volumes. Failed checkpoints replay the pending ticks
+on the CPU reference and show explicit fallback. The host checkpoint is not
+uploaded between normal GPU ticks.
+
+GPU parity/switch integration entrypoint:
+`res://layers.tscn -- --layers-gpu-smoke` (Forward+). CPU fallback:
+`res://layers.tscn -- --layers-smoke` (Compatibility). The GPU test exercises
+three temperatures, stirring/rest, inventory input and live solver switches.

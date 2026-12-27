@@ -31,6 +31,8 @@ pub const GAS_CELL_EDGE_M: f64 = 0.005;
 pub const GAS_CELL_VOLUME_M3: f64 = GAS_CELL_EDGE_M * GAS_CELL_EDGE_M * GAS_CELL_EDGE_M;
 const INITIAL_TRACE_PPM: f64 = 5.; // fixed, low, arbitrary educational initial field
 const TARGET_DT_S: f64 = 0.05;
+// A checkpoint may cover many already-completed device-resident ticks.
+const MAX_SCALAR_CHECKPOINT_DT_S: f64 = 10.;
 
 /// Passive conservative gas diffusion with finite-volume concentration. The
 /// carrier air molar density is the ideal reference density, not a computed
@@ -162,9 +164,11 @@ impl GasDiffusionWorld {
     }
     /// Accept a compute backend result only when the nonnegative and sealed
     /// inventory constraints hold. Correct tiny f32 summation drift once
-    /// per batch; larger discrepancy is rejected without modifying state.
+    /// per checkpoint; larger discrepancy is rejected without modifying state.
+    /// A checkpoint includes the actual elapsed resident time (up to 10 s),
+    /// not the 1 s maximum for a single CPU integration plan.
     pub fn apply_scalar_ppm(&mut self, ppm: &[f32], dt:f64) -> bool {
-        let Some((_,_,dt))=self.diffusion_plan(dt) else {return false;};
+        if !dt.is_finite() || dt <= 0. || dt > MAX_SCALAR_CHECKPOINT_DT_S { return false; }
         if ppm.len()!=N || ppm.iter().zip(&self.active).any(|(&q,&active)|
             !q.is_finite() || q<0. || (!active && q!=0.)) { return false; }
         let total=self.total_moles();
@@ -175,6 +179,7 @@ impl GasDiffusionWorld {
         if (total-predicted).abs()>1e-5*total.max(1e-24) {return false;}
         if total>0. && predicted<=0. {return false;}
         let correction=if predicted>0. {total/predicted} else {1.};
+        if ppm.iter().any(|&q| q as f64*scale*correction > max*1.00001+1e-24) {return false;}
         for (m,&q) in self.moles.iter_mut().zip(ppm) { *m=q as f64*scale*correction; }
         self.elapsed_s+=dt;
         true

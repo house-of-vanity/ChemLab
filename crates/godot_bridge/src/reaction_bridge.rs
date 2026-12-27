@@ -50,6 +50,14 @@ impl EsterWorld {
         PackedFloat32Array::from(data.as_slice())
     }
     #[func]
+    fn gpu_state(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.world.gpu_state().as_slice())
+    }
+    #[func]
+    fn apply_gpu_state(&mut self, values: PackedFloat32Array) -> bool {
+        self.world.apply_gpu_state(values.as_slice())
+    }
+    #[func]
     fn stats(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.world.stats().as_slice())
     }

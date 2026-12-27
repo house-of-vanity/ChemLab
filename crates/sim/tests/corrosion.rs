@@ -207,3 +207,14 @@ fn dry_air_partial_pressures_sum_to_atmospheric_pressure() {
     assert!((sum - 101325.).abs() < 1e-7);
     assert!((air.partial_pressure_pa(GasComponent::Oxygen) - 21227.5875).abs() < 1e-7);
 }
+
+#[test]
+fn gpu_checkpoint_is_conservative_and_transactional(){
+    use chemlab_sim::corrosion::CorrosionModel;
+let mut model=CorrosionModel::new(true);let original=model.stats();
+    let mut invalid=model.gpu_state();invalid[1]=1.;
+    assert!(!model.accept_gpu_state(&invalid));assert_eq!(model.stats(),original);
+    let mut model=CorrosionModel::new(false);let mut expected=model.clone();
+    expected.advance(YEAR_S);assert!(model.accept_gpu_state(&expected.gpu_state()));
+    assert!((model.penetration_um()-expected.penetration_um()).abs()<1e-4);
+}

@@ -7,6 +7,27 @@ var switching=false
 signal visual_mode_changed(realistic:bool)
 var realistic_view=true
 
+# Global compute preference, separate from graphical Real/Debug mode.
+signal compute_backend_changed(want_gpu:bool)
+var compute_requested_gpu=true
+const COMPUTE_CONFIG="user://compute_backend.cfg"
+var compute_device_available=false
+var compute_toggle:CheckButton
+var solver_title:Label
+var solver_metrics:Label
+var solver_details:Label
+var solver_owner:WeakRef
+var solver_actual="CPU | not registered"
+var solver_settings="No GPU backend registered for this scene"
+var solver_tick_ms=0.
+var solver_rate=0.
+var solver_time=0.
+var solver_refresh=0.
+var solver_rate_clock:int=0
+var solver_rate_model=0.
+var solver_measured_rate=0.
+
+
 func _ready():
 	layer=20
 	var canvas=full_canvas(self)
@@ -22,8 +43,79 @@ func _ready():
 		b.add_theme_stylebox_override("pressed",tab_style(Color("21546a"),Color("78cce9")))
 		b.tooltip_text="Open "+NAMES[i]+" | starts a fresh experiment";b.pressed.connect(open_tab.bind(i));row.add_child(b);tabs.append(b)
 	var mode=CheckButton.new();mode.text="Real";mode.button_pressed=realistic_view;mode.tooltip_text="Realistic appearance when data allows; off shows diagnostic composition colors. Switching experiments resets the model.";mode.toggled.connect(func(on):realistic_view=on;mode.text="Real" if on else "Debug";visual_mode_changed.emit(on));row.add_child(mode)
+	build_compute_overlay(canvas)
 	get_tree().scene_changed.connect(sync_selection)
 	if "--navigation-smoke" in OS.get_cmdline_user_args():navigation_smoke.call_deferred()
+	if "--solver-navigation-smoke" in OS.get_cmdline_user_args():solver_navigation_smoke.call_deferred()
+
+func build_compute_overlay(canvas:Control):
+	compute_device_available=RenderingServer.get_current_rendering_method()!="gl_compatibility"
+	var config=ConfigFile.new();config.load(COMPUTE_CONFIG)
+	compute_requested_gpu=compute_device_available and bool(config.get_value("compute","prefer_gpu",true))
+	var panel=PanelContainer.new();canvas.add_child(panel)
+	panel.anchor_left=.5;panel.anchor_right=.5;panel.anchor_top=1.;panel.anchor_bottom=1.
+	panel.offset_left=-290.;panel.offset_right=290.;panel.offset_top=-95.;panel.offset_bottom=-12.
+	panel.add_theme_stylebox_override("panel",panel_style(7.))
+	var column=VBoxContainer.new();column.add_theme_constant_override("separation",1);panel.add_child(column)
+	var row=HBoxContainer.new();row.add_theme_constant_override("separation",12);column.add_child(row)
+	compute_toggle=CheckButton.new();compute_toggle.text="GPU solver (F9)";compute_toggle.button_pressed=compute_requested_gpu;compute_toggle.disabled=not compute_device_available
+	compute_toggle.tooltip_text="Global simulation backend preference (not the graphics renderer). Supported scenes checkpoint before switching. Actual backend is shown here."
+	compute_toggle.toggled.connect(user_compute_choice);row.add_child(compute_toggle)
+	solver_title=heading("",14,Color("d9edf9"));row.add_child(solver_title)
+	solver_details=heading("",12,Color("a7cbd4"));column.add_child(solver_details)
+	solver_metrics=heading("",12,Color("a7cbd4"));column.add_child(solver_metrics)
+	refresh_solver_overlay()
+
+func user_compute_choice(want_gpu:bool):
+	set_compute_backend(want_gpu)
+	var config=ConfigFile.new();config.set_value("compute","prefer_gpu",want_gpu);config.save(COMPUTE_CONFIG)
+
+func _unhandled_key_input(event):
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F9 and compute_device_available:
+		user_compute_choice(not compute_requested_gpu)
+		get_viewport().set_input_as_handled()
+
+func set_compute_backend(want_gpu:bool):
+	var actual=want_gpu and compute_device_available
+	if compute_toggle!=null:compute_toggle.set_pressed_no_signal(actual)
+	if compute_requested_gpu==actual:return
+	compute_requested_gpu=actual
+	compute_backend_changed.emit(actual)
+	refresh_solver_overlay()
+
+func report_solver(owner:Node,actual:String,settings:String,tick_ms:float,rate:float,model_s:float):
+	if owner==null or (solver_owner!=null and solver_owner.get_ref()!=owner):return
+	solver_owner=weakref(owner);solver_actual=actual;solver_settings=settings
+	var now:int=Time.get_ticks_usec()
+	if solver_rate_clock==0 or model_s+0.001<solver_rate_model:
+		solver_rate_clock=now;solver_rate_model=maxf(0.,model_s);solver_measured_rate=0.
+	elif now-solver_rate_clock>=400000:
+		solver_measured_rate=maxf(0.,model_s-solver_rate_model)*1000000./float(now-solver_rate_clock)
+		solver_rate_clock=now;solver_rate_model=model_s
+	solver_tick_ms=maxf(0.,tick_ms);solver_rate=maxf(0.,rate);solver_time=maxf(0.,model_s)
+	refresh_solver_overlay()
+
+func reset_solver_report(owner:Node):
+	if solver_owner!=null and solver_owner.get_ref()==owner:return
+	solver_owner=weakref(owner)
+	solver_actual="CPU | unregistered"
+	solver_settings="GPU implementation not registered" if compute_device_available else "Compatibility renderer (CPU)"
+	solver_tick_ms=0.;solver_rate=0.;solver_time=0.;solver_rate_clock=0;solver_rate_model=0.;solver_measured_rate=0.
+	refresh_solver_overlay()
+
+func refresh_solver_overlay():
+	if solver_title==null:return
+	solver_title.text="Active: "+solver_actual
+	solver_details.text=solver_settings
+	solver_metrics.text="%.2f ms/tick  |  %.2fx measured  |  t=%.1f  |  %d FPS"%[solver_tick_ms,solver_measured_rate,solver_time,Engine.get_frames_per_second()]
+	solver_title.add_theme_color_override("font_color",Color("72dbad") if solver_actual.begins_with("GPU") and not solver_actual.contains("hybrid") else Color("f1d7a4"))
+
+func _process(delta):
+	solver_refresh+=delta
+	if solver_refresh>.25:
+		solver_refresh=0.
+		if Time.get_ticks_usec()-solver_rate_clock>1200000:solver_measured_rate=0.
+		refresh_solver_overlay()
 
 func full_canvas(parent:Node)->Control:
 	var c=Control.new();parent.add_child(c);c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);c.mouse_filter=Control.MOUSE_FILTER_IGNORE;return c
@@ -40,6 +132,7 @@ func heading(t:String,font_size:int,color:Color)->Label:
 func sync_selection():
 	var scene=get_tree().current_scene
 	if scene==null:return
+	reset_solver_report(scene)
 	var i=10 if scene.scene_file_path=="res://optics.tscn" else PATHS.find(scene.scene_file_path)
 	if i>=0:tabs[i].set_pressed_no_signal(true)
 	switching=false
@@ -53,6 +146,7 @@ func open_tab(i:int):
 	if result!=OK:push_error("Switch experiment failed: %s"%result);sync_selection()
 
 func create_panels(owner:Node,title:String)->Array[VBoxContainer]:
+	reset_solver_report(owner)
 	var layer=CanvasLayer.new();owner.add_child(layer)
 	var canvas=full_canvas(layer)
 	var left=PanelContainer.new();canvas.add_child(left);left.anchor_bottom=1.;left.offset_left=12.;left.offset_top=66.;left.offset_right=342.;left.offset_bottom=-12.;left.add_theme_stylebox_override("panel",panel_style())
@@ -77,3 +171,33 @@ func navigation_smoke():
 		realistic_view=true;visual_mode_changed.emit(true);await get_tree().process_frame
 		print("NAVIGATION_OK ",NAMES[i])
 	get_tree().quit(0)
+
+func solver_navigation_smoke():
+	while get_tree().current_scene==null:await get_tree().process_frame
+	if not compute_device_available:
+		print("SOLVER_NAVIGATION GPU unavailable");get_tree().quit(2);return
+	var full=0
+	var ok=true
+	for i in PATHS.size():
+		set_compute_backend(true)
+		if get_tree().current_scene.scene_file_path!=PATHS[i]:
+			open_tab(i);await get_tree().scene_changed
+		await get_tree().create_timer(.25).timeout
+		var first=solver_actual
+		var time_before=solver_time
+		set_compute_backend(false)
+		await get_tree().create_timer(.25).timeout
+		var cpu=solver_actual
+		var time_cpu=solver_time
+		set_compute_backend(true)
+		await get_tree().create_timer(.25).timeout
+		var gpu=solver_actual
+		var time_gpu=solver_time
+		var pass_gpu=first.begins_with("GPU") and gpu.begins_with("GPU") and not first.to_lower().contains("hybrid") and not gpu.to_lower().contains("hybrid")
+		var pass_cpu=cpu.begins_with("CPU") and not cpu.contains("unregistered")
+		var preserved=time_cpu+0.001>=time_before and time_gpu+0.001>=time_cpu
+		if pass_gpu and pass_cpu and preserved:full+=1
+		else:ok=false
+		print("SOLVER_NAVIGATION ",NAMES[i]," before=",first," cpu=",cpu," after=",gpu," state_preserved=",preserved)
+	print("SOLVER_NAVIGATION_FULL ",full," / ",PATHS.size())
+	get_tree().quit(0 if ok else 2)

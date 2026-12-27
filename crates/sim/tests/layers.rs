@@ -142,3 +142,37 @@ fn long_stir_of_water_rich_mix_then_separation_preserves_mixed_aqueous_phase() {
         close(a, b, 1e-7);
     }
 }
+
+#[test]
+fn gpu_column_checkpoint_preserves_volume_species_and_phase() {
+    let mut m=LayerModel::default();
+    m.advance(13.2,0.65);
+    let initial=m.totals_ml();
+    let field=m.gpu_state();
+    let old_phase=m.stir_fields();
+    assert!(m.apply_gpu_state(&field,0.25));
+    for (a,b) in initial.into_iter().zip(m.totals_ml()) {close(a,b,1e-8);}
+    let actual=m.stir_fields();
+    for (a,b) in old_phase.iter().zip(actual) {close(*a as f64,b as f64,1e-6);}
+    assert!((m.stats()[4]-13.45).abs()<1e-5);
+    let accepted=m.stats();
+    let mut invalid=m.gpu_state();invalid[0]+=1.;
+    assert!(!m.apply_gpu_state(&invalid,0.1));
+    invalid=m.gpu_state();invalid[3]=f32::NAN;
+    assert!(!m.apply_gpu_state(&invalid,0.1));
+    invalid=m.gpu_state();invalid[5]=2.;
+    assert!(!m.apply_gpu_state(&invalid,0.1));
+    assert!(!m.apply_gpu_state(&m.gpu_state(),-1.));
+    assert_eq!(m.stats(),accepted);
+}
+#[test]
+fn gpu_column_constants_match_reference_temperature() {
+    let mut m=LayerModel::default();
+    assert!(m.set_temperature(30.));
+    let c=m.gpu_constants();
+    let w=chemlab_sim::materials::water_liquid_properties(303.15).unwrap();
+    close(c[2] as f64,w.density_kg_m3,0.001);
+    close(c[3] as f64,w.dynamic_viscosity_pa_s,1e-9);
+    close(c[4] as f64,oil_properties(30.).unwrap().0,0.001);
+    close(c[5] as f64,oil_properties(30.).unwrap().1,1e-8);
+}

@@ -149,3 +149,57 @@ not silently change physical constants. Other existing scenes are not all
 ported yet (distillation is still hybrid, some lumped reaction demos CPU);
 they need the same migration and verification before being labeled fully
 GPU-supported.
+
+
+## Global solver selection: 12 experiments
+
+The persistent LabShell toggle (also F9) is the user preference, stored
+between launches. Real/Debug is independent graphical appearance. Every
+experiment reports its actual backend, settings, tick cost, measured
+model-time change, and FPS. If the device is unavailable or checkpoint
+validation rejects a result, the actual CPU fallback is shown rather than
+calling a CPU solve GPU. Backend changes checkpoint and retain the current
+experiment state; changing the experiment tab resets as before.
+
+On the Windows RTX 4070 Ti / Forward+ all 12 scene entries completed the
+GPU -> CPU -> GPU navigation check with nondecreasing modeled time.
+Individual GPU/CPU parity checks passed:
+
+- Color, Acid/base: full device-resident 48x40x48 field with stirring,
+  particles and equilibrium; prior measured 12.8x including chemistry.
+- Ammonia: sealed passive scalar mask, 1 upload and 1 parity readback,
+  max absolute difference 1.19e-7 ppm and conserved inventory;
+  measured 64.0x model rate, runtime switch successful.
+- Distill: both flasks, tube, heat, volume motion, vapor, phase changes,
+  cooling, boundary-energy meters and valve state resident. Heated
+  50-second check included closing/reopening a tube face; CPU 1234.886 ms,
+  GPU 622.79 ms (1.98x), total mass difference 2.15e-6 g. Sub-resolution
+  transfers <=1e-25 kg are skipped on both backends to avoid f32
+  denormal ULP overflow (not a change to physical coefficients).
+- Crystals, CO2 exchange, Corrosion: shared GPU state model and all
+  three GPU parity smoke tests pass.
+- Ester, Aldol: the existing virtual lumped reactions, four presets and
+  runtime checkpoint transitions checked.
+- Viscosity: conservative 40-layer state at 20/25/30 C; 95 s per scenario
+  matched to <0.000107 mL max local amount error. Small workload is faster
+  on CPU (about 6.1–6.6 ms vs 10.9–12.7 ms GPU); explicit preference
+  still gives the user a full independent GPU backend.
+- Alkylation, Grignard: same educational symbolic ledgers, GPU parity
+  max errors 4.01e-5 and 2.98e-8 respectively. No new laboratory kinetic
+  rates or purification models are asserted.
+- Uniform Color reference (linked within Color): stateless GPU formula
+  for BTB and measured-band absorbance; max error 5.96e-8.
+
+These are equivalent implementations of the current simulation models,
+not evidence that the underlying approximations reproduce all laboratory
+processes. CPU remains responsible for input/control, checked snapshots and
+rendering/UI, not GPU-mode time integration. Small scalar models may cost
+more on GPU because dispatch/readback overhead dominates.
+
+Run the unified test: Godot Forward+ `res://local_color.tscn -- --solver-navigation-smoke`.
+Run CPU navigation: Compatibility/headless `--navigation-smoke`.
+Specific GPU tests: `--distill-full-gpu-smoke`, `--gpu-diffusion-smoke`,
+`--gpu-play-smoke`, `--small-gpu-smoke` (crystal/exchange/corrosion),
+`--ester-gpu-smoke`, `--aldol-gpu-smoke`, `--layers-gpu-smoke`,
+`--alkylation-gpu-smoke`, `--grignard-gpu-smoke`, `--optics-gpu-smoke`,
+and `--liquid-full-gpu-smoke`.

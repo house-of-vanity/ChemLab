@@ -1,5 +1,7 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
+const REACTION_GPU=preload("res://gpu_lumped_reactions.gd")
+var gpu=REACTION_GPU.new()
 const CHART = preload("res://reaction_chart.gd")
 const SPECIES = ["Acetic acid", "Ethanol", "Ethyl acetate", "Water"]
 const FORMULAS = ["CH3COOH", "C2H5OH", "CH3COOC2H5", "H2O"]
@@ -35,12 +37,18 @@ func _ready():
 		get_tree().quit(1)
 		return
 	world = ClassDB.instantiate("EsterWorld")
+	gpu.setup(0,world)
+	gpu.switch_backend(LabShell.compute_requested_gpu,world)
+	LabShell.compute_backend_changed.connect(set_compute_backend)
 	build_scene()
 	build_ui()
 	update_camera()
 	update_readings()
 	var args = OS.get_cmdline_user_args()
-	if "--ester-smoke" in args:
+	if "--ester-gpu-smoke" in args:
+		run_gpu_smoke()
+	elif "--ester-smoke" in args:
+		gpu.switch_backend(false,world)
 		run_smoke()
 	elif "--ester-preview" in args:
 		paused = false
@@ -190,7 +198,7 @@ func build_ui():
 	var row = HBoxContainer.new()
 	v.add_child(row)
 	pause_button = button(row,"Play","Start or pause the model clock.",toggle_pause)
-	button(row,"Step","Advance the solver by 0.25 model time units.",func():world.advance(.25);update_readings())
+	button(row,"Step","Advance the solver by 0.25 model time units.",func():gpu.advance(world,.25);update_readings())
 	button(v,"Reset mixture","Return to the selected virtual mixture and clear chart.",func():reset_experiment(preset.selected))
 	composition_overlay = CheckButton.new()
 	composition_overlay.text = "Composition tint (overlay)"
@@ -233,7 +241,8 @@ func build_ui():
 	hover.hide()
 
 func reset_experiment(i: int):
-	world.reset(i)
+	gpu.checkpoint(world)
+	world.reset(i);gpu.after_input(world)
 	paused = true
 	pause_button.text = "Play"
 	feedback.text = "Mixture reset. Press Play."
@@ -245,7 +254,9 @@ func toggle_pause():
 	pause_button.text = "Play" if paused else "Pause"
 
 func add_species(i: int):
+	gpu.checkpoint(world)
 	var accepted: float = world.add_species(i,amount.value)
+	gpu.after_input(world)
 	feedback.text = "Added %.2f %s" % [accepted,SPECIES[i]] if accepted > 0. else "Vessel at model capacity."
 	update_readings()
 
@@ -271,7 +282,7 @@ func _process(delta: float):
 	if world == null:
 		return
 	if not paused:
-		world.advance(delta*speed.value)
+		gpu.advance(world,delta*speed.value)
 	display_refresh += delta
 	if display_refresh >= .10:
 		display_refresh = 0.
@@ -279,9 +290,11 @@ func _process(delta: float):
 	update_hover()
 
 func update_readings():
+	gpu.checkpoint(world)
 	last_stats = world.stats()
 	if last_stats.size() < 8:
 		return
+	LabShell.report_solver(self,gpu.actual(),"1 vessel | 4 species | virtual",gpu.last_ms,0. if paused else speed.value,last_stats[4])
 	var total := 0.
 	for i in range(4):
 		total += last_stats[i]
@@ -357,3 +370,36 @@ func capture_preview():
 	var result = get_viewport().get_texture().get_image().save_png(path)
 	print("ESTER_PREVIEW ",path," error=",result)
 	get_tree().quit(0 if result==OK else 2)
+
+
+func set_compute_backend(want:bool):
+	gpu.switch_backend(want,world)
+	update_readings()
+
+func _exit_tree():
+	gpu.cleanup()
+
+func run_gpu_smoke():
+	if not gpu.available:
+		print("ESTER_GPU_SMOKE unavailable");get_tree().quit(2);return
+	var cpu=ClassDB.instantiate("EsterWorld")
+	var ok=true
+	for i in [0,1,2,3]:
+		world.reset(i);cpu.reset(i);gpu.switch_backend(true,world);gpu.after_input(world)
+		for j in 240:
+			gpu.advance(world,.1);cpu.advance(.1)
+			if j%8==7:ok=gpu.checkpoint(world) and ok
+		gpu.checkpoint(world)
+		var a:PackedFloat32Array=world.gpu_state();var b:PackedFloat32Array=cpu.gpu_state()
+		for q in 6:ok=ok and absf(a[q]-b[q])<.001
+		gpu.switch_backend(false,world)
+		world.add_species(0,.25);cpu.add_species(0,.25)
+		world.advance(.5);cpu.advance(.5)
+		gpu.switch_backend(true,world)
+		for j in 16:gpu.advance(world,.1);cpu.advance(.1)
+		ok=gpu.checkpoint(world) and ok
+		a=world.gpu_state();b=cpu.gpu_state()
+		for q in 6:ok=ok and absf(a[q]-b[q])<.001
+		gpu.switch_backend(false,world)
+	print("ESTER_GPU_SMOKE ",ok," uploads=",gpu.uploads," readbacks=",gpu.readbacks)
+	get_tree().quit(0 if ok else 2)

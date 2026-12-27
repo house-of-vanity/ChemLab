@@ -235,3 +235,22 @@ fn heat_extent_is_not_changed_by_external_species_inputs() {
     w.advance(1.);
     assert!((w.reaction_extent - extent - (w.amounts[2] - before - 0.2)).abs() < 1e-12);
 }
+
+
+#[test]
+fn gpu_checkpoint_preserves_stoichiometry_and_rejects_bad_state() {
+    use chemlab_sim::chemistry::reaction::Reaction2x2;
+    let mut cpu=Reaction2x2::default();
+    let mut target=cpu.clone();
+    let atoms=cpu.atom_totals();
+    for _ in 0..240 {
+        cpu.advance(0.1);
+        assert!(target.apply_gpu_state(&cpu.gpu_state()));
+    }
+    for (a,b) in atoms.into_iter().zip(target.atom_totals()) {assert!((a-b).abs()<1e-10);}
+    for (a,b) in cpu.amounts.into_iter().zip(target.amounts) {assert!((a-b).abs()<1e-6);}
+    let mut bad=target.gpu_state();bad[0]+=0.01;
+    assert!(!target.apply_gpu_state(&bad));
+    bad=target.gpu_state();bad[4]-=1.;
+    assert!(!target.apply_gpu_state(&bad));
+}

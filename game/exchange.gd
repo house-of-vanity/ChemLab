@@ -1,5 +1,6 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
+const SMALL_GPU=preload("res://gpu_small_physics.gd")
 ## Well-mixed, finite CO2 inventory in an educational reference chamber.
 ## Phase tints visualize inventory only; the actual gas and dissolved CO2 are colorless.
 const GAS_COLOR = Color("#e4af72")
@@ -35,13 +36,18 @@ func _ready():
 		push_error("ExchangeWorld missing; rebuild Rust extension")
 		get_tree().quit(1)
 		return
-	world = ClassDB.instantiate("ExchangeWorld")
+	world=SMALL_GPU.new()
+	world.configure(ClassDB.instantiate("ExchangeWorld"),1,bool(LabShell.get("compute_requested_gpu")))
+	if LabShell.has_signal("compute_backend_changed"):LabShell.connect("compute_backend_changed",func(want):world.select_backend(want);update_visuals())
 	build_scene()
 	build_ui()
 	build_inspector()
 	update_camera()
 	reset_model()
 	var args = OS.get_cmdline_user_args()
+	if "--small-gpu-smoke" in OS.get_cmdline_user_args():
+		get_tree().quit(0 if world.parity_test() else 2)
+		return
 	if "--exchange-smoke" in args:
 		run_smoke()
 	elif "--exchange-preview" in args:
@@ -220,6 +226,7 @@ func update_visuals():
 	state = world.stats()
 	if state.size() < 12:
 		return
+	world.report(self,0. if paused else speed.value,state[0])
 	var gas_mol: float = state[2]
 	var water_mol: float = state[3]
 	var total := gas_mol + water_mol
@@ -320,3 +327,6 @@ func capture_preview():
 	var result := get_viewport().get_texture().get_image().save_png(path)
 	print("EXCHANGE_PREVIEW ",path," error=",result)
 	get_tree().quit(0 if result == OK else 2)
+
+func _exit_tree():
+	if world!=null:world.cleanup()

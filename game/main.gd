@@ -6,13 +6,20 @@ const NZ=24
 const CELL=.2
 const DT=.05
 const CAP_G=.125
-const GPU=preload("res://gpu_heat.gd")
+const GPU=preload("res://gpu_distill.gd")
 const MIST_SHADER=preload("res://shaders/steam.gdshader")
 const SOURCE=Vector3(-2.2,1.20,0)
 const RECEIVER=Vector3(2.2,.25,0)
 var world
 var gpu=GPU.new()
 var gpu_enabled=false
+var gpu_valid=false
+var resident=false
+var resident_pending=0
+var resident_jobs:Array[Vector3]=[]
+var resident_reads=0
+var resident_uploads=0
+var gpu_reason="GPU untested"
 var camera:Camera3D
 var flasks:Array[Dictionary]=[]
 var profile:PackedFloat32Array
@@ -29,7 +36,6 @@ var cooling_control:CheckButton
 var valve_control:CheckButton
 var valve_material:StandardMaterial3D
 var speed_control:HSlider
-var backend_control:OptionButton
 var pause_button:Button
 var paused=false
 var yaw=.40
@@ -52,18 +58,12 @@ func _ready():
 	profile=world.flask_profile()
 	build_scene()
 	build_ui();build_inspector();inspector_bounds=[AABB(SOURCE+Vector3(-2.1,0,-2.1),Vector3(4.2,4.,4.2)),AABB(RECEIVER+Vector3(-2.1,0,-2.1),Vector3(4.2,4.,4.2)),AABB(Vector3(-2.5,4.35,-.7),Vector3(5.,1.8,1.4))]
-	if gpu.setup():
-		world.prepare(DT,1000.,0.)
-		var a:PackedFloat32Array=world.heat_cpu(DT)
-		var b:PackedFloat32Array=gpu.heat(world.fields(),DT)
-		var err=0.
-		if a.size()==b.size():
-			for i in a.size():err=maxf(err,absf(a[i]-b[i]))
-			gpu_enabled=err<0.0002
-		print("GPU heat startup parity: ",gpu_enabled," error=",err)
-		world.reset()
-	backend_control.set_item_disabled(1,not gpu_enabled)
-	backend_control.select(1 if gpu_enabled else 0)
+	if world.has_method("gpu_snapshot") and world.has_method("apply_gpu_checkpoint") and gpu.setup():
+		gpu_valid=verify_gpu_startup()
+		gpu_reason="Verified local compute startup" if gpu_valid else "GPU startup parity failed"
+	else:gpu_reason=gpu.reason if world.has_method("gpu_snapshot") else "GPU checkpoint bridge unavailable"
+	LabShell.compute_backend_changed.connect(set_backend)
+	set_backend(LabShell.compute_requested_gpu)
 	update_camera()
 	update_visuals()
 	if "--capture-preview" in OS.get_cmdline_user_args():capture_preview.call_deferred()
@@ -71,8 +71,12 @@ func _ready():
 		heater_toggle.button_pressed=true
 		speed_control.value=12.
 		capture_hot.call_deferred()
+	if "--distill-full-gpu-smoke" in OS.get_cmdline_user_args():
+		run_gpu_comparison()
+		return
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		for i in 1200:step_once(DT,1500.,1.)
+		flush_gpu(false)
 		var s:PackedFloat32Array=world.stats()
 		var r:PackedFloat32Array=world.receiver_stats()
 		print("CHEMLAB_DISTILL_OK source_water_g=",s[0]," source_vapor_g=",s[1]," receiver_water_g=",r[0]," receiver_vapor_g=",r[1]," GPU=",gpu_enabled)
@@ -185,19 +189,17 @@ func build_ui():
 	heater_toggle=CheckButton.new();heater_toggle.text="Burner ON / OFF";v.add_child(heater_toggle)
 	heater_control=slider(v,100,2500,50,1500);var heat_text=label(v,"1500 W",12,Color("f5a77f"));heater_control.value_changed.connect(func(value):heat_text.text="%.0f W"%value)
 	cooling_control=CheckButton.new();cooling_control.text="Condenser cooling";cooling_control.button_pressed=true;v.add_child(cooling_control)
-	valve_control=CheckButton.new();valve_control.text="Vapor channel open";valve_control.button_pressed=true;valve_control.toggled.connect(func(open):world.set_tube_face_open(12,open));v.add_child(valve_control)
-	button(v,"Add 10 g water to boiler",func():world.add_water(12,12,10.))
+	valve_control=CheckButton.new();valve_control.text="Vapor channel open";valve_control.button_pressed=true;valve_control.toggled.connect(func(open):flush_gpu(true);world.set_tube_face_open(12,open));v.add_child(valve_control)
+	button(v,"Add 10 g water to boiler",func():flush_gpu(true);world.add_water(12,12,10.);update_visuals())
 	label(v,"Simulation time",13);speed_control=slider(v,.25,16.,.25,1.);var speed_text=label(v,"1.00x (real time)",12);speed_control.value_changed.connect(func(value):speed_text.text="%.2fx"%value+(" (real time)" if absf(value-1.)<.001 else ""))
 	button(v,"Real time 1x",func():speed_control.value=1.)
-	backend_control=OptionButton.new();backend_control.add_item("CPU reference",0);backend_control.add_item("GPU heat / CPU transport",1);backend_control.item_selected.connect(func(ind):gpu_enabled=(ind==1 and gpu.available));v.add_child(backend_control)
 	pause_button=button(v,"Pause",func():paused=not paused;pause_button.text="Resume" if paused else "Pause")
-	button(v,"Reset apparatus",func():world.reset();heater_toggle.button_pressed=false;valve_control.button_pressed=true;speed_control.value=1.;accumulator=0.;update_visuals())
+	button(v,"Reset apparatus",func():resident=false;resident_pending=0;resident_jobs.clear();world.reset();heater_toggle.button_pressed=false;valve_control.button_pressed=true;speed_control.value=1.;accumulator=0.;sim_elapsed=0.;update_visuals())
 	label(v,"Mouse drag: orbit   |   Wheel: zoom",12)
 	heater_toggle.tooltip_text="Toggle the virtual heat source."
 	heater_control.tooltip_text="Modeled heat input in watts; applied when burner is enabled."
 	cooling_control.tooltip_text="Toggle heat removal from the receiving flask and condenser."
 	valve_control.tooltip_text="Open or close the simulated vapor transfer path."
-	backend_control.tooltip_text="Heat conduction backend. CPU remains the reference and handles transport."
 	speed_control.tooltip_text="Target simulated-time / wall-time ratio; actual speed is shown in Live readings."
 	stats_label.mouse_filter=Control.MOUSE_FILTER_PASS;stats_label.tooltip_text="Whole-vessel mass and mean temperatures; not point measurements."
 	status_label.mouse_filter=Control.MOUSE_FILTER_PASS;status_label.tooltip_text="Measured solver tick duration, actual simulation speed and frame rate."
@@ -209,18 +211,35 @@ func _unhandled_input(event):
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(8.,distance-.8);update_camera()
 		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(28.,distance+.8);update_camera()
+func set_backend(want_gpu:bool):
+	if not want_gpu:flush_gpu(true)
+	gpu_enabled=want_gpu and gpu_valid
+func flush_gpu(release:bool):
+	if not resident:return
+	if resident_pending>0:
+		resident_reads+=1
+		if not world.apply_gpu_checkpoint(gpu.readback(),float(resident_pending)*DT,gpu.flow()):
+			print("DISTILL_GPU_FALLBACK replay_ticks=",resident_pending)
+			for job in resident_jobs:
+				for i in int(job.x):world.step_cpu(DT,job.y,job.z)
+			gpu_valid=false;gpu_enabled=false;gpu_reason="Checkpoint rejected; CPU replay";release=true
+		resident_pending=0;resident_jobs.clear()
+	if release:resident=false
+func gpu_batch(count:int,heat:float,cool:float)->bool:
+	if not resident:
+		if not gpu.upload(world.gpu_snapshot()):return false
+		resident=true;resident_uploads+=1
+	if not gpu.advance(DT,count,heat,cool,world.gpu_face_mask()):return false
+	resident_pending+=count;resident_jobs.append(Vector3(float(count),heat,cool))
+	return true
 func step_once(dt:float,heat:float,cool:float):
 	var begin=Time.get_ticks_usec()
-	if gpu_enabled:
-		world.prepare(dt,heat,cool)
-		var a=gpu.heat(world.fields(),dt)
-		var b=gpu.heat(world.receiver_fields(),dt)
-		var ok_a:bool=world.apply_heat(a);var ok_b:bool=world.receiver_apply_heat(b)
-		if not ok_a:world.apply_heat(world.heat_cpu(dt))
-		if not ok_b:world.receiver_apply_heat(world.receiver_heat_cpu(dt))
-		if not ok_a or not ok_b:gpu_enabled=false;backend_control.select(0)
-		world.finish(dt)
-	else:world.step_cpu(dt,heat,cool)
+	if gpu_enabled and absf(dt-DT)<1e-6:
+		if not gpu_batch(1,heat,cool):
+			flush_gpu(true);gpu_valid=false;gpu_enabled=false;gpu_reason="GPU submission rejected"
+			world.step_cpu(dt,heat,cool)
+	else:
+		flush_gpu(true);world.step_cpu(dt,heat,cool)
 	tick_ms=float(Time.get_ticks_usec()-begin)/1000.;sim_elapsed+=dt;rate_sim+=dt
 func _process(delta:float):
 	if world==null:return
@@ -228,8 +247,18 @@ func _process(delta:float):
 	if not paused:
 		accumulator=minf(accumulator+delta*speed_control.value,1.5)
 		var count=0;var start=Time.get_ticks_usec()
-		while accumulator>=DT and count<24 and Time.get_ticks_usec()-start<9000:
-			step_once(DT,heater_control.value if heater_toggle.button_pressed else 0.,1. if cooling_control.button_pressed else 0.);accumulator-=DT;count+=1
+		var heat:float=heater_control.value if heater_toggle.button_pressed else 0.
+		var cool:float=1. if cooling_control.button_pressed else 0.
+		if gpu_enabled:
+			var batches:int=mini(8,floori((accumulator+1e-9)/DT))
+			if batches>0:
+				if gpu_batch(batches,heat,cool):
+					var advanced:float=batches*DT
+					accumulator-=advanced;sim_elapsed+=advanced;rate_sim+=advanced
+					tick_ms=float(Time.get_ticks_usec()-start)/1000./batches;count+=batches
+				else:flush_gpu(true);gpu_valid=false;gpu_enabled=false;gpu_reason="GPU submission rejected"
+		while not gpu_enabled and accumulator>=DT and count<24 and Time.get_ticks_usec()-start<9000:
+			step_once(DT,heat,cool);accumulator-=DT;count+=1
 	if rate_window>.5:actual_rate=rate_sim/rate_window;rate_window=0.;rate_sim=0.
 	refresh+=delta
 	if refresh>.10:refresh=0.;update_visuals()
@@ -308,10 +337,12 @@ func update_tube():
 			var p=tube_position((i+.5)/float(vapor.size()))-Vector3.UP*.06;var size=.09+.10*clampf(water[i]*1e6,0.,1.);mm.set_instance_transform(count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size),p));mm.set_instance_color(count,Color(.08,.62,.96,.75));count+=1
 	mm.visible_instance_count=count;valve_material.albedo_color=Color("70b7a7") if valve_control.button_pressed else Color("de7366");cooling_jacket.albedo_color=Color(.09,.67,.97,.18) if cooling_control.button_pressed else Color(.45,.54,.63,.075)
 func update_visuals():
+	flush_gpu(false)
 	var s:PackedFloat32Array=world.stats();var r:PackedFloat32Array=world.receiver_stats();var tube:PackedFloat32Array=world.tube_stats();var flow:float=world.transfer_rate()
 	inspector_values=["Boiler | bulk H2O\nLiquid %.2f g | vapor %.3f g\nMean temperature %.2f C"%[s[0],s[1],s[2]],"Receiver | bulk H2O\nLiquid %.2f g | vapor %.3f g\nMean temperature %.2f C"%[r[0],r[1],r[2]],"Transfer tube | bulk H2O\nLiquid %.3f g | vapor %.3f g\nNet transfer %.4f g/s"%[tube[0],tube[1],flow]]
 	stats_label.text="BOILER    %6.2f g  |  %5.1f C\nSteam     %6.3f g\nRECEIVER  %6.2f g  |  %5.1f C\nSteam     %6.3f g\nTube      %6.3f g\nFlow      %6.4f g/s\nTime      %6.1f s"%[s[0],s[2],s[1],r[0],r[2],r[1],tube[0]+tube[1],flow,s[5]]
-	status_label.text=("GPU HEAT + CPU" if gpu_enabled else "CPU REFERENCE")+"  |  %.1f ms\nActual %.2fx  |  %.0f FPS"%[tick_ms,actual_rate,Engine.get_frames_per_second()]
+	status_label.text=("GPU DEVICE RESIDENT" if gpu_enabled else "CPU REFERENCE")+"  |  %.1f ms\nActual %.2fx  |  %.0f FPS"%[tick_ms,actual_rate,Engine.get_frames_per_second()]
+	LabShell.report_solver(self,"GPU | resident" if gpu_enabled else "CPU | reference","2 flasks x 24x20x24 + 24 tube cells" if gpu_enabled else ("2 flasks + tube | "+gpu_reason if LabShell.compute_requested_gpu else "2 flasks x 24x20x24 + 24 tube cells"),tick_ms,actual_rate,s[5])
 	update_flask(0,s,world.fields(),world.vapor());update_flask(1,r,world.receiver_fields(),world.receiver_vapor());update_tube()
 func _exit_tree():gpu.cleanup()
 
@@ -364,3 +395,42 @@ func update_inspector():
 	inspector_panel.reset_size();inspector_panel.show()
 	var dims=vp.get_visible_rect().size
 	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))
+
+func verify_gpu_startup()->bool:
+	var cpu=ClassDB.instantiate("ChemWorld")
+	var device=ClassDB.instantiate("ChemWorld")
+	for i in 16:cpu.step_cpu(DT,1500.,1.)
+	if not gpu.upload(device.gpu_snapshot()) or not gpu.advance(DT,16,1500.,1.,device.gpu_face_mask()):return false
+	if not device.apply_gpu_checkpoint(gpu.readback(),16.*DT,gpu.flow()):return false
+	var a:PackedFloat32Array=cpu.fields();var b:PackedFloat32Array=device.fields()
+	var mass_error=0.;var energy_error=0.
+	for i in range(0,a.size(),4):
+		mass_error=maxf(mass_error,maxf(absf(a[i]-b[i]),absf(a[i+1]-b[i+1])))
+		energy_error=maxf(energy_error,absf(a[i+2]-b[i+2]))
+	var ok=mass_error<1e-7 and energy_error<.002
+	print("DISTILL_GPU_STARTUP ",ok," mass_kg=",mass_error," enthalpy_J=",energy_error)
+	return ok
+func run_gpu_comparison():
+	if not gpu_valid:print("DISTILL_GPU_UNAVAILABLE ",gpu_reason);get_tree().quit(2);return
+	var cpu=ClassDB.instantiate("ChemWorld");var device=ClassDB.instantiate("ChemWorld")
+	if not gpu.upload(device.gpu_snapshot()):get_tree().quit(2);return
+	var cpu_ms=0.;var gpu_ms=0.
+	for block in 100:
+		var started=Time.get_ticks_usec()
+		if block==30:cpu.set_tube_face_open(12,false)
+		if block==45:cpu.set_tube_face_open(12,true)
+		for j in 10:cpu.step_cpu(DT,2500.,1.)
+		cpu_ms+=float(Time.get_ticks_usec()-started)/1000.
+		started=Time.get_ticks_usec()
+		if block==30:device.set_tube_face_open(12,false)
+		if block==45:device.set_tube_face_open(12,true)
+		if not gpu.advance(DT,10,2500.,1.,device.gpu_face_mask()) or not device.apply_gpu_checkpoint(gpu.readback(),10.*DT,gpu.flow()):
+			print("DISTILL_GPU_CHECKPOINT_FAIL block=",block);get_tree().quit(2);return
+		gpu_ms+=float(Time.get_ticks_usec()-started)/1000.
+	var a:PackedFloat32Array=cpu.stats();var b:PackedFloat32Array=device.stats()
+	var ar:PackedFloat32Array=cpu.receiver_stats();var br:PackedFloat32Array=device.receiver_stats()
+	var at:PackedFloat32Array=cpu.tube_stats();var bt:PackedFloat32Array=device.tube_stats()
+	var error=absf(a[0]+a[1]+ar[0]+ar[1]+at[0]+at[1]-b[0]-b[1]-br[0]-br[1]-bt[0]-bt[1])
+	var ok=error<.005 and br[0]>0. and absf(ar[0]-br[0])<maxf(.05,.01*ar[0]) and absf(a[2]-b[2])<.2
+	print("DISTILL_FULL_GPU_PARITY ",ok," CPU_ms=",cpu_ms," GPU_ms=",gpu_ms," mass_g_error=",error," CPU=",a," GPU=",b," receiver_cpu=",ar," receiver_gpu=",br," tube_cpu=",at," tube_gpu=",bt)
+	get_tree().quit(0 if ok else 2)

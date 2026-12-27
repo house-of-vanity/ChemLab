@@ -1,5 +1,6 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
+const SMALL_GPU=preload("res://gpu_small_physics.gd")
 ## Model-driven illustration of NaCl partitioning between liquid and solid phases.
 ## Geometry and color are a schematic: never a molecular or nucleation solver.
 const CRYSTALS = 160
@@ -41,12 +42,17 @@ func _ready():
 		push_error("CrystalWorld missing; build Rust extension")
 		get_tree().quit(1)
 		return
-	world = ClassDB.instantiate("CrystalWorld")
+	world=SMALL_GPU.new()
+	world.configure(ClassDB.instantiate("CrystalWorld"),0,bool(LabShell.get("compute_requested_gpu")))
+	if LabShell.has_signal("compute_backend_changed"):LabShell.connect("compute_backend_changed",func(want):world.select_backend(want);update_readings())
 	build_scene()
 	build_ui()
 	update_camera()
 	reset_experiment()
 	var args = OS.get_cmdline_user_args()
+	if "--small-gpu-smoke" in OS.get_cmdline_user_args():
+		get_tree().quit(0 if world.parity_test() else 2)
+		return
 	if "--crystal-smoke" in args:
 		run_smoke()
 	elif "--crystal-preview" in args:
@@ -294,6 +300,7 @@ func update_readings():
 	last_stats = world.stats()
 	if last_stats.size() < 10:
 		return
+	world.report(self,0. if paused else speed_slider.value,last_stats[6])
 	var water_g = last_stats[0]
 	var dissolved_g = last_stats[1]
 	var solids_g = last_stats[2]
@@ -366,3 +373,6 @@ func capture_preview():
 	var result = get_viewport().get_texture().get_image().save_png(path)
 	print("CRYSTAL_PREVIEW ",path," error=",result)
 	get_tree().quit(0 if result == OK else 2)
+
+func _exit_tree():
+	if world!=null:world.cleanup()

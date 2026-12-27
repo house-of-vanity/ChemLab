@@ -67,6 +67,26 @@ impl Alkylation {
         }
         self.time = (self.time + dt).min(1e8);
     }
+    /// Transactional readback of the same idealized ledger advanced on a
+    /// device. Check finite, nonnegative state, monotonic extent/clock and
+    /// the preexisting atom inventory; reject rather than repair bad data.
+    pub fn accept_compute_snapshot(&mut self, values: &[f32], dt:f64) -> bool {
+        if values.len()!=10 || !dt.is_finite() || dt<0. ||
+            values.iter().any(|&q| !q.is_finite() || q<0.) {return false;}
+        let v:Vec<f64>=values.iter().map(|&v|v as f64).collect();
+        let candidate=Self { reactor:[v[0],v[1],v[2],v[3]],vapor:[v[4],v[5]],
+            receiver:[v[6],v[7]],extent:v[8],time:v[9] };
+        let expected=(self.time+dt).min(1e8);
+        let tolerance=2e-5;
+        if (candidate.time-expected).abs()>tolerance*expected.max(1.) ||
+            candidate.extent+tolerance<self.extent ||
+            (candidate.reactor[3]-candidate.extent).abs()>tolerance ||
+            candidate.reactor[0]>self.reactor[0]+tolerance ||
+            candidate.reactor[1]>self.reactor[1]+tolerance ||
+            candidate.receiver.iter().zip(self.receiver).any(|(a,b)|*a+tolerance<b) ||
+            candidate.atoms().iter().zip(self.atoms()).any(|(a,b)| (*a-b).abs()>tolerance*b.max(1.)) {return false;}
+        *self=candidate;true
+    }
     pub fn stats(&self) -> [f32; 10] {
         [
             self.reactor[0],
@@ -123,6 +143,19 @@ mod tests {
         let before = a.vapor;
         a.advance(1., false, false, true);
         assert!(a.vapor[0] < before[0] && a.receiver[0] > 0.);
+    }
+    #[test]
+    fn compute_checkpoint_accepts_balanced_switch_and_rejects_bad_snapshot() {
+        let mut reference=Alkylation::default();let mut resumed=reference.clone();
+        reference.advance(0.7,true,true,true);
+        let mut invalid=reference.stats();invalid[6]+=0.01;
+        assert!(!resumed.accept_compute_snapshot(&invalid,0.7));
+        assert_eq!(resumed.time,0.);
+        assert!(resumed.accept_compute_snapshot(&reference.stats(),0.7));
+        resumed.advance(0.2,false,false,true);reference.advance(0.2,false,false,true);
+        for (a,b) in resumed.stats().into_iter().zip(reference.stats()) {
+            assert!((a-b).abs()<2e-6);
+        }
     }
     #[test]
     fn normal_boiling_reference_order() {

@@ -1,5 +1,14 @@
 extends Node3D
 const LAB_VISUALS=preload("res://lab_visuals.gd")
+const GPU_LEDGER=preload("res://gpu_organic_ledger.gd")
+var gpu=GPU_LEDGER.new()
+var gpu_enabled=false
+var pending:Array[Vector4]=[]
+var tick_ms=0.
+var previous_time=0.
+var actual_rate=0.
+var rate_wall=0.
+
 # Symbolic chemistry and qualitative condenser transfer; no experimental recipe.
 const B=Vector3(-1.85,1.37,0.)
 const R=Vector3(1.95,.85,0.)
@@ -31,11 +40,16 @@ var pitch=.29
 var distance=13.4
 func _ready():
 	if not ClassDB.class_exists("AlkylationWorld"):push_error("AlkylationWorld missing");get_tree().quit(1);return
-	world=ClassDB.instantiate("AlkylationWorld");build_scene();build_ui();update_camera();update_visuals()
+	world=ClassDB.instantiate("AlkylationWorld");build_scene();build_ui();update_camera()
+	if LabShell.has_signal("compute_backend_changed"):LabShell.connect("compute_backend_changed",set_backend)
+	set_backend(bool(LabShell.get("compute_requested_gpu")))
+	update_visuals()
+	if "--alkylation-gpu-smoke" in OS.get_cmdline_user_args():run_gpu_smoke();return
 	if "--alkylation-smoke" in OS.get_cmdline_user_args():
+		set_backend(false)
 		for i in 200:world.advance(.1,true,true,true)
 		var s:PackedFloat32Array=world.stats();var ok=s.size()==10 and s[6]>0. and s[7]>0. and absf(s[3]-s[8])<.0001;print("ALKYLATION_SMOKE ",ok," stats=",s);get_tree().quit(0 if ok else 2)
-	if "--alkylation-preview" in OS.get_cmdline_user_args():world.advance(5.,true,true,true);update_visuals();capture_preview.call_deferred()
+	if "--alkylation-preview" in OS.get_cmdline_user_args():set_backend(false);world.advance(5.,true,true,true);update_visuals();capture_preview.call_deferred()
 func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
 func node(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
@@ -80,17 +94,75 @@ func build_ui():
 	transfer=toggle(v,"Virtual vapor transfer","Move part of each condensable component to the vapor inventory; no physical operating temperature is specified.",true)
 	condenser=toggle(v,"Condenser on","Transfers mixed virtual vapor into the receiver; this is not selective purification.",true)
 	v.add_child(HSeparator.new());var sl=label(v,"Model clock: 1x",13);speed=HSlider.new();speed.min_value=.25;speed.max_value=5.;speed.step=.25;speed.value=1.;speed.tooltip_text="Dimensionless teaching time, not measured laboratory seconds.";speed.value_changed.connect(func(n):sl.text="Model clock: %.2fx"%n);v.add_child(speed)
-	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Resume","Run or pause the virtual process.",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"Step","Advance one model time unit.",func():step(1.);update_visuals());button(v,"Reset model","Restore initial virtual inventory.",func():world.reset();paused=true;pause_button.text="Resume";update_visuals())
+	var row=HBoxContainer.new();v.add_child(row);pause_button=button(row,"Resume","Run or pause the virtual process.",func():paused=not paused;pause_button.text="Resume" if paused else "Pause");button(row,"Step","Advance one model time unit.",func():step(1.);update_visuals());button(v,"Reset model","Restore initial virtual inventory.",func():reset_model())
 	label(v,"No real reaction conditions or yield.",12,Color("e9bb8d"));label(v,"Side products not modeled.",12);label(v,"Drag: orbit | Wheel: zoom",11)
 	readings=label(r,"",14,Color("dfecfa"),"Virtual reactor inventory; C/H/Cl conserved. No calibrated laboratory rate.");r.add_child(HSeparator.new());gas_readings=label(r,"",13,Color("a7d6ef"),"Condensable vapor inventory; HCl separately accounted, not physically released or pressure-modeled.");r.add_child(HSeparator.new());receiver_readings=label(r,"",13,Color("f1d29a"),"Mixed condensate. Benzene is more volatile than toluene; no real separation yield predicted.");status_label=label(r,"",12,Color("8bddb7"));label(r,"NIST normal boiling references:",11);label(r,"Benzene 353.3 K | Toluene 383.8 K",11)
 	var layer=CanvasLayer.new();layer.layer=12;add_child(layer);hover=PanelContainer.new();hover.mouse_filter=Control.MOUSE_FILTER_IGNORE;hover.add_theme_stylebox_override("panel",LabShell.panel_style(8.));layer.add_child(hover);hover_label=label(hover,"",12);hover.hide()
-func step(dt:float):world.advance(dt,catalyst.button_pressed,transfer.button_pressed,condenser.button_pressed)
+func set_backend(use_gpu:bool):
+	if gpu_enabled:flush_compute()
+	gpu.cleanup();gpu_enabled=false
+	if use_gpu:gpu_enabled=gpu.setup(0,world.stats(),PackedFloat32Array())
+	report_compute()
+func reset_model():
+	var want_gpu=gpu_enabled
+	gpu.cleanup();gpu_enabled=false;pending.clear()
+	world.reset();paused=true;pause_button.text="Resume";previous_time=0.;actual_rate=0.
+	set_backend(want_gpu);update_visuals()
+func report_compute():
+	if LabShell.has_method("report_solver"):
+		LabShell.call("report_solver",self,"GPU" if gpu_enabled else "CPU","10-value symbolic ledger | f32" if gpu_enabled else "10-value symbolic ledger | f64",tick_ms,actual_rate,float(world.stats()[9]))
+func flush_compute():
+	if not gpu_enabled or pending.is_empty():return
+	var dt=0.
+	for e in pending:dt+=e.x
+	if not world.accept_compute_snapshot(gpu.readback(),dt):
+		for e in pending:world.advance(e.x,e.y>.5,e.z>.5,e.w>.5)
+		gpu.cleanup();gpu_enabled=false
+		print("ALKYLATION_GPU_FALLBACK invalid checkpoint")
+	pending.clear()
+func step(dt:float):
+	var begin=Time.get_ticks_usec()
+	if gpu_enabled:
+		# The state stays on the device until visual readback or a backend switch.
+		gpu.step(dt,catalyst.button_pressed,transfer.button_pressed,condenser.button_pressed)
+		pending.append(Vector4(dt,float(catalyst.button_pressed),float(transfer.button_pressed),float(condenser.button_pressed)))
+	else:world.advance(dt,catalyst.button_pressed,transfer.button_pressed,condenser.button_pressed)
+	tick_ms=float(Time.get_ticks_usec()-begin)/1000.
+func run_gpu_smoke():
+	set_backend(false);world.reset()
+	var reference=ClassDB.instantiate("AlkylationWorld")
+	set_backend(true)
+	if not gpu_enabled:print("ALKYLATION_GPU_UNAVAILABLE");get_tree().quit(2);return
+	var ok=true
+	for i in 200:
+		catalyst.button_pressed=i<100;transfer.button_pressed=i%3!=0;condenser.button_pressed=i%2==0
+		step(.1);reference.advance(.1,catalyst.button_pressed,transfer.button_pressed,condenser.button_pressed)
+		if i%10==9:flush_compute()
+		if not gpu_enabled:ok=false;break
+	var before:PackedFloat32Array=world.stats()
+	var target:PackedFloat32Array=reference.stats()
+	var maxerr=0.
+	for j in 10:maxerr=maxf(maxerr,absf(before[j]-target[j]))
+	set_backend(false)
+	ok=ok and not gpu_enabled and maxerr<.0002
+	step(.1);reference.advance(.1,catalyst.button_pressed,transfer.button_pressed,condenser.button_pressed)
+	set_backend(true);step(.1);reference.advance(.1,catalyst.button_pressed,transfer.button_pressed,condenser.button_pressed);flush_compute()
+	var after:PackedFloat32Array=world.stats()
+	target=reference.stats()
+	for j in 10:maxerr=maxf(maxerr,absf(after[j]-target[j]))
+	ok=ok and gpu_enabled and maxerr<.0002
+	print("ALKYLATION_GPU_PARITY ",ok," max_error=",maxerr)
+	get_tree().quit(0 if ok else 2)
+func _exit_tree():gpu.cleanup()
 func update_visuals():
+	flush_compute()
 	state=world.stats();if state.size()!=10:return
 	readings.text="REACTOR (model amounts)\nBenzene %.3f\nChloromethane %.3f\nToluene %.3f\nHCl gas (ledger) %.3f"%[state[0],state[1],state[2],state[3]]
 	gas_readings.text="VAPOR\nBenzene %.3f | Toluene %.3f"%[state[4],state[5]]
 	receiver_readings.text="RECEIVER\nBenzene %.3f | Toluene %.3f"%[state[6],state[7]]
 	status_label.text="Reacted %.3f | Model time %.2f"%[state[8],state[9]]
+	if rate_wall>0.:actual_rate=maxf(0.,(state[9]-previous_time)/rate_wall)
+	previous_time=state[9];rate_wall=0.;report_compute()
 	var n=state[0]+state[2];var f=clampf(n/1.5,0.,1.);reactor_liquid.visible=f>.001;reactor_liquid.scale.y=maxf(.01,f);reactor_liquid.position.y=B.y-.85+.5*f;reactor_mat.albedo_color=LAB_VISUALS.neutral_liquid(.32) if LAB_VISUALS.realistic() else Color(.4,.69,.85,.68).lerp(Color(.91,.70,.40,.68),state[2]/maxf(n,.001))
 	var rec=state[6]+state[7];var a=clampf(rec/1.5,0.,1.);receiver_liquid.visible=a>.001;receiver_liquid.scale.y=maxf(.01,a);receiver_liquid.position.y=R.y-.55+.325*a;receiver_mat.albedo_color=LAB_VISUALS.neutral_liquid(.32) if LAB_VISUALS.realistic() else Color(.4,.69,.85,.68).lerp(Color(.91,.70,.40,.68),state[7]/maxf(rec,.001))
 	vapor_mesh.visible=not LAB_VISUALS.realistic() and state[4]+state[5]>.001;vapor_mat.albedo_color=Color(.91,.72,.42,clampf((state[4]+state[5])*.7,.02,.4));jacket_mat.albedo_color=Color(.24,.63,.95,.23) if condenser.button_pressed else Color(.6,.7,.75,.07)
@@ -114,7 +186,7 @@ func update_hover():
 func _process(delta:float):
 	if world==null:return
 	if not paused:step(delta*speed.value)
-	refresh+=delta;if refresh>.1:refresh=0.;update_visuals()
+	rate_wall+=delta;refresh+=delta;if refresh>.1:refresh=0.;update_visuals()
 	update_hover()
 func capture_preview():
 	await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var path=ProjectSettings.globalize_path("user://chemlab-alkylation-preview.png");print("ALKYLATION_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path));get_tree().quit(0)

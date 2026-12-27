@@ -264,5 +264,46 @@ impl GrignardRuntime {
         a(self.identity.carbonyl().atoms),a(self.identity.alkoxide()),a(PROTON_DONOR),
         a(self.identity.alcohol()),a(SALT_LEDGER)]
     }
+    /// Immutable formal timeline, uploaded once for the device ledger.
+    pub fn compute_catalog(&self)->Vec<f32> {
+        self.nodes.iter().flat_map(|n|n.amounts.iter().flatten())
+            .map(|&v|v as f32).chain(self.formulas().into_iter().flatten().map(|v|v as f32)).collect()
+    }
+    /// GPU readback contains the complete 40-value inventory, normalized
+    /// clock and six conserved atom totals. Validate against the same
+    /// formal endpoint tables; no chemical kinetics are added.
+    pub fn accept_compute_snapshot(&mut self,v:&[f32],dt:f64)->bool {
+        if v.len()!=47 || !dt.is_finite() || dt<0. ||
+            v.iter().any(|&q|!q.is_finite()||q<0.) {return false;}
+        let time=v[40] as f64;
+        if time>RUN_STAGES as f64 || time+1e-5<self.time ||
+            (time-(self.time+dt).min(RUN_STAGES as f64)).abs()>2e-5 {return false;}
+        let mut candidate=self.clone();candidate.time=time;
+        if candidate.snapshot().amounts.iter().flatten().zip(&v[..40])
+            .any(|(a,&b)| (*a-b as f64).abs()>2e-5) ||
+            candidate.atom_totals().iter().zip(&v[41..47]).any(|(a,&b)|(*a-b as f64).abs()>2e-5) {return false;}
+        self.time=time;true
+    }
     pub fn atom_totals(&self)->[f64;6] { self.snapshot().elements(&self.formulas()) }
+}
+
+#[cfg(test)]
+mod gpu_checkpoint_tests {
+    use super::*;
+    #[test]
+    fn timeline_catalog_and_checkpoint_preserve_identity_and_atoms() {
+        let mut reference=GrignardRuntime::default();
+        assert!(reference.select(2,2,2));
+        let mut resumed=reference.clone();
+        assert_eq!(reference.compute_catalog().len(),340);
+        reference.advance(3.75);
+        let mut values:Vec<f32>=reference.snapshot().amounts.iter().flatten().map(|&x|x as f32).collect();
+        values.push(reference.time as f32);values.extend(reference.atom_totals().map(|x|x as f32));
+        let mut bad=values.clone();bad[0]+=0.1;
+        assert!(!resumed.accept_compute_snapshot(&bad,3.75));assert_eq!(resumed.time,0.);
+        assert!(resumed.accept_compute_snapshot(&values,3.75));
+        resumed.advance(0.625);reference.advance(0.625);
+        assert_eq!(resumed.snapshot().amounts,reference.snapshot().amounts);
+        assert_eq!(resumed.atom_totals(),reference.atom_totals());
+    }
 }

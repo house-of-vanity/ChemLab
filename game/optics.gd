@@ -1,4 +1,7 @@
 extends Node3D
+const GPU_OPTICS=preload("res://gpu_optics.gd")
+var gpu=GPU_OPTICS.new()
+var gpu_enabled=false
 const LAB_VISUALS=preload("res://lab_visuals.gd")
 ## Native acid/base fractions and Beer-Lambert reference readings; appearance is illustrative.
 const CENTER=Vector3(0.,1.3,0.)
@@ -32,9 +35,13 @@ func _ready():
 		push_error("OpticalWorld missing; build the Rust extension")
 		get_tree().quit(1);return
 	world=ClassDB.instantiate("OpticalWorld");state=world.stats()
+	if not "--navigation-smoke" in OS.get_cmdline_user_args():gpu.setup()
+	gpu_enabled=LabShell.compute_requested_gpu and gpu.available
+	LabShell.compute_backend_changed.connect(func(on):gpu_enabled=on and gpu.available;update_readings())
 	build_scene();build_ui();update_camera();update_readings()
 	var args=OS.get_cmdline_user_args()
-	if "--optics-smoke" in args:run_smoke()
+	if "--optics-gpu-smoke" in args:run_gpu_smoke()
+	elif "--optics-smoke" in args:run_smoke()
 	elif "--optics-preview" in args:capture_preview.call_deferred()
 
 func mat(c:Color,rough:float=.4)->StandardMaterial3D:
@@ -106,7 +113,13 @@ func reset_sample():
 	world.reset();var s:PackedFloat32Array=world.stats()
 	ph.value=s[0];concentration.value=s[1];path.value=s[2];debug_overlay.set_pressed_no_signal(not LabShell.realistic_view);update_readings()
 func update_readings():
-	state=world.stats();if state.size()<11:return
+	var started=Time.get_ticks_usec()
+	if gpu_enabled:
+		state=gpu.evaluate(world.gpu_inputs())
+		if state.size()!=11:gpu_enabled=false;state=world.stats()
+	else:state=world.stats()
+	if state.size()<11:return
+	LabShell.report_solver(self,"GPU optical reference" if gpu_enabled else "CPU optical reference","uniform sample | on change",float(Time.get_ticks_usec()-started)/1000.,0.,0.)
 	var a=clampf(state[3],0.,1.);var b=clampf(state[4],0.,1.)
 	composition_label.text="pH %.2f | BTB %.2f umol/L\nAcid form %.1f%%\nBase form %.1f%%"%[state[0],state[1],a*100.,b*100.]
 	acid_segment.visible=a>.0001;base_segment.visible=b>.0001;acid_segment.size_flags_stretch_ratio=maxf(.0001,a);base_segment.size_flags_stretch_ratio=maxf(.0001,b)
@@ -140,3 +153,17 @@ func run_smoke():
 	print("OPTICS_SMOKE ",ok," acid=",a," base=",b," mid=",m," transmission=",t," double_path=",t2);get_tree().quit(0 if ok else 2)
 func capture_preview():
 	ph.value=7.5;concentration.value=12.;path.value=1.5;await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw;var p=ProjectSettings.globalize_path("user://chemlab-optics-preview.png");var result=get_viewport().get_texture().get_image().save_png(p);print("OPTICS_PREVIEW ",p," error=",result);get_tree().quit(0 if result==OK else 2)
+
+func run_gpu_smoke():
+	if not gpu.available:get_tree().quit(2);return
+	var err=0.
+	for value in [4.5,6.0,7.5,9.0,10.5,11.0]:
+		world.set_ph(value)
+		for c in [0.,8.,16.]:
+			world.set_concentration_umol_l(c)
+			var a:PackedFloat32Array=world.stats();var b:PackedFloat32Array=gpu.evaluate(world.gpu_inputs())
+			if a.size()!=b.size():get_tree().quit(2);return
+			for i in a.size():err=maxf(err,absf(a[i]-b[i]))
+	print("OPTICS_GPU_PARITY max_error=",err)
+	get_tree().quit(0 if err<.00001 else 2)
+func _exit_tree():gpu.cleanup()

@@ -163,6 +163,26 @@ impl GasExchange {
         self.elapsed_s = (self.elapsed_s + dt).min(f32::MAX as f64);
     }
 
+    /// Resident GPU inventory in micromoles; identical finite-reservoir law.
+    pub fn gpu_state(&self) -> [f32;16] {
+        [self.elapsed_s as f32,(self.gas_co2_mol*1e6) as f32,
+         (self.dissolved_mol*1e6) as f32,(self.total_co2_mol()*1e6) as f32,
+         self.temperature_c as f32,HENRY_CO2_REF_MOL_KG_BAR as f32,
+         HENRY_CO2_TEMP_K as f32,REFERENCE_TEMP_K as f32,WATER_MASS_KG as f32,
+         HEADSPACE_M3 as f32,IDEAL_GAS_R_J_MOL_K as f32,MODEL_TRANSFER_PER_S as f32,0.,0.,0.,0.]
+    }
+    pub fn accept_gpu_state(&mut self, snapshot: &[f32])->bool {
+        if snapshot.len()!=16 || snapshot.iter().any(|x|!x.is_finite()){return false;}
+        let old=self.gpu_state();
+        if snapshot[0]+1e-5<old[0] || snapshot[4]!=old[4] || snapshot[1]<0. ||
+           snapshot[2]<0. || (snapshot[3]-old[3]).abs()>1e-4 ||
+           (snapshot[1]+snapshot[2]-old[3]).abs()>1e-4 {return false;}
+        let total=self.total_co2_mol();
+        self.dissolved_mol=(snapshot[2] as f64/1e6).clamp(0.,total);
+        self.gas_co2_mol=total-self.dissolved_mol;
+        self.elapsed_s=snapshot[0] as f64;
+        true
+    }
     /// UI layout: time [s], temperature [C], gas & dissolved CO2 [umol],
     /// CO2 partial & total dry-gas pressure [Pa], actual & instantaneous
     /// Henry target [umol/kg], CO2 [ppm], total CO2 [umol], final equilibrium

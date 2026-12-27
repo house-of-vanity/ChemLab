@@ -5,6 +5,9 @@ pub const MAX_TEMP_C: f64 = 95.;
 pub const NACL_KG_MOL: f64 = 0.05844277;
 pub const WATER_KG_MOL: f64 = 0.01801528;
 const MAX_INVENTORY_KG: f64 = 0.5;
+const SOLUBILITY_T0: f64 = 273.15;
+const SOLUBILITY_X0: f64 = 0.09896;
+const SOLUBILITY_COEFFICIENTS: [f64;3] = [99.14456,1.53935,7.24959e-3];
 const TRANSFER_TIME_S: f64 = 2.; // illustrative model seconds, not laboratory calibration
 
 /// IUPAC Solubility Data Series 47 (NaCl-water, table 1, eqs 1-2).
@@ -14,12 +17,10 @@ pub fn nacl_solubility_kg_per_kg_water(temp_c: f64) -> Option<f64> {
     if !(MIN_TEMP_C..=MAX_TEMP_C).contains(&temp_c) {
         return None;
     }
-    const T0: f64 = 273.15;
-    const X0: f64 = 0.09896;
-    let t = T0 + temp_c;
-    let dy = 99.14456 * (1. / t - 1. / T0) - 1.53935 * (t / T0).ln() + 7.24959e-3 * (t - T0);
+    let t = SOLUBILITY_T0 + temp_c;
+    let dy = SOLUBILITY_COEFFICIENTS[0] * (1. / t - 1. / SOLUBILITY_T0) - SOLUBILITY_COEFFICIENTS[1] * (t / SOLUBILITY_T0).ln() + SOLUBILITY_COEFFICIENTS[2] * (t - SOLUBILITY_T0);
     // Y = 2 ln(x/(1+x)); a factor inside the logarithm cancels at the reference.
-    let y = X0 / (1. + X0) * (0.5 * dy).exp();
+    let y = SOLUBILITY_X0 / (1. + SOLUBILITY_X0) * (0.5 * dy).exp();
     let x = y / (1. - y); // molecular (formula-unit) mole fraction, not ionic fraction
     Some(x * NACL_KG_MOL / ((1. - x) * WATER_KG_MOL))
 }
@@ -135,6 +136,24 @@ impl CrystallizationModel {
         self.dissolved_kg = (self.dissolved_kg + alpha * (equilibrium - self.dissolved_kg))
             .clamp(0., self.total_salt_kg);
         self.time_s = (self.time_s + seconds).min(f64::MAX);
+    }
+    /// Device checkpoint in model units; immutable material parameters are
+    /// serialized with the conservative inventories.
+    pub fn gpu_state(&self) -> [f32; 16] {
+        [self.time_s as f32, (self.water_kg*1e3) as f32,
+         (self.total_salt_kg*1e3) as f32, (self.dissolved_kg*1e3) as f32,
+         self.temperature_c as f32, SOLUBILITY_T0 as f32, SOLUBILITY_X0 as f32, SOLUBILITY_COEFFICIENTS[0] as f32, SOLUBILITY_COEFFICIENTS[1] as f32, SOLUBILITY_COEFFICIENTS[2] as f32,
+         (NACL_KG_MOL/WATER_KG_MOL) as f32, TRANSFER_TIME_S as f32, 0.,0.,0.,0.]
+    }
+    pub fn accept_gpu_state(&mut self, snapshot: &[f32]) -> bool {
+        if snapshot.len()!=16 || snapshot.iter().any(|x|!x.is_finite()) {return false;}
+        let old=self.gpu_state();
+        if (snapshot[1]-old[1]).abs()>1e-4 || (snapshot[2]-old[2]).abs()>1e-4 ||
+            snapshot[4]!=old[4] || snapshot[0]+1e-5<old[0] ||
+            snapshot[3]<0. || snapshot[3]>old[2]+1e-4 {return false;}
+        self.time_s=snapshot[0] as f64;
+        self.dissolved_kg=(snapshot[3] as f64/1e3).clamp(0.,self.total_salt_kg);
+        true
     }
     /// UI-oriented stats: water g, dissolved salt g, crystalline salt g, temperature C,
     /// equilibrium capacity g NaCl / 100 g water, saturation ratio, elapsed model s,

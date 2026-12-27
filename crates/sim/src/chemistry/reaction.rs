@@ -107,6 +107,32 @@ impl Reaction2x2 {
                 .sum()
         })
     }
+    /// Device checkpoint: four species, model time, signed reaction extent,
+    /// equilibrium constant, spare. Validate the stoichiometric ledger before
+    /// accepting the checkpoint; no CPU integration occurs on the GPU path.
+    pub fn gpu_state(&self) -> [f32; 8] {
+        let [a,b,c,d]=self.amounts;
+        [a,b,c,d,self.time,self.reaction_extent,self.k,0.].map(|x|x as f32)
+    }
+    pub fn apply_gpu_state(&mut self, values: &[f32]) -> bool {
+        if values.len()!=8 || values.iter().any(|v| !v.is_finite()) ||
+            values[..4].iter().any(|&v|v<0.) || values[4] as f64+1e-5<self.time ||
+            (values[6] as f64-self.k).abs()>1e-5 {
+            return false;
+        }
+        let [a,b,c,d]=self.amounts;
+        let delta=values[5] as f64-self.reaction_extent;
+        let bounded=delta.clamp(-c.min(d),a.min(b));
+        let next=[a-bounded,b-bounded,c+bounded,d+bounded];
+        if (delta-bounded).abs()>2e-5 ||
+            next.iter().zip(values).any(|(x,y)|(x-*y as f64).abs()>2e-5*(1.+x.abs())) {
+            return false;
+        }
+        self.amounts=next;
+        self.reaction_extent+=bounded;
+        self.time=self.time.max(values[4] as f64);
+        true
+    }
     pub fn stats(&self) -> [f32; 8] {
         let [a, b, c, d] = self.amounts;
         let quotient = if a * b > 1e-15 {
