@@ -231,6 +231,24 @@ impl IRefCounted for GasWorld {
 #[godot_api]
 impl GasWorld {
     #[func]
+    fn scalar_ppm(&self)->PackedFloat32Array {
+        PackedFloat32Array::from(self.world.scalar_ppm().as_slice())
+    }
+    #[func]
+    fn active_mask(&self)->PackedInt32Array {
+        PackedInt32Array::from(self.world.active_mask().as_slice())
+    }
+    #[func]
+    fn diffusion_plan(&self,dt:f32)->PackedFloat32Array {
+        self.world.diffusion_plan(dt as f64).map_or_else(PackedFloat32Array::new,|(count,k,t)|
+            PackedFloat32Array::from([count as f32,k as f32,t as f32].as_slice()))
+    }
+    #[func]
+    fn apply_scalar_ppm(&mut self, ppm:PackedFloat32Array,dt:f32)->bool {
+        self.world.apply_scalar_ppm(ppm.as_slice(),dt as f64)
+    }
+
+    #[func]
     fn reset(&mut self) {
         self.world.reset();
     }
@@ -280,3 +298,5 @@ mod aldol_bridge;
 mod optics_bridge;
 
 mod grignard_bridge;
+
+mod scalar_grid_bridge;

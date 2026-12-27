@@ -144,19 +144,46 @@ impl GasDiffusionWorld {
             None
         }
     }
+    /// Shared CPU/GPU integration schedule; the shader receives only the
+    /// dimensionless coefficient, never species-specific rules.
+    pub fn diffusion_plan(&self, dt: f64) -> Option<(usize, f64, f64)> {
+        if !dt.is_finite() || dt <= 0. {return None;}
+        let dt=dt.min(1.);
+        let stable_dt=(0.15 * GAS_CELL_EDGE_M * GAS_CELL_EDGE_M / self.species.diffusivity_m2_s).min(TARGET_DT_S);
+        let count=(dt/stable_dt).ceil() as usize;
+        let coefficient=crate::diffusion::explicit_fraction(self.species.diffusivity_m2_s,dt/count as f64,GAS_CELL_EDGE_M);
+        Some((count, coefficient, dt))
+    }
+    pub fn scalar_ppm(&self) -> Vec<f32> {
+        self.moles.iter().map(|q| (q/self.carrier_moles_per_cell*1e6) as f32).collect()
+    }
+    pub fn active_mask(&self) -> Vec<i32> {
+        self.active.iter().map(|&v| i32::from(v)).collect()
+    }
+    /// Accept a compute backend result only when the nonnegative and sealed
+    /// inventory constraints hold. Correct tiny f32 summation drift once
+    /// per batch; larger discrepancy is rejected without modifying state.
+    pub fn apply_scalar_ppm(&mut self, ppm: &[f32], dt:f64) -> bool {
+        let Some((_,_,dt))=self.diffusion_plan(dt) else {return false;};
+        if ppm.len()!=N || ppm.iter().zip(&self.active).any(|(&q,&active)|
+            !q.is_finite() || q<0. || (!active && q!=0.)) { return false; }
+        let total=self.total_moles();
+        let scale=self.carrier_moles_per_cell*1e-6;
+        let predicted=ppm.iter().map(|&q| q as f64*scale).sum::<f64>();
+        let max=self.moles.iter().copied().fold(0.,f64::max);
+        if ppm.iter().any(|&q| q as f64*scale > max*1.00001+1e-24) {return false;}
+        if (total-predicted).abs()>1e-5*total.max(1e-24) {return false;}
+        if total>0. && predicted<=0. {return false;}
+        let correction=if predicted>0. {total/predicted} else {1.};
+        for (m,&q) in self.moles.iter_mut().zip(ppm) { *m=q as f64*scale*correction; }
+        self.elapsed_s+=dt;
+        true
+    }
     /// Symmetric explicit Fick finite-volume face flux. Each face is evaluated
     /// from the same old state, preserving symmetry and preventing a cascade
     /// across multiple cells in one substep. dt is bounded for six-face CFL.
     pub fn step(&mut self, dt: f64) {
-        if !dt.is_finite() || dt <= 0. {
-            return;
-        }
-        let dt = dt.min(1.);
-        let stable_dt = (0.15 * GAS_CELL_EDGE_M * GAS_CELL_EDGE_M / self.species.diffusivity_m2_s)
-            .min(TARGET_DT_S);
-        let count = (dt / stable_dt).ceil() as usize;
-        let sub = dt / count as f64;
-        let coefficient = crate::diffusion::explicit_fraction(self.species.diffusivity_m2_s, sub, GAS_CELL_EDGE_M);
+        let Some((count,coefficient,dt))=self.diffusion_plan(dt) else {return;};
         for _ in 0..count {
             self.next.copy_from_slice(&self.moles);
             for &(a, b) in &self.faces {

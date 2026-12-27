@@ -34,3 +34,12 @@ fn exact_pair_exchange_composes_and_does_not_overshoot() {
     assert!((1.-2.*f-(1.-2.*half).powi(2)).abs()<1e-12);
     assert!(pair_fraction(d,1e12,dx)<=0.5);
 }
+
+#[test]
+fn parameterized_dense_cpu_stencil_blocks_mask_and_conserves_scalar() {
+    let mut mask=vec![1;60];let mut q=vec![0.;60];q[21]=1.;
+    for z in 0..4 {for y in 0..3 {mask[2+5*(y+3*z)]=0;}}
+    let out=scalar_grid_steps([5,3,4],&mask,&q,0.1,100).unwrap();
+    assert!(out.iter().enumerate().all(|(i,&v)|v>=0. && (i%5<2 || v==0.)));
+    assert!((out.iter().map(|&v|v as f64).sum::<f64>()-1.).abs()<1e-6);
+}

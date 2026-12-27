@@ -7,6 +7,11 @@ const CELL=.2
 const DT=.05
 const ORIGIN=Vector3(0,.25,0)
 const SPATIAL_PROBE=preload("res://spatial_probe.gd")
+const GPU_DIFFUSION=preload("res://gpu_diffusion.gd")
+var gpu=GPU_DIFFUSION.new()
+var gpu_min_batch=999
+var gpu_batches=0
+var last_backend="CPU reference"
 const GAS_SHADER=preload("res://shaders/gas_volume.gdshader")
 var world
 var camera:Camera3D
@@ -32,9 +37,15 @@ var rate=0.
 func _ready():
 	if not ClassDB.class_exists("GasWorld"):push_error("GasWorld missing");get_tree().quit(1);return
 	world=ClassDB.instantiate("GasWorld");build_scene();build_ui();build_inspector();inspector_bounds=[AABB(ORIGIN+Vector3(-2.4,0,-2.4),Vector3(4.8,4.,4.8))];update_camera();update_visuals()
+	if "--gas-smoke" not in OS.get_cmdline_user_args():
+		if gpu.setup(Vector3i(NX,NY,NZ),world.active_mask()):calibrate_gpu()
+	if "--gpu-diffusion-smoke" in OS.get_cmdline_user_args():
+		print("GPU_DIFFUSION_GATE ",gpu_min_batch)
+		get_tree().quit(0 if gpu.available and parity_gpu() and masked_gpu_test() else 2)
 	if "--gas-smoke" in OS.get_cmdline_user_args():
 		for i in 1000:world.step(DT)
 		var s:PackedFloat32Array=world.stats();print("GAS_SMOKE_OK stats=",s);get_tree().quit(0 if s[0]>0. and s[1]<5. else 2)
+	if "--gpu-play-smoke" in OS.get_cmdline_user_args():speed.value=64.;gpu_play_smoke.call_deferred()
 	if "--gas-preview" in OS.get_cmdline_user_args():speed.value=12.;capture_preview.call_deferred()
 func mat(c:Color,rough:float=.4)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.roughness=rough;return m
@@ -95,8 +106,19 @@ func _process(delta:float):
 	rate_window+=delta
 	if not paused:
 		accumulator=minf(accumulator+delta*speed.value,3.);var count=0;var begin=Time.get_ticks_usec()
-		while accumulator>=DT and count<64 and Time.get_ticks_usec()-begin<8000:
-			var start=Time.get_ticks_usec();world.step(DT);tick_ms=float(Time.get_ticks_usec()-start)/1000.;accumulator-=DT;frame_sim+=DT;rate_sim+=DT;count+=1
+		var batch:int=mini(20,floori(accumulator/DT))
+		# A short accumulation window lets high speed use the measured GPU batch.
+		var wait_batch:bool=gpu_min_batch<999 and speed.value>=gpu_min_batch*DT/.025 and batch<gpu_min_batch
+		if batch>=gpu_min_batch:
+			var start=Time.get_ticks_usec()
+			var dt:float=batch*DT
+			if gpu_step(world,dt):
+				gpu_batches+=1;last_backend="GPU diffusion";accumulator-=dt;frame_sim+=dt;rate_sim+=dt;count+=batch
+				tick_ms=float(Time.get_ticks_usec()-start)/1000./batch
+			else:
+				gpu_min_batch=999;last_backend="CPU fallback"
+		while not wait_batch and accumulator>=DT and count<64 and Time.get_ticks_usec()-begin<8000:
+			last_backend="CPU reference";var start=Time.get_ticks_usec();world.step(DT);tick_ms=float(Time.get_ticks_usec()-start)/1000.;accumulator-=DT;frame_sim+=DT;rate_sim+=DT;count+=1
 	if rate_window>.5:rate=rate_sim/rate_window;rate_sim=0.;rate_window=0.
 	refresh+=delta
 	if refresh>.1:refresh=0.;update_visuals()
@@ -106,7 +128,7 @@ func update_visuals():
 	var s:PackedFloat32Array=world.stats();if s.size()<4:return
 	inspector_values=["Sealed chamber | NH3 in air\nMean %.4f ppm | peak %.4f ppm\nNH3 total %.3f nmol\nReference temperature 25 C"%[s[0],s[1],s[3]*1e9]]
 	stats_label.text="Mean  %.4f ppm | Peak %.4f ppm\nGas amount %.3f nmol\nTime %.2f s"%[s[0],s[1],s[3]*1e9,s[2]]
-	status_label.text="Diffusion %.3f ms/tick | Actual %.1fx\n%d FPS"%[tick_ms,rate,Engine.get_frames_per_second()]
+	status_label.text="%s | %.3f ms/tick\nActual %.1fx | %d FPS"%[last_backend,tick_ms,rate,Engine.get_frames_per_second()]
 	var f:PackedFloat32Array=world.fields();if f.size()!=NX*NY*NZ*4:return
 	var slice=PackedFloat32Array();slice.resize(NX*NY);var images:Array[Image]=[]
 	for z in NZ:
@@ -147,3 +169,70 @@ func update_inspector():
 	inspector_panel.reset_size();inspector_panel.show()
 	var dims=vp.get_visible_rect().size
 	inspector_panel.position=Vector2(clampf(mouse.x+14.,0.,maxf(0.,dims.x-inspector_panel.size.x-6.)),clampf(mouse.y+14.,0.,maxf(0.,dims.y-inspector_panel.size.y-6.)))
+
+func gpu_step(w,dt:float)->bool:
+	var plan:PackedFloat32Array=w.diffusion_plan(dt)
+	if plan.size()!=3:return false
+	var values:PackedFloat32Array=gpu.solve(w.scalar_ppm(),plan[1],int(plan[0]))
+	return w.apply_scalar_ppm(values,plan[2])
+
+func parity_gpu()->bool:
+	var cpu=ClassDB.instantiate("GasWorld")
+	var device=ClassDB.instantiate("GasWorld")
+	for j in 4:
+		cpu.step(.8)
+		if not gpu_step(device,.8):return false
+	var a:PackedFloat32Array=cpu.scalar_ppm()
+	var b:PackedFloat32Array=device.scalar_ppm()
+	var err=0.
+	for i in a.size():err=maxf(err,absf(a[i]-b[i]))
+	print("GPU_DIFFUSION_PARITY max_ppm=",err," mass_CPU=",cpu.stats()[3]," mass_GPU=",device.stats()[3])
+	return err<.00002
+
+func calibrate_gpu():
+	if not parity_gpu():gpu.cleanup();return
+	# Measure full upload, dispatch, readback and validated CPU application.
+	# Warm-up happened in parity_gpu; select GPU only for actual speedup.
+	for ticks in [1,4,8,16,20]:
+		var cpu=ClassDB.instantiate("GasWorld")
+		var device=ClassDB.instantiate("GasWorld")
+		var dt:float=ticks*DT
+		var start=Time.get_ticks_usec()
+		for j in 8:cpu.step(dt)
+		var cpu_us:float=float(Time.get_ticks_usec()-start)/8.
+		start=Time.get_ticks_usec()
+		for j in 8:
+			if not gpu_step(device,dt):gpu.cleanup();return
+		var gpu_us:float=float(Time.get_ticks_usec()-start)/8.
+		print("GPU_DIFFUSION_BENCH ticks=",ticks," cpu_us=",cpu_us," gpu_us=",gpu_us)
+		if gpu_min_batch==999 and gpu_us*1.10<cpu_us:gpu_min_batch=ticks
+	print("GPU_DIFFUSION_AUTO threshold=",gpu_min_batch)
+
+func _exit_tree():gpu.cleanup()
+
+func masked_gpu_test()->bool:
+	# Generic sealed geometry, independent of any species.
+	var kernel=GPU_DIFFUSION.new()
+	var dims=Vector3i(5,3,4)
+	var mask=PackedInt32Array();mask.resize(60);mask.fill(1)
+	var q=PackedFloat32Array();q.resize(60);q.fill(0.)
+	for z in 4:
+		for y in 3:mask[2+5*(y+3*z)]=0
+	q[1+5*(1+3)]=1.
+	if not kernel.setup(dims,mask):kernel.cleanup();return false
+	var out=kernel.solve(q,.1,10)
+	kernel.cleanup()
+	if out.size()!=60:return false
+	var total=0.
+	var ok=true
+	for i in out.size():
+		total+=out[i]
+		if i%5>=2:ok=ok and out[i]==0.
+		ok=ok and out[i]>=0. and out[i]<=1.
+	print("GPU_MASK_INVARIANT ",ok," total=",total)
+	return ok and absf(total-1.)<.00001
+
+func gpu_play_smoke():
+	await get_tree().create_timer(2.).timeout
+	print("GPU_LIVE_BATCHES ",gpu_batches," simulated_s=",world.stats()[2]," actual_rate=",rate)
+	get_tree().quit(0 if gpu_batches>0 else 2)

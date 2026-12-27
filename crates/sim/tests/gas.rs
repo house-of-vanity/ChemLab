@@ -167,3 +167,20 @@ fn reset_and_same_input_replay_are_deterministic_without_source_controls() {
     assert_eq!(a.fields(), initial);
     assert_eq!(a.stats(), stats);
 }
+
+#[test]
+fn external_scalar_backend_rejects_bad_mass_and_is_transactional() {
+    let mut w=GasDiffusionWorld::new();
+    let snapshot=w.scalar_ppm();
+    let mass=w.total_moles();
+    let mut wrong=snapshot.clone();
+    wrong.fill(0.);
+    assert!(!w.apply_scalar_ppm(&wrong,0.05));
+    wrong=snapshot.clone();wrong[0]=f32::NAN;
+    assert!(!w.apply_scalar_ppm(&wrong,0.05));
+    assert_eq!(snapshot,w.scalar_ppm());
+    assert_eq!(w.elapsed_s,0.);
+    assert!(w.apply_scalar_ppm(&snapshot,0.05));
+    assert!((w.total_moles()-mass).abs()<1e-20);
+    assert_eq!(w.elapsed_s,0.05);
+}

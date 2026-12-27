@@ -359,3 +359,15 @@ fn passive_time_lapse_spreads_local_solute_in_still_refined_beaker() {
     assert!((BEAKER_RADIUS_CELLS*CELL_EDGE_M-0.05).abs()<1e-12);
     println!("Still diffusion {} s, source {:.6} M, neighbor {:.6} M", advanced, world.cells[a].concentration_mol_l(), world.cells[b].concentration_mol_l());
 }
+
+#[test]
+fn pure_solvent_fast_path_matches_temperature_dependent_equilibrium() {
+    for t in [10.,25.,40.,70.] {
+        let w=AqueousCell::at(CELL_WATER_KG,0.,t);
+        let mut c=w;
+        assert_eq!(c.equilibrate(),0.);
+        close("temperature", c.temperature_c,t,1e-10,0.);
+        close("pure solvent pH",c.ph,speciate_solution(0.,0.,t).ph,1e-12,0.);
+        assert_eq!(c.enthalpy_j,w.enthalpy_j);
+    }
+}

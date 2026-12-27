@@ -266,6 +266,15 @@ impl AqueousCell {
             }
             return 0.;
         }
+        // Exact pure-solvent fast path: no solute species to equilibrate.
+        // Keep water autoionization's temperature-dependent pH and enthalpy.
+        if self.sulfate_mol==0. && self.sodium_mol==0. {
+            let before=self.chemical_enthalpy_j();
+            self.dissociated_mol=0.; self.neutralized_mol=0.;
+            self.temperature_c=temperature_c(self.enthalpy_j,0.,self.solvent_kg*CP,REFERENCE_TEMP_C);
+            self.ph= -0.5 * van_t_hoff(KW_REFERENCE,WATER_IONIZATION_ENTHALPY_J_MOL,self.temperature_c).log10();
+            return before;
+        }
         let concentration = self.concentration_mol_l();
         let before = self.chemical_enthalpy_j();
         let sodium = self.sodium_concentration_mol_l();
