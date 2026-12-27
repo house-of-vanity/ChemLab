@@ -19,17 +19,19 @@ static func groups(s:Dictionary)->Array:
 static func phase_name(phase:int)->String:
 	return ["Liquid / aqueous","Solid","Gas"][phase] if phase>=0 and phase<3 else "Tracked composition"
 static func display_name(s:Dictionary,i:int)->String:
-	var names=s.get("names",[]);var keys=s.get("keys",names);var phases=s.get("phases",[])
+	var names=s.get("names",[]);var keys=s.get("keys",names);var phases=s.get("phases",[]);var directions=s.get("directions",[])
+	var title=str(names[i])
 	if phases.size()==names.size():
-		if str(keys[i])=="Water" and int(phases[i])==2:return "Water vapor"
-		return str(keys[i])
-	return str(names[i])
+		title="Water vapor" if str(keys[i])=="Water" and int(phases[i])==2 else str(keys[i])
+	if i<directions.size() and not str(directions[i]).is_empty():title=str(directions[i]).replace("->",char(8594))+" "+title
+	return title
 static func amount(q:float,basis:String)->String:
 	var unit=basis.split(char(183))[0].split(",")[0].strip_edges()
-	if unit=="mmol":
-		if q<.001:return "%.2f nmol"%(q*1e6)
-		if q<1.:return ("%.2f"%(q*1000.))+" "+char(181)+"mol"
-		return "%.2f mmol"%q
+	if unit in ["mmol","mmol/s"]:
+		var suffix="/s" if unit=="mmol/s" else ""
+		if q<.001:return ("%.2f nmol"%(q*1e6))+suffix
+		if q<1.:return ("%.2f "%(q*1000.))+char(181)+"mol"+suffix
+		return ("%.2f mmol"%q)+suffix
 	if unit in ["g","mg","mL","kPa","ppm",char(181)+"mol"]:
 		if q<.001 and q>0.:return str(q)+" "+unit
 		return "%.2f %s"%[q,unit]
@@ -42,6 +44,7 @@ static func share(q:float,total:float)->String:
 	if f<.001:return "%.1f ppm"%(f*1e6)
 	return "%.1f%%"%(100.*f)
 static func meta(s:Dictionary)->String:
+	if s.has("summary"):return str(s["summary"])
 	var parts=[]
 	if s.has("liquid_ml"):parts.append("%.1f mL"%float(s["liquid_ml"]))
 	if s.has("temperature"):parts.append("%.1f C"%float(s["temperature"]))

@@ -156,3 +156,19 @@ the original topology and pump settings. Motion chevrons move on thin inner
 tubes made from the same cached curved hose spine, using signed accepted
 flows; condensation paths follow the vessel's actual inner radius profile.
 The animated masks are shader parameters, not per-frame rebuilt hose meshes.
+
+
+Connector tooltip records are actual signed per-species net transfers from
+each solver step, grouped by phase, including separate opposite species
+directions in gas diffusion. Manual transfers use the actual accepted
+receiver delta and modeled action interval. No gas volume is inferred unless
+state is defined; the displayed gas rate is mmol/s and liquid rate mL/s.
+An opened vent exposes its actual per-species IN/OUT flux. Its diagnostic
+near-port cube has 5 x 5 x 5 cells in a nominal 10 cm air region, at a fixed
+25 C and 101.325 kPa humid-air reference. Only emitted excess species receive
+bounded conservative donor-cell outward advection and representative diffusion.
+Escaping tracer is recorded separately from the main reservoir ledger
+(no feedback/double counting). Cell fractions are normalized reference-air
+mixture estimates, not measured local plume pressure or resolved CFD. Amber
+diagnostic cells are only shown in Motion; ordinary colorless gases have no
+invented fog. Desktop hover and touch can use the same molecule_slot_at API.

@@ -42,7 +42,7 @@ func refresh_cards():
 	var names=s.get("names",[]);var keys=s.get("keys",names);var amounts=s.get("amounts",[])
 	var groups=SUMMARY.groups(s);var meta=SUMMARY.meta(s)
 	basis.text=(meta+"\n" if not meta.is_empty() else "")+str(s.get("basis","Model equivalents"))+"\n"+("Fractions within each phase." if s.has("phases") else "Share of the tracked quantities.")
-	var key=str(names)+str(keys)+str(s.get("phases",[]))+str(groups.map(func(g):return g["ids"]))
+	var key=str(names)+str(keys)+str(s.get("phases",[]))+str(s.get("directions",[]))+str(groups.map(func(g):return g["ids"]))
 	if key!=current_key:
 		current_key=key;labels.clear()
 		for c in grid.get_children():grid.remove_child(c);c.queue_free()
