@@ -195,6 +195,7 @@ func _ready():
 	elif "--sandbox-valve-smoke" in args:valve_smoke.call_deferred()
 	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
 	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
+	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
 
 func mat(c:Color,rough=.37)->StandardMaterial3D:
@@ -411,7 +412,6 @@ func _unhandled_input(event):
 				var valve=pick_valve(event.position)
 				if valve>=0:
 					toggle_valve(valve)
-					if LabShell.compact_layout:show_probe_touch(event.position)
 					return
 				var v=pick_vent(event.position)
 				if v>=0:begin_vent(v,event.position);return
@@ -453,7 +453,7 @@ func world_tap(pos:Vector2,from_mouse=false):
 		var valve=pick_valve(pos)
 		if valve>=0:
 			toggle_valve(valve)
-			if LabShell.compact_layout:show_probe_touch(pos)
+			if not from_mouse:show_probe_touch(pos)
 			return
 		var nh=note_hit(pos)
 		if nh.x>=0:
@@ -468,17 +468,15 @@ func world_tap(pos:Vector2,from_mouse=false):
 		if pour_source==id:message("Choose a different vessel.");return
 		var origin=pour_source;open_transfer(origin,id)
 		return
-	var probe=-1
-	if LabShell.compact_layout:probe=molecule_slot_at(pos)
-	if probe>=rows.size():
+	var probe=molecule_target_at(pos)
+	if not probe.is_empty() and str(probe.get("kind",""))!="vessel":
 		if context_panel!=null:context_panel.hide()
-		LabShell.show_touch_summary(self,probe);return
+		if not from_mouse:LabShell.inspect_target(self,probe,pos)
+		return
 	choose_vessel(id)
 	if id>=0:show_context()
 	elif context_panel!=null:context_panel.hide()
-	if LabShell.compact_layout:
-		if probe>=0:LabShell.show_touch_summary(self,probe)
-		else:LabShell.hide_touch_summary()
+	if not from_mouse:LabShell.inspect_target(self,probe,pos)
 	if from_mouse:
 		pan_drag=id<0;dragging=id>=0;drag_anchor=pos
 		if dragging:drag_offset=nodes[id]["root"].position-plane_point(pos)
@@ -1000,8 +998,10 @@ func ph_color(value:float)->Color:
 func refresh_nearfield(n:Dictionary,d:Dictionary):
 	var mm:MultiMesh=n["near_mesh"]
 	mm.visible_instance_count=0
-	if view_layer!=5 or not d.get("nearfield_active",false):return
+	if not d.get("nearfield_active",false):n["near_pick_values"]=PackedFloat32Array();return
 	var values:PackedFloat32Array=world.nearfield_preview(int(d["id"]))
+	n["near_pick_values"]=values
+	if view_layer!=5:return
 	var size=NEAR_EXTENT/float(NEAR_SIZE);var count=0
 	for i in values.size():
 		var v=float(values[i])
@@ -1218,7 +1218,7 @@ func pick_atmosphere(point:Vector2)->Vector3i:
 		# Prefer a visible diagnostic cell's projected center, so cells inside
 		# the small cube can be inspected rather than only its outer face.
 		if d.get("nearfield_active",false):
-			var values:PackedFloat32Array=world.nearfield_preview(id);var cell=-1;var pixel_distance=10.
+			var values:PackedFloat32Array=n.get("near_pick_values",PackedFloat32Array());var cell=-1;var pixel_distance=10.
 			for i in values.size():
 				if float(values[i])<.0005:continue
 				var x=i%NEAR_SIZE;var y=int(i/NEAR_SIZE)%NEAR_SIZE;var z=int(i/(NEAR_SIZE*NEAR_SIZE))
@@ -1241,28 +1241,77 @@ func find_probe_slot(kind:String,id:int)->int:
 	for i in items.size():
 		if str(items[i].get("probe_kind",""))==kind and int(items[i].get("probe_id",-2))==id:return i
 	return -1
-func show_probe_touch(point:Vector2):
-	var slot=molecule_slot_at(point)
-	if slot>=0:LabShell.show_touch_summary(self,slot)
-	else:LabShell.hide_touch_summary()
-func molecule_slot_at(point:Vector2)->int:
-	local_probe=Vector2i(-1,-1)
+func can_inspect()->bool:
+	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0
+func molecule_target_at(point:Vector2)->Dictionary:
+	if not can_inspect():return {}
 	var link=pick_valve(point)
 	if link<0:link=pick_hose(point)
-	if link>=0:return find_probe_slot("link",link)
+	if link>=0:
+		for key in hose_nodes:
+			if int(hose_nodes[key]["idx"])==link:return {"kind":"link","link":key}
 	var gas=pick_atmosphere(point)
-	if gas.x>=0:
-		if gas.y<0:return find_probe_slot("vent",gas.x)
-		local_probe=Vector2i(gas.x,gas.y);return find_probe_slot("nearfield",gas.x)
+	if gas.x>=0:return {"kind":"vent" if gas.y<0 else "nearfield","id":gas.x,"cell":gas.y}
 	var id=pick(point)
-	if id>=0 and int(nodes[id]["kind"])==4:return find_probe_slot("condenser",id)
-	for i in rows.size():
-		if int(rows[i]["id"])==id:return i
-	return -1
+	if id>=0:return {"kind":"condenser" if int(nodes[id]["kind"])==4 else "vessel","id":id}
+	return {}
+func molecule_sample_for(target:Dictionary)->Dictionary:
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
+	if kind=="vessel":return row_for(id)
+	if kind=="nearfield":return world.nearfield_sample(id,int(target.get("cell",-1))) if nodes.has(id) else {}
+	if kind=="link":
+		var link=str(target.get("link",""))
+		if not hose_nodes.has(link):return {}
+		id=int(hose_nodes[link]["idx"])
+	for d in transit_views():
+		if str(d.get("probe_kind",""))==kind and int(d.get("probe_id",-2))==id:return d
+	return {}
+func molecule_anchor_for(target:Dictionary)->Variant:
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
+	if kind=="link":
+		var link=str(target.get("link",""))
+		if not hose_nodes.has(link):return null
+		return hose_nodes[link]["valve"]["root"].global_position+Vector3.UP*.15
+	if not nodes.has(id):return null
+	var n=nodes[id];var p:Vector3=n["root"].global_position
+	if kind=="nearfield":
+		var cell=int(target.get("cell",-1));var step=NEAR_EXTENT/float(NEAR_SIZE)
+		if cell<0:return null
+		return p+Vector3((cell%NEAR_SIZE+.5)*step-NEAR_EXTENT*.5,float(n["height"])+.22+(int(cell/NEAR_SIZE)%NEAR_SIZE+.5)*step,(int(cell/(NEAR_SIZE*NEAR_SIZE))+.5)*step-NEAR_EXTENT*.5)
+	if kind=="vent":return p+Vector3.UP*(float(n["height"])+.55)
+	return p+Vector3.UP*(float(n["height"])*.72)+camera.global_transform.basis.x*(float(n["radius"])*.85)
+func molecule_slot_for_target(target:Dictionary)->int:
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
+	if kind=="vessel":
+		for i in rows.size():
+			if int(rows[i]["id"])==id:return i
+		return -1
+	if kind=="link":
+		var key=str(target.get("link",""))
+		if not hose_nodes.has(key):return -1
+		id=int(hose_nodes[key]["idx"])
+	if kind=="nearfield":local_probe=Vector2i(id,int(target.get("cell",-1)))
+	return find_probe_slot(kind,id)
+func molecule_target_for_slot(slot:int)->Dictionary:
+	if slot>=0 and slot<rows.size():return {"kind":"vessel","id":int(rows[slot]["id"])}
+	var items=molecule_snapshots()
+	if slot<0 or slot>=items.size():return {}
+	var d=items[slot];var kind=str(d.get("probe_kind",""));var id=int(d.get("probe_id",-1))
+	if kind=="link":
+		for key in hose_nodes:
+			if int(hose_nodes[key]["idx"])==id:return {"kind":"link","link":key}
+	return {"kind":kind,"id":id,"cell":local_probe.y if kind=="nearfield" else -1}
+func show_probe_touch(point:Vector2):
+	LabShell.inspect_at(self,point)
+func molecule_slot_at(point:Vector2)->int:
+	local_probe=Vector2i(-1,-1)
+	var target=molecule_target_at(point)
+	return molecule_slot_for_target(target) if not target.is_empty() else -1
 func molecule_hover_slot()->int:
 	if LabShell.compact_layout:return -1
 	if get_viewport().gui_get_hovered_control()!=null or placement>=0:return -1
 	return molecule_slot_at(get_viewport().get_mouse_position())
+
 func smoke():
 	set_process(false)
 	var ids=nodes.keys();var a=int(ids[0]);var b=int(ids[1])
@@ -1304,6 +1353,7 @@ func remove_selected():
 func reset_lab():
 	load_preset(active_preset)
 func clear_lab():
+	LabShell.hide_touch_summary()
 	for job in flow_jobs:
 		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
 	flow_jobs.clear()
@@ -1317,6 +1367,7 @@ func clear_lab():
 	refresh_world(true);show_drawer(-1);message("Workbench cleared. Choose an item under Parts.")
 
 func load_preset(index:int):
+	LabShell.hide_touch_summary()
 	if index<0 or index>=presets.size():return
 	var started=Time.get_ticks_usec()
 	batch_preset=true
@@ -1905,7 +1956,7 @@ func toggle_drawer(which:int):
 	show_drawer(-1 if mobile_drawer==which else which)
 func show_drawer(which:int):
 	mobile_drawer=which
-	if which>=0:LabShell.hide_touch_summary()
+	if which>=0 and LabShell.inspector_mode!=2:LabShell.hide_touch_summary()
 	if context_panel!=null:context_panel.hide()
 	if not LabShell.compact_layout:return
 	left_panel.visible=which in [0,1]
@@ -1960,4 +2011,34 @@ func touch_smoke():
 	g.press(2,Vector2(80,80));ok=ok and g.release(2,Vector2(80.5,80))["kind"]=="tap"
 	var old_yaw=yaw;orbit_delta(Vector2(.5,0.));ok=ok and yaw!=old_yaw
 	print("TOUCH_GESTURE_SMOKE ",ok," factor=",pinch["factor"]," zoom=",old_zoom," -> ",zoom)
+	get_tree().quit(0 if ok else 2)
+
+
+func inspector_v3_smoke():
+	set_process(false);load_preset(1);await get_tree().process_frame
+	var card=LabShell.molecule_hover;var target={"kind":"vessel","id":0};var sample=molecule_sample_for(target)
+	var ok=not sample.is_empty()
+	var names=["Water","Acetone","Glycerol","Ethanol","Phenol","Acetic acid","Sodium","Chloride","Carbonate","Nitrogen"]
+	var fixture={"title":"Ten species","names":names,"amounts":[100.,8.,7.,6.,5.,4.,3.,2.,1.,.1],"phases":[0,0,0,0,0,0,0,0,0,2],"basis":"mmol"}
+	card.set_sample(fixture);var before=card.builds
+	var all_rows=card.row_count==10 and card.entries.size()==10
+	fixture["amounts"][0]=99.;card.set_sample(fixture)
+	ok=ok and all_rows and card.builds==before
+	var formula=card.formula_for("Carbonate");ok=ok and formula=="CO"+char(8323)+char(178)+char(8315)
+	var anchor=molecule_anchor_for(target);var click=camera.unproject_position(anchor)
+	LabShell.inspect_target(self,target,click);await get_tree().process_frame
+	ok=ok and LabShell.inspector_mode==1 and card.visible
+	var p=card.position;LabShell.update_inspector(.01);ok=ok and p.distance_to(card.position)<1.
+	LabShell.toggle_world_inspector();LabShell.update_inspector(.01);var initial=card.position;var initial_scale=card.scale.x
+	zoom=zoom*.8;update_camera();LabShell.update_inspector(.01)
+	ok=ok and LabShell.inspector_mode==2 and card.position.distance_to(initial)>.5 and card.scale.x>initial_scale
+	LabShell.inspect_target(self,{},Vector2.ZERO);ok=ok and LabShell.inspector_mode==2
+	LabShell.toggle_world_inspector();LabShell.inspect_target(self,target,click);ok=ok and LabShell.inspector_mode==0
+	# Bounded snapshot update independent of frame rate. Each synthetic frame is
+	# less than the polling interval; no pick/snapshot per pointer position.
+	LabShell.inspect_target(self,target,click);var q=LabShell.sample_queries
+	for _i in 120:LabShell.update_inspector(1./120.)
+	var queried=LabShell.sample_queries-q;ok=ok and queried<=9 and queried>=5
+	card.close_button.pressed.emit();ok=ok and LabShell.inspector_mode==0 and not card.visible
+	print("INSPECTOR_V3 ",ok," rows=",all_rows," reused=",before," formula=",formula," queries_per_second=",queried," scale=",initial_scale,"->",card.scale.x)
 	get_tree().quit(0 if ok else 2)

@@ -12,6 +12,19 @@ var scene_load_status:Label
 var touch_owner:WeakRef
 var touch_slot=-1
 var touch_press:Dictionary={}
+# Frozen and world-attached cards use an immutable probe identity, not an array
+# index which changes when another link is removed or a gas cell is hovered.
+var inspector_target:Dictionary={}
+var hover_target:Dictionary={}
+var inspector_mode=0
+var hover_tick=0.
+var sample_tick=0.
+var hover_previous=Rect2()
+var mouse_inspect_press:Dictionary={}
+var hover_queries=0
+var sample_queries=0
+const PICK_INTERVAL=.065
+const SAMPLE_INTERVAL=.13
 var legacy_layout:Node
 var prefetching=false
 var sandbox_world
@@ -168,12 +181,12 @@ func refresh_solver_overlay():
 	solver_title.add_theme_color_override("font_color",Color("72dbad") if solver_actual.begins_with("GPU") and not solver_actual.contains("hybrid") else Color("f1d7a4"))
 
 func _process(delta):
+	update_inspector(delta)
 	solver_refresh+=delta
 	if solver_refresh>.25:
 		solver_refresh=0.
 		update_layout_for_device()
 		update_molecule_inspector()
-		update_molecule_hover()
 		if Time.get_ticks_usec()-solver_rate_clock>1200000:solver_measured_rate=0.
 		refresh_solver_overlay()
 
@@ -314,14 +327,45 @@ func molecule_inspector_smoke():
 	get_tree().quit(0 if good==PATHS.size() else 2)
 
 
-func update_molecule_hover():
-	if molecule_hover==null:return
-	if compact_layout:
-		update_touch_summary()
+func target_for_slot(scene:Node,slot:int)->Dictionary:
+	if slot<0:return {}
+	if scene.has_method("molecule_target_for_slot"):return scene.call("molecule_target_for_slot",slot)
+	return {"slot":slot}
+func pick_target(scene:Node,point:Vector2)->Dictionary:
+	hover_queries+=1
+	if scene.has_method("molecule_target_at"):return scene.call("molecule_target_at",point)
+	if scene.has_method("molecule_slot_at"):return target_for_slot(scene,int(scene.call("molecule_slot_at",point)))
+	if scene.has_method("molecule_hover_slot"):return target_for_slot(scene,int(scene.call("molecule_hover_slot")))
+	var camera=get_viewport().get_camera_3d();var bounds=scene.get("inspector_bounds")
+	if camera!=null and bounds is Array:
+		var origin=camera.project_ray_origin(point);var ray=camera.project_ray_normal(point);var nearest=INF;var slot=-1
+		for i in bounds.size():
+			var hit=bounds[i].intersects_ray(origin,ray)
+			if hit is Vector3 and origin.distance_to(hit)<nearest:nearest=origin.distance_to(hit);slot=i
+		if slot>=0 and scene.scene_file_path=="res://corrosion.tscn":slot=1-slot
+		return target_for_slot(scene,slot)
+	return {}
+func sample_target(scene:Node,target:Dictionary)->Dictionary:
+	sample_queries+=1
+	if scene.has_method("molecule_sample_for"):return scene.call("molecule_sample_for",target)
+	var records:Array=scene.call("molecule_snapshots") if scene.has_method("molecule_snapshots") else []
+	var slot=int(target.get("slot",-1))
+	return records[slot] if slot>=0 and slot<records.size() else {}
+func refresh_card(scene:Node,target:Dictionary):
+	var s=sample_target(scene,target)
+	if s.is_empty():
+		if inspector_mode>0:hide_touch_summary()
+		else:molecule_hover.hide()
 		return
-	var scene=get_tree().current_scene
-	if scene==null or molecule_inspector.visible or scene.scene_file_path=="res://organic_lab.tscn":
-		molecule_hover.hide();return
+	molecule_hover.set_sample(s)
+func hover_pick(scene:Node,cursor:Vector2)->Dictionary:
+	if inspector_mode>0 or compact_layout or molecule_inspector.visible:return {}
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):return {}
+	if scene.has_method("molecule_target_at"):
+		if scene.has_method("world_area") and not scene.call("world_area",cursor):return {}
+		if scene.has_method("can_inspect") and not scene.call("can_inspect"):return {}
+		return pick_target(scene,cursor)
+	if scene.scene_file_path=="res://organic_lab.tscn":return {}
 	if hover_owner==null or hover_owner.get_ref()!=scene:
 		hover_owner=weakref(scene);hover_properties.clear()
 		for prop in scene.get_property_list():hover_properties.append(str(prop.name))
@@ -330,18 +374,71 @@ func update_molecule_hover():
 		if prop in hover_properties:
 			old=scene.get(prop)
 			if old!=null and old.visible:break
-	var slot=0
-	if "mol_hover_slot" in hover_properties:slot=int(scene.get("mol_hover_slot"))
-	if scene.has_method("molecule_hover_slot"):slot=int(scene.call("molecule_hover_slot"))
-	elif old==null or not old.visible:molecule_hover.hide();return
-	if slot<0 or not scene.has_method("molecule_snapshots"):molecule_hover.hide();return
-	var items:Array=scene.call("molecule_snapshots")
-	if slot>=items.size():molecule_hover.hide();return
-	molecule_hover.set_sample(items[slot])
-	if not molecule_hover.visible:return
-	var dims=get_viewport().get_visible_rect().size
-	var cursor=get_viewport().get_mouse_position()
-	molecule_hover.position_near(cursor,dims,old.get_rect() if old!=null else Rect2())
+	hover_previous=old.get_rect() if old!=null and old.visible else Rect2()
+	if scene.has_method("molecule_hover_slot"):return target_for_slot(scene,int(scene.call("molecule_hover_slot")))
+	if old==null or not old.visible:return {}
+	return target_for_slot(scene,int(scene.get("mol_hover_slot")) if "mol_hover_slot" in hover_properties else 0)
+func update_inspector(delta:float):
+	if molecule_hover==null:return
+	var scene=get_tree().current_scene
+	if scene==null or molecule_inspector.visible:molecule_hover.hide();return
+	var cursor=get_viewport().get_mouse_position();var dims=get_viewport().get_visible_rect().size
+	hover_tick+=delta;sample_tick+=delta
+	if inspector_mode>0:
+		if touch_owner==null or touch_owner.get_ref()!=scene:hide_touch_summary();return
+		if sample_tick>=SAMPLE_INTERVAL:sample_tick=0.;refresh_card(scene,inspector_target)
+		if inspector_mode==2:
+			var anchor:Variant=world_anchor(scene,inspector_target)
+			var camera=get_viewport().get_camera_3d()
+			if anchor==null or camera==null:hide_touch_summary();return
+			if camera.is_position_behind(anchor):molecule_hover.hide();return
+			var projected=camera.unproject_position(anchor)
+			var unit=camera.unproject_position(anchor+camera.global_transform.basis.y).distance_to(projected)
+			molecule_hover.position_world(projected,unit);molecule_hover.show()
+		else:
+			# Frozen screen position never follows the mouse; only clamp on resize.
+			molecule_hover.fit_card(dims)
+			var pos=molecule_hover.position;var extent=molecule_hover.size
+			molecule_hover.position=Vector2(clampf(pos.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(pos.y,60.,maxf(60.,dims.y-extent.y-8.)))
+		return
+	if hover_tick>=PICK_INTERVAL:
+		hover_tick=0.;hover_previous=Rect2()
+		var next=hover_pick(scene,cursor)
+		if next!=hover_target:
+			hover_target=next;sample_tick=SAMPLE_INTERVAL
+		if hover_target.is_empty():molecule_hover.hide();return
+	if not hover_target.is_empty() and sample_tick>=SAMPLE_INTERVAL:
+		sample_tick=0.;refresh_card(scene,hover_target)
+	# Only the presentation transform follows the mouse, at frame rate.
+	if molecule_hover.visible:molecule_hover.position_near(cursor,dims,hover_previous)
+func world_anchor(scene:Node,target:Dictionary)->Variant:
+	if scene.has_method("molecule_anchor_for"):return scene.call("molecule_anchor_for",target)
+	var camera=get_viewport().get_camera_3d()
+	if camera==null:return null
+	var bounds=scene.get("inspector_bounds");var slot=int(target.get("slot",-1))
+	if bounds is Array and slot>=0 and slot<bounds.size():return bounds[slot].get_center()
+	return target.get("anchor",null)
+func toggle_world_inspector():
+	if inspector_mode==0 or touch_owner==null:return
+	var scene=touch_owner.get_ref()
+	if scene==null:return
+	if inspector_mode==2:inspector_mode=1;molecule_hover.set_mode(1);return
+	if world_anchor(scene,inspector_target)==null:return
+	inspector_mode=2;molecule_hover.set_mode(2)
+func inspect_target(owner:Node,target:Dictionary,point:Vector2):
+	if inspector_mode==2:return # anchored card survives other world clicks
+	if target.is_empty() or (inspector_mode==1 and inspector_target==target and touch_owner!=null and touch_owner.get_ref()==owner):
+		hide_touch_summary();return
+	var preserve=molecule_hover.visible and hover_target==target
+	inspector_mode=1;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(1)
+	sample_tick=0.;refresh_card(owner,inspector_target)
+	if not preserve:
+		if compact_layout:molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
+		else:molecule_hover.position_near(point,get_viewport().get_visible_rect().size)
+func inspect_at(owner:Node,point:Vector2):
+	if not is_instance_valid(owner) or owner!=get_tree().current_scene:return
+	var target=pick_target(owner,point)
+	inspect_target(owner,target,point)
 
 
 # Text tooltips use their actual non-wrapping minimum size and remain in the viewport.
@@ -390,33 +487,21 @@ func update_layout_for_device():
 	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
 	compact_layout_changed.emit(on)
 func pointer_over_shell(p:Vector2)->bool:
-	for c in [nav_bar,compute_panel,molecule_inspector,molecule_hover if compact_layout else null]:
+	for c in [nav_bar,compute_panel,molecule_inspector,molecule_hover if inspector_mode>0 else null]:
 		if c!=null and c.visible and c.get_global_rect().has_point(p):return true
 	return false
 
 func hide_touch_summary():
-	touch_owner=null;touch_slot=-1
-	if molecule_hover!=null:molecule_hover.hide()
-
+	touch_owner=null;touch_slot=-1;inspector_target.clear();hover_target.clear();inspector_mode=0
+	if molecule_hover!=null:molecule_hover.set_mode(0);molecule_hover.hide()
 func show_touch_summary(owner:Node,slot:int):
-	if not compact_layout or slot<0:return
-	touch_owner=weakref(owner);touch_slot=slot
-	update_touch_summary()
-
+	inspect_target(owner,target_for_slot(owner,slot),get_viewport().get_mouse_position())
 func update_touch_summary():
-	if touch_owner==null or molecule_inspector.visible:
-		molecule_hover.hide();return
-	var scene=touch_owner.get_ref()
-	if scene==null or scene!=get_tree().current_scene:
-		hide_touch_summary();return
-	var records:Array=scene.call("molecule_snapshots") if scene.has_method("molecule_snapshots") else []
-	if touch_slot<0 or touch_slot>=records.size():
-		hide_touch_summary();return
-	molecule_hover.set_sample(records[touch_slot])
-	molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
-
+	if touch_owner!=null and touch_owner.get_ref()!=null:refresh_card(touch_owner.get_ref(),inspector_target)
 func open_touch_details():
 	var slot=touch_slot
+	if touch_owner!=null and touch_owner.get_ref()!=null and touch_owner.get_ref().has_method("molecule_slot_for_target"):
+		slot=int(touch_owner.get_ref().call("molecule_slot_for_target",inspector_target))
 	hide_touch_summary()
 	molecule_inspector.show()
 	update_molecule_inspector()
@@ -427,8 +512,24 @@ func legacy_pointer_over(point:Vector2)->bool:
 	return pointer_over_shell(point) or (is_instance_valid(legacy_layout) and legacy_layout.blocks_point(point))
 
 func _input(event):
-	if not compact_layout:return
 	var scene=get_tree().current_scene
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.device!=InputEvent.DEVICE_ID_EMULATION:
+		if event.pressed:
+			mouse_inspect_press.clear()
+			if inspector_mode>0 and molecule_hover.visible and molecule_hover.get_global_rect().has_point(event.position):return
+			if scene==null:return
+			var world_ok=not pointer_over_shell(event.position)
+			if scene.has_method("world_area"):world_ok=world_ok and scene.call("world_area",event.position)
+			if scene.has_method("can_inspect"):world_ok=world_ok and scene.call("can_inspect")
+			mouse_inspect_press={"point":event.position,"owner":weakref(scene),"world":world_ok}
+		else:
+			var prev=mouse_inspect_press;mouse_inspect_press={}
+			if not prev.is_empty() and prev["owner"].get_ref()==scene and event.position.distance_to(prev["point"])<=5.:
+				if prev["world"]:
+					inspect_at.call_deferred(scene,event.position)
+				elif inspector_mode==1:hide_touch_summary()
+		return
+	if not compact_layout:return
 	if scene==null or scene.scene_file_path=="res://sandbox.tscn":return
 	if not event is InputEventScreenTouch:return
 	if event.pressed:
@@ -455,5 +556,5 @@ func legacy_touch_at(scene:Node,point:Vector2):
 					if hit is Vector3 and origin.distance_to(hit)<closest:
 						slot=i;closest=origin.distance_to(hit)
 				if slot>=0 and scene.scene_file_path=="res://corrosion.tscn":slot=1-slot
-	if slot>=0:show_touch_summary(scene,slot)
-	else:hide_touch_summary()
+	if slot>=0:inspect_target(scene,target_for_slot(scene,slot),point)
+	elif inspector_mode!=2:hide_touch_summary()
