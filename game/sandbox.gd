@@ -2142,9 +2142,9 @@ func outline_for_target(target:Dictionary)->Dictionary:
 	if kind in ["vent","vent_base"]:return {"root":n["root"],"parts":n["outline_vent"]}
 	if kind in ["vessel","condenser","port"]:return {"root":n["root"],"parts":n["outline_parts"]}
 	return {}
-func show_logical_outline(target:Dictionary,active:bool):
+func show_logical_outline(target:Dictionary,active:bool,width:float=OUTLINE.DEFAULT_WIDTH,tint:Variant=null):
 	var group=outline_for_target(target)
-	object_outline.show_group(group.get("parts",[]),group.get("root"),camera,active)
+	object_outline.show_group(group.get("parts",[]),group.get("root"),camera,active,width,tint)
 func update_equipment_outline(point:Vector2,touch=false):
 	if not is_instance_valid(equipment_outline):return
 	var source:MeshInstance3D=null
@@ -2168,12 +2168,15 @@ func update_object_outline():
 		var elapsed=Time.get_ticks_msec()-touch_hold_started
 		if elapsed>=TOUCH_OUTLINE_DELAY_MS and is_instance_valid(touch_hold_mesh):
 			var t=clampf(float(elapsed-TOUCH_OUTLINE_DELAY_MS)/float(TOUCH_MOVE_HOLD_MS-TOUCH_OUTLINE_DELAY_MS),0.,1.)
-			show_logical_outline({"kind":"jetfoil" if touch_hold_kind=="foil" else "vessel","id":touch_hold_id},touch_hold_armed)
-			# Same cached physical silhouette; only the tint/opacity changes.
+			# Visible from the first 150 ms, amber clearly means pending;
+			# only the actual armed gesture changes the hue to turquoise.
 			var fade=smoothstep(0.,1.,t)
-			var tint=Color(.74,.88,1.,.15).lerp(Color(.40,.97,.72,.98),fade)
-			if touch_hold_armed:tint=Color(.40,.97,.72,.98)
-			object_outline.set_tint(tint)
+			var tint=OUTLINE.HOLD_AMBER.lerp(Color(1.,.82,.12,.98),fade)
+			var width=lerpf(4.,4.8,fade)
+			if touch_hold_armed:
+				tint=OUTLINE.HOLD_ARMED;width=5.
+			var kind="jetfoil" if touch_hold_kind=="foil" else ("vent" if touch_hold_kind=="stopper" else "vessel")
+			show_logical_outline({"kind":kind,"id":touch_hold_id},touch_hold_armed,width,tint)
 			return
 		# No animation for the first part of a quick tap.
 		object_outline.hide()
@@ -4590,9 +4593,10 @@ func touch_hold_smoke():
 	advance_touch_hold(start+TOUCH_MOVE_HOLD_MS-1)
 	ok=ok and touch_move_id<0
 	touch_hold_started=Time.get_ticks_msec()-400;update_object_outline()
-	ok=ok and object_outline.visible and object_outline.line_material.albedo_color.a>0.
+	ok=ok and object_outline.visible and object_outline.line_width>=4. and object_outline.line_material.albedo_color.r>.9 and object_outline.line_material.albedo_color.b<.2
 	advance_touch_hold(touch_hold_started+TOUCH_MOVE_HOLD_MS)
-	ok=ok and touch_hold_armed and touch_move_id==0 and apparatus.position==old
+	update_object_outline()
+	ok=ok and touch_hold_armed and touch_move_id==0 and apparatus.position==old and object_outline.line_width==5. and object_outline.line_material.albedo_color==OUTLINE.HOLD_ARMED
 	handle_gesture(gestures.drag(0,point+Vector2(30,0)))
 	ok=ok and apparatus.position.distance_to(old)>.01 and pivot==center
 	var moved=apparatus.position

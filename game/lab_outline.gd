@@ -6,6 +6,9 @@ extends MeshInstance3D
 const PICKING=preload("res://lab_picking.gd")
 const HOVER=Color(.73,.88,1.,.94)
 const SELECTED=Color(.40,.97,.72,.98)
+const HOLD_AMBER=Color(1.,.61,.045,.94)
+const HOLD_ARMED=Color(.05,1.,.78,1.)
+const DEFAULT_WIDTH=2.5
 var source:MeshInstance3D
 var geometry_signature=[]
 var eye_last=Vector3(INF,INF,INF)
@@ -16,6 +19,7 @@ var last_update_msec=0
 var sources:Array=[]
 var group_root:Node3D
 var ribbon_material:ShaderMaterial
+var line_width=DEFAULT_WIDTH
 
 func _ready():
 	name="Object silhouette"
@@ -27,18 +31,19 @@ func _ready():
 	line_material.cull_mode=BaseMaterial3D.CULL_DISABLED
 	line_material.render_priority=5
 	line_material.albedo_color=HOVER
-	# Expand each cached contour segment to a constant two-pixel ribbon in
+	# Expand each cached contour segment to a constant configurable screen-pixel ribbon in
 	# clip space. One draw call, no fullscreen buffers or extra geometry passes.
 	var shader=Shader.new()
 	shader.code="""shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+uniform float width_px = 2.5;
 uniform vec4 tint : source_color = vec4(0.73,0.88,1.0,0.94);
 void vertex() {
 	vec4 here = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX,1.0);
 	vec4 there = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(CUSTOM0.xyz,1.0);
 	vec2 difference = (there.xy/max(abs(there.w),0.0001) - here.xy/max(abs(here.w),0.0001))*VIEWPORT_SIZE;
 	vec2 offset = vec2(-difference.y,difference.x)/max(length(difference),0.0001);
-	here.xy += (2.0/VIEWPORT_SIZE)*offset*UV.x*here.w;
+	here.xy += (width_px/VIEWPORT_SIZE)*offset*UV.x*here.w;
 	POSITION = here;
 }
 void fragment() { ALBEDO=tint.rgb; ALPHA=tint.a; }
@@ -101,12 +106,15 @@ func set_tint(tint:Color):
 	# Keep the old public color field for inspector diagnostics/tests.
 	if line_material.albedo_color!=tint:line_material.albedo_color=tint
 	if ribbon_material.get_shader_parameter("tint")!=tint:ribbon_material.set_shader_parameter("tint",tint)
+func set_width(value:float):
+	if not is_equal_approx(line_width,value):
+		line_width=value;ribbon_material.set_shader_parameter("width_px",value)
 func clear_group():
 	hide();source=null;sources.clear();group_root=null;geometry_signature=[];eye_last=Vector3(INF,INF,INF)
 func show_target(target:MeshInstance3D,camera:Camera3D,selected:bool=false):
 	if not is_instance_valid(target):clear_group();return
 	show_group([target],target,camera,selected)
-func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false):
+func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false,width:float=DEFAULT_WIDTH,tint_override:Variant=null):
 	if not is_instance_valid(root) or not is_instance_valid(camera):clear_group();return
 	var members:Array=[];var transforms:Array=[];var signature:Array=[]
 	var inv=root.global_transform.affine_inverse()
@@ -150,5 +158,6 @@ func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false):
 			var flags=Mesh.ARRAY_FORMAT_CUSTOM0 | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 			ribbons.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},flags)
 		mesh=ribbons
-	set_tint(SELECTED if selected else HOVER)
+	set_width(width)
+	set_tint(tint_override if tint_override is Color else (SELECTED if selected else HOVER))
 	visible=edge_count>0
