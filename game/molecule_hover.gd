@@ -3,12 +3,13 @@ extends PanelContainer
 ## snapshots at a bounded cadence; mouse and billboard positioning stay cheap.
 const CATALOG=preload("res://molecule_catalog.gd")
 const SCI=preload("res://lab_scientific_display.gd")
+const FLOW=preload("res://molecule_flow.gd")
 const SUMMARY=preload("res://molecule_summary.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const SUB_CODES=[8320,8321,8322,8323,8324,8325,8326,8327,8328,8329]
 const SUP_CODES=[8304,185,178,179,8308,8309,8310,8311,8312,8313]
 const WIDTH=284.
-const ROW_HEIGHT=26.
+const ROW_HEIGHT=18.
 var heading:Label
 var meta:Label
 var dashboard:VBoxContainer
@@ -42,6 +43,9 @@ var touch_mode=false
 var action_buttons:Dictionary={}
 var entries:Dictionary={}
 var phase_headers:Dictionary={}
+var section_columns:Dictionary={}
+var flow_pair:HBoxContainer
+var badge_press:Dictionary={}
 var direction_icons:Dictionary={}
 var current_sample:Dictionary={}
 var mode=0 # 0 hover, 1 frozen screen, 2 anchored world billboard
@@ -117,7 +121,9 @@ func set_mode(value:int):
 	if action_grid!=null:
 		action_grid.visible=active and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
 		equipment_rows.visible=active and not control_rows.is_empty();last_height=-1.
-	for e in entries.values():e["formula"].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
+	for h in phase_headers.values():h["text"].mouse_filter=Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
+	for e in entries.values():
+		for field in ["formula","qty"]:e[field].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 func set_view_pin(state:Dictionary):
 	view_pin_button.visible=not state.is_empty()
 	if state.is_empty():return
@@ -226,27 +232,64 @@ static func formula_for(key:String)->String:
 func set_text(l:Label,value:String):
 	if l.text!=value:l.text=value
 func create_row(key:String,parent:Control)->Dictionary:
-	var row=VBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.custom_minimum_size.y=ROW_HEIGHT;row.add_theme_constant_override("separation",0);row.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.size_flags_vertical=Control.SIZE_SHRINK_BEGIN;parent.add_child(row)
-	var name=tip_label(row,11,Color("e1edf0"));name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	var lower=HBoxContainer.new();lower.mouse_filter=Control.MOUSE_FILTER_IGNORE;lower.add_theme_constant_override("separation",3);row.add_child(lower)
-	var formula=tip_label(lower,10,Color("b8dce8"));formula.text=formula_for(key);formula.size_flags_horizontal=Control.SIZE_EXPAND_FILL;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
-	var info=CATALOG.info(key);formula.tooltip_text=key+("\nFormula: "+str(info.get("formula","")) if not info.is_empty() else "\nFormula unavailable")
-	var qty=tip_label(lower,10,Color("a9c6d5"));qty.custom_minimum_size.x=58.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;builds+=1
-	return {"row":row,"formula":formula,"name":name,"qty":qty}
+	# Two fixed slots: formula and numerical share. Digits are drawn in a
+	# fixed-width field; changing chemistry cannot expand the badge.
+	var plate=PanelContainer.new();plate.custom_minimum_size=Vector2(119,ROW_HEIGHT);plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL;plate.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var style=StyleBoxFlat.new();style.bg_color=Color(.20,.30,.34,.42);style.set_corner_radius_all(3);style.content_margin_left=4.;style.content_margin_right=4.;style.content_margin_top=0.;style.content_margin_bottom=0.;plate.add_theme_stylebox_override("panel",style)
+	parent.add_child(plate)
+	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",1);plate.add_child(row)
+	var formula=tip_label(row,11,Color("d9edf0"));formula.text=SCI.glyph(formula_for(key),str(CATALOG.info(key).get("formula",key)));formula.size_flags_horizontal=Control.SIZE_EXPAND_FILL;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
+	var qty=tip_label(row,10,Color("a9c6d5"));qty.custom_minimum_size.x=58.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	# Keep numeric presentation tabular even when the fallback font is used.
+	qty.add_theme_font_override("font",SCI.font()) # bundled tabular figures and fixed field
+	for target in [formula,qty]:
+		target.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
+		target.gui_input.connect(func(event):
+			if not touch_mode:return
+			if event is InputEventScreenTouch:
+				if event.pressed:badge_press[formula]=Time.get_ticks_msec()
+				elif badge_press.has(formula):
+					var held=Time.get_ticks_msec()-int(badge_press[formula]);badge_press.erase(formula)
+					if held>=400:show_badge_help(formula.tooltip_text))
+	builds+=1
+	return {"row":plate,"formula":formula,"name":formula,"qty":qty}
+
+func show_badge_help(text:String):
+	header_help.text=text;header_help.show();get_tree().create_timer(2.6).timeout.connect(func():header_help.hide())
 
 func direction_icon(d:String)->Texture2D:
 	if direction_icons.has(d):return direction_icons[d]
 	var path="M8 2v11m-5-5 5 5 5-5" if d=="IN" else ("M8 14V3m-5 5 5-5 5 5" if d=="OUT" else "M2 8h11m-5-5 5 5-5 5")
 	var svg='<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="'+path+'" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 	var im=Image.new();im.load_svg_from_string(svg);var tex=ImageTexture.create_from_image(im);direction_icons[d]=tex;return tex
-func make_section_header(d:String)->Dictionary:
-	var root=HBoxContainer.new();root.mouse_filter=Control.MOUSE_FILTER_IGNORE;root.add_theme_constant_override("separation",4);rows.add_child(root)
-	var icon=TextureRect.new();icon.mouse_filter=Control.MOUSE_FILTER_IGNORE;icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;icon.custom_minimum_size=Vector2(15,15);root.add_child(icon)
+func make_section_header(d:String,parent:Control,columns:int)->Dictionary:
+	var root=HBoxContainer.new();root.mouse_filter=Control.MOUSE_FILTER_IGNORE;root.add_theme_constant_override("separation",2);parent.add_child(root)
+	var icon=TextureRect.new();icon.mouse_filter=Control.MOUSE_FILTER_IGNORE;icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;icon.custom_minimum_size=Vector2(12,12);root.add_child(icon)
 	icon.visible=not d.is_empty()
 	if icon.visible:icon.texture=direction_icon(d)
-	var text=tip_label(root,11,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var grid=GridContainer.new();grid.columns=2;grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;grid.add_theme_constant_override("h_separation",5);grid.add_theme_constant_override("v_separation",1);rows.add_child(grid)
+	var text=tip_label(root,10,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL;text.mouse_filter=Control.MOUSE_FILTER_PASS if mode>0 else Control.MOUSE_FILTER_IGNORE
+	var grid=GridContainer.new();grid.columns=columns;grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;grid.add_theme_constant_override("h_separation",3);grid.add_theme_constant_override("v_separation",1);parent.add_child(grid)
 	return {"root":root,"text":text,"icon":icon,"grid":grid}
+func split_rate_sections(sample:Dictionary)->Array:
+	var result=[]
+	for group in FLOW.rate_groups(sample):
+		var direction=str(group["direction"]);var amounts=sample.get("amounts",[]);var phases=sample.get("phases",[])
+		for phase in [2,0,1,-1]:
+			var ids=[];var total=0.
+			for i in group["ids"]:
+				var p=int(phases[i]) if i<phases.size() else -1
+				if p not in [0,1,2]:p=-1
+				if p==phase:ids.append(i);total+=float(amounts[i])
+			if not ids.is_empty():
+				result.append({"key":"flow/"+direction+"/"+str(phase),"title":SUMMARY.phase_short(phase),"tint":FLOW.tint(direction),"ids":ids,"total":total,"direction":direction,"sample":sample,"rate":true})
+	return result
+func flow_container()->HBoxContainer:
+	if is_instance_valid(flow_pair):return flow_pair
+	flow_pair=HBoxContainer.new();flow_pair.mouse_filter=Control.MOUSE_FILTER_IGNORE;flow_pair.add_theme_constant_override("separation",4);rows.add_child(flow_pair)
+	for d in ["IN","OUT"]:
+		var col=VBoxContainer.new();col.mouse_filter=Control.MOUSE_FILTER_IGNORE;col.size_flags_horizontal=Control.SIZE_EXPAND_FILL;col.custom_minimum_size.x=119.;col.add_theme_constant_override("separation",1);flow_pair.add_child(col)
+		section_columns[d]=col
+	return flow_pair
 static func percentage(q:float,total:float)->String:
 	return SCI.share(q,total)
 
@@ -256,57 +299,101 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 	if not stats.is_empty():
 		set_text(dashboard_summary,str(stats.get("summary","")));set_text(dashboard_basis,str(stats.get("basis","")));set_text(dashboard_mode,str(stats.get("mode","")))
 		dashboard_summary.visible=not dashboard_summary.text.is_empty();dashboard_basis.visible=false;dashboard_mode.visible=not dashboard_mode.text.is_empty()
-		var slots:Array=stats.get("slots",[]);metric_grid.columns=2 if slots.size()<=8 else 3
+		var slots:Array=stats.get("slots",[]).filter(func(slot):return str(slot["label"]) not in [">","<"]);metric_grid.columns=2 if slots.size()<=8 else 3
 		for i in metric_cells.size():
 			var cell:Label=metric_cells[i];cell.visible=i<slots.size()
 			if cell.visible:
 				var slot=slots[i];set_text(cell,str(slot["label"])+" "+str(slot["value"]));cell.tooltip_text=str(slot["hint"])+": "+str(slot["value"])
-	var sections=SUMMARY.sections(s)
-	if not SUMMARY.is_rate(s) and not stats.is_empty() and str(s.get("probe_kind",""))!="nearfield":sections=sections.filter(func(x):return str(x["key"]).begins_with("inventory/"))
-	if stats.has("inventory_snapshot"):sections=SUMMARY.sections(stats["inventory_snapshot"])+sections
-	sections=sections.filter(func(x):return str(x["key"]).begins_with("inventory/"))+sections.filter(func(x):return not str(x["key"]).begins_with("inventory/"))
+	var inventory:Dictionary=stats.get("inventory_snapshot",s)
+	var sections=SUMMARY.sections(inventory).filter(func(x):return str(x["key"]).begins_with("inventory/"))
+	var flow_samples=s.get("flow_samples",[])
+	if SUMMARY.is_rate(s):flow_samples=[s]
+	# Direction is relative to the selected endpoint/apparatus. Combine only
+	# accepted flux samples with their explicit direction, never invent a
+	# second end's shares from a single net throughput.
+	var flow_entries=[];var known=false;var partial=false;var closed=false
+	for sample in flow_samples:
+		flow_entries.append_array(FLOW.rows_from(sample))
+		var status=str(sample.get("flow_status","unknown"))
+		known=known or status!="unknown";partial=partial or status=="unknown" or str(sample.get("flow_label","")).contains("partial");closed=closed or status=="closed"
+	var flow=FLOW.aggregate(flow_entries,"Flow","","idle" if known else "unknown")
+	var flux_sections=split_rate_sections(flow)
 	var needed={};var needed_phases={};var order=0;row_count=0;var omitted=0
 	var dims=get_viewport().get_visible_rect().size
-	# Stable rows budget depends only on viewport/card mode, never amounts.
-	var budget=5 if dims.y>=720. else (4 if dims.y>=590. else 2)
-	if mode==0 and dims.y>=720.:budget=4
+	var budget=6 if dims.y>=720. else (5 if dims.y>=590. else 2)
+	if not flow_samples.is_empty():budget=maxi(1,budget-2)
+	var flow_budget=5 if SUMMARY.is_rate(s) and not stats.has("inventory_snapshot") else 3
+	if dims.y<590.:flow_budget=2
 	for section in sections:
-		var section_key=str(section["key"]);var direction=str(section["direction"]);var tint:Color=section["tint"]
-		if section["ids"].is_empty() and section_key.ends_with("/label") and not stats.is_empty():continue
-		var count=mini(section["ids"].size(),maxi(0,budget*2))
-		if not section["ids"].is_empty() and count==0:omitted+=section["ids"].size();continue
-		needed_phases[section_key]=true
-		if not phase_headers.has(section_key):phase_headers[section_key]=make_section_header(direction)
-		var h=phase_headers[section_key];var header_text=str(section["title"])
-		if not section["ids"].is_empty():
-			var section_basis=str(section["sample"].get("basis","Model equivalents"))
-			header_text+=" | mol%" if section_basis.begins_with("mmol") else (" | mass%" if section_basis.begins_with("g") else " | share%")
-		set_text(h["text"],header_text);h["text"].tooltip_text=header_text;h["text"].add_theme_color_override("font_color",tint);h["icon"].modulate=tint
-		rows.move_child(h["root"],order);order+=1;rows.move_child(h["grid"],order);order+=1;h["grid"].visible=count>0
+		var count=mini(section["ids"].size(),maxi(0,budget*2));omitted+=section["ids"].size()-count
 		if count==0:continue
-		budget-=ceili(float(count)/2.);omitted+=section["ids"].size()-count
-		var sample:Dictionary=section["sample"];var names=sample.get("names",[]);var ids=sample.get("keys",names);var amounts=sample.get("amounts",[]);var phases=sample.get("phases",[]);var dirs=sample.get("directions",[])
-		var basis=str(sample.get("basis","Model equivalents"));var rate=bool(section.get("rate",false))
-		for j in count:
-			var i=int(section["ids"][j]);var substance=str(ids[i]);var phase=int(phases[i]) if i<phases.size() else -1;var raw_direction=str(dirs[i]) if i<dirs.size() else ""
-			var unique=section_key+"|"+str(phase)+"|"+substance+"|"+raw_direction+"|"+str(names[i])+"|"+str(j)
-			needed[unique]=true
-			if not entries.has(unique):entries[unique]=create_row(substance,h["grid"])
-			var e=entries[unique];var caption=SUMMARY.display_name(sample,i,not rate or direction=="UNKNOWN")
-			if rate:caption=SUMMARY.phase_short(phase)+" | "+caption
-			set_text(e["name"],caption);e["name"].tooltip_text=caption;set_text(e["qty"],percentage(float(amounts[i]),float(section["total"])));e["qty"].tooltip_text=SUMMARY.amount(float(amounts[i]),basis)
-			e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24) if rate else Color("a9c6d5"))
-			if e["row"].get_index()!=j:h["grid"].move_child(e["row"],j)
-			row_count+=1
+		budget-=ceili(float(count)/2.)
+		var key=str(section["key"])
+		var h=section_header(key,"",rows,2,needed_phases)
+		var inv_basis=str(inventory.get("basis",""))
+		set_text(h["text"],str(section["title"])+" | "+("mol%" if inv_basis.begins_with("mmol") else ("mass%" if inv_basis.begins_with("g") else "share%")))
+		h["text"].add_theme_color_override("font_color",section["tint"]);rows.move_child(h["root"],order);order+=1;rows.move_child(h["grid"],order);order+=1
+		render_badges(section,h,count,needed)
+	if not flow_samples.is_empty():
+		var pair=flow_container();rows.move_child(pair,order);order+=1;pair.show()
+		for direction in ["IN","OUT"]:
+			var col=section_columns[direction];var total=0.
+			for section in flux_sections:
+				if section["direction"]==direction:total+=float(section["total"])
+			var header=section_header("flow/head/"+direction,direction,col,1,needed_phases)
+			var value=SCI.molar_rate(total) if known else "--"
+			set_text(header["text"],direction+" "+value);header["text"].tooltip_text=str(flow_samples[0].get("flow_label",""))+" | "+direction+" accepted molar transport per model second"+(" (partial rates)" if partial else ("; closed valve" if closed else ""));header["text"].add_theme_color_override("font_color",FLOW.tint(direction));header["icon"].modulate=FLOW.tint(direction);header["grid"].hide();col.move_child(header["root"],0);col.move_child(header["grid"],1)
+			var j=2;var remain=flow_budget
+			for section in flux_sections:
+				if section["direction"]!=direction:continue
+				var count=mini(section["ids"].size(),maxi(0,remain));omitted+=section["ids"].size()-count
+				if count==0:continue
+				remain-=count
+				var h=section_header(str(section["key"]),"",col,1,needed_phases)
+				set_text(h["text"],str(section["title"])+" | mol%");h["text"].add_theme_color_override("font_color",FLOW.tint(direction));col.move_child(h["root"],j);j+=1;col.move_child(h["grid"],j);j+=1
+				render_badges(section,h,count,needed)
+		for section in flux_sections:
+			if section["direction"] in ["IN","OUT"]:continue
+			var count=mini(section["ids"].size(),maxi(0,budget*2));omitted+=section["ids"].size()-count
+			if count==0:continue
+			budget-=ceili(float(count)/2.)
+			var h=section_header(str(section["key"]),str(section["direction"]),rows,2,needed_phases)
+			set_text(h["text"],str(section["direction"])+" | "+str(section["title"])+" | mol%");h["icon"].modulate=section["tint"];rows.move_child(h["root"],order);order+=1;rows.move_child(h["grid"],order);order+=1
+			render_badges(section,h,count,needed)
+		if flow_entries.is_empty() or partial:
+			var h=section_header("flow/0/status","",rows,2,needed_phases)
+			set_text(h["text"],"Partial / unknown rates" if partial and known else FLOW.empty_message("closed" if closed else ("idle" if known else "unknown")));h["grid"].hide();rows.move_child(h["root"],order);order+=1;rows.move_child(h["grid"],order)
+	elif is_instance_valid(flow_pair):flow_pair.hide()
 	for k in entries.keys():
-		if not needed.has(k):var row=entries[k]["row"];row.get_parent().remove_child(row);row.queue_free();entries.erase(k)
+		if not needed.has(k):
+			var row=entries[k]["row"];badge_press.erase(entries[k]["formula"]);row.get_parent().remove_child(row);row.queue_free();entries.erase(k)
 	for k in phase_headers.keys():
 		if not needed_phases.has(k):
-			for child in [phase_headers[k]["root"],phase_headers[k]["grid"]]:rows.remove_child(child);child.queue_free()
+			for child in [phase_headers[k]["root"],phase_headers[k]["grid"]]:child.get_parent().remove_child(child);child.queue_free()
 			phase_headers.erase(k)
 	set_text(heading,str(s.get("title","Sample")));heading.tooltip_text=heading.text
 	set_text(meta,SUMMARY.meta(s));overflow_button.text="+%d more / Molecular Inspector"%omitted;overflow_button.visible=omitted>0;overflow_button.disabled=mode==0
 	fit_card(dims);show()
+
+func section_header(key:String,direction:String,parent:Control,columns:int,needed:Dictionary)->Dictionary:
+	needed[key]=true
+	if not phase_headers.has(key):phase_headers[key]=make_section_header(direction,parent,columns)
+	return phase_headers[key]
+func render_badges(section:Dictionary,h:Dictionary,count:int,needed:Dictionary):
+	h["grid"].show()
+	var sample:Dictionary=section["sample"];var names=sample.get("names",[]);var keys=sample.get("keys",names);var amounts=sample.get("amounts",[])
+	var basis=str(sample.get("basis","Model equivalents"));var rate=bool(section.get("rate",false));var tint:Color=section["tint"]
+	for j in count:
+		var i=int(section["ids"][j]);var substance=str(keys[i]);var unique=str(section["key"])+"|"+substance+"|"+str(names[i])
+		needed[unique]=true
+		if not entries.has(unique):entries[unique]=create_row(substance,h["grid"])
+		var e=entries[unique];var caption=SUMMARY.display_name(sample,i,false)
+		var share=percentage(float(amounts[i]),float(section["total"]))
+		set_text(e["qty"],share)
+		var hint=caption+" ("+str(CATALOG.info(substance).get("formula",formula_for(substance)))+") | "+share+" of this phase"+(" and direction (molar flux)" if rate else " inventory")+" | "+SUMMARY.amount(float(amounts[i]),basis)
+		e["formula"].tooltip_text=hint;e["qty"].tooltip_text=hint;e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24))
+		if e["row"].get_index()!=j:h["grid"].move_child(e["row"],j)
+		row_count+=1
 
 func fit_card(dims:Vector2):
 	var width=minf(WIDTH,maxf(220.,dims.x-16.))

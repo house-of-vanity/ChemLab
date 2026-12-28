@@ -3866,7 +3866,10 @@ func flow_inspector_smoke():
 	for i in 12:entries.append({"key":"Synthetic %d"%i,"phase":i%3,"direction":"IN" if i%2==0 else "OUT","q":float(i+1)})
 	entries.append({"key":"Water","phase":2,"direction":"IN","q":3.});entries.append({"key":"Water","phase":2,"direction":"OUT","q":3.})
 	var fixture=FLOW_INSPECT.aggregate(entries,"All flows","Fixture")
-	card.set_sample(fixture);ok=ok and card.row_count==14 and fixture["directions"].size()==14
+	card.set_sample(fixture);ok=ok and card.row_count<=14 and fixture["directions"].size()==14
+	# Oversized synthetic mixture is bounded; every omitted species is accessible through the full inspector.
+	ok=ok and (card.row_count==14 or (card.overflow_button.visible and card.overflow_button.text.begins_with("+%d "%(14-card.row_count))))
+	ok=ok and card.section_columns["IN"]!=card.section_columns["OUT"] and card.phase_headers.has("flow/IN/2") and card.phase_headers.has("flow/OUT/2")
 	for g in FLOW_INSPECT.rate_groups(fixture):
 		for i in range(1,g["ids"].size()):ok=ok and fixture["amounts"][g["ids"][i-1]]>=fixture["amounts"][g["ids"][i]]
 	print("SANDBOX_FLOW_INSPECTOR ",ok," rows=",card.row_count," directions=",FLOW_INSPECT.rate_groups(fixture).size()," closed=",closed["flow_status"])
