@@ -219,17 +219,51 @@ impl Vessel{
  }
  self.motion.advance(dt,self.stir,self.temperature);
  self.notice="Bulk equilibrium + coarse conservative mixing field".into();
- // Conservative solid/liquid salt balance, same binary solubility relation.
+ // Conservative binary-solubility primitive; existing NaCl data and
+ // visual population are unchanged. Only participating phases are counted.
  let water=self.water_ml();
+ let water_kg=self.inv.get("Water",Phase::Liquid)*crate::mixture::WATER_KG_PER_MMOL;
  if let Some(r)=nacl_solubility_kg_per_kg_water(self.temperature){
- let total=self.inv.total("Sodium chloride");
+ let total=self.inv.get("Sodium chloride",Phase::Solid)+self.inv.get("Sodium chloride",Phase::Liquid);
  let dissolved=self.inv.get("Sodium chloride",Phase::Liquid);
- let cap=water*r/0.05844277;let eq=total.min(cap);
+ let cap=water_kg*r/0.05844277*1000.;
  let ratio=if cap>0.{dissolved/cap}else{0.};
- let change=(eq-dissolved)*(-(-dt/2.).exp_m1());
- if change>=0.{self.inv.shift("Sodium chloride",Phase::Solid,Phase::Liquid,change);if change>0.{self.field.source=FIELD_N/2+FIELD_N*FIELD_N*(FIELD_N/2);self.field.sync(&self.inv,true);self.field.source=FIELD_N/2+FIELD_N*((FIELD_N-1)+FIELD_N*(FIELD_N/2));}}
- else{self.inv.shift("Sodium chloride",Phase::Liquid,Phase::Solid,-change);}
+ let eq=crate::mixture::binary_solubility_target(total,water_kg,r,0.05844277).unwrap_or(dissolved);
+ let change=crate::mixture::relaxed_phase_delta(dissolved,total,eq,0.5,dt).unwrap_or(0.);
+ if change>0.{self.inv.shift("Sodium chloride",Phase::Solid,Phase::Liquid,change);self.field.source=FIELD_N/2+FIELD_N*FIELD_N*(FIELD_N/2);self.field.sync(&self.inv,true);self.field.source=FIELD_N/2+FIELD_N*((FIELD_N-1)+FIELD_N*(FIELD_N/2));}
+ else if change<0.{self.inv.shift("Sodium chloride",Phase::Liquid,Phase::Solid,-change);}
  self.salt.sync(self.crystal_mass_g()/1000.,ratio);
+ }
+ // New safe binary reference. Independent-solute approximation permitted
+ // only with dilute, known benign background; no extrapolation to mixed solvents.
+ let sugar=self.inv.get("Sucrose",Phase::Solid)+self.inv.get("Sucrose",Phase::Liquid);
+ if sugar>0. {
+  let background=self.inv.get("Sodium chloride",Phase::Liquid);
+  let aqueous=water_kg>0. && background<=water_kg*10. &&
+   self.inv.species.iter().all(|(name,p)|p[0]+p[1]<=1e-12 ||
+    ["Water","Sucrose","Sodium chloride","Oxygen","Nitrogen","Argon","Carbon dioxide","Helium","Neon"].contains(&name.as_str()));
+  // Saturated pure-sucrose reference is near ambient pressure.
+  if aqueous && self.gas_pressure()<=200. {
+   if let Some(ratio)=crate::mixture::tabulated_solubility(self.temperature,&crate::mixture::SUCROSE_WATER_KG_KG){
+    let dissolved=self.inv.get("Sucrose",Phase::Liquid);
+    let target=crate::mixture::binary_solubility_target(sugar,water_kg,ratio,crate::mixture::SUCROSE_MOLAR_MASS_KG_MOL).unwrap_or(dissolved);
+    let delta=crate::mixture::relaxed_phase_delta(dissolved,sugar,target,0.5,dt).unwrap_or(0.);
+    if delta>0. {self.inv.shift("Sucrose",Phase::Solid,Phase::Liquid,delta);self.field.source=FIELD_N/2+FIELD_N*FIELD_N*(FIELD_N/2);self.field.sync(&self.inv,true);self.field.source=FIELD_N/2+FIELD_N*((FIELD_N-1)+FIELD_N*(FIELD_N/2));}
+    else if delta<0. {
+     // Dissolved solute volume is omitted by the legacy Sandbox; avoid
+     // creating a solid that exceeds the current capacity. Retain surplus.
+     let available=self.allowable_fill_ml()/solid_volume("Sucrose").unwrap_or(0.216);
+     self.inv.shift("Sucrose",Phase::Liquid,Phase::Solid,(-delta).min(available));
+    }
+    self.notice="Sucrose binary saturation estimate; no mixed-solvent activities or solution-volume correction".into();
+   }else{self.notice="Sucrose: binary solubility outside validated 20-50 C interval".into();}
+  }else if water_kg==0. && self.inv.species.iter().all(|(name,p)|p[0]<=1e-12||name=="Sucrose"){
+   // In the dry limit sucrose is retained as solid; no new chemical product.
+   let dissolved=self.inv.get("Sucrose",Phase::Liquid);
+   let available=self.allowable_fill_ml()/solid_volume("Sucrose").unwrap_or(0.216);
+   let delta=crate::mixture::relaxed_phase_delta(dissolved,sugar,0.,0.5,dt).unwrap_or(0.);
+   if delta<0.{self.inv.shift("Sucrose",Phase::Liquid,Phase::Solid,(-delta).min(available));}
+  }else{self.notice="Sucrose: unsupported concentrated, mixed-solvent or high-pressure matrix".into();}
  }
  // Existing measured-parameter reduced spherical NaOH dissolution.
  let solid=self.inv.get("Sodium hydroxide",Phase::Solid);
@@ -239,23 +273,45 @@ impl Vessel{
  self.inv.shift("Sodium hydroxide",Phase::Solid,Phase::Liquid,(rate*dt).min((0.02*water-self.inv.get("Sodium hydroxide",Phase::Liquid)).max(0.)));
  self.field.source=FIELD_N/2+FIELD_N*FIELD_N*(FIELD_N/2);self.field.sync(&self.inv,true);self.field.source=FIELD_N/2+FIELD_N*((FIELD_N-1)+FIELD_N*(FIELD_N/2));
  }
- // Henry exchange in the documented temperature domain; carbon is finite.
+ // General finite gas-water partition, using the existing illustrative
+ // geometry/time coefficient and temperature-dependent reference constants.
  let absorption=self.absorption_rate();
+ let gas_water_delta=|v:&Vessel,name:&str,k:f64|->f64{
+   let dissolved=v.inv.get(name,Phase::Liquid);
+   let total=v.inv.get(name,Phase::Gas)+dissolved;
+   if total<=0.{return 0.;}
+   let eq=crate::mixture::henry_target(total,v.headspace(),water_kg,v.temperature,k).unwrap_or(dissolved);
+   crate::mixture::relaxed_phase_delta(dissolved,total,eq,absorption,dt).unwrap_or(0.)
+ };
  if let Some(k)=henry_co2_mol_kg_pa(self.temperature){
- let c=self.inv.total("Carbon dioxide");let gas_cap=self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15));
- let liquid_cap=k*water*1000.; // mmol/kPa
- let eq=if gas_cap+liquid_cap>0.{c*liquid_cap/(gas_cap+liquid_cap)}else{0.};
- let d=(eq-self.inv.get("Carbon dioxide",Phase::Liquid))*(-(-dt*absorption).exp_m1());
- if d>0.{self.inv.shift("Carbon dioxide",Phase::Gas,Phase::Liquid,d);}else{self.inv.shift("Carbon dioxide",Phase::Liquid,Phase::Gas,-d);}
+ let d=gas_water_delta(self,"Carbon dioxide",k);
+ if d>0.{self.inv.shift("Carbon dioxide",Phase::Gas,Phase::Liquid,d);}else if d<0.{self.inv.shift("Carbon dioxide",Phase::Liquid,Phase::Gas,-d);}
  }
- // Air components partition in water via rounded NIST Henry references at 25 C.
- if (15. ..=35.).contains(&self.temperature)&&water>0.{
- for (name,k0,slope) in [("Oxygen",0.0013,1500.),("Nitrogen",0.00061,1300.),("Argon",0.0014,1500.)]{
- let k=k0*1e-5*(slope*(1./(self.temperature+273.15)-1./298.15)).exp();
- let gas_cap=self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15));let liquid_cap=k*water*1000.;
- let eq=self.inv.total(name)*liquid_cap/(gas_cap+liquid_cap);
- let d=(eq-self.inv.get(name,Phase::Liquid))*(-(-dt*absorption).exp_m1());
- if d>0.{self.inv.shift(name,Phase::Gas,Phase::Liquid,d);}else{self.inv.shift(name,Phase::Liquid,Phase::Gas,-d);}
+ // Preserve reference-air model behavior. New inert gases use the same
+ // kernel but only for dilute aqueous matrices at moderate pressure.
+ let noble_matrix=water_kg>0.&&self.gas_pressure()<=200. &&
+   self.inv.get("Sodium chloride",Phase::Liquid)+self.inv.get("Sucrose",Phase::Liquid)<=water_kg*10. &&
+   self.inv.species.iter().all(|(name,p)|p[0]+p[1]<=1e-12 ||
+    ["Water","Sucrose","Sodium chloride","Oxygen","Nitrogen","Argon","Carbon dioxide","Helium","Neon"].contains(&name.as_str()));
+ if water>0.{
+ for (name,k0,slope,new_rule) in [
+   ("Oxygen",0.0013,1500.,false),("Nitrogen",0.00061,1300.,false),("Argon",0.0014,1500.,false),
+   // NIST SRD69, method L reference constants (mol/kg/bar) and K.
+   // https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=10
+   // https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=10
+   ("Helium",0.00038,92.,true),("Neon",0.00045,450.,true)]{
+ if new_rule&&!noble_matrix {
+    if self.inv.get(name,Phase::Liquid)+self.inv.get(name,Phase::Gas)>0.{
+       self.notice="Noble gas: unsupported concentrated or mixed-solvent Henry matrix".into();
+    }
+    continue;
+ }
+ if let Some(k)=crate::mixture::henry_coefficient(self.temperature,k0,slope,15.,35.){
+ let d=gas_water_delta(self,name,k);
+ if d>0.{self.inv.shift(name,Phase::Gas,Phase::Liquid,d);}else if d<0.{self.inv.shift(name,Phase::Liquid,Phase::Gas,-d);}
+ }else if new_rule && self.inv.get(name,Phase::Liquid)+self.inv.get(name,Phase::Gas)>0.{
+    self.notice="Noble gas: Henry estimate outside 15-35 C model range".into();
+ }
  }}
  // Surface absorption enters the top cells, not every cell at once.
  self.field.sync(&self.inv,true);
