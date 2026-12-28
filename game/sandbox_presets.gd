@@ -79,7 +79,7 @@ static func connected_demo()->Dictionary:
 		"setup":[air(3,0),air(4,0),dose(0,"Propylene glycol",0,1500.),dose(4,"Helium",2,.04),dose(3,"Calcium carbonate",1,.12),dose(3,"Citric acid",1,.08),dose(4,"Bromothymol blue",0,.001),dose(4,"Sodium hydroxide",0,.0002),equipment(4,false,25.,.45),equipment(1,true,40.,0.)],
 		"links":[[0,1,1,0],[1,1,2,0],[2,3,3,2,5],[3,1,4,0],[1,3,0,3,5]],
 		"autostart":[equipment(0,true,80.,.3)],
-		"notes":[note("Feed PG {{1.liquid_share.Propylene glycol:1}} mol% | {{1.temp:0}} °C",-4.8,1.7,"Heat mixture",equipment(0,true,80.,.3)),note("Product PG {{4.liquid_share.Propylene glycol:3}} mol% | {{4.amount.Propylene glycol:3}} mmol. Water {{4.water:1}} mL.",0.,1.7),note("Watch the shift: pH {{5.ph:2}}.",4.4,1.7),note("Column PG mol%: in {{2.pg_in:2}}, top {{2.pg_top:2}}, reflux {{2.pg_reflux:2}}. dT {{2.stage_delta:1}} C.",0.,-3.1)]}
+		"notes":[note("Feed PG {{1.liquid_share.Propylene glycol:1}} mol% | {{1.temp:0}} °C",-4.8,1.7,"Heat mixture",equipment(0,true,80.,.3)),note("Product PG {{4.liquid_share.Propylene glycol:3}} mol% | {{4.amount.Propylene glycol:3}} mmol. Water {{4.water:1}} mL.",0.,1.7),note("Watch the shift: pH {{5.ph:2}}.",4.4,1.7),note("Column PG mol%: in {{2.pg_in:2}}, top {{2.pg_top:2}}, reflux {{2.pg_reflux:2}}. dT {{2.stage_delta:1}} C.",-2.6,3.55)]}
 	# Distinct local diagnostics while the remaining glass and links inherit global mode.
 	spec["vessels"][0]["view_pin"]=3
 	spec["vessels"][1]["view_pin"]=3

@@ -3,6 +3,7 @@ const VIS=preload("res://lab_visuals.gd")
 const BENCH_CONTROLS=preload("res://lab_bench_controls.gd")
 const BENCH_PAPER=preload("res://lab_bench_paper.gd")
 const NOTE_BINDINGS=preload("res://lab_note_bindings.gd")
+const NOTE_INK=preload("res://lab_note_ink.gd")
 const GEOM=preload("res://vessel_geometry.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const CATALOG_TILE=preload("res://lab_catalog_tile.gd")
@@ -235,6 +236,7 @@ var note_edits:Array=[]
 var note_templates:Array=[]
 var note_live_labels:Array=[]
 var note_live_tick:int=0
+var note_ink_tick:int=0
 var note_bind_vessel:OptionButton
 var note_bind_field:OptionButton
 var note_bind_material:OptionButton
@@ -2860,7 +2862,8 @@ func rebuild_notes():
 		var title=label(row,"Note "+str(i+1),13,Color("605a48"));title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;title.add_theme_font_override("font",BENCH_PAPER.handwriting())
 		var edit=button(row,"...",edit_note.bind(i));edit.size_flags_horizontal=0;edit.custom_minimum_size=Vector2(30,25);paper_button(edit,14)
 		var template=NOTE_BINDINGS.compile(str(n["text"]))
-		var t=label(col,NOTE_BINDINGS.render(template,NOTE_BINDINGS.index_rows(rows),world.time(),world.molar_volume("Water")),19,Color("25384a"));t.custom_minimum_size.x=190.;t.add_theme_font_override("font",BENCH_PAPER.handwriting())
+		var t=NOTE_INK.new();col.add_child(t);t.setup()
+		t.set_parts(NOTE_BINDINGS.render_parts(template,NOTE_BINDINGS.index_rows(rows),world.time(),world.molar_volume("Water")),Time.get_ticks_msec())
 		note_templates.append(template);note_live_labels.append(t)
 		var action:Button=null
 		if not n["action"].is_empty():
@@ -2873,15 +2876,21 @@ func rebuild_notes():
 func refresh_note_bindings(force:bool=false)->void:
 	if note_templates.is_empty() or world==null:return
 	var now=Time.get_ticks_msec()
-	if not force and now-note_live_tick<250:return
-	note_live_tick=now
-	var indexed=NOTE_BINDINGS.index_rows(rows);var time=float(world.time());var water=float(world.molar_volume("Water"))
+	var sample=force or now-note_live_tick>=250
+	var fade=now-note_ink_tick>=120
+	if not sample and not fade:return
+	if fade:note_ink_tick=now
+	var indexed:Dictionary={};var time=0.;var water=0.
+	if sample:
+		note_live_tick=now;indexed=NOTE_BINDINGS.index_rows(rows);time=float(world.time());water=float(world.molar_volume("Water"))
 	for i in mini(note_templates.size(),note_live_labels.size()):
-		var t:Label=note_live_labels[i]
-		if not is_instance_valid(t) or not note_templates[i].any(func(part):return part is Dictionary):continue
-		var rendered=NOTE_BINDINGS.render(note_templates[i],indexed,time,water)
-		if t.text==rendered:continue
-		t.text=rendered;refresh_note_layout.call_deferred(i)
+		var t=note_live_labels[i]
+		if not is_instance_valid(t):continue
+		var changed=false
+		if sample and note_templates[i].any(func(part):return part is Dictionary):
+			changed=t.set_parts(NOTE_BINDINGS.render_parts(note_templates[i],indexed,time,water),now)
+		if changed:refresh_note_layout.call_deferred(i)
+		elif fade and t.fade(now):note_viewports[i].render_target_update_mode=SubViewport.UPDATE_ONCE
 func paper_button(b:Button,font_size:int):
 	b.add_theme_font_override("font",BENCH_PAPER.handwriting())
 	b.add_theme_font_size_override("font_size",font_size)
@@ -4613,14 +4622,14 @@ func layer_dashboard_smoke():
 func live_note_smoke():
 	set_process(false);load_preset(PRESETS.CONNECTED)
 	await get_tree().process_frame
-	var before_text:String=note_live_labels[0].text
-	var before_water:String=note_live_labels[1].text
+	var before_text:String=note_live_labels[0].plain_text
+	var before_water:String=note_live_labels[1].plain_text
 	var raw:String=notes[1]["text"]
 	var ok=before_text.contains("25") and before_water.contains("0.000 mmol") and raw.contains("{{4.amount.Propylene glycol:3}}")
 	var paper_id=note_visuals[0].get_instance_id();var view_id=note_viewports[0].get_instance_id()
 	for i in 700:world.step(.25)
 	refresh_world(true);await get_tree().process_frame
-	var after_text:String=note_live_labels[0].text;var after_water:String=note_live_labels[1].text
+	var after_text:String=note_live_labels[0].plain_text;var after_water:String=note_live_labels[1].plain_text
 	ok=ok and after_text!=before_text and after_water!=before_water and not after_water.contains("0.000 mmol") and notes[1]["text"]==raw
 	ok=ok and paper_id==note_visuals[0].get_instance_id() and view_id==note_viewports[0].get_instance_id()
 	var indexed=NOTE_BINDINGS.index_rows(rows);var time_before=float(world.time());var water=float(world.molar_volume("Water"))
@@ -4635,9 +4644,9 @@ func live_note_smoke():
 	var enc=codec.encode("Live note fixture",scene);var dec=codec.decode(enc.get("code",""))
 	ok=ok and dec.has("data") and str(dec["data"]["scene"]["notes"][1]["text"])==raw
 	if dec.has("data"):ok=ok and restore_experiment_scene(dec["data"]["scene"]).is_empty()
-	refresh_world(true);ok=ok and note_live_labels[1].text==after_water
+	refresh_world(true);ok=ok and note_live_labels[1].plain_text==after_water
 	var old=capture_experiment_scene();old["notes"][0]["text"]="Old plain paper note"
-	ok=ok and restore_experiment_scene(old).is_empty() and note_live_labels[0].text=="Old plain paper note"
+	ok=ok and restore_experiment_scene(old).is_empty() and note_live_labels[0].plain_text=="Old plain paper note"
 	var started=Time.get_ticks_usec()
 	for i in 2000:NOTE_BINDINGS.render(NOTE_BINDINGS.compile(raw),indexed,time_before,water)
 	print("SANDBOX_LIVE_NOTE ",ok," before=",before_text," after=",after_text," receiver=",after_water," invalid=",invalid," parser/render 2000 iterations us=",Time.get_ticks_usec()-started)

@@ -78,15 +78,24 @@ static func value(binding:Dictionary,by_id:Dictionary,time:float,water_molar_vol
 	if field=="ph" and (v==null or float(v)<0.):return null
 	return v
 
+static func render_parts(tokens:Array,by_id:Dictionary,time:float,water_molar_volume:float)->Array:
+	var result:Array=[];var remaining=240
+	for part in tokens:
+		var text:String;var numeric=false
+		if part is String:text=part
+		else:
+			var v=value(part,by_id,time,water_molar_volume)
+			numeric=(v is float or v is int) and is_finite(float(v))
+			text=SCI.fixed(float(v),clampi(int(part.get("precision",1)),0,3)) if numeric else EMPTY
+		text=text.left(remaining);remaining-=text.length()
+		result.append({"text":text,"numeric":numeric and text.is_valid_float()})
+		if remaining<=0:break
+	return result
+
 static func render(tokens:Array,by_id:Dictionary,time:float,water_molar_volume:float)->String:
 	var output=""
-	for part in tokens:
-		if part is String:output+=part;continue
-		var v=value(part,by_id,time,water_molar_volume)
-		if not (v is float or v is int) or not is_finite(float(v)):output+=EMPTY;continue
-		var precision=clampi(int(part.get("precision",1)),0,3)
-		output+=SCI.fixed(float(v),precision)
-	return output.left(240)
+	for part in render_parts(tokens,by_id,time,water_molar_volume):output+=str(part["text"])
+	return output
 
 static func index_rows(rows:Array)->Dictionary:
 	var out:Dictionary={}
