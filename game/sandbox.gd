@@ -3144,7 +3144,11 @@ func reset_view():
 	var vp=get_viewport().get_visible_rect().size
 	if LabShell.compact_layout and vp.x>vp.y:zoom=16.5;
 	camera.keep_aspect=Camera3D.KEEP_HEIGHT
-	if nodes.size()>=6:
+	if active_preset==PRESETS.CONNECTED and vp.x<vp.y:
+		pivot=Vector3(-.4,.6,0.);pitch=.74;camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=21.5
+	elif active_preset==PRESETS.CONNECTED and LabShell.compact_layout:
+		pivot=Vector3(-.4,.6,0.);pitch=.74;zoom=19.5
+	elif nodes.size()>=6:
 		pivot=Vector3(0.,.6,0.);pitch=.74;zoom=21.5
 		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=27.4;pivot.x=1.3 if active_preset!=PRESETS.CONNECTED else -.4
 		elif LabShell.compact_layout:zoom=24.
