@@ -1130,9 +1130,9 @@
         "water"
       ],
       "kind": "solubility",
-      "status": "not_modeled",
+      "status": "approximate",
       "source": "https://www.icumsa.org/methods/icumsa-specification-and-standard-sps-2-1998/",
-      "notes": "Readily soluble; evaluated sucrose solubility table; no general temperature curve digitized."
+      "notes": "Binary reference saturation with illustrative finite rate in 20-50 C; dilute known backgrounds only; no mixed-solvent activities."
     },
     {
       "id": "calcium-carbonate-water-solubility",
@@ -1152,12 +1152,12 @@
         "water"
       ],
       "kind": "solubility",
-      "status": "not_modeled",
+      "status": "approximate",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=10&Units=SI",
-      "notes": "Dilute water partitioning at reference temperature; no arbitrary mixture or elevated pressure extrapolation."
+      "notes": "Dilute aqueous Henry partition with illustrative finite transfer rate and temperature correction in 15-35 C model range; no arbitrary mixture or elevated pressure extrapolation."
     },
     {
-      "id": "argon-helium-inert_gas",
+      "id": "argon-helium-inert-gas",
       "participants": [
         "argon",
         "helium"
@@ -1174,12 +1174,12 @@
         "water"
       ],
       "kind": "solubility",
-      "status": "not_modeled",
+      "status": "approximate",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=10&Units=SI",
-      "notes": "Dilute water partitioning at reference temperature; no arbitrary mixture or elevated pressure extrapolation."
+      "notes": "Dilute aqueous Henry partition with illustrative finite transfer rate and temperature correction in 15-35 C model range; no arbitrary mixture or elevated pressure extrapolation."
     },
     {
-      "id": "argon-neon-inert_gas",
+      "id": "argon-neon-inert-gas",
       "participants": [
         "argon",
         "neon"
@@ -1190,7 +1190,7 @@
       "notes": "Monatomic gases; ordinary ideal-mixture behavior, not a reactive transformation."
     },
     {
-      "id": "helium-neon-inert_gas",
+      "id": "helium-neon-inert-gas",
       "participants": [
         "helium",
         "neon"

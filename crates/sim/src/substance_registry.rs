@@ -297,7 +297,7 @@ mod tests {
       {"id":"test-other","participants":["water","tracer"],"kind":"other","status":"unknown","source":""}
     ]}"#;
 
-    #[test] fn bundled_registry_parses() { assert!(registry().is_ok()); }
+    #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 74); assert!(registry().is_ok()); }
     #[test] fn typed_properties_and_phase_volume() {
         let r = SubstanceRegistry::from_json(SAMPLE).unwrap();
         assert_eq!(r.by_name("Reference solid").unwrap().id, "sample");

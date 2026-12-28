@@ -299,18 +299,19 @@ impl Vessel{
    // NIST SRD69, method L reference constants (mol/kg/bar) and K.
    // https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=10
    // https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=10
-   ("Helium",0.00038,92.,true),("Neon",0.00045,450.,true)]{
+   ("Helium",0.,92.,true),("Neon",0.,450.,true)]{
  if new_rule&&!noble_matrix {
     if self.inv.get(name,Phase::Liquid)+self.inv.get(name,Phase::Gas)>0.{
        self.notice="Noble gas: unsupported concentrated or mixed-solvent Henry matrix".into();
     }
     continue;
  }
- if let Some(k)=crate::mixture::henry_coefficient(self.temperature,k0,slope,15.,35.){
+ let k0=if new_rule {crate::substance_registry::registry().ok().and_then(|r|r.property(name,"henry_mol_kg_bar")).filter(|p|p.evidence=="validated" && p.temperature_k==Some(298.15)).map(|p|p.value)}else{Some(k0)};
+ if let Some(k)=k0.and_then(|k0|crate::mixture::henry_coefficient(self.temperature,k0,slope,15.,35.)){
  let d=gas_water_delta(self,name,k);
  if d>0.{self.inv.shift(name,Phase::Gas,Phase::Liquid,d);}else if d<0.{self.inv.shift(name,Phase::Liquid,Phase::Gas,-d);}
  }else if new_rule && self.inv.get(name,Phase::Liquid)+self.inv.get(name,Phase::Gas)>0.{
-    self.notice="Noble gas: Henry estimate outside 15-35 C model range".into();
+    self.notice="Noble gas: missing reference or outside 15-35 C model range".into();
  }
  }}
  // Surface absorption enters the top cells, not every cell at once.
