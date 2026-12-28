@@ -14,6 +14,7 @@ var rows:VBoxContainer
 var scroll:ScrollContainer
 var close_button:Button
 var pin_button:Button
+var view_pin_button:Button
 var detail_button:Button
 var body:VBoxContainer
 var action_grid:HBoxContainer
@@ -41,10 +42,11 @@ func _ready():
 	add_theme_stylebox_override("panel",LabShell.panel_style(6.))
 	var c=VBoxContainer.new();c.mouse_filter=Control.MOUSE_FILTER_IGNORE;c.add_theme_constant_override("separation",3);add_child(c)
 	var top=HBoxContainer.new();top.mouse_filter=Control.MOUSE_FILTER_IGNORE;top.add_theme_constant_override("separation",2);c.add_child(top)
-	heading=tip_label(top,13,Color("bdd9e4"));heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	heading=tip_label(top,13,Color("bdd9e4"));heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL;heading.clip_text=true
 	# Short independent header controls never alter row layout when pinning.
 	pin_button=header_button(top,"","Attach to object",func():LabShell.toggle_world_inspector())
 	var pin_img=Image.new();pin_img.load_svg_from_string('<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M6 2h7v2h-1v4l2 2H8l-1 1-3 3 3-4H3l2-2V4H4V2z" fill="#b8dce8"/></svg>');pin_button.icon=ImageTexture.create_from_image(pin_img)
+	view_pin_button=header_button(top,"","Lock displayed mode",func():LabShell.toggle_inspector_view_pin());view_pin_button.icon=ICON.icon("open");view_pin_button.add_theme_constant_override("icon_max_width",18);view_pin_button.hide()
 	detail_button=header_button(top,"...","Full structural details",func():LabShell.open_touch_details())
 	close_button=header_button(top,char(215),"Close",func():LabShell.hide_touch_summary())
 	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;scroll.mouse_force_pass_scroll_events=false;c.add_child(scroll)
@@ -62,7 +64,7 @@ func header_button(parent:Control,caption:String,hint:String,action:Callable)->B
 	var b=Button.new();b.text=caption;b.tooltip_text=hint;b.flat=true;b.focus_mode=Control.FOCUS_NONE;b.custom_minimum_size=Vector2(24,22);b.add_theme_font_size_override("font_size",14);b.pressed.connect(action);parent.add_child(b);return b
 func set_touch_mode(on:bool):
 	touch_mode=on
-	for b in [pin_button,detail_button,close_button]:
+	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		if is_instance_valid(b):b.custom_minimum_size=Vector2(36,36) if on else Vector2(24,22)
 	for b in action_buttons.values():b.custom_minimum_size.y=48. if on else 30.
 	for slider in sliders.values():slider.custom_minimum_size.y=48. if on else 30.
@@ -73,7 +75,7 @@ func set_mode(value:int):
 	mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if scroll==null:return
 	scroll.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
-	for b in [pin_button,detail_button,close_button]:
+	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		# Retain blank width in hover mode, so freezing never shifts the card.
 		b.modulate.a=1. if active else 0.
 		b.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
@@ -85,6 +87,13 @@ func set_mode(value:int):
 		action_grid.visible=active and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
 		equipment_rows.visible=active and not control_rows.is_empty();last_height=-1.
 	for e in entries.values():e["formula"].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
+func set_view_pin(state:Dictionary):
+	view_pin_button.visible=not state.is_empty()
+	if state.is_empty():return
+	var pinned=bool(state["pinned"])
+	view_pin_button.icon=ICON.icon("seal" if pinned else "open")
+	view_pin_button.self_modulate=Color("80c5df") if pinned else Color.WHITE
+	view_pin_button.tooltip_text=("Unlock "+str(state["layer"])+" (follow global mode)") if pinned else ("Lock "+str(state["layer"])+" for this object")
 func make_action_button(id:String)->Button:
 	var b=Button.new();b.focus_mode=Control.FOCUS_NONE;b.flat=true;b.custom_minimum_size=Vector2(48,48. if touch_mode else 30.);b.add_theme_font_size_override("font_size",11);b.add_theme_constant_override("icon_max_width",16);b.clip_text=false;b.pressed.connect(LabShell.invoke_inspector_action.bind(id));return b
 func create_equipment_control(id:String):

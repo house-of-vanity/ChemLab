@@ -25,6 +25,8 @@ var sandbox_initialized=false
 var sandbox_positions:Dictionary={}
 var sandbox_notes:Array=[]
 var sandbox_preset=0
+var sandbox_vessel_pins:Dictionary={}
+var sandbox_link_pins:Dictionary={}
 var nav_bar:PanelContainer
 var compute_panel:PanelContainer
 var compact_layout=false
@@ -248,6 +250,7 @@ func refresh_card(scene:Node,target:Dictionary):
 	molecule_hover.set_sample(s)
 	var actions:Array=scene.call("molecule_actions_for",target) if inspector_mode>0 and scene.has_method("molecule_actions_for") else []
 	molecule_hover.set_actions(actions)
+	molecule_hover.set_view_pin(scene.call("view_pin_state",target) if scene.has_method("view_pin_state") else {})
 func toggle_inspector_actions():
 	if inspector_mode==0 or touch_owner==null:return
 	var scene=touch_owner.get_ref()
@@ -258,6 +261,12 @@ func context_at(owner:Node,point:Vector2):
 	var target=pick_target(owner,point)
 	if target.is_empty():return
 	inspect_target(owner,target,point,true)
+func toggle_inspector_view_pin():
+	if inspector_mode==0 or touch_owner==null:return
+	var scene=touch_owner.get_ref()
+	if scene==null or scene!=get_tree().current_scene or not scene.has_method("toggle_view_pin"):return
+	scene.call("toggle_view_pin",inspector_target.duplicate())
+	refresh_card(scene,inspector_target)
 func invoke_inspector_action(action:String):
 	if inspector_mode==0 or touch_owner==null:return
 	var scene=touch_owner.get_ref()

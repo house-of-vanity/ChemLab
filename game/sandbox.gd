@@ -129,6 +129,8 @@ var budget_limited=false
 var refresh=0.
 var last_tick=0.
 var view_layer=0
+var vessel_view_pins:Dictionary={} # String vessel IDs for JSON round trips.
+var link_view_pins:Dictionary={}
 var ui_loading=false
 var layer_rail:PanelContainer
 var layer_grid:GridContainer
@@ -252,6 +254,7 @@ func _ready():
 		LabShell.sandbox_world=ClassDB.instantiate("SandboxWorld")
 		LabShell.sandbox_positions={}
 	world=LabShell.sandbox_world
+	vessel_view_pins=LabShell.sandbox_vessel_pins;link_view_pins=LabShell.sandbox_link_pins
 	positions=LabShell.sandbox_positions
 	notes=LabShell.sandbox_notes
 	active_preset=LabShell.sandbox_preset
@@ -307,6 +310,7 @@ func _ready():
 	elif "--sandbox-flow-inspector-smoke" in args:flow_inspector_smoke.call_deferred()
 	elif "--sandbox-layer-smoke" in args:layer_smoke.call_deferred()
 	elif "--sandbox-registry-smoke" in args:registry_smoke.call_deferred()
+	elif "--sandbox-view-pin-smoke" in args:view_pin_smoke.call_deferred()
 	elif "--sandbox-catalog-smoke" in args:catalog_smoke.call_deferred()
 	elif "--sandbox-mobile-catalog-smoke" in args:mobile_catalog_smoke.call_deferred()
 	elif "--sandbox-layer-scrub-smoke" in args:layer_scrub_smoke.call_deferred()
@@ -819,13 +823,13 @@ func update_hose_motion(delta:float):
 			for j in flow_jobs:
 				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:flow+=float(j.get("accepted_rate",0.))
 				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:flow-=float(j.get("accepted_rate",0.))
-		var sleeve:MeshInstance3D=n["sleeve"]
-		var show=(view_layer==5 or (view_layer==4 and gas)) and opened and not n["tube"].get_meta("hose_blocked",false)
+		var sleeve:MeshInstance3D=n["sleeve"];var mode=link_layer(key)
+		var show=(mode==5 or (mode==4 and gas)) and opened and not n["tube"].get_meta("hose_blocked",false)
 		if not show:MOTION.clear(sleeve);continue
 		var sm:ShaderMaterial=sleeve.material_override
-		if view_layer==4:sm.set_shader_parameter("flow_color",Color("f52238"))
+		if mode==4:sm.set_shader_parameter("flow_color",Color("f52238"))
 		else:sm.set_shader_parameter("flow_color",Color("3aa8ff") if not gas and (int(nodes[a]["kind"]) in [4,5] or int(nodes[b]["kind"]) in [4,5]) else Color("f52238"))
-		sm.set_shader_parameter("pressure_mode",view_layer==4)
+		sm.set_shader_parameter("pressure_mode",mode==4)
 		MOTION.animate(sleeve,flow,MOTION.GAS_FLOOR if gas else MOTION.LIQUID_FLOOR,10.,delta,0. if paused else delta*animation_rate)
 func port_transform(id:int,port:int)->Transform3D:
 	return nodes[id]["port_mounts"][port].world_transform(nodes[id]["root"])
@@ -890,7 +894,7 @@ func refresh_links(update_ui=true):
 			if n["tube"].get_meta("hose_blocked",false):status+=" - route blocked"
 			link_select.add_item("%s %d-%d | %s"%["Gas" if pa<2 else "Liquid",a+1,b+1,status],int(i/5))
 	for key in hose_nodes.keys():
-		if not keep.has(key):hose_nodes[key]["root"].queue_free();hose_nodes.erase(key)
+		if not keep.has(key):hose_nodes[key]["root"].queue_free();hose_nodes.erase(key);link_view_pins.erase(key)
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
 	if update_ui:update_link_controls()
 	sync_surface_geometry()
@@ -1326,6 +1330,26 @@ func inspector_exclusion_rect()->Rect2:
 	return layer_rail.get_global_rect() if is_instance_valid(layer_rail) and layer_rail.visible else Rect2()
 func choose_layer(i:int):
 	set_layer(i);layer_rail.flash(i);print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
+func vessel_layer(id:int)->int:
+	return int(vessel_view_pins.get(str(id),view_layer))
+func link_layer(key:String)->int:
+	return int(link_view_pins.get(key,view_layer))
+func view_pin_state(target:Dictionary)->Dictionary:
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1));var key=str(target.get("link",""))
+	if kind=="link" and hose_nodes.has(key):
+		return {"pinned":link_view_pins.has(key),"layer":LAYERS[link_layer(key)]}
+	if kind in ["vessel","condenser","vent"] and nodes.has(id):
+		return {"pinned":vessel_view_pins.has(str(id)),"layer":LAYERS[vessel_layer(id)]}
+	return {}
+func toggle_view_pin(target:Dictionary):
+	if view_pin_state(target).is_empty():return
+	var is_link=str(target.get("kind",""))=="link"
+	var pins:Dictionary=link_view_pins if is_link else vessel_view_pins
+	var key=str(target.get("link","")) if is_link else str(target.get("id",-1))
+	if pins.has(key):pins.erase(key)
+	else:pins[key]=view_layer
+	refresh_world(false)
+	update_hose_motion(0.)
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
 	for j in layer_rows.size():layer_rows[j].set_pressed_no_signal(j==view_layer)
@@ -1333,6 +1357,7 @@ func set_layer(i:int):
 		legend.visible=not LabShell.compact_layout or view_layer in [1,2,3,4,6,SURFACE.LAYER]
 		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C · magenta 120°C · pale 200°C"][view_layer]
 	refresh_world(false)
+	if not batch_preset:update_hose_motion(0.)
 func row_for(id:int)->Dictionary:
 	for d in rows:
 		if int(d["id"])==id:return d
@@ -1382,7 +1407,8 @@ func refresh_world(rebuild=false):
 	for d in rows:
 		var id=int(d["id"])
 		if not nodes.has(id):continue
-		var n=nodes[id];var h=float(n["height"]);var r=float(n["radius"])
+		var mode=vessel_layer(id)
+		var n=nodes[id];n["effective_layer"]=mode;var h=float(n["height"]);var r=float(n["radius"])
 		var profile:PackedVector2Array=n["profile"]
 		var bottom=profile[0].x;var top=profile[profile.size()-1].x
 		var f=clampf(float(d["liquid_ml"])/float(d["capacity"]),0.,.90)
@@ -1395,23 +1421,23 @@ func refresh_world(rebuild=false):
 		if visible_fill!=previous_visible or (visible_fill and absf(float(n["drawn_fill"])-f)>.00015):
 			n["liquid"].mesh=GEOM.lathe(GEOM.interval(profile,bottom,y),true,true) if visible_fill else ArrayMesh.new()
 			n["drawn_fill"]=f if visible_fill else 0.
-		var jet_gas=view_layer==3 and float(d.get("temp_limit",95.))>95.
-		if (view_layer in [4,6] or jet_gas) and int(n["kind"]) not in [4,5] and absf(float(n["gas_fill"])-f)>.00015:
+		var jet_gas=mode==3 and float(d.get("temp_limit",95.))>95.
+		if (mode in [4,6] or jet_gas) and int(n["kind"]) not in [4,5] and absf(float(n["gas_fill"])-f)>.00015:
 			n["gas_fill"]=f;n["gas"].mesh=GEOM.lathe(GEOM.interval(profile,y,top),true,true)
 		n["liquid"].visible=visible_fill
 		var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
 		pc=clampf(pc,0.,1.)
 		var gc=Color(.42,.73,.96).lerp(Color(.035,.12,.58),pc)
 		gc.a=.84*pow(pc,.85)
-		n["gas"].material_override.albedo_color=COMPOSITION.GAS_COLOR if view_layer==6 else gc
+		n["gas"].material_override.albedo_color=COMPOSITION.GAS_COLOR if mode==6 else gc
 		if jet_gas:gc=JET_FOIL.gradient(float(d["temperature"]));gc.a=.4;n["gas"].material_override.albedo_color=gc
-		n["gas"].visible=(view_layer in [4,6] or jet_gas) and float(d["pressure"])>.001
+		n["gas"].visible=(mode in [4,6] or jet_gas) and float(d["pressure"])>.001
 		n["cap"].visible=int(n["kind"]) not in [4,5]
 		n["vent_base"].visible=int(n["kind"]) not in [4,5]
 		n["vent"].visible=int(n["kind"]) not in [4,5]
 		refresh_nearfield(n,d)
 		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
-		if view_layer==5 and visible_fill and active_motion>0. and int(n["kind"]) not in [4,5] and absf(float(n["motion_height"])-y)>.006:
+		if mode==5 and visible_fill and active_motion>0. and int(n["kind"]) not in [4,5] and absf(float(n["motion_height"])-y)>.006:
 			n["motion_height"]=y;build_motion_lines(n,profile,bottom,y)
 		update_motion_appearance(n,d,0.)
 		var board=n["heater"]
@@ -1423,14 +1449,14 @@ func refresh_world(rebuild=false):
 		n["stir"].visible=float(d["stir"])>0. or float(d["swirl"])>.001
 		var color=Color(.64,.85,.91,.37)
 		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
-		var tracer=COMPOSITION.tracer_name(d) if view_layer==1 else ""
-		if view_layer in [0,5] and keys.has("Bromothymol blue"):color=indicator_color(float(d["ph"]));color.a=.72
-		elif view_layer==1:color=Color(.24,.65,.78,.70)
-		elif view_layer==2 and float(d["ph"])>=0.:
+		var tracer=COMPOSITION.tracer_name(d) if mode==1 else ""
+		if mode in [0,5] and keys.has("Bromothymol blue"):color=indicator_color(float(d["ph"]));color.a=.72
+		elif mode==1:color=Color(.24,.65,.78,.70)
+		elif mode==2 and float(d["ph"])>=0.:
 			var v=float(d["ph"])/14.;color=Color(.90,.26,.18,.74).lerp(Color(.28,.79,.38,.74),v*2.) if v<.5 else Color(.28,.79,.38,.74).lerp(Color(.14,.36,.95,.74),(v-.5)*2.)
-		elif view_layer==3:color=Color(.28,.55,.95,.65).lerp(Color(1.,.27,.10,.76),clampf((float(d["temperature"])-5.)/90.,0.,1.))
-		elif view_layer==5:color=Color(.64,.85,.91,.37)
-		elif view_layer==6:color=COMPOSITION.LIQUID_COLOR
+		elif mode==3:color=Color(.28,.55,.95,.65).lerp(Color(1.,.27,.10,.76),clampf((float(d["temperature"])-5.)/90.,0.,1.))
+		elif mode==5:color=Color(.64,.85,.91,.37)
+		elif mode==6:color=COMPOSITION.LIQUID_COLOR
 		var fm:ShaderMaterial=n["fluid_mat"]
 		fm.set_shader_parameter("base_tint",color)
 		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",y)
@@ -1438,9 +1464,9 @@ func refresh_world(rebuild=false):
 		if RENDER_ROOM.desktop_quality() and n["root"].has_meta("render_glass_material"):
 			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
-		var real_field=(view_layer in [2,3] or (view_layer in [0,5] and keys.has("Bromothymol blue"))) and visible_fill and int(n["kind"]) not in [4,5]
-		var composition_field=view_layer==1 and not tracer.is_empty() and visible_fill and int(n["kind"]) not in [4,5]
-		if view_layer in [2,3]:n["transport"]=world.spatial_transport(id)
+		var real_field=(mode in [2,3] or (mode in [0,5] and keys.has("Bromothymol blue"))) and visible_fill and int(n["kind"]) not in [4,5]
+		var composition_field=mode==1 and not tracer.is_empty() and visible_fill and int(n["kind"]) not in [4,5]
+		if mode in [2,3]:n["transport"]=world.spatial_transport(id)
 		fm.set_shader_parameter("field_active",real_field or composition_field)
 		if real_field or composition_field:update_liquid_field(id,n,profile,bottom,y)
 		update_field_arrows(n,0.)
@@ -1451,37 +1477,38 @@ func refresh_world(rebuild=false):
 			n["liquid"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
 			var c:MeshInstance3D=n["condensate"];c.visible=f>.00001
 			c.scale.y=clampf(f*2.5,.02,2.3)
-		n["read"].text=("%.1f C"%d["temperature"] if view_layer==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if view_layer==4 else ("pH %.2f"%d["ph"] if view_layer==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
-		if view_layer==1 and int(n["kind"]) not in [4,5]:
+		n["read"].text=("%.1f C"%d["temperature"] if mode==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if mode==4 else ("pH %.2f"%d["ph"] if mode==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
+		if mode==1 and int(n["kind"]) not in [4,5]:
 			n["read"].text=tracer+" | rel. concentration" if not tracer.is_empty() else COMPOSITION.EMPTY_TRACER
 			if f<=.000001:n["read"].text="No liquid tracer"
-		if view_layer==6:
+		if mode==6:
 			var phase_names=PackedStringArray()
 			for j in [0,1,2]:
 				if phases.has(j):phase_names.append(["Liquid","Solid","Gas"][j])
 			n["read"].text=" / ".join(phase_names) if not phase_names.is_empty() else "Empty"
 		var solid_mesh:MultiMesh=n["solid_mesh"]
-		COMPOSITION.fill_solids(solid_mesh,d,profile,view_layer==6)
+		COMPOSITION.fill_solids(solid_mesh,d,profile,mode==6)
 		if int(n["kind"])==4:solid_mesh.visible_instance_count=0
-		n["crystal_node"].material_override.albedo_color=COMPOSITION.SOLID_COLOR if view_layer==6 else Color("9eb5c5")
+		n["crystal_node"].material_override.albedo_color=COMPOSITION.SOLID_COLOR if mode==6 else Color("9eb5c5")
 		var grains:PackedFloat32Array=d["grains"];var mm:MultiMesh=n["crystals"]
 		COMPOSITION.fill_crystals(mm,grains,profile)
 		if int(n["kind"])==4:mm.visible_instance_count=0
 		if int(n["kind"])==5:
 			var bands:PackedFloat32Array=d["column_bands"]
 			var overlay:MeshInstance3D=n["stage_overlay"]
-			overlay.visible=view_layer==3 and float(d["pressure"])>.001
+			overlay.visible=mode==3 and float(d["pressure"])>.001
 			if overlay.visible:SURFACE.configure(overlay.material_override,bands,n["root"].to_global(Vector3(0,1.12,0)),n["root"].global_basis.y,2.72)
-			n["gas"].visible=view_layer in [4,6] and float(d["pressure"])>.001
-			if view_layer==3:n["read"].text="Stages %.1f-%.1f C"%[Array(bands).min(),Array(bands).max()]
-			if view_layer==1:n["read"].text="Water vapor / condensate (reduced)"
-		SURFACE.apply_vessel(n,world,id,view_layer==SURFACE.LAYER)
-		if view_layer==SURFACE.LAYER:
+			n["gas"].visible=mode in [4,6] and float(d["pressure"])>.001
+			if mode==3:n["read"].text="Stages %.1f-%.1f C"%[Array(bands).min(),Array(bands).max()]
+			if mode==1:n["read"].text="Water vapor / condensate (reduced)"
+		SURFACE.apply_vessel(n,world,id,mode==SURFACE.LAYER)
+		if mode==SURFACE.LAYER:
 			var surface:PackedFloat32Array=world.surface_wall(id)
 			n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
 	refresh_selection(rebuild)
 	if rebuild:refresh_links()
-	for hose in hose_nodes.values():SURFACE.apply_hose(hose,world,int(hose["idx"]),view_layer==SURFACE.LAYER)
+	for key in hose_nodes:
+		var hose=hose_nodes[key];SURFACE.apply_hose(hose,world,int(hose["idx"]),link_layer(key)==SURFACE.LAYER)
 	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | %.2f s physics step | requested %.2f×%s"%[nodes.size(),MODEL_STEP,rate," | CPU budget limited" if budget_limited else ""],last_tick,0. if paused else rate,world.time())
 	if is_instance_valid(rate_box):
 		rate_box.tooltip_text="Requested %.2f× | Measured %.2f×%s\nClick to type; drag horizontally."%[rate,LabShell.solver_measured_rate," (CPU budget limited)" if budget_limited else ""]
@@ -1497,7 +1524,7 @@ func refresh_nearfield(n:Dictionary,d:Dictionary):
 	if not d.get("nearfield_active",false):n["near_pick_values"]=PackedFloat32Array();return
 	var values:PackedFloat32Array=world.nearfield_preview(int(d["id"]))
 	n["near_pick_values"]=values
-	if view_layer!=5:return
+	if int(n.get("effective_layer",view_layer))!=5:return
 	var size=NEAR_EXTENT/float(NEAR_SIZE);var count=0
 	for i in values.size():
 		var v=float(values[i])
@@ -1516,7 +1543,7 @@ func build_motion_lines(n:Dictionary,profile:PackedVector2Array,bottom:float,top
 		MOTION.build_arc(lanes[i],y,radius,i,GEOM.radius_at(profile,y)*.96)
 func update_motion_appearance(n:Dictionary,d:Dictionary,dt:float):
 	var levels=MOTION.profile(float(d["swirl"]),float(d["turnover"]))
-	var active=view_layer==5 and float(n["drawn_fill"])>0. and int(n["kind"]) not in [4,5]
+	var active=int(n.get("effective_layer",view_layer))==5 and float(n["drawn_fill"])>0. and int(n["kind"]) not in [4,5]
 	var lanes=n["motion_lines"].get_children()
 	var any=false
 	for i in lanes.size():
@@ -1554,8 +1581,8 @@ func update_condensing(n:Dictionary,d:Dictionary,dt:float):
 	# No wall/CFD solver is implied by these paths.
 	var amount=maxf(0.,float(d.get("condensing",0.)))
 	var sleeve:MeshInstance3D=n["condense_arrow"];var drop:Node3D=n["condense_drip"]
-	var show=view_layer in [4,5]
-	drop.visible=view_layer==0 and amount>.0001
+	var show=int(n.get("effective_layer",view_layer)) in [4,5]
+	drop.visible=int(n.get("effective_layer",view_layer))==0 and amount>.0001
 	if not show:MOTION.clear(sleeve)
 	if not show and not drop.visible:return
 	if absf(float(n["condense_path_y"])-float(n["level"]))>.008 or n["condense_path"].is_empty():
@@ -1570,7 +1597,7 @@ func update_condensing(n:Dictionary,d:Dictionary,dt:float):
 	drop.position=pts[k].lerp(pts[k+1],kf-float(k))
 func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
 	var ph=float(d.get("ph",-1.))
-	var show=ph>=0. and (keys.has("Bromothymol blue") or keys.has("Glycine") or view_layer==2)
+	var show=ph>=0. and (keys.has("Bromothymol blue") or keys.has("Glycine") or int(n.get("effective_layer",view_layer))==2)
 	n["ph_badge"].visible=show;n["ph_strip"].visible=show
 	n["forms_label"].hide()
 	if not show:return
@@ -1592,8 +1619,8 @@ func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
 func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
 	var slices:Array[Image]=[]
 	for z in 8:slices.append(Image.create(8,8,false,Image.FORMAT_RGBA8))
-	var samples:PackedFloat32Array=world.field(id) if view_layer!=3 else PackedFloat32Array()
-	if view_layer==3:
+	var samples:PackedFloat32Array=world.field(id) if int(n.get("effective_layer",view_layer))!=3 else PackedFloat32Array()
+	if int(n.get("effective_layer",view_layer))==3:
 		var temperatures:PackedFloat32Array=n["transport"].get("temperatures",PackedFloat32Array())
 		var total=GEOM.volume_until(profile,top)
 		if temperatures.size()==8 and total>0.:
@@ -1611,8 +1638,8 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 		var y=clampi(int(samples[i+1]*8.),0,7)
 		var z=clampi(int((samples[i+2]+1.)*4.),0,7)
 		var ph=float(samples[i+3])
-		var c=COMPOSITION.concentration(float(samples[i+4])) if view_layer==1 else indicator_color(ph)
-		if view_layer==2:c=ph_color(ph) if ph>=0. else Color(.45,.5,.53)
+		var c=COMPOSITION.concentration(float(samples[i+4])) if int(n.get("effective_layer",view_layer))==1 else indicator_color(ph)
+		if int(n.get("effective_layer",view_layer))==2:c=ph_color(ph) if ph>=0. else Color(.45,.5,.53)
 		c.a=1.
 		slices[z].set_pixel(x,y,c)
 	var tex:ImageTexture3D=n["field_tex"]
@@ -1631,31 +1658,31 @@ func temperature_color(t:float)->Color:
 	return Color(.95,.83,.16).lerp(Color(1.,.15,.06),(q-.55)/.45)
 func update_field_arrows(n:Dictionary,dt:float):
 	var group:Node3D=n["field_arrows"]
-	group.visible=view_layer in [2,3] and float(n["drawn_fill"])>.000001 and int(n["kind"]) not in [4,5]
+	group.visible=int(n.get("effective_layer",view_layer)) in [2,3] and float(n["drawn_fill"])>.000001 and int(n["kind"]) not in [4,5]
 	n["field_read"].hide()
 	if not group.visible:return
 	var data:Dictionary=n["transport"]
-	var flux:PackedFloat32Array=data.get("heat_flux" if view_layer==3 else "species_flux",PackedFloat32Array())
+	var flux:PackedFloat32Array=data.get("heat_flux" if int(n.get("effective_layer",view_layer))==3 else "species_flux",PackedFloat32Array())
 	var profile:PackedVector2Array=n["profile"]
 	var bottom=profile[0].x;var top=float(n["level"]);var height=top-bottom
 	var any=false
 	var best=0.
 	for q in flux:best=maxf(best,absf(q))
-	var floor=MOTION.HEAT_FLOOR if view_layer==3 else MOTION.SPECIES_FLOOR
-	var reference=100. if view_layer==3 else 1.
+	var floor=MOTION.HEAT_FLOOR if int(n.get("effective_layer",view_layer))==3 else MOTION.SPECIES_FLOOR
+	var reference=100. if int(n.get("effective_layer",view_layer))==3 else 1.
 	for i in 3:
 		var arrow:Node3D=group.get_child(i)
 		var sleeve:MeshInstance3D=arrow.get_meta("flow_sleeve")
 		var k=i*3
 		var amount=float(flux[k]) if flux.size()>k else 0.
 		var sm:ShaderMaterial=sleeve.material_override
-		sm.set_shader_parameter("flow_color",Color("ffb02e") if view_layer==3 else Color("bd6bff"))
+		sm.set_shader_parameter("flow_color",Color("ffb02e") if int(n.get("effective_layer",view_layer))==3 else Color("bd6bff"))
 		arrow.visible=MOTION.animate(sleeve,amount,floor,reference,dt,0. if paused else dt*animation_rate)
 		if not arrow.visible:continue
 		any=true
 		var center=(float(k)+1.)/8.
 		var y=lerpf(bottom,top,center)
-		if view_layer==3:
+		if int(n.get("effective_layer",view_layer))==3:
 			var boundaries:PackedFloat32Array=n.get("heat_boundaries",PackedFloat32Array())
 			var fill=float(n["drawn_fill"])
 			if boundaries.size()!=9 or absf(float(n.get("heat_boundary_fill",-1.))-fill)>.00015:
@@ -1671,7 +1698,7 @@ func update_field_arrows(n:Dictionary,dt:float):
 	group.visible=any
 	if any and int(n["kind"]) not in [4,5]:
 		var readout:Label3D=n["field_read"];readout.visible=true
-		readout.text=("Heat flux ~%.2f W"%best) if view_layer==3 else ("%s flux ~%.3f mmol/s"%[data.get("species","Reagent"),best])
+		readout.text=("Heat flux ~%.2f W"%best) if int(n.get("effective_layer",view_layer))==3 else ("%s flux ~%.3f mmol/s"%[data.get("species","Reagent"),best])
 # Requested model time is queued, but only complete, fixed .10s world steps
 # advance physics. Limit per-frame work and cap queued debt, not the timestep.
 # An overloaded device runs slower than requested and reports measured speed.
@@ -1722,7 +1749,7 @@ func _process(delta:float):
 	for id in nodes:
 		var d=row_for(id)
 		if not d.is_empty():
-			var n=nodes[id]
+			var n=nodes[id];var mode=vessel_layer(id)
 			update_motion_appearance(n,d,delta)
 			update_field_arrows(n,delta)
 			if id!=vent_drag:
@@ -1731,13 +1758,13 @@ func _process(delta:float):
 				n["vent"].position=pos.lerp(target,1.-exp(-delta*12.))
 			var flow=float(d.get("ambient_flow",0.))
 			for j in flow_jobs:
-				if view_layer==5 and int(j["target"])==id and not j.get("sealed",false):flow+=float(j.get("accepted_rate",0.))
+				if mode==5 and int(j["target"])==id and not j.get("sealed",false):flow+=float(j.get("accepted_rate",0.))
 			var arrow:Node3D=n["entry_arrow"]
 			var sleeve:MeshInstance3D=arrow.get_meta("flow_sleeve")
-			var show=view_layer in [4,5] and int(n["kind"]) not in [4,5]
+			var show=mode in [4,5] and int(n["kind"]) not in [4,5]
 			if not show:MOTION.clear(sleeve);arrow.hide()
 			else:
-				var tint=Color("3aa8ff") if view_layer==4 and flow<0. else Color("f52238")
+				var tint=Color("3aa8ff") if mode==4 and flow<0. else Color("f52238")
 				if absf(flow)>MOTION.GAS_FLOOR:sleeve.material_override.set_shader_parameter("flow_color",tint)
 				arrow.position=Vector3(0,float(n["height"])+.53,0.)
 				arrow.basis=Basis.IDENTITY
@@ -1745,7 +1772,7 @@ func _process(delta:float):
 			update_condensing(n,d,delta)
 			if int(n["kind"])==5:
 				var stage_up:MeshInstance3D=n["stage_up"]
-				if view_layer==5:MOTION.animate(stage_up,float(d.get("column_bottom_flow",0.)),MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate)
+				if mode==5:MOTION.animate(stage_up,float(d.get("column_bottom_flow",0.)),MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate)
 				else:MOTION.clear(stage_up)
 	refresh+=delta
 	if refresh>=.12:refresh=0.;refresh_world(false)
@@ -1803,15 +1830,15 @@ func pick_atmosphere(point:Vector2)->Vector3i:
 	for d in rows:
 		var id=int(d["id"])
 		if not nodes.has(id) or (int(d["closure"])!=0 and not d.get("nearfield_active",false)):continue
-		var n=nodes[id]
+		var n=nodes[id];var mode=vessel_layer(id)
 		var base:Vector3=n["root"].position+Vector3.UP*(float(n["height"])+.22)
 		if camera.is_position_behind(base):continue
-		if int(d["closure"])==0 and view_layer in [4,5] and (n["entry_arrow"].visible or d.get("nearfield_active",false)):
+		if int(d["closure"])==0 and mode in [4,5] and (n["entry_arrow"].visible or d.get("nearfield_active",false)):
 			var start=camera.unproject_position(base);var stop=camera.unproject_position(base+Vector3.UP*.70)
 			if Geometry2D.get_closest_point_to_segment(point,start,stop).distance_to(point)<5.:return Vector3i(id,-1,0)
 		# Prefer a visible diagnostic cell's projected center, so cells inside
 		# the small cube can be inspected rather than only its outer face.
-		if view_layer==5 and d.get("nearfield_active",false):
+		if mode==5 and d.get("nearfield_active",false):
 			var values:PackedFloat32Array=n.get("near_pick_values",PackedFloat32Array());var cell=-1;var pixel_distance=10.
 			for i in values.size():
 				if float(values[i])<.0005:continue
@@ -1821,7 +1848,7 @@ func pick_atmosphere(point:Vector2)->Vector3i:
 				var px=camera.unproject_position(center).distance_to(point)
 				if px<pixel_distance:pixel_distance=px;cell=i
 			if cell>=0:return Vector3i(id,cell,1)
-		if view_layer!=5 or not d.get("nearfield_active",false):continue
+		if mode!=5 or not d.get("nearfield_active",false):continue
 		var lower=base+Vector3(-NEAR_EXTENT*.5,0.,-NEAR_EXTENT*.5)
 		var box3=AABB(lower,Vector3.ONE*NEAR_EXTENT);var hit=box3.intersects_ray(o,ray)
 		if hit==null:continue
@@ -1947,7 +1974,7 @@ func molecule_sample_for(target:Dictionary)->Dictionary:
 	if kind=="vessel":
 		var row=row_for(id)
 		if row.is_empty():return {}
-		if view_layer in [4,5]:
+		if vessel_layer(id) in [4,5]:
 			# Snapshot is read only at LabShell's 7.7 Hz refresh cadence. Keep the
 			# inventory's mmol and the boundary flow's mmol/s in separate sections.
 			row=row.duplicate();row["flow_samples"]=[vessel_boundary_flow(transit_views(),id)]
@@ -2058,7 +2085,7 @@ func update_link_controls():
 	pump_button.tooltip_text="Set signed mL/s through liquid tube" if liquid else "Gas flows by pressure automatically; choose a liquid connection"
 func remove_selected():
 	if selected<0:return
-	var id=selected;world.remove_vessel(id);nodes[id]["root"].queue_free();nodes.erase(id);positions.erase(id);selected=-1;refresh_world(true);show_drawer(-1);message("Vessel removed")
+	var id=selected;world.remove_vessel(id);nodes[id]["root"].queue_free();nodes.erase(id);positions.erase(id);vessel_view_pins.erase(str(id));selected=-1;refresh_world(true);show_drawer(-1);message("Vessel removed")
 func reset_lab():
 	if scenario_ui!=null:scenario_ui.reset()
 	else:load_preset(active_preset)
@@ -2073,7 +2100,10 @@ func clear_lab():
 	notes.clear()
 	if not batch_preset:rebuild_notes()
 	for id in nodes:nodes[id]["root"].queue_free()
+	for hose in hose_nodes.values():hose["root"].queue_free()
+	hose_nodes.clear()
 	nodes.clear();positions.clear();rows.clear();selected=-1
+	vessel_view_pins.clear();link_view_pins.clear()
 	world=ClassDB.instantiate("SandboxWorld");LabShell.sandbox_world=world;LabShell.sandbox_initialized=true
 	paused=false;play_button.icon=ICON.icon("pause");accumulator=0.;animation_credit=0.;animation_rate=1.;budget_limited=false;set_rate(1.);set_tool(0)
 	refresh_world(true);show_drawer(-1);message("Workbench cleared. Choose an item under Parts.")
@@ -2091,6 +2121,7 @@ func load_preset(index:int):
 	for v in spec["vessels"]:
 		var id=place_vessel(v["kind"],v["pos"])
 		ids.append(id)
+		if id>=0 and experiment_integer(v.get("view_pin",-1),0,LAYERS.size()-1):vessel_view_pins[str(id)]=int(v["view_pin"])
 		if id>=0 and v.get("water",0.)>0.:
 			world.dose(id,"Water",0,float(v["water"])/world.molar_volume("Water"))
 	for a in spec.get("setup",[]):
@@ -2101,7 +2132,9 @@ func load_preset(index:int):
 	for id in ids:
 		if id>=0:world.prepare_uniform(id)
 	for link in spec.get("links",[]):
-		world.connect_ports(ids[link[0]],link[1],ids[link[2]],link[3])
+		if world.connect_ports(ids[link[0]],link[1],ids[link[2]],link[3]) and link.size()>4 and experiment_integer(link[4],0,LAYERS.size()-1):
+			var connected:PackedFloat32Array=world.links();var last=connected.size()-5
+			link_view_pins["%d:%d-%d:%d"%[int(connected[last]),int(connected[last+1]),int(connected[last+2]),int(connected[last+3])]]=int(link[4])
 	for n in spec.get("notes",[]):
 		var data:Dictionary=n.duplicate(true)
 		var point:Vector3=data["pos"];point.z=minf(4.1,point.z+1.05);data["pos"]=point
@@ -2141,10 +2174,12 @@ func experiment_jet()->Dictionary:
 	if not is_instance_valid(jet_foil) or not nodes.has(jet_foil.source_id):return {}
 	var j:Dictionary=world.jet_snapshot()
 	return {"id":jet_foil.source_id,"plate":experiment_vec(jet_foil.plate.position),"station":experiment_vec(jet_foil.station_origin),"on":bool(j.get("on",false)),"direction":float(j.get("direction",1.)),"power":float(j.get("power",1.))}
+func experiment_view_pins()->Dictionary:
+	return {"vessels":vessel_view_pins.duplicate(),"links":link_view_pins.duplicate()}
 func experiment_edit_signature()->String:
-	return JSON.stringify([experiment_poses(),experiment_notes(),experiment_jet(),false,view_layer],"",true,true)
+	return JSON.stringify([experiment_poses(),experiment_notes(),experiment_jet(),false,view_layer,experiment_view_pins()],"",true,true)
 func capture_experiment_scene()->Dictionary:
-	return {"graph":world.scenario_snapshot(),"poses":experiment_poses(),"notes":experiment_notes(),"jet":experiment_jet(),"story":false,"layer":view_layer}
+	return {"graph":world.scenario_snapshot(),"poses":experiment_poses(),"notes":experiment_notes(),"jet":experiment_jet(),"story":false,"layer":view_layer,"view_pins":experiment_view_pins()}
 func empty_experiment_scene()->Dictionary:
 	return {"graph":{"time":0.,"vessels":[],"links":[]},"poses":[],"notes":[],"jet":{},"story":false,"layer":0}
 func experiment_number(value:Variant,lo:float,hi:float)->bool:
@@ -2196,8 +2231,20 @@ func restore_experiment_scene(scene:Dictionary)->String:
 	if pose_by_id.size()!=saved_rows.size():return "Vessel layout does not match the inventory"
 	for d in saved_rows:
 		if not pose_by_id.has(int(d["id"])):return "Missing vessel transform"
+	# Validate optional pins before replacing the live graph. Older scenes omit them.
+	var pins:Variant=scene.get("view_pins",{"vessels":{},"links":{}})
+	if not pins is Dictionary or not pins.get("vessels") is Dictionary or not pins.get("links") is Dictionary:return "Invalid view pins"
+	var valid_links:Dictionary={}
+	var candidate_links:PackedFloat32Array=candidate.links()
+	for i in range(0,candidate_links.size(),5):
+		valid_links["%d:%d-%d:%d"%[int(candidate_links[i]),int(candidate_links[i+1]),int(candidate_links[i+2]),int(candidate_links[i+3])]]=true
+	for key in pins["vessels"]:
+		if not key is String or not key.is_valid_int() or str(int(key))!=key or not pose_by_id.has(int(key)) or not experiment_integer(pins["vessels"][key],0,LAYERS.size()-1):return "Invalid vessel view pin"
+	for key in pins["links"]:
+		if not key is String or not valid_links.has(key) or not experiment_integer(pins["links"][key],0,LAYERS.size()-1):return "Invalid hose view pin"
 	# Only now replace the live graph. No replay of user actions or dose caps.
 	batch_preset=true;clear_lab();world=candidate;LabShell.sandbox_world=world
+	vessel_view_pins.merge(pins["vessels"]);link_view_pins.merge(pins["links"])
 	active_preset=0;LabShell.sandbox_preset=0
 	for d in saved_rows:
 		var id=int(d["id"]);var p:Dictionary=pose_by_id[id]
@@ -3788,4 +3835,57 @@ func connected_smoke():
 		if d["keys"][i]=="Calcium citrate (formal ledger)":product=product or float(d["amounts"][i])>0.
 	ok=ok and moved and gas and reflux and product and low_ph<7. and int(row_for(3)["closure"])==0 and int(row_for(4)["closure"])==0
 	print("SANDBOX_CONNECTED ",ok," drain=",moved," gas=",gas," reflux=",reflux," product=",product," pH min=",low_ph)
+	get_tree().quit(0 if ok else 2)
+
+func view_pin_smoke():
+	set_process(false)
+	load_preset(5)
+	var key="0:1-1:0"
+	var target={"kind":"vessel","id":0}
+	var link={"kind":"link","link":key}
+	var ok=nodes.has(0) and hose_nodes.has(key)
+	# Exercise the exact selected-card button with desktop and touch sizing.
+	set_layer(3)
+	LabShell.inspect_target(self,target,Vector2(350,160),true)
+	var card=LabShell.molecule_hover
+	ok=ok and card.view_pin_button.visible and not card.view_pin_button.disabled
+	card.view_pin_button.pressed.emit()
+	ok=ok and vessel_layer(0)==3 and bool(view_pin_state(target)["pinned"])
+	set_layer(5)
+	card.set_touch_mode(true)
+	ok=ok and card.view_pin_button.custom_minimum_size==Vector2(36,36)
+	LabShell.inspect_target(self,link,Vector2(350,160),true)
+	card.view_pin_button.pressed.emit()
+	ok=ok and link_layer(key)==5 and bool(view_pin_state(link)["pinned"])
+	for layer in LAYERS.size():
+		set_layer(layer)
+		ok=ok and vessel_layer(0)==3 and link_layer(key)==5 and vessel_layer(1)==layer
+		ok=ok and int(nodes[0]["effective_layer"])==3 and int(nodes[1]["effective_layer"])==layer
+		ok=ok and str(nodes[0]["read"].text).ends_with(" C")
+	# The pipe layer changes independently and survives a JSON round trip.
+	var saved:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene()))
+	ok=ok and restore_experiment_scene(saved).is_empty()
+	ok=ok and vessel_layer(0)==3 and link_layer(key)==5
+	# Malformed pin state must not replace the live scene.
+	var malformed=saved.duplicate(true);malformed["view_pins"]["vessels"]["999"]=3
+	ok=ok and not restore_experiment_scene(malformed).is_empty() and vessel_layer(0)==3
+	set_layer(2)
+	LabShell.inspect_target(self,target,Vector2(350,160),true)
+	card.view_pin_button.pressed.emit()
+	ok=ok and vessel_layer(0)==2 and not bool(view_pin_state(target)["pinned"])
+	LabShell.inspect_target(self,link,Vector2(350,160),true)
+	card.view_pin_button.pressed.emit()
+	ok=ok and link_layer(key)==2 and not bool(view_pin_state(link)["pinned"])
+	# Legacy scene without pin fields still loads cleanly.
+	saved.erase("view_pins")
+	ok=ok and restore_experiment_scene(saved).is_empty()
+	ok=ok and vessel_view_pins.is_empty() and link_view_pins.is_empty()
+	# Declarative presets accept optional local defaults without altering graph indices.
+	var original:Dictionary=presets[5].duplicate(true)
+	presets[5]["vessels"][0]["view_pin"]=7;presets[5]["links"][0].append(5)
+	load_preset(5);presets[5]=original
+	ok=ok and vessel_layer(0)==7 and link_layer(key)==5 and bool(nodes[0].get("surface_active",false))
+	set_layer(0);ok=ok and bool(nodes[0].get("surface_active",false)) and vessel_layer(1)==0
+	toggle_view_pin(target);ok=ok and not bool(nodes[0].get("surface_active",true))
+	print("VIEW_PIN_SMOKE ",ok)
 	get_tree().quit(0 if ok else 2)
