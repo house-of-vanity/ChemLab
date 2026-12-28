@@ -49,6 +49,11 @@ static func flow_metrics(sample:Dictionary)->Dictionary:
 			if totals.has(dir):totals[dir]+=q
 			if dir in ["IN","OUT"] and q>strongest:main=str(entry["key"]);strongest=q
 	return {"in":num(totals["IN"],"mmol/s",3) if known else NA,"out":num(totals["OUT"],"mmol/s",3) if known else NA,"condense":num(totals["G->L"],"mmol/s",3) if known else NA,"main":main,"status":"Partial rates" if partial and known else ("Rates available" if known else "Rates unavailable")}
+static func slot(label:String,value:String,hint:String,zero_dash=false)->Dictionary:
+	var token=value.split(" ",false)[0].replace("%","") if not value.is_empty() else ""
+	if value in [NA,"-","None","Unavailable","Rates unavailable"] or (zero_dash and token.is_valid_float() and float(token)==0.):value="--"
+	return {"label":label,"value":value,"hint":hint}
+
 static func group(title:String,items:Array)->Dictionary:
 	var values:Array[String]=[]
 	for pair in items:
@@ -91,4 +96,22 @@ static func build(layer:int,kind:String,sample:Dictionary,row:Dictionary,extra:D
 		if row.has("column_bottom_flow"):groups.append(group("Column",[metric("Bottom net",val(row,"column_bottom_flow","mmol/s",3)),metric("Top net",val(row,"column_top_flow","mmol/s",3))]))
 		if t.has("species_flux"):groups.append(group("Transport",[metric(str(t.get("species","Reagent"))+" peak",max_flux(t["species_flux"],"mmol/s"))]))
 	data["groups"]=groups.filter(func(g):return not str(g["text"]).is_empty())
+	# Stable compact metric slots. Zero transport is indicated by a dash;
+	# actual zero in pressure, pH or temperature remains a measured value.
+	var slots:Array=[]
+	if kind in ["link","vent"]:
+		slots=[slot("pA",val(extra,"start_pressure","kPa",2),"Pressure at endpoint A"),slot("pB",val(extra,"end_pressure","kPa",2),"Pressure at endpoint B"),slot("Wall",range_value(extra.get("wall",[])),"Modeled wall temperature range"),slot("Valve",str(extra.get("valve","--")),"Actual open/closed state"),slot(">",f["in"],"Accepted inward molar flux, per model second",true),slot("<",f["out"],"Accepted outward molar flux, per model second",true),slot("Gas net",val(extra,"gas_flow","mmol/s",3),"Signed actual gas flow",true),slot("L net",val(extra,"liquid_flow","mL/s",3),"Signed actual liquid flow",true)]
+	elif kind=="jetfoil":
+		var j:Dictionary=extra.get("jet",{});var foil=j.get("foil",[])
+		slots=[slot("T",num(foil[40],"°C",1) if foil.size()==81 else NA,"Center of foil"),slot("Range",range_value(foil),"Foil surface temperature range"),slot("Heat",val(j,"plate_power","W",3),"Estimated heat to foil",true),slot("Outlet",val(j,"outlet_c","°C",1),"Pump outlet temperature"),slot("Wall",val(j,"wall_c","°C",1),"Pump wall temperature"),slot("Air",num(float(j["actual_flow"])*1e6,"mL/s",3) if j.has("actual_flow") else NA,"Actual air throughput",true)]
+	elif kind=="nearfield":
+		slots=[slot(">",f["in"],"Vent inward molar flux, not cell-local",true),slot("<",f["out"],"Vent outward molar flux, not cell-local",true)]
+	else:
+		var t:Dictionary=extra.get("transport",{});var bands=row.get("column_bands",t.get("temperatures",[]));var ph=float(row.get("ph",-1.))
+		if float(row.get("liquid_ml",0.))<=0. and not row.has("column_bands"):bands=[]
+		slots=[slot("T",val(row,"temperature","°C",1),"Bulk temperature"),slot("p",val(row,"pressure","kPa",2),"Gas pressure"),slot("pH",("~" if row.get("ph_outside",false) else "")+num(ph,"",2) if ph>=0. else NA,"Modeled pH; ~ means outside domain"),slot("V",val(row,"liquid_ml","mL",2),"Occupied liquid volume"),slot("Range",range_value(bands),"Liquid or column stage temperature range"),slot("Wall",range_value(extra.get("wall",[])),"Modeled wall range"),slot(">",f["in"],"Accepted inward molar flux, per model second",true),slot("<",f["out"],"Accepted outward molar flux, per model second",true),slot("Swirl",percent(row,"swirl"),"Dimensionless modeled swirl proxy",true),slot("Turnover",percent(row,"turnover"),"Dimensionless modeled mixing proxy",true),slot("Cond.",val(row,"condensing","mmol/s",3),"Signed water phase transfer, condensation positive",true),slot("Heat",max_flux(t.get("heat_flux",[]),"W") if not bands.is_empty() else NA,"Peak magnitude of modeled heat flux",true)]
+		if row.has("column_bottom_flow"):
+			slots[8]=slot("Bottom",val(row,"column_bottom_flow","mmol/s",3),"Signed column bottom gas flow",true)
+			slots[9]=slot("Top",val(row,"column_top_flow","mmol/s",3),"Signed column top gas flow",true)
+	data["slots"]=slots
 	return data

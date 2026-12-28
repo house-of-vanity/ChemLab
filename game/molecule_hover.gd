@@ -8,7 +8,7 @@ const ICON=preload("res://sandbox_icons.gd")
 const SUB_CODES=[8320,8321,8322,8323,8324,8325,8326,8327,8328,8329]
 const SUP_CODES=[8304,185,178,179,8308,8309,8310,8311,8312,8313]
 const WIDTH=284.
-const ROW_HEIGHT=18.
+const ROW_HEIGHT=26.
 var heading:Label
 var meta:Label
 var dashboard:VBoxContainer
@@ -17,6 +17,8 @@ var dashboard_basis:Label
 var dashboard_mode:Label
 var metric_cells:Array=[]
 var compact_metrics:Label
+var metric_grid:GridContainer
+var overflow_button:Button
 var current_dashboard:Dictionary={}
 var rows:VBoxContainer
 var scroll:ScrollContainer
@@ -62,11 +64,11 @@ func _ready():
 	detail_button=header_button(top,"...","Full structural details",func():LabShell.open_touch_details())
 	close_button=header_button(top,char(215),"Close",func():LabShell.hide_touch_summary())
 	header_help=tip_label(c,10,Color("bdd9e4"));header_help.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;header_help.hide()
-	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;scroll.mouse_force_pass_scroll_events=false;c.add_child(scroll)
+	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;scroll.mouse_force_pass_scroll_events=false;c.add_child(scroll)
 	body=VBoxContainer.new();body.mouse_filter=Control.MOUSE_FILTER_IGNORE;body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",3);scroll.add_child(body)
 	# Actions always appear between the title and statistics in a locked/pinned card.
 	# Sharing the bounded scroll body keeps even a short phone's close control reachable.
-	action_scroll=ScrollContainer.new();action_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;action_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;action_scroll.mouse_force_pass_scroll_events=false;action_scroll.mouse_filter=Control.MOUSE_FILTER_STOP;body.add_child(action_scroll);action_scroll.hide()
+	action_scroll=ScrollContainer.new();action_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;action_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;action_scroll.mouse_force_pass_scroll_events=false;action_scroll.mouse_filter=Control.MOUSE_FILTER_STOP;body.add_child(action_scroll);action_scroll.hide()
 	action_grid=HBoxContainer.new();action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("separation",3);action_scroll.add_child(action_grid)
 	equipment_rows=HBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",3);body.add_child(equipment_rows);equipment_rows.hide()
 	meta=tip_label(body,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
@@ -75,12 +77,11 @@ func _ready():
 	dashboard_summary=tip_label(dashboard,12,Color("dce9ec"))
 	dashboard_basis=tip_label(dashboard,10,Color("a9c6d5"))
 	dashboard_mode=tip_label(dashboard,11,Color("80c5df"))
-	compact_metrics=tip_label(dashboard,10,Color("c7dce2"));compact_metrics.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;compact_metrics.clip_text=false;compact_metrics.text_overrun_behavior=TextServer.OVERRUN_NO_TRIMMING;compact_metrics.reparent(body)
-	compact_metrics.gui_input.connect(func(event):
-		if event is InputEventScreenTouch:
-			if event.pressed:header_press["metrics"]=Time.get_ticks_msec()
-			elif Time.get_ticks_msec()-int(header_press.get("metrics",Time.get_ticks_msec()))>=450:
-				header_help.text=compact_metrics.tooltip_text;header_help.show();get_tree().create_timer(2.).timeout.connect(func():header_help.hide()))
+	compact_metrics=tip_label(dashboard,10,Color("c7dce2"));compact_metrics.hide()
+	metric_grid=GridContainer.new();metric_grid.columns=2;metric_grid.add_theme_constant_override("h_separation",3);metric_grid.add_theme_constant_override("v_separation",1);dashboard.add_child(metric_grid)
+	for i in 12:
+		var cell=tip_label(metric_grid,10,Color("c7dce2"));cell.custom_minimum_size=Vector2(0,14);cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL;metric_cells.append(cell)
+	overflow_button=Button.new();overflow_button.flat=true;overflow_button.custom_minimum_size.y=22;overflow_button.add_theme_font_size_override("font_size",10);overflow_button.pressed.connect(LabShell.open_touch_details);body.add_child(overflow_button);overflow_button.hide()
 
 	dashboard.hide()
 	set_mode(0)
@@ -100,7 +101,9 @@ func set_mode(value:int):
 	mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if scroll==null:return
 	scroll.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
-	if compact_metrics!=null:compact_metrics.mouse_filter=Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
+	if metric_grid!=null:
+		for cell in metric_cells:cell.mouse_filter=Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
+	if overflow_button!=null:overflow_button.disabled=not active
 	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		# Retain blank width in hover mode, so freezing never shifts the card.
 		b.modulate.a=1. if active else 0.
@@ -222,14 +225,15 @@ static func formula_for(key:String)->String:
 	return out
 func set_text(l:Label,value:String):
 	if l.text!=value:l.text=value
-func create_row(key:String)->Dictionary:
-	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.custom_minimum_size.y=ROW_HEIGHT;row.add_theme_constant_override("separation",4);rows.add_child(row)
-	var formula=tip_label(row,11,Color("b8dce8"));formula.custom_minimum_size.x=72.;formula.text=formula_for(key);formula.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;formula.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
-	var info=CATALOG.info(key)
-	formula.tooltip_text=key+("\nFormula: "+str(info.get("formula","")) if not info.is_empty() else "\nFormula unavailable")
-	var name=tip_label(row,11,Color("e1edf0"));name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;name.clip_text=false;name.text_overrun_behavior=TextServer.OVERRUN_NO_TRIMMING
-	var qty=tip_label(row,11,Color("a9c6d5"));qty.custom_minimum_size.x=64.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;builds+=1
+func create_row(key:String,parent:Control)->Dictionary:
+	var row=VBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.custom_minimum_size.y=ROW_HEIGHT;row.add_theme_constant_override("separation",0);row.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.size_flags_vertical=Control.SIZE_SHRINK_BEGIN;parent.add_child(row)
+	var name=tip_label(row,11,Color("e1edf0"));name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var lower=HBoxContainer.new();lower.mouse_filter=Control.MOUSE_FILTER_IGNORE;lower.add_theme_constant_override("separation",3);row.add_child(lower)
+	var formula=tip_label(lower,10,Color("b8dce8"));formula.text=formula_for(key);formula.size_flags_horizontal=Control.SIZE_EXPAND_FILL;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
+	var info=CATALOG.info(key);formula.tooltip_text=key+("\nFormula: "+str(info.get("formula","")) if not info.is_empty() else "\nFormula unavailable")
+	var qty=tip_label(lower,10,Color("a9c6d5"));qty.custom_minimum_size.x=58.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;builds+=1
 	return {"row":row,"formula":formula,"name":name,"qty":qty}
+
 func direction_icon(d:String)->Texture2D:
 	if direction_icons.has(d):return direction_icons[d]
 	var path="M8 2v11m-5-5 5 5 5-5" if d=="IN" else ("M8 14V3m-5 5 5-5 5 5" if d=="OUT" else "M2 8h11m-5-5 5 5-5 5")
@@ -241,7 +245,8 @@ func make_section_header(d:String)->Dictionary:
 	icon.visible=not d.is_empty()
 	if icon.visible:icon.texture=direction_icon(d)
 	var text=tip_label(root,11,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	return {"root":root,"text":text,"icon":icon}
+	var grid=GridContainer.new();grid.columns=2;grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;grid.add_theme_constant_override("h_separation",5);grid.add_theme_constant_override("v_separation",1);rows.add_child(grid)
+	return {"root":root,"text":text,"icon":icon,"grid":grid}
 static func percentage(q:float,total:float)->String:
 	return SCI.share(q,total)
 
@@ -250,65 +255,59 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 	dashboard.visible=not stats.is_empty();meta.visible=stats.is_empty();rows.visible=true
 	if not stats.is_empty():
 		set_text(dashboard_summary,str(stats.get("summary","")));set_text(dashboard_basis,str(stats.get("basis","")));set_text(dashboard_mode,str(stats.get("mode","")))
-		dashboard_summary.visible=not dashboard_summary.text.is_empty();dashboard_basis.visible=SUMMARY.is_rate(s)
-		dashboard_mode.visible=not dashboard_mode.text.is_empty()
-		var diagnostics:Array[String]=[]
-		for group in stats.get("groups",[]):diagnostics.append(str(group["title"])+": "+str(group["text"]))
-		set_text(compact_metrics,"\n".join(diagnostics));compact_metrics.visible=not compact_metrics.text.is_empty()
-		compact_metrics.tooltip_text="T: bulk temperature; liquid/stages and wall: modeled min-max. Peak: magnitude of modeled flux. In/out: accepted species flux per model second; swirl and turnover are mixing proxies, not fluid velocity. Cond.: signed water phase transfer. pH ~ indicates approximate/outside domain."
-
+		dashboard_summary.visible=not dashboard_summary.text.is_empty();dashboard_basis.visible=false;dashboard_mode.visible=not dashboard_mode.text.is_empty()
+		var slots:Array=stats.get("slots",[]);metric_grid.columns=2 if slots.size()<=8 else 3
+		for i in metric_cells.size():
+			var cell:Label=metric_cells[i];cell.visible=i<slots.size()
+			if cell.visible:
+				var slot=slots[i];set_text(cell,str(slot["label"])+" "+str(slot["value"]));cell.tooltip_text=str(slot["hint"])+": "+str(slot["value"])
 	var sections=SUMMARY.sections(s)
-	if not SUMMARY.is_rate(s) and not stats.is_empty() and str(s.get("probe_kind",""))!="nearfield":
-		# For vessel inventory, compact card shows all present species; full
-		# directional ledgers remain in the detailed inspector. Totals above.
-		sections=sections.filter(func(x):return str(x["key"]).begins_with("inventory/"))
-	if stats.has("inventory_snapshot"):
-		sections=SUMMARY.sections(stats["inventory_snapshot"])+sections
-	# Inventories first; actual rate ledgers stay separate and never mix units.
+	if not SUMMARY.is_rate(s) and not stats.is_empty() and str(s.get("probe_kind",""))!="nearfield":sections=sections.filter(func(x):return str(x["key"]).begins_with("inventory/"))
+	if stats.has("inventory_snapshot"):sections=SUMMARY.sections(stats["inventory_snapshot"])+sections
 	sections=sections.filter(func(x):return str(x["key"]).begins_with("inventory/"))+sections.filter(func(x):return not str(x["key"]).begins_with("inventory/"))
-	var needed={};var needed_phases={};var order=0;row_count=0
+	var needed={};var needed_phases={};var order=0;row_count=0;var omitted=0
+	var dims=get_viewport().get_visible_rect().size
+	# Stable rows budget depends only on viewport/card mode, never amounts.
+	var budget=5 if dims.y>=720. else (4 if dims.y>=590. else 2)
+	if mode==0 and dims.y>=720.:budget=4
 	for section in sections:
-		var section_key=str(section["key"]);needed_phases[section_key]=true;var direction=str(section["direction"]);var tint:Color=section["tint"]
+		var section_key=str(section["key"]);var direction=str(section["direction"]);var tint:Color=section["tint"]
+		if section["ids"].is_empty() and section_key.ends_with("/label") and not stats.is_empty():continue
+		var count=mini(section["ids"].size(),maxi(0,budget*2))
+		if not section["ids"].is_empty() and count==0:omitted+=section["ids"].size();continue
+		needed_phases[section_key]=true
 		if not phase_headers.has(section_key):phase_headers[section_key]=make_section_header(direction)
 		var h=phase_headers[section_key];var header_text=str(section["title"])
 		if not section["ids"].is_empty():
 			var section_basis=str(section["sample"].get("basis","Model equivalents"))
-			if section_basis.begins_with("mmol"):header_text+=" | mol%"
-			elif section_basis.begins_with("g"):header_text+=" | mass%"
-			else:header_text+=" | share%"
-		set_text(h["text"],header_text);h["text"].add_theme_color_override("font_color",tint);h["icon"].modulate=tint
-		if h["root"].get_index()!=order:rows.move_child(h["root"],order)
-		order+=1
-		if section["ids"].is_empty():continue
+			header_text+=" | mol%" if section_basis.begins_with("mmol") else (" | mass%" if section_basis.begins_with("g") else " | share%")
+		set_text(h["text"],header_text);h["text"].tooltip_text=header_text;h["text"].add_theme_color_override("font_color",tint);h["icon"].modulate=tint
+		rows.move_child(h["root"],order);order+=1;rows.move_child(h["grid"],order);order+=1;h["grid"].visible=count>0
+		if count==0:continue
+		budget-=ceili(float(count)/2.);omitted+=section["ids"].size()-count
 		var sample:Dictionary=section["sample"];var names=sample.get("names",[]);var ids=sample.get("keys",names);var amounts=sample.get("amounts",[]);var phases=sample.get("phases",[]);var dirs=sample.get("directions",[])
 		var basis=str(sample.get("basis","Model equivalents"));var rate=bool(section.get("rate",false))
-		for i in section["ids"]:
-			var substance=str(ids[i]);var phase=int(phases[i]) if i<phases.size() else -1;var raw_direction=str(dirs[i]) if i<dirs.size() else ""
-			var identity=section_key+"|"+str(phase)+"|"+substance+"|"+raw_direction+"|"+str(names[i])
-			var unique=identity;var occurrence=2
-			while needed.has(unique):unique=identity+"|"+str(occurrence);occurrence+=1
+		for j in count:
+			var i=int(section["ids"][j]);var substance=str(ids[i]);var phase=int(phases[i]) if i<phases.size() else -1;var raw_direction=str(dirs[i]) if i<dirs.size() else ""
+			var unique=section_key+"|"+str(phase)+"|"+substance+"|"+raw_direction+"|"+str(names[i])+"|"+str(j)
 			needed[unique]=true
-			if not entries.has(unique):entries[unique]=create_row(substance)
-			var e=entries[unique]
-			var caption=SUMMARY.display_name(sample,i,not rate or direction=="UNKNOWN")
+			if not entries.has(unique):entries[unique]=create_row(substance,h["grid"])
+			var e=entries[unique];var caption=SUMMARY.display_name(sample,i,not rate or direction=="UNKNOWN")
 			if rate:caption=SUMMARY.phase_short(phase)+" | "+caption
-			set_text(e["name"],caption);e["name"].tooltip_text=caption
-			set_text(e["qty"],percentage(float(amounts[i]),float(section["total"])));e["qty"].tooltip_text=SUMMARY.amount(float(amounts[i]),basis)
+			set_text(e["name"],caption);e["name"].tooltip_text=caption;set_text(e["qty"],percentage(float(amounts[i]),float(section["total"])));e["qty"].tooltip_text=SUMMARY.amount(float(amounts[i]),basis)
 			e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24) if rate else Color("a9c6d5"))
-			if e["row"].get_index()!=order:rows.move_child(e["row"],order)
-			order+=1;row_count+=1
+			if e["row"].get_index()!=j:h["grid"].move_child(e["row"],j)
+			row_count+=1
 	for k in entries.keys():
-		if not needed.has(k):rows.remove_child(entries[k]["row"]);entries[k]["row"].queue_free();entries.erase(k)
+		if not needed.has(k):var row=entries[k]["row"];row.get_parent().remove_child(row);row.queue_free();entries.erase(k)
 	for k in phase_headers.keys():
-		if not needed_phases.has(k):rows.remove_child(phase_headers[k]["root"]);phase_headers[k]["root"].queue_free();phase_headers.erase(k)
-	var title_text=str(s.get("title","Sample"))
-	if sections.is_empty():title_text+=" | empty"
-	set_text(heading,title_text)
-	var description=SUMMARY.meta(s)
-	if description.is_empty():description=str(s.get("basis","Model equivalents"))
-	if not sections.is_empty() and not s.has("summary"):description+=" | "+("phase share" if s.has("phases") else "share")
-	set_text(meta,description)
-	fit_card(get_viewport().get_visible_rect().size);show()
+		if not needed_phases.has(k):
+			for child in [phase_headers[k]["root"],phase_headers[k]["grid"]]:rows.remove_child(child);child.queue_free()
+			phase_headers.erase(k)
+	set_text(heading,str(s.get("title","Sample")));heading.tooltip_text=heading.text
+	set_text(meta,SUMMARY.meta(s));overflow_button.text="+%d more / Molecular Inspector"%omitted;overflow_button.visible=omitted>0;overflow_button.disabled=mode==0
+	fit_card(dims);show()
+
 func fit_card(dims:Vector2):
 	var width=minf(WIDTH,maxf(220.,dims.x-16.))
 	var action_height=(58. if touch_mode else 40.) if action_scroll.visible else 0.
@@ -317,8 +316,9 @@ func fit_card(dims:Vector2):
 	# landscape phones. Long inventories/fluxes stay accessible by scrolling.
 	var available=maxf(100.,dims.y-114.-bottom_reserve(dims))
 	var limit=maxf(24.,minf(minf(245. if mode==0 else 340.,dims.y*.65),available-(50. if touch_mode else 40.)))
-	var content_height=float(row_count*ROW_HEIGHT+phase_headers.size()*17+maxi(0,row_count+phase_headers.size()-1))+ (maxf(64.,float(compact_metrics.get_minimum_size().y)+42.) if dashboard.visible else 24.)
-	var height=minf(limit,content_height+action_height)
+	var is_link=SUMMARY.is_rate(current_sample) and not current_dashboard.has("inventory_snapshot")
+	var stable_height=(220. if mode==0 else 280.) if is_link else (245. if mode==0 else 340.)
+	var height=minf(limit,stable_height)
 	if width==last_width and height==last_height:return
 	last_width=width;last_height=height
 	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=true
