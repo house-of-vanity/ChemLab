@@ -1,5 +1,5 @@
 extends MeshInstance3D
-## One native one-pixel silhouette pass per active object, not a framebuffer
+## One native screen-space ribbon silhouette pass per active logical object, not a framebuffer
 ## postprocess or an inflated hull (which would fill transparent glass).
 ## The edge topology is welded/cached from the very same visible triangles
 ## used for picking. Only the view-dependent front/back edge set changes.
@@ -13,6 +13,9 @@ var topology:Dictionary={}
 var line_material:StandardMaterial3D
 var edge_count=0
 var last_update_msec=0
+var sources:Array=[]
+var group_root:Node3D
+var ribbon_material:ShaderMaterial
 
 func _ready():
 	name="Object silhouette"
@@ -24,7 +27,24 @@ func _ready():
 	line_material.cull_mode=BaseMaterial3D.CULL_DISABLED
 	line_material.render_priority=5
 	line_material.albedo_color=HOVER
-	material_override=line_material
+	# Expand each cached contour segment to a constant two-pixel ribbon in
+	# clip space. One draw call, no fullscreen buffers or extra geometry passes.
+	var shader=Shader.new()
+	shader.code="""shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+uniform vec4 tint : source_color = vec4(0.73,0.88,1.0,0.94);
+void vertex() {
+	vec4 here = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX,1.0);
+	vec4 there = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(CUSTOM0.xyz,1.0);
+	vec2 difference = (there.xy/max(abs(there.w),0.0001) - here.xy/max(abs(here.w),0.0001))*VIEWPORT_SIZE;
+	vec2 offset = vec2(-difference.y,difference.x)/max(length(difference),0.0001);
+	here.xy += (2.0/VIEWPORT_SIZE)*offset*UV.x*here.w;
+	POSITION = here;
+}
+void fragment() { ALBEDO=tint.rgb; ALPHA=tint.a; }
+"""
+	ribbon_material=ShaderMaterial.new();ribbon_material.shader=shader;ribbon_material.render_priority=5
+	material_override=ribbon_material
 	hide()
 
 static func edge_topology(instance:MeshInstance3D)->Dictionary:
@@ -77,25 +97,58 @@ static func silhouette_lines(data:Dictionary,eye:Vector3)->PackedVector3Array:
 			lines.append(v+(eye-v)*.00008)
 	return lines
 
-func show_target(target:MeshInstance3D,camera:Camera3D,selected:bool=false):
-	if not is_instance_valid(target) or not target.is_visible_in_tree() or target.mesh==null or not is_instance_valid(camera):
-		hide();source=null;geometry_signature=[];return
-	if source!=target or geometry_signature.is_empty() or geometry_signature[0]!=target.mesh.get_instance_id():
-		source=target;topology=edge_topology(target);geometry_signature=target.get_meta("pick_signature",[]);eye_last=Vector3(INF,INF,INF)
-		last_update_msec=0
-	# Transform is kept live even for a moving vessel or hose. A fixed camera
-	# and fixed object reuse the line mesh; no per-frame geometry rebuild.
-	global_transform=target.global_transform
-	var eye=target.to_local(camera.global_position)
-	var now=Time.get_ticks_msec()
-	if not eye_last.is_finite() or (now-last_update_msec>=33 and eye.distance_squared_to(eye_last)>maxf(.000004,eye.length_squared()*.000001)):
-		last_update_msec=now
-		var vertices=silhouette_lines(topology,eye);edge_count=int(vertices.size()/2);eye_last=eye
-		var lines=ArrayMesh.new()
-		if not vertices.is_empty():
-			var arrays=[];arrays.resize(Mesh.ARRAY_MAX);arrays[Mesh.ARRAY_VERTEX]=vertices
-			lines.add_surface_from_arrays(Mesh.PRIMITIVE_LINES,arrays)
-		mesh=lines
-	var tint=SELECTED if selected else HOVER
+func set_tint(tint:Color):
+	# Keep the old public color field for inspector diagnostics/tests.
 	if line_material.albedo_color!=tint:line_material.albedo_color=tint
+	if ribbon_material.get_shader_parameter("tint")!=tint:ribbon_material.set_shader_parameter("tint",tint)
+func clear_group():
+	hide();source=null;sources.clear();group_root=null;geometry_signature=[];eye_last=Vector3(INF,INF,INF)
+func show_target(target:MeshInstance3D,camera:Camera3D,selected:bool=false):
+	if not is_instance_valid(target):clear_group();return
+	show_group([target],target,camera,selected)
+func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false):
+	if not is_instance_valid(root) or not is_instance_valid(camera):clear_group();return
+	var members:Array=[];var transforms:Array=[];var signature:Array=[]
+	var inv=root.global_transform.affine_inverse()
+	# Only cached members of the active object; never traverse the scene.
+	for candidate in parts:
+		if not is_instance_valid(candidate) or not candidate.is_visible_in_tree() or candidate.mesh==null:continue
+		# Direct children retain an exact local transform even while their
+		# apparatus moves. Avoid float-noise invalidation of the edge cache.
+		var relative:Transform3D=Transform3D.IDENTITY
+		if candidate!=root:
+			relative=candidate.transform if candidate.get_parent()==root else inv*candidate.global_transform
+		members.append(candidate);transforms.append(relative)
+		signature.append([candidate.get_instance_id(),candidate.mesh.get_instance_id(),relative])
+	if members.is_empty():clear_group();return
+	var changed=group_root!=root or signature.size()!=geometry_signature.size()
+	if not changed:
+		for i in signature.size():
+			if signature[i][0]!=geometry_signature[i][0] or signature[i][1]!=geometry_signature[i][1] or not signature[i][2].is_equal_approx(geometry_signature[i][2]):
+				changed=true;break
+	if changed:
+		group_root=root;sources=members;source=members[0];geometry_signature=signature;eye_last=Vector3(INF,INF,INF)
+		last_update_msec=0
+	global_transform=root.global_transform
+	var eye=root.to_local(camera.global_position);var now=Time.get_ticks_msec()
+	if not eye_last.is_finite() or (now-last_update_msec>=33 and eye.distance_squared_to(eye_last)>maxf(.000004,eye.length_squared()*.000001)):
+		last_update_msec=now;eye_last=eye
+		var vertices=PackedVector3Array();var uv=PackedVector2Array();var other=PackedFloat32Array()
+		edge_count=0
+		for i in members.size():
+			var instance:MeshInstance3D=members[i];var transform:Transform3D=transforms[i]
+			var lines=silhouette_lines(edge_topology(instance),transform.affine_inverse()*eye)
+			edge_count+=int(lines.size()/2)
+			for k in range(0,lines.size(),2):
+				var a:Vector3=transform*lines[k];var b:Vector3=transform*lines[k+1]
+				# Endpoint-relative side changes sign at the other end.
+				for item in [[a,b,-1.],[a,b,1.],[b,a,-1.],[a,b,-1.],[b,a,-1.],[b,a,1.]]:
+					var opposite:Vector3=item[1];vertices.append(item[0]);uv.append(Vector2(item[2],0.));other.append_array(PackedFloat32Array([opposite.x,opposite.y,opposite.z,0.]))
+		var ribbons=ArrayMesh.new()
+		if not vertices.is_empty():
+			var arrays=[];arrays.resize(Mesh.ARRAY_MAX);arrays[Mesh.ARRAY_VERTEX]=vertices;arrays[Mesh.ARRAY_TEX_UV]=uv;arrays[Mesh.ARRAY_CUSTOM0]=other
+			var flags=Mesh.ARRAY_FORMAT_CUSTOM0 | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			ribbons.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},flags)
+		mesh=ribbons
+	set_tint(SELECTED if selected else HOVER)
 	visible=edge_count>0

@@ -320,6 +320,7 @@ func _ready():
 	elif "--sandbox-condenser-preview" in args:condenser_preview.call_deferred()
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
 	elif "--sandbox-touch-hold-smoke" in args:touch_hold_smoke.call_deferred()
+	elif "--sandbox-group-outline-smoke" in args:group_outline_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
 	elif "--sandbox-live-note-smoke" in args:live_note_smoke.call_deferred()
@@ -406,10 +407,11 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var rim_radius=float(outer[outer.size()-1].y);var imported=false
 	var vessel:MeshInstance3D
 	var condensate:MeshInstance3D=null
+	var outline_internal:Array=[]
 	if kind==5:
 		vessel=add_mesh(root,GEOM.lathe_static(outer,true,true),Vector3.ZERO,glass)
 		# Open ring packing (not impervious decorative plates) and stand.
-		for i in 8:ring(root,.34,Vector3(0,1.20+i*.35,0),metal)
+		for i in 8:outline_internal.append(ring(root,.34,Vector3(0,1.20+i*.35,0),metal))
 		box(root,Vector3(1.2,.09,.75),Vector3(0,.045,0),mat(Color("47555b")))
 		cyl(root,.055,3.6,Vector3(.66,1.8,.29),metal)
 		for y in [1.25,3.5]:box(root,Vector3(.60,.065,.09),Vector3(.40,y,.29),metal)
@@ -417,7 +419,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		var direction=PORT_GEOMETRY.condenser_axis()
 		var jacket=RENDER_ROOM.glass(Color(.54,.81,.89,.10),.48)
 		vessel=cyl(root,.30,2.35,PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
-		var core=cyl(root,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CENTER,glass,true);core.basis=Basis(Quaternion(Vector3.UP,direction))
+		var core=cyl(root,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CENTER,glass,true);core.basis=Basis(Quaternion(Vector3.UP,direction));outline_internal.append(core)
 		for x in [-1.,1.]:
 			var end=cyl(root,.315,.08,PORT_GEOMETRY.condenser_point(x*1.13),metal);end.basis=Basis(Quaternion(Vector3.UP,direction))
 		# Two stand feet with a slim support.
@@ -441,6 +443,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	# Only physical parts are hose blockers. Never include liquid, labels,
 	# selection rings, diagnostic grids, or hidden editor port markers.
 	var hose_obstacles:Array=root.find_children("*","MeshInstance3D",true,false)
+	var outline_parts:Array=hose_obstacles.filter(func(m):return m!=condensate and m not in outline_internal)
 	var lm=ShaderMaterial.new();lm.shader=LIQUID_SHADER;lm.render_priority=1
 	var liquid=add_mesh(root,ArrayMesh.new(),Vector3.ZERO,lm);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;liquid.hide()
 	var gas_material=VIS.liquid(Color(.29,.6,1.,.10))
@@ -469,7 +472,9 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var heater_node=BENCH_CONTROLS.new();root.add_child(heater_node)
 	if kind not in [4,5]:heater_node.build(r)
 	heater_node.visible=kind in [0,1]
-	if kind not in [4,5]:hose_obstacles.append_array(heater_node.find_children("*","MeshInstance3D",true,false))
+	if kind not in [4,5]:
+		hose_obstacles.append_array(heater_node.find_children("*","MeshInstance3D",true,false))
+		outline_parts.append(heater_node.base_mesh)
 	var stir=box(root,Vector3(r*.62,.065,.115),Vector3(0,profile[0].x+.15,0),mat(Color("dfeff3"),.21));stir.hide()
 	var selection=Node3D.new();root.add_child(selection);selection.hide() # legacy selection slot, replaced by exact silhouette
 	var mmesh=MultiMesh.new();mmesh.transform_format=MultiMesh.TRANSFORM_3D;var gram=BoxMesh.new();gram.size=Vector3.ONE;mmesh.mesh=gram;mmesh.instance_count=160;mmesh.visible_instance_count=0
@@ -499,14 +504,14 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 			var nozzle=CylinderMesh.new();nozzle.top_radius=mount.radius;nozzle.bottom_radius=mount.radius*1.13;nozzle.height=mount.seat.distance_to(mount.origin);nozzle.radial_segments=12;nozzle.rings=1;nozzle.cap_top=false;nozzle.cap_bottom=false
 			var stem=add_mesh(root,nozzle,(mount.seat+mount.origin)*.5,glass)
 			stem.basis=mount.local_transform().basis;stem.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			fittings.append(stem);hose_obstacles.append(stem)
+			fittings.append(stem);hose_obstacles.append(stem);outline_parts.append(stem)
 		else:fittings.append(null)
 		var lip=add_mesh(root,ASSETS.torus(maxf(.005,mount.radius-.010),mount.radius+.009,16,6),mount.origin-mount.axis*.010,metal)
-		lip.basis=mount.local_transform().basis;hose_obstacles.append(lip)
+		lip.basis=mount.local_transform().basis;hose_obstacles.append(lip);outline_parts.append(lip)
 		var port=sphere(root,.115,mount.origin,mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
 		# Unlinked process sockets are closed, even if the separate central vent is open.
 		var stopper=add_mesh(root,ASSETS.cylinder(mount.radius*1.03,maxf(.035,mount.radius*.70),12),mount.origin+mount.axis*.016,mat(Color("618b9d") if i<2 else Color("b99564"),.52))
-		stopper.basis=mount.local_transform().basis;stoppers.append(stopper)
+		stopper.basis=mount.local_transform().basis;stoppers.append(stopper);outline_parts.append(stopper)
 	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;sm.mesh=COMPOSITION.granule_mesh();sm.instance_count=COMPOSITION.MAX_GRANULES;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;solids.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(solids)
 	var stage_overlay:MeshInstance3D=null
 	var stage_up:MeshInstance3D=null
@@ -529,7 +534,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -2046,22 +2051,25 @@ func molecule_target_at(point:Vector2)->Dictionary:
 	return {}
 # The exact hit carries the actual MeshInstance, but the inspector identity
 # remains the same stable vessel/link dictionary. Pins follow moved objects.
-func outline_for_target(target:Dictionary)->MeshInstance3D:
-	if target.is_empty() or str(target.get("kind",""))=="nearfield":return null
-	var kind=str(target.get("kind",""));var id=int(target.get("id",-1));var link=str(target.get("link",""))
-	var hit_kind=str(outline_hit.get("kind",""));var hit_mesh:Variant=outline_hit.get("mesh")
-	if is_instance_valid(hit_mesh):
-		if kind=="link" and str(outline_hit.get("link",""))==link:return hit_mesh
-		if int(outline_hit.get("id",-2))==id:
-			if kind in ["vessel","condenser"] and hit_kind in ["vessel","port","vent","vent_base"]:return hit_mesh
-			if kind=="vent" and hit_kind in ["vent","vent_base"]:return hit_mesh
-			if kind=="jetfoil" and hit_kind=="jetfoil":return hit_mesh
-	if kind=="jetfoil":return jet_foil.foil if is_instance_valid(jet_foil) else null
-	if kind=="link" and hose_nodes.has(link):
-		var n:Dictionary=hose_nodes[link]
-		return n["valve"]["handle"] if target.get("valve",false) else n["tube"]
-	if nodes.has(id):return nodes[id]["vent"] if kind=="vent" else nodes[id]["pick_shell"]
-	return null
+func outline_for_target(target:Dictionary)->Dictionary:
+	if target.is_empty():return {}
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1));var key=str(target.get("link",""))
+	if kind=="jetfoil" and is_instance_valid(jet_foil):return {"root":jet_foil.plate,"parts":[jet_foil.foil]}
+	if kind=="jetpump" and is_instance_valid(jet_foil):
+		if target.get("mesh")==jet_foil.hose:return {"root":jet_foil,"parts":[jet_foil.hose]}
+		return {}
+	if kind in ["link","valve"] and hose_nodes.has(key):
+		var n:Dictionary=hose_nodes[key]
+		if kind=="valve" or target.get("valve",false):return {"root":n["valve"]["root"],"parts":n["valve"]["meshes"]}
+		return {"root":n["root"],"parts":[n["tube"],n["a"],n["b"]]}
+	if not nodes.has(id):return {}
+	var n:Dictionary=nodes[id]
+	if kind in ["vent","vent_base"]:return {"root":n["root"],"parts":n["outline_vent"]}
+	if kind in ["vessel","condenser","port"]:return {"root":n["root"],"parts":n["outline_parts"]}
+	return {}
+func show_logical_outline(target:Dictionary,active:bool):
+	var group=outline_for_target(target)
+	object_outline.show_group(group.get("parts",[]),group.get("root"),camera,active)
 func update_equipment_outline(point:Vector2,touch=false):
 	if not is_instance_valid(equipment_outline):return
 	var source:MeshInstance3D=null
@@ -2085,27 +2093,26 @@ func update_object_outline():
 		var elapsed=Time.get_ticks_msec()-touch_hold_started
 		if elapsed>=TOUCH_OUTLINE_DELAY_MS and is_instance_valid(touch_hold_mesh):
 			var t=clampf(float(elapsed-TOUCH_OUTLINE_DELAY_MS)/float(TOUCH_MOVE_HOLD_MS-TOUCH_OUTLINE_DELAY_MS),0.,1.)
-			object_outline.show_target(touch_hold_mesh,camera,touch_hold_armed)
+			show_logical_outline({"kind":"jetfoil" if touch_hold_kind=="foil" else "vessel","id":touch_hold_id},touch_hold_armed)
 			# Same cached physical silhouette; only the tint/opacity changes.
 			var fade=smoothstep(0.,1.,t)
 			var tint=Color(.74,.88,1.,.15).lerp(Color(.40,.97,.72,.98),fade)
 			if touch_hold_armed:tint=Color(.40,.97,.72,.98)
-			object_outline.line_material.albedo_color=tint
+			object_outline.set_tint(tint)
 			return
 		# No animation for the first part of a quick tap.
 		object_outline.hide()
 		return
-	var source:MeshInstance3D=null
 	var active=LabShell.inspector_mode>0
 	if active:
-		source=outline_for_target(LabShell.inspector_target)
-	elif tool==1 and port_hover_id.x>=0 and nodes.has(port_hover_id.x):
+		show_logical_outline(LabShell.inspector_target,true)
+		return
+	if tool==1 and port_hover_id.x>=0 and nodes.has(port_hover_id.x):
 		var p=nodes[port_hover_id.x]["ports"]
-		if port_hover_id.y>=0 and port_hover_id.y<p.size():source=p[port_hover_id.y]
-	elif not LabShell.compact_layout and can_inspect() and world_area(get_viewport().get_mouse_position()) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
-		var h:Variant=outline_hit.get("mesh")
-		if is_instance_valid(h) and str(outline_hit.get("kind",""))!="vent_flow" and not equipment_outline.visible:source=h
-	object_outline.show_target(source,camera,active)
+		if port_hover_id.y>=0 and port_hover_id.y<p.size():object_outline.show_target(p[port_hover_id.y],camera,false);return
+	if not LabShell.compact_layout and can_inspect() and world_area(get_viewport().get_mouse_position()) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) and not equipment_outline.visible:
+		show_logical_outline(outline_hit,false)
+	else:object_outline.clear_group()
 func link_endpoints(key:String)->Vector4i:
 	var ends=key.split("-");var a=ends[0].split(":");var b=ends[1].split(":")
 	return Vector4i(int(a[0]),int(a[1]),int(b[0]),int(b[1]))
@@ -4519,4 +4526,33 @@ func touch_hold_smoke():
 	handle_gesture(gestures.press(0,point));_notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
 	ok=ok and gestures.touches.is_empty() and touch_hold_kind.is_empty()
 	print("TOUCH_HOLD_SMOKE ",ok," moved=",old.distance_to(moved))
+	get_tree().quit(0 if ok else 2)
+
+func group_outline_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(5)
+	await get_tree().process_frame
+	var ok=true
+	var condenser:Dictionary=nodes[1];var leg:MeshInstance3D=null
+	for m in condenser["outline_parts"]:
+		if m!=condenser["pick_shell"] and m.position.y<.1:leg=m;break
+	ok=ok and is_instance_valid(leg)
+	# Hovering any stand part resolves the whole group, including glass and feet.
+	var point=camera.unproject_position(leg.global_position+Vector3.UP*.035)
+	var hit=physical_ray_pick(point)
+	ok=ok and int(hit.get("id",-1))==1
+	show_logical_outline(hit,false)
+	ok=ok and object_outline.visible and object_outline.sources.has(condenser["pick_shell"]) and object_outline.sources.has(leg) and object_outline.sources.size()>3
+	var old_mesh=object_outline.mesh
+	show_logical_outline({"kind":"vessel","id":1},true)
+	ok=ok and object_outline.mesh==old_mesh and object_outline.line_material.albedo_color==OUTLINE.SELECTED
+	var key="0:1-1:0";var hose:Dictionary=hose_nodes[key]
+	show_logical_outline({"kind":"link","link":key,"mesh":hose["a"]},false)
+	ok=ok and object_outline.sources.size()==3 and object_outline.sources.has(hose["tube"]) and object_outline.sources.has(hose["b"])
+	show_logical_outline({"kind":"link","link":key,"valve":true},true)
+	ok=ok and not object_outline.sources.has(hose["tube"]) and object_outline.sources.has(hose["valve"]["handle"])
+	begin_touch_hold("vessel",1,leg);touch_hold_started=Time.get_ticks_msec()-400;update_object_outline()
+	ok=ok and object_outline.sources.has(condenser["pick_shell"]) and object_outline.sources.has(leg) and object_outline.line_material.albedo_color.a<1.
+	reset_touch_hold();object_outline.clear_group()
+	ok=ok and not object_outline.visible and object_outline.sources.is_empty()
+	print("GROUP_OUTLINE_SMOKE ",ok)
 	get_tree().quit(0 if ok else 2)
