@@ -470,17 +470,26 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;sm.mesh=COMPOSITION.granule_mesh();sm.instance_count=COMPOSITION.MAX_GRANULES;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;solids.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(solids)
 	var stage_overlay:MeshInstance3D=null
 	var stage_up:MeshInstance3D=null
+	var stage_out:MeshInstance3D=null
+	var stage_down:Array=[]
 	if kind==5:
 		stage_overlay=cyl(root,.35,2.72,Vector3(0,2.48,0),SURFACE.material());stage_overlay.hide()
 		stage_up=make_flow_sleeve(root,Color("f52238"),3.)
-		set_flow_path(stage_up,PackedVector3Array([Vector3(-.12,1.27,0),Vector3(-.12,3.85,0)]),.034)
+		set_flow_path(stage_up,PackedVector3Array([Vector3(-.12,1.27,0),Vector3(-.12,1.90,0)]),.034)
+		stage_out=make_flow_sleeve(root,Color("f52238"),2.)
+		set_flow_path(stage_out,PackedVector3Array([Vector3(-.12,3.22,0),Vector3(-.12,3.85,0)]),.034);stage_out.hide()
+		for i in 8:
+			var flow=make_flow_sleeve(root,Color("3aa8ff"),1.)
+			var sy=1.08+i*.35
+			set_flow_path(flow,PackedVector3Array([Vector3(.20,sy+.35,.12),Vector3(.20,sy,.12)]),.024)
+			flow.hide();stage_down.append(flow)
 		stage_up.hide()
 	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.72,0),.0062);name.no_depth_test=true
 	var read=text3(root,"",Vector3(0,h+.48,0),.0052);read.modulate=Color("b8d6e0");read.no_depth_test=true
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -1769,11 +1778,22 @@ func _process(delta:float):
 				arrow.position=Vector3(0,float(n["height"])+.53,0.)
 				arrow.basis=Basis.IDENTITY
 				arrow.visible=MOTION.animate(sleeve,flow,MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate,-1.)
-			update_condensing(n,d,delta)
 			if int(n["kind"])==5:
+				# Gas arrows represent measured boundary traffic, not assumed flow
+				# through all stages. Condensate downflow accumulates actual net deposition.
 				var stage_up:MeshInstance3D=n["stage_up"]
-				if mode==5:MOTION.animate(stage_up,float(d.get("column_bottom_flow",0.)),MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate)
-				else:MOTION.clear(stage_up)
+				var stage_out:MeshInstance3D=n["stage_out"]
+				var deposition:PackedFloat32Array=d.get("column_deposition",PackedFloat32Array())
+				if mode==5:
+					MOTION.animate(stage_up,float(d.get("column_bottom_flow",0.)),MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate)
+					MOTION.animate(stage_out,float(d.get("column_top_flow",0.)),MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate)
+				else:MOTION.clear(stage_up);MOTION.clear(stage_out)
+				var falling=0.
+				for i in range(7,-1,-1):
+					if i<deposition.size():falling+=maxf(0.,deposition[i])
+					if mode in [4,5]:MOTION.animate(n["stage_down"][i],falling,MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate)
+					else:MOTION.clear(n["stage_down"][i])
+			else:update_condensing(n,d,delta)
 	refresh+=delta
 	if refresh>=.12:refresh=0.;refresh_world(false)
 func merge_manual_flux(sample:Dictionary,job:Dictionary,a:int,b:int)->void:

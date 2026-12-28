@@ -136,11 +136,11 @@ pub struct Vessel{
  pub id:u32,pub kind:VesselKind,pub closure:Closure,pub inv:Inventory,
  pub temperature:f64,pub thermal:crate::sandbox_thermal::ThermalColumn,pub heat_target:Option<f64>,pub stir:f64,pub motion:LiquidMotion,
  pub salt:CrystalPopulation,pub field:VesselField,pub ph:Option<f64>,pub ph_outside:bool,
- pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub ambient_species:BTreeMap<String,f64>,pub nearfield:crate::nearfield::NearField,
+ pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub nearfield:crate::nearfield::NearField,
 }
 impl Vessel{
  fn new(id:u32,kind:VesselKind)->Self{
- let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,ambient_species:BTreeMap::new(),nearfield:Default::default()};
+ let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),nearfield:Default::default()};
  v
  }
  pub fn volume(&self)->f64{
@@ -339,7 +339,7 @@ impl Vessel{
  }else{self.vapor_pressure()*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))};
  let d=(total.min(cap)-self.inv.get("Water",Phase::Gas))*(-(-dt/2.).exp_m1());
  self.condensing_mmol_s=-d/dt;
- if self.kind==VesselKind::Column{self.notice="Staged water condenser; external thermal boundary; no multivolatile VLE or tray hydrodynamics".into();}
+ if self.kind==VesselKind::Column{self.column_deposition=crate::stage_column::deposition(self.thermal.temperatures,self.headspace(),self.inv.get("Water",Phase::Gas),self.condensing_mmol_s,Self::water_vapor_pressure);self.notice="Staged water condenser; external thermal boundary; no multivolatile VLE or tray hydrodynamics".into();}
  if d>0.{self.inv.shift("Water",Phase::Liquid,Phase::Gas,d);}else{self.inv.shift("Water",Phase::Gas,Phase::Liquid,-d);}
  if self.chemistry{
  let names=["Acetic acid","Ethanol","Ethyl acetate","Water"];

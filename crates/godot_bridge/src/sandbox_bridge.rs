@@ -227,6 +227,10 @@ impl SandboxWorld{
   d.set("column_bands",&PackedFloat32Array::from(bands.as_slice()));
   let bottom=self.world.links.iter().filter(|l|l.gas()&&l.open).map(|l|if l.a==v.id&&l.port_a==0{-l.last_gas_mmol_s}else if l.b==v.id&&l.port_b==0{l.last_gas_mmol_s}else{0.}).sum::<f64>();
   d.set("column_bottom_flow",bottom);
+  let top=self.world.links.iter().filter(|l|l.gas()&&l.open).map(|l|if l.a==v.id&&l.port_a==1{l.last_gas_mmol_s}else if l.b==v.id&&l.port_b==1{-l.last_gas_mmol_s}else{0.}).sum::<f64>();
+  d.set("column_top_flow",top);
+  let deposition:Vec<_>=v.column_deposition.into_iter().map(|v|v as f32).collect();d.set("column_deposition",&PackedFloat32Array::from(deposition.as_slice()));
+  let water:Vec<_>=chemlab_sim::stage_column::apportioned_gas(v.thermal.temperatures,v.inv.get("Water",Phase::Gas)).into_iter().map(|v|v as f32).collect();d.set("column_water_gas",&PackedFloat32Array::from(water.as_slice()));
  }
  let mut names=PackedStringArray::new();let mut keys=PackedStringArray::new();let mut amounts=PackedFloat32Array::new();let mut phases=PackedInt32Array::new();
  for (s,a) in &v.inv.species{for (i,&q) in a.iter().enumerate(){if q>1e-9{
