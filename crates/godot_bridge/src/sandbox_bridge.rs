@@ -24,10 +24,10 @@ fn rate_text(r:f64)->String{
 }
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
-struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,grain_storyboard:GrainStoryboard,solid_contact:Option<SolidContactGrid>,jet:Option<chemlab_sim::jet_foil::JetFoil>,jet_id:Option<u32>,scenario_revision:i64}
+struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,grain_storyboard:GrainStoryboard,solid_contact:Option<SolidContactGrid>,jet:Option<chemlab_sim::jet_foil::JetFoil>,jet_id:Option<u32>,scenario_revision:i64,source_settings:std::collections::BTreeMap<u32,f64>}
 #[godot_api]
 impl IRefCounted for SandboxWorld{
- fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),grain_storyboard:GrainStoryboard::default(),solid_contact:None,jet:None,jet_id:None,scenario_revision:0}}
+ fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),grain_storyboard:GrainStoryboard::default(),solid_contact:None,jet:None,jet_id:None,scenario_revision:0,source_settings:Default::default()}}
 }
 fn scenario_num(value:&Variant)->Option<f64>{value.try_to::<f64>().ok().or_else(||value.try_to::<i64>().ok().map(|n|n as f64)).filter(|n|n.is_finite())}
 fn scenario_int(value:&Variant)->Option<u32>{scenario_num(value).filter(|n|*n>=0.&&*n<=u32::MAX as f64&&n.fract()==0.).map(|n|n as u32)}
@@ -63,7 +63,7 @@ impl SandboxWorld{
  #[func]fn restore_scenario(&mut self,data:VarDictionary,jet_id:i32)->GString{
   let Some(state)=decode_scenario(&data)else{return GString::from("Malformed experiment state");};
   let jet=if jet_id<0{None}else{Some(jet_id as u32)};
-  match Sandbox::from_scenario(state,jet){Ok(world)=>{self.world=world;self.jet_id=None;self.jet=None;self.grain_storyboard=Default::default();self.solid_contact=None;self.edited(true);GString::new()},Err(msg)=>GString::from(msg)}
+  match Sandbox::from_scenario(state,jet){Ok(world)=>{self.world=world;self.source_settings.clear();self.jet_id=None;self.jet=None;self.grain_storyboard=Default::default();self.solid_contact=None;self.edited(true);GString::new()},Err(msg)=>GString::from(msg)}
  }
  #[func]fn add_vessel(&mut self,kind:i32)->i32{let id=VesselKind::from_index(kind as usize).and_then(|k|self.world.add_vessel(k)).map_or(-1,|i|i as i32);self.edited(id>=0);id}
  #[func]fn prepare_uniform(&mut self,id:i32)->bool{
@@ -73,7 +73,7 @@ impl SandboxWorld{
  #[func]fn liquid_connected(&self,a:i32,b:i32)->bool{self.world.liquid_link_open(a as u32,b as u32)}
  #[func]fn set_valve(&mut self,index:i32,open:bool)->bool{let ok=index>=0&&self.world.set_valve(index as usize,open);self.edited(ok)}
  #[func]fn link_valves(&self)->PackedInt32Array{let f:Vec<_>=self.world.links.iter().map(|l|i32::from(l.open)).collect();PackedInt32Array::from(f.as_slice())}
- #[func]fn remove_vessel(&mut self,id:i32)->bool{let ok=self.world.remove(id as u32);self.edited(ok)}
+ #[func]fn remove_vessel(&mut self,id:i32)->bool{let ok=self.world.remove(id as u32);if ok{self.source_settings.remove(&(id as u32));}self.edited(ok)}
  #[func]fn closure(&mut self,id:i32,c:i32)->bool{let c=match c{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return false};let ok=self.world.closure(id as u32,c);self.edited(ok)}
  #[func]fn dose(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{let q=Phase::from_index(phase as usize).map_or(0.,|p|self.world.add(id as u32,&name.to_string(),p,mmol));self.edited(q>0.);q}
  #[func]fn take(&mut self,id:i32,name:GString,phase:i32,mmol:f64)->f64{let q=Phase::from_index(phase as usize).map_or(0.,|p|self.world.take(id as u32,&name.to_string(),p,mmol));self.edited(q>0.);q}
@@ -95,9 +95,12 @@ impl SandboxWorld{
  #[func]fn transfer_limit(&self,a:i32,b:i32,sealed:bool)->f64{self.world.transfer_limit(a as u32,b as u32,sealed)}
  #[func]fn molar_volume(&self,name:GString)->f64{chemlab_sim::sandbox::liquid_volume(&name.to_string()).unwrap_or(0.)}
  #[func]fn equipment(&mut self,id:i32,heat:bool,temp:f64,stir:f64,react:bool)->bool{
- let max_temp=if self.jet_id==Some(id as u32)&&self.jet_source_valid(){120.}else{95.};
+ let max_temp=if self.jet_id==Some(id as u32)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{95.};
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
- if !temp.is_finite()||!stir.is_finite(){return false;}v.heat_target=heat.then_some(temp.clamp(5.,max_temp));v.stir=stir.clamp(0.,1.);v.chemistry=react;self.edited(true)
+ if !temp.is_finite()||!stir.is_finite(){return false;}let requested=temp.clamp(0.,200.);self.source_settings.insert(id as u32,requested);v.heat_target=(heat&&requested>0.).then_some(requested.clamp(5.,max_temp));v.stir=stir.clamp(0.,1.);v.chemistry=react;self.edited(true)
+ }
+ #[func]fn restore_source_setting(&mut self,id:i32,temp:f64)->bool{
+ if !temp.is_finite()||!(0. ..=200.).contains(&temp)||!self.world.vessels.contains_key(&(id as u32)){return false;}self.source_settings.insert(id as u32,temp);true
  }
  #[func]fn set_link_geometry(&mut self,i:i32,length_m:f64,head_m:f64,route_ok:bool)->bool{i>=0&&self.world.set_link_geometry(i as usize,length_m,head_m,route_ok)}
  #[func]fn set_wall_geometry(&mut self,id:i32,values:PackedFloat32Array){if values.len()==8{self.world.surface.set_fractions(id as u32,std::array::from_fn(|i|values[i] as f64));}}
@@ -147,7 +150,7 @@ impl SandboxWorld{
  }
  fn jet_source_valid(&self)->bool{
  let Some(v)=self.jet_id.and_then(|i|self.world.vessels.get(&i))else{return false;};
- v.closure==Closure::Open&&v.kind==VesselKind::Flask&&v.inv.phase_total(Phase::Liquid)<1e-9&&v.inv.phase_total(Phase::Solid)<1e-9&&v.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"))
+ !self.world.links.iter().any(|l|l.a==v.id||l.b==v.id)&&v.closure==Closure::Open&&v.kind==VesselKind::Flask&&v.inv.phase_total(Phase::Liquid)<1e-9&&v.inv.phase_total(Phase::Solid)<1e-9&&v.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"))
  }
  #[func]fn time(&self)->f64{self.world.time}
  #[func]fn links(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.a as f32,l.port_a as f32,l.b as f32,l.port_b as f32,l.pump_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
@@ -215,8 +218,8 @@ impl SandboxWorld{
  let mut rows=Array::new();
  for v in self.world.vessels.values(){
  let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));
- d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){120.}else{95.});d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
- d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("nearfield_active",v.nearfield.active());d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
+ d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{95.});d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
+ d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("source_target",self.source_settings.get(&v.id).copied().unwrap_or(v.heat_target.unwrap_or(25.)));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("nearfield_active",v.nearfield.active());d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
  let mut names=PackedStringArray::new();let mut keys=PackedStringArray::new();let mut amounts=PackedFloat32Array::new();let mut phases=PackedInt32Array::new();
  for (s,a) in &v.inv.species{for (i,&q) in a.iter().enumerate(){if q>1e-9{
  names.push(&format!("{} ({})",s,["l/aq","s","g"][i]));keys.push(s.as_str());amounts.push(q as f32);phases.push(i as i32);

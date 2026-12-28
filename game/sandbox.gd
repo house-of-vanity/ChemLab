@@ -24,7 +24,6 @@ const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const COMPOSITION=preload("res://lab_composition.gd")
 const SURFACE=preload("res://lab_surface_temperature.gd")
-const SOLID_STORYBOARD=preload("res://lab_solid_storyboard.gd")
 const JET_FOIL=preload("res://lab_jet_foil.gd")
 const LAYER_RAIL=preload("res://lab_layer_rail.gd")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
@@ -43,7 +42,6 @@ const CATEGORY={
  "Gases":["Oxygen","Nitrogen","Argon","Carbon dioxide","Ammonia","Methyl chloride"]
 }
 var world
-var solid_storyboard:Node3D
 var jet_foil:Node3D
 var jet_drag=false
 var jet_power_drag=false
@@ -275,7 +273,7 @@ func _ready():
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
 		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
-			load_preset(5) # Fresh session: Water distillation. Leave heater off.
+			load_preset(PRESETS.SHOWCASE) # Fresh session: three independent experiments.
 			set_layer(5) # Motion is the initial diagnostic view only.
 			print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 	preset_select.select(active_preset)
@@ -292,6 +290,7 @@ func _ready():
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-startup-smoke" in args:startup_smoke.call_deferred()
+	elif "--sandbox-source-setting-smoke" in args:source_setting_smoke.call_deferred()
 	elif "--sandbox-solid-smoke" in args:solid_smoke.call_deferred()
 	elif "--sandbox-review-smoke" in args:review_smoke.call_deferred()
 	elif "--sandbox-review-preview" in args:review_preview.call_deferred()
@@ -573,6 +572,7 @@ func move_equipment(screen:Vector2):
 	if kind==BENCH_CONTROLS.TEMP_SLIDER:
 		if is_equal_approx(board.setpoint,v):return
 		board.setpoint=v
+		if v==0.:board.heat_on=false
 	else:
 		if is_equal_approx(board.stir_setting,v):return
 		board.stir_setting=v
@@ -583,7 +583,7 @@ func finish_equipment(screen:Vector2):
 	if hit.y in [BENCH_CONTROLS.TEMP_SLIDER,BENCH_CONTROLS.STIR_SLIDER]:move_equipment(screen)
 	elif screen.distance_to(equipment_anchor)<12. and equipment_hit(screen)==hit and nodes.has(hit.x):
 		var board=nodes[hit.x]["heater"]
-		if hit.y==BENCH_CONTROLS.HEAT_BUTTON:board.heat_on=not board.heat_on
+		if hit.y==BENCH_CONTROLS.HEAT_BUTTON:board.heat_on=not board.heat_on and board.setpoint>0.
 		else:board.stir_on=not board.stir_on
 		apply_bench_equipment(hit.x)
 	equipment_drag=Vector2i(-1,-1)
@@ -990,7 +990,7 @@ func build_ui():
 	closure=option(r,["Open to air","Sealed","Evacuated"]);closure.hide()
 	closure.item_selected.connect(func(i):
 		if not ui_loading and selected>=0:world.closure(selected,i);refresh_world(false))
-	heat_row=HBoxContainer.new();r.add_child(heat_row);heater=CheckButton.new();heater.text="Heat";heater.icon=ICON.icon("heat");heater.tooltip_text="Enable temperature regulation for the selected vessel";heat_row.add_child(heater);temperature=spin(heat_row,5.,95.,1.,25.);temperature.suffix=" C";temperature.tooltip_text="Target temperature of selected vessel"
+	heat_row=HBoxContainer.new();r.add_child(heat_row);heater=CheckButton.new();heater.text="Heat";heater.icon=ICON.icon("heat");heater.tooltip_text="Enable temperature regulation for the selected vessel";heat_row.add_child(heater);temperature=spin(heat_row,0.,200.,1.,25.);temperature.suffix=" C";temperature.tooltip_text="Source setpoint (0 = off); medium temperature is model limited"
 	stirrer=CheckButton.new();stirrer.text="Stir";stirrer.icon=ICON.icon("stir");r.add_child(stirrer)
 	stir_power=HSlider.new();stir_power.min_value=0.;stir_power.max_value=1.;stir_power.step=.05;stir_power.value=.6;r.add_child(stir_power)
 	reaction=CheckButton.new();reaction.text="Allow modeled reactions";reaction.button_pressed=true;r.add_child(reaction)
@@ -1125,6 +1125,7 @@ func equipment_changed():
 	var board=nodes[selected]["heater"]
 	if board.built:
 		board.setpoint=temperature.value;board.stir_setting=stir_power.value;board.update_visuals()
+	if temperature.value==0.:heater.set_pressed_no_signal(false)
 	world.equipment(selected,heater.button_pressed,temperature.value,stir_power.value if stirrer.button_pressed else 0.,reaction.button_pressed)
 	refresh_world(false)
 func action_spec(id:String,caption:String,icon:String,hint:String="")->Dictionary:
@@ -1153,8 +1154,8 @@ func molecule_actions_for(target:Dictionary)->Array:
 	var board=nodes[id]["heater"]
 	var heat_label="Cool" if kind=="condenser" else "Heat"
 	var max_temp=float(d.get("temp_limit",95.))
-	var target_temp=float(d["target"]) if d["heat"] else float(board.setpoint)
-	actions.append({"id":"heat","label":heat_label,"icon":"heat","hint":"Toggle heater/cooler; model range 5–%d C"%max_temp,"control":true,"enabled":bool(d["heat"]),"min":5.,"max":max_temp,"step":1.,"value":clampf(target_temp,5.,max_temp)})
+	var target_temp=float(d.get("source_target",board.setpoint))
+	actions.append({"id":"heat","label":heat_label,"icon":"heat","hint":"Source 0-200 C; medium model limit %d C"%max_temp,"control":true,"enabled":bool(d["heat"]),"min":0.,"max":200.,"effective_limit":max_temp,"step":1.,"value":clampf(target_temp,0.,200.)})
 	if kind!="condenser":
 		var stir=float(d["stir"]) if float(d["stir"])>0. else float(board.stir_setting)
 		actions.append({"id":"stir","label":"Stir","icon":"stir","hint":"Toggle stirring; relative power","control":true,"enabled":float(d["stir"])>0.,"min":.05,"max":1.,"step":.01,"value":clampf(stir,.05,1.)})
@@ -1165,17 +1166,17 @@ func molecule_control(target:Dictionary,action:String,value:float=-1.):
 	var d=row_for(id)
 	if d.is_empty():return
 	var board=nodes[id]["heater"];var toggle=value<0.;var heat=bool(d["heat"]);var stirring=float(d["stir"])>0.
-	var max_temp=float(d.get("temp_limit",95.));board.temp_max=max_temp
-	if not board.built and heat and toggle:board.setpoint=clampf(float(d["target"]),5.,max_temp)
+	var max_temp=200.;board.temp_max=max_temp
+	if not board.built and heat and toggle:board.setpoint=clampf(float(d.get("source_target",board.setpoint)),0.,max_temp)
 	if toggle:
-		if action=="heat":heat=not heat
+		if action=="heat":heat=not heat and board.setpoint>0.
 		else:stirring=not stirring
 	else:
 		if not is_finite(value):return
-		if action=="heat":board.setpoint=clampf(value,5.,max_temp)
+		if action=="heat":board.setpoint=clampf(value,0.,max_temp);heat=heat and board.setpoint>0.
 		else:board.stir_setting=clampf(value,.05,1.)
 	board.heat_on=heat;board.stir_on=stirring
-	if world.equipment(id,heat,clampf(board.setpoint,5.,max_temp),board.stir_setting if stirring else 0.,bool(d["react"])):
+	if world.equipment(id,heat,clampf(board.setpoint,0.,max_temp),board.stir_setting if stirring else 0.,bool(d["react"])):
 		board.update_visuals()
 		if toggle:refresh_world(true)
 func molecule_action(target:Dictionary,action:String):
@@ -1300,7 +1301,7 @@ func set_layer(i:int):
 	for j in layer_rows.size():layer_rows[j].set_pressed_no_signal(j==view_layer)
 	if legend!=null:
 		legend.visible=not LabShell.compact_layout or view_layer in [1,2,3,4,6,SURFACE.LAYER]
-		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C · magenta 120°C"][view_layer]
+		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C · magenta 120°C · pale 200°C"][view_layer]
 	refresh_world(false)
 func row_for(id:int)->Dictionary:
 	for d in rows:
@@ -1335,8 +1336,10 @@ func refresh_selection(reset:bool):
 			t+="  "+("Water vapor" if p==2 and d["keys"][i]=="Water" else str(d["keys"][i]))+"  "+percent+"\n"
 	inventory.text=t if not t.is_empty() else "Empty (vacuum)"
 	notice.text=str(d["notice"]);notice.visible=not str(d["notice"]).begins_with("Bulk equilibrium")
+	if float(d.get("source_target",25.))>float(d.get("temp_limit",95.)):
+		notice.text="Source %.0f C / medium limit %.0f C"%[d["source_target"],d["temp_limit"]];notice.show()
 	if reset:
-		ui_loading=true;closure.select(d["closure"]);heater.set_pressed_no_signal(d["heat"]);temperature.max_value=float(d.get("temp_limit",95.));temperature.set_value_no_signal(nodes[selected]["heater"].setpoint if nodes[selected]["heater"].built else float(d["target"]));stirrer.set_pressed_no_signal(float(d["stir"])>0.);stir_power.set_value_no_signal(nodes[selected]["heater"].stir_setting if nodes[selected]["heater"].built else maxf(.05,float(d["stir"])));reaction.set_pressed_no_signal(d["react"]);ui_loading=false
+		ui_loading=true;closure.select(d["closure"]);heater.set_pressed_no_signal(d["heat"]);temperature.max_value=200.;temperature.set_value_no_signal(float(d.get("source_target",25.)));temperature.tooltip_text="Source setpoint; medium model limit %.0f C"%float(d.get("temp_limit",95.));stirrer.set_pressed_no_signal(float(d["stir"])>0.);stir_power.set_value_no_signal(nodes[selected]["heater"].stir_setting if nodes[selected]["heater"].built else maxf(.05,float(d["stir"])));reaction.set_pressed_no_signal(d["react"]);ui_loading=false
 		destinations.clear()
 		for v in rows:
 			if int(v["id"])!=selected:destinations.add_item(v["title"],v["id"])
@@ -1386,7 +1389,7 @@ func refresh_world(rebuild=false):
 			# Once fitted, the hotplate stays under the vessel after both
 			# devices are switched off. Beakers/flasks have one by default.
 			board.visible=board.visible or bool(d["heat"]) or float(d["stir"])>0.
-			board.temp_max=float(d.get("temp_limit",95.));board.sync_state(bool(d["heat"]),float(d["target"]),float(d["stir"]))
+			board.temp_max=200.;board.sync_state(bool(d["heat"]),float(d.get("source_target",25.)),float(d["stir"]))
 		n["stir"].visible=float(d["stir"])>0. or float(d["swirl"])>.001
 		var color=Color(.64,.85,.91,.37)
 		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
@@ -1648,7 +1651,6 @@ func advance_model(delta:float,budget_us:int=STEP_BUDGET_US)->float:
 			budget_limited=true;break
 		advance_flow(MODEL_STEP/rate)
 		world.step(MODEL_STEP)
-		if is_instance_valid(solid_storyboard):world.advance_grain_storyboard(MODEL_STEP/12.)
 		accumulator=maxf(0.,accumulator-MODEL_STEP);steps+=1
 	if accumulator>=MODEL_STEP:budget_limited=true
 	last_tick=float(Time.get_ticks_usec()-start)/1000./maxf(1.,float(steps))
@@ -1665,7 +1667,6 @@ func _process(delta:float):
 	var visual_delta=minf(animation_credit,delta*rate) if not paused else 0.
 	animation_credit-=visual_delta
 	animation_rate=visual_delta/maxf(delta,1e-9)
-	if is_instance_valid(solid_storyboard):solid_storyboard.show_progress(world.grain_storyboard_progress())
 	if is_instance_valid(jet_foil):jet_foil.tick(delta,paused,animation_rate)
 	position_notes()
 	update_hose_motion(delta)
@@ -2023,7 +2024,6 @@ func clear_lab():
 	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
 	jet_drag=false;jet_touch=false;jet_power_drag=false
 	LabShell.hide_touch_summary()
-	if is_instance_valid(solid_storyboard):solid_storyboard.hide();solid_storyboard.queue_free();solid_storyboard=null
 	for job in flow_jobs:
 		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
 	flow_jobs.clear()
@@ -2045,9 +2045,6 @@ func load_preset(index:int):
 	clear_lab()
 	if scenario_ui==null:preset_select.select(index)
 	var spec:Dictionary=presets[index]
-	if spec.get("solid_storyboard",false):
-		solid_storyboard=SOLID_STORYBOARD.new();add_child(solid_storyboard)
-		solid_storyboard.position=Vector3(0.,0.,-.25)
 	var ids:Array=[]
 	for v in spec["vessels"]:
 		var id=place_vessel(v["kind"],v["pos"])
@@ -2057,7 +2054,8 @@ func load_preset(index:int):
 	for a in spec.get("setup",[]):
 		perform_action(a,ids,false)
 	if spec.get("jet_foil",false) and not ids.is_empty():
-		jet_foil=JET_FOIL.new();add_child(jet_foil);jet_foil.setup(world,ids[0],nodes[ids[0]])
+		var jet_index=int(spec.get("jet_source",0));var source_id:int=ids[jet_index]
+		jet_foil=JET_FOIL.new();add_child(jet_foil);jet_foil.setup(world,source_id,nodes[source_id])
 	for id in ids:
 		if id>=0:world.prepare_uniform(id)
 	for link in spec.get("links",[]):
@@ -2069,7 +2067,8 @@ func load_preset(index:int):
 		if a.has("target"):a["target"]=ids[int(a["target"])]
 		notes.append(data)
 	rebuild_notes()
-	set_layer(7 if spec.get("jet_foil",false) else (5 if index==12 else (4 if index in [7,8] else 0)))
+	set_layer(5 if spec.get("showcase",false) else (7 if spec.get("jet_foil",false) else (5 if index==12 else (4 if index in [7,8] else 0))))
+	for a in spec.get("autostart",[]):perform_action(a,ids,false)
 	batch_preset=false
 	refresh_world(true)
 	if not ids.is_empty():choose_vessel(ids[0])
@@ -2099,11 +2098,11 @@ func experiment_notes()->Array:
 func experiment_jet()->Dictionary:
 	if not is_instance_valid(jet_foil) or not nodes.has(jet_foil.source_id):return {}
 	var j:Dictionary=world.jet_snapshot()
-	return {"id":jet_foil.source_id,"plate":experiment_vec(jet_foil.plate.position),"on":bool(j.get("on",false)),"direction":float(j.get("direction",1.)),"power":float(j.get("power",1.))}
+	return {"id":jet_foil.source_id,"plate":experiment_vec(jet_foil.plate.position),"station":experiment_vec(jet_foil.station_origin),"on":bool(j.get("on",false)),"direction":float(j.get("direction",1.)),"power":float(j.get("power",1.))}
 func experiment_edit_signature()->String:
-	return JSON.stringify([experiment_poses(),experiment_notes(),experiment_jet(),is_instance_valid(solid_storyboard),view_layer],"",true,true)
+	return JSON.stringify([experiment_poses(),experiment_notes(),experiment_jet(),false,view_layer],"",true,true)
 func capture_experiment_scene()->Dictionary:
-	return {"graph":world.scenario_snapshot(),"poses":experiment_poses(),"notes":experiment_notes(),"jet":experiment_jet(),"story":is_instance_valid(solid_storyboard),"layer":view_layer}
+	return {"graph":world.scenario_snapshot(),"poses":experiment_poses(),"notes":experiment_notes(),"jet":experiment_jet(),"story":false,"layer":view_layer}
 func empty_experiment_scene()->Dictionary:
 	return {"graph":{"time":0.,"vessels":[],"links":[]},"poses":[],"notes":[],"jet":{},"story":false,"layer":0}
 func experiment_number(value:Variant,lo:float,hi:float)->bool:
@@ -2125,9 +2124,9 @@ func experiment_note_valid(n:Variant)->bool:
 	match int(kind):
 		0,4:return true
 		1:return a.get("material") is String and not a["material"].is_empty() and a["material"].length()<=128 and experiment_integer(a.get("phase"),0,2) and experiment_number(a.get("amount"),0.,20000.)
-		2:return a.get("heat",false) is bool and experiment_number(a.get("temperature",25.),5.,120.) and experiment_number(a.get("stir",0.),0.,1.)
+		2:return a.get("heat",false) is bool and experiment_number(a.get("temperature",25.),0.,200.) and experiment_number(a.get("stir",0.),0.,1.)
 		3:return experiment_integer(a.get("mode",0),0,2)
-		8:return a.get("enabled",true) is bool
+		8:return a.get("enabled",true) is bool and experiment_number(a.get("temperature",110.),0.,200.)
 	return false
 func restore_experiment_scene(scene:Dictionary)->String:
 	if not scene.get("graph") is Dictionary or not scene.get("poses") is Array or not scene.get("notes") is Array or not scene.get("jet") is Dictionary or not scene.get("story") is bool or not experiment_integer(scene.get("layer"),0,LAYERS.size()-1):return "Invalid experiment layout"
@@ -2136,7 +2135,7 @@ func restore_experiment_scene(scene:Dictionary)->String:
 	var pose_by_id:Dictionary={}
 	for p in poses:
 		if not p is Dictionary or not experiment_integer(p.get("id"),0,1000000) or not experiment_vector(p.get("pos"),10.) or not experiment_vector(p.get("rot"),10000.):return "Invalid vessel transform"
-		if p.has("heat_setpoint") and not experiment_number(p["heat_setpoint"],5.,120.):return "Invalid heater setpoint"
+		if p.has("heat_setpoint") and not experiment_number(p["heat_setpoint"],0.,200.):return "Invalid heater setpoint"
 		if p.has("stir_setting") and not experiment_number(p["stir_setting"],.05,1.):return "Invalid stir setting"
 		var id=int(p["id"])
 		if pose_by_id.has(id):return "Repeated vessel transform"
@@ -2146,6 +2145,7 @@ func restore_experiment_scene(scene:Dictionary)->String:
 	var jet_id=-1
 	if not jet.is_empty():
 		if not experiment_integer(jet.get("id"),0,1000000) or not experiment_vector(jet.get("plate"),10.) or not jet.get("on") is bool or not experiment_number(jet.get("power"),0.,1.) or jet.get("direction") not in [-1.,1.]:return "Invalid air-jet apparatus"
+		if jet.has("station") and not experiment_vector(jet["station"],10.):return "Invalid warm-air station"
 		jet_id=int(jet["id"])
 	var candidate=ClassDB.instantiate("SandboxWorld")
 	var error:String=candidate.restore_scenario(scene["graph"],jet_id)
@@ -2161,23 +2161,24 @@ func restore_experiment_scene(scene:Dictionary)->String:
 		var id=int(d["id"]);var p:Dictionary=pose_by_id[id]
 		build_vessel(id,int(d["kind"]),experiment_vector3(p["pos"]))
 		nodes[id]["root"].rotation=experiment_vector3(p["rot"])
-		var board=nodes[id]["heater"];board.setpoint=clampf(float(p.get("heat_setpoint",d["target"])),5.,float(d.get("temp_limit",95.)));board.stir_setting=clampf(float(p.get("stir_setting",maxf(.05,float(d["stir"])))),.05,1.)
-	if bool(scene["story"]):
-		solid_storyboard=SOLID_STORYBOARD.new();add_child(solid_storyboard);solid_storyboard.position=Vector3(0.,0.,-.25)
+		var board=nodes[id]["heater"];board.setpoint=clampf(float(p.get("heat_setpoint",d["target"])),0.,200.);world.restore_source_setting(id,board.setpoint);board.stir_setting=clampf(float(p.get("stir_setting",maxf(.05,float(d["stir"])))),.05,1.)
 	if jet_id>=0:
-		jet_foil=JET_FOIL.new();add_child(jet_foil);jet_foil.setup(world,jet_id,nodes[jet_id]);jet_foil.plate.position=experiment_vector3(jet["plate"]);jet_foil.sync_geometry(world);world.jet_pump(jet["on"],jet["direction"],jet["power"])
+		jet_foil=JET_FOIL.new();add_child(jet_foil);jet_foil.setup(world,jet_id,nodes[jet_id])
+		if jet.has("station"):
+			jet_foil.station_origin=experiment_vector3(jet["station"]);jet_foil.source.position=jet_foil.station_origin+Vector3(-3.1,0.,0.)
+		jet_foil.plate.position=experiment_vector3(jet["plate"]);jet_foil.sync_geometry(world);world.jet_pump(jet["on"],jet["direction"],jet["power"])
 	for n in saved_notes:
-		var restored:Dictionary=n.duplicate(true);restored["pos"]=experiment_vector3(n["pos"]);restored["running"]=false;notes.append(restored)
+		var restored:Dictionary=n.duplicate(true);restored["pos"]=experiment_vector3(n["pos"]);restored["running"]=false
+		# Legacy illustration notes remain readable but their retired action is inert.
+		if int(restored["action"].get("kind",0))==4:restored["action"]={};restored["button"]="";restored["done"]=false
+		notes.append(restored)
 	rebuild_notes();batch_preset=false;refresh_world(true);set_layer(int(scene["layer"]));reset_view();show_drawer(-1)
 	if not saved_rows.is_empty():choose_vessel(int(saved_rows[0]["id"]))
 	return ""
 
 func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
-	if int(a.get("kind",0))==4:
-		if not is_instance_valid(solid_storyboard):return false
-		world.start_grain_storyboard();message("Illustrative playback; no experimental times or strength values.");return true
 	if int(a.get("kind",0))==8 and is_instance_valid(jet_foil):
-		var on=bool(a.get("enabled",true));world.equipment(jet_foil.source_id,on,110.,0.,false);world.jet_pump(on,1.,1.);jet_foil.refresh(world,view_layer);print("LAB_JET_NOTE ",on);return true
+		var on=bool(a.get("enabled",true));world.equipment(jet_foil.source_id,on,float(a.get("temperature",110.)),0.,false);world.jet_pump(on,1.,1.);jet_foil.refresh(world,view_layer);print("LAB_JET_NOTE ",on);return true
 	var target=int(a.get("target",-1))
 	if not ids.is_empty():
 		if target<0 or target>=ids.size():return false
@@ -2202,7 +2203,7 @@ func build_note_dialog():
 	note_button_text=LineEdit.new();note_button_text.placeholder_text="Action button label (optional)";note_button_text.max_length=28;content.add_child(note_button_text)
 	label(content,"ACTION",10,Color("92d3da"))
 	note_kind=option(content,["No action","Add substance","Set heat / stir","Atmosphere"])
-	note_kind.add_item("Play grain illustration",4);note_kind.add_item("Warm air source",8)
+	note_kind.add_item("Warm air source",8)
 	note_controls=VBoxContainer.new();note_controls.add_theme_constant_override("separation",4);content.add_child(note_controls)
 	note_target_label=label(note_controls,"Target vessel",11,Color("a9c6d5"));note_target=option(note_controls,[])
 	note_material=option(note_controls,world_material_names())
@@ -2212,7 +2213,7 @@ func build_note_dialog():
 	note_units=option(note_dose_row,["mmol","mL"])
 	note_equipment_row=VBoxContainer.new();note_controls.add_child(note_equipment_row)
 	var thermal_row=HBoxContainer.new();note_equipment_row.add_child(thermal_row)
-	note_heat=CheckButton.new();note_heat.text="Heat / cool";thermal_row.add_child(note_heat);note_temperature=spin(thermal_row,5.,120.,1.,25.);note_temperature.suffix=" C"
+	note_heat=CheckButton.new();note_heat.text="Heat / cool";thermal_row.add_child(note_heat);note_temperature=spin(thermal_row,0.,200.,1.,25.);note_temperature.suffix=" C"
 	var stir_row=HBoxContainer.new();note_equipment_row.add_child(stir_row)
 	note_stir=CheckButton.new();note_stir.text="Stir";stir_row.add_child(note_stir);note_stir_power=spin(stir_row,.05,1.,.05,.6);note_stir_power.tooltip_text="Stir fraction, 0 to 1"
 	note_heat.toggled.connect(func(on):note_temperature.editable=on)
@@ -2247,7 +2248,7 @@ func edit_note(idx:int):
 	note_edit=idx
 	var n:Dictionary=notes[idx];var a:Dictionary=n["action"]
 	note_text.text=n["text"];note_button_text.text=n["button"]
-	note_kind.set_item_disabled(4,not is_instance_valid(solid_storyboard));note_kind.set_item_disabled(5,not is_instance_valid(jet_foil))
+	note_kind.set_item_disabled(4,not is_instance_valid(jet_foil))
 	for i in note_kind.item_count:
 		if note_kind.get_item_id(i)==int(a.get("kind",0)):note_kind.select(i);break
 	note_target.clear()
@@ -2260,7 +2261,7 @@ func edit_note(idx:int):
 	note_amount.value=float(a.get("amount",amount.value));note_phase.select(int(a.get("phase",phase.selected)));note_units.select(0 if a.has("amount") else unit.selected)
 	var d=row_for(note_target.get_selected_id()) if note_target.selected>=0 else {}
 	note_heat.set_pressed_no_signal(bool(a.get("heat",d.get("heat",false))))
-	note_temperature.value=float(a.get("temperature",d.get("target",25.)))
+	note_temperature.value=float(a.get("temperature",d.get("source_target",25.)))
 	var stir=float(a.get("stir",d.get("stir",0.)));note_stir.set_pressed_no_signal(stir>0.);note_stir_power.value=maxf(.05,stir if stir>0. else .6)
 	note_air.select(int(a.get("mode",0)));note_jet.set_pressed_no_signal(bool(a.get("enabled",true)))
 	update_note_options();note_dialog.popup_centered(Vector2i(320,365))
@@ -2269,7 +2270,6 @@ func default_note_caption(a:Dictionary)->String:
 		1:return ("Add "+str(a.get("material","substance"))).left(28)
 		2:return "Apply heat / stir"
 		3:return ["Admit air","Seal","Evacuate"][clampi(int(a.get("mode",0)),0,2)]
-		4:return "Play illustration"
 		8:return "Warm air on" if a.get("enabled",true) else "Warm air off"
 	return ""
 func note_validation_error(t:String):
@@ -2291,15 +2291,11 @@ func save_note():
 				if not experiment_number(a["amount"],.000001,20000.):note_validation_error("Amount must fit the supported mmol range");return
 			2:
 				a["heat"]=note_heat.button_pressed;a["temperature"]=note_temperature.value;a["stir"]=note_stir_power.value if note_stir.button_pressed else 0.
-				var d=row_for(a["target"]);var limit=float(d.get("temp_limit",95.))
-				if a["heat"] and a["temperature"]>limit:note_validation_error("This vessel supports up to %.0f C"%limit);return
+				if a["temperature"]==0.:a["heat"]=false
 			3:a["mode"]=note_air.selected
-	elif kind==4:
-		if not is_instance_valid(solid_storyboard):note_validation_error("Grain illustration is not available");return
-		a={"kind":4}
 	elif kind==8:
 		if not is_instance_valid(jet_foil):note_validation_error("Warm air source is not available");return
-		a={"kind":8,"enabled":note_jet.button_pressed}
+		a={"kind":8,"enabled":note_jet.button_pressed,"temperature":float(notes[note_edit].get("action",{}).get("temperature",200.))}
 
 	var caption=note_button_text.text.strip_edges()
 	var previous:Dictionary=notes[note_edit].get("action",{})
@@ -2472,30 +2468,11 @@ func preset_smoke():
 	print("SANDBOX_PRESETS ",ok," count=",presets.size())
 	get_tree().quit(0 if ok else 2)
 func solid_smoke():
+	# Legacy scenario compatibility only: illustration is no longer selectable.
 	set_process(false)
-	var idx=-1
-	for i in presets.size():
-		if presets[i].get("solid_storyboard",false):idx=i;break
-	var ok=idx>=0
-	if not ok:print("SANDBOX_SOLID false, missing preset");get_tree().quit(2);return
-	load_preset(idx)
-	ok=ok and is_instance_valid(solid_storyboard) and world.grain_storyboard_progress()==0.
-	ok=ok and world.create_solid_contact(6,3,2,8.,5.)
-	world.step_solid_contact(.1,.2)
-	var ledger:PackedFloat32Array=world.solid_contact_inventory()
-	ok=ok and ledger.size()==2 and absf(ledger[0]+ledger[1]-5.)<.00001
-	ok=ok and ledger[1]>0. and world.solid_contact_field().size()==36
-	ok=ok and solid_storyboard.pieces.size()==28 and notes.size()==1
-	run_note(0)
-	ok=ok and world.grain_storyboard_running()
-	world.advance_grain_storyboard(.5);solid_storyboard.show_progress(world.grain_storyboard_progress())
-	ok=ok and is_equal_approx(world.grain_storyboard_progress(),.5)
-	world.advance_grain_storyboard(.5);solid_storyboard.show_progress(world.grain_storyboard_progress())
-	ok=ok and world.grain_storyboard_progress()==1. and not world.grain_storyboard_running()
-	ok=ok and solid_storyboard.pieces[0].position.distance_to(solid_storyboard.centers[0])>.01
-	reset_lab()
-	ok=ok and world.grain_storyboard_progress()==0. and not notes[0]["done"]
-	print("SANDBOX_SOLID ",ok," grains=",solid_storyboard.pieces.size())
+	var old=empty_experiment_scene();old["story"]=true;old["notes"]=[{"pos":[0.,0.,2.],"text":"Retired illustration","button":"Play","action":{"kind":4},"done":false}]
+	var ok=restore_experiment_scene(old).is_empty() and not capture_experiment_scene()["story"] and notes.size()==1 and notes[0]["action"].is_empty()
+	print("SANDBOX_SOLID_RETIRED ",ok)
 	get_tree().quit(0 if ok else 2)
 func composition_smoke():
 	set_process(false)
@@ -2797,7 +2774,7 @@ func orbit_delta(delta:Vector2):
 	yaw-=delta.x*scale;pitch=clampf(pitch+delta.y*scale,.12,1.15);update_camera()
 func zoom_at(pos:Vector2,factor:float):
 	if not is_finite(factor) or factor<=0.:return
-	var anchor=plane_point(pos);zoom=clampf(zoom/factor,5.5,25.);update_camera()
+	var anchor=plane_point(pos);zoom=clampf(zoom/factor,5.5,32. if nodes.size()>=6 else 25.);update_camera()
 	var next=plane_point(pos)
 	if anchor.length()<100. and next.length()<100.:pivot+=anchor-next;update_camera()
 func pan_at(pos:Vector2,delta:Vector2):
@@ -3057,7 +3034,12 @@ func reset_view():
 	# vertical band; fit the apparatus and the front paper in that band.
 	var vp=get_viewport().get_visible_rect().size
 	if LabShell.compact_layout and vp.x>vp.y:zoom=16.5;
-	if is_instance_valid(jet_foil):
+	camera.keep_aspect=Camera3D.KEEP_HEIGHT
+	if nodes.size()>=6:
+		pivot=Vector3(0.,.6,0.);pitch=.74;zoom=21.5
+		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=27.4;pivot.x=1.3
+		elif LabShell.compact_layout:zoom=24.
+	elif is_instance_valid(jet_foil):
 		pivot=Vector3(-.5,1.27,.85);zoom=18.0 if LabShell.compact_layout else 15.8
 	update_camera()
 func touch_pair(g,aa:Vector2,bb:Vector2)->Dictionary:
@@ -3365,7 +3347,7 @@ func card_actions_smoke():
 	LabShell.inspect_target(self,target,pt,true)
 	var ok=LabShell.inspector_mode==1 and card.action_buttons.has("add") and card.action_buttons.has("air") and card.action_buttons.has("heat") and card.action_buttons.has("stir")
 	world.equipment(0,false,25.,0.,true);refresh_world(true);LabShell.refresh_card(self,target)
-	card.change_equipment_value("heat",.95);card.change_equipment_value("stir",.25)
+	card.change_equipment_value("heat",sqrt(86./200.));card.change_equipment_value("stir",.25)
 	card.action_buttons["heat"].pressed.emit();card.action_buttons["stir"].pressed.emit()
 	refresh_world(false);var control=row_for(0)
 	ok=ok and bool(control["heat"]) and float(control["target"])>80. and float(control["target"])<=95. and float(control["stir"])>.05 and float(control["stir"])<.2
@@ -3409,7 +3391,7 @@ func jet_smoke():
 	set_process(false)
 	var idx=-1
 	for i in presets.size():
-		if presets[i].get("jet_foil",false):idx=i;break
+		if presets[i].get("jet_foil",false) and not presets[i].get("showcase",false):idx=i;break
 	var ok=idx>=0
 	if ok:
 		load_preset(idx);ok=is_instance_valid(jet_foil)
@@ -3689,14 +3671,34 @@ func mobile_catalog_smoke():
 
 func startup_smoke():
 	set_process(false)
-	var ok=active_preset==5 and view_layer==5 and layer_rows[5].button_pressed and nodes.size()==3
-	ok=ok and bool(row_for(0).get("heat",true))==false and not notes[0].get("done",true)
+	var ok=active_preset==PRESETS.SHOWCASE and view_layer==5 and layer_rows[5].button_pressed and nodes.size()==6 and world.scenario_snapshot()["links"].size()==3
+	ok=ok and bool(row_for(0).get("heat",false)) and is_equal_approx(float(row_for(0)["target"]),70.) and is_instance_valid(jet_foil) and jet_foil.source_id==5 and bool(world.jet_snapshot()["on"]) and float(row_for(5)["source_target"])==200. and int(row_for(3)["closure"])==2 and not paused
 	var entry:Dictionary=scenario_ui.entries[preset_select.selected]
-	ok=ok and entry.get("type")=="preset" and int(entry.get("index",-1))==5
-	run_note(0)
-	for i in 80:world.step(.25)
+	ok=ok and entry.get("type")=="preset" and int(entry.get("index",-1))==PRESETS.SHOWCASE
+	for id in nodes:ok=ok and valid_position(nodes[id]["root"].position,int(row_for(id)["kind"]),id)
+	# Three graph components remain independent and atmospheric exchange is real.
+	for l in world.scenario_snapshot()["links"]:
+		ok=ok and ((int(l["a"])<3 and int(l["b"])<3) or (int(l["a"]) in [3,4] and int(l["b"]) in [3,4]))
+	run_note(2)
+	for i in 100:world.step(.25)
 	refresh_world(true);update_hose_motion(.2)
-	var transit:Array=world.transit_snapshots()
-	ok=ok and bool(row_for(0).get("heat",false)) and not transit.is_empty() and not transit[0].get("amounts",[]).is_empty()
-	print("SANDBOX_STARTUP ",ok," preset=",active_preset," layer=",view_layer," heater=",row_for(0).get("heat"))
+	var transit:Array=world.transit_snapshots();var j:Dictionary=world.jet_snapshot()
+	ok=ok and int(row_for(3)["closure"])==0 and bool(row_for(0)["heat"]) and not transit[0].get("amounts",[]).is_empty() and bool(j["on"]) and float(j["actual_flow"])>0. and float(j["foil"][40])>25.
+	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
+	ok=ok and restore_experiment_scene(payload).is_empty() and nodes.size()==6 and jet_foil.source_id==5 and bool(world.jet_snapshot()["on"]) and int(row_for(3)["closure"])==0
+	print("SANDBOX_STARTUP ",ok," preset=Showcase vessels=",nodes.size()," links=",world.scenario_snapshot()["links"].size()," foil=",j["foil"][40])
+	get_tree().quit(0 if ok else 2)
+
+func source_setting_smoke():
+	set_process(false);load_preset(1);var target={"kind":"vessel","id":0}
+	molecule_control(target,"heat",200.);refresh_world(true);molecule_control(target,"heat");refresh_world(true)
+	var d=row_for(0);var ok=bool(d["heat"]) and float(d["target"])==95. and float(d["source_target"])==200. and float(nodes[0]["heater"].setpoint)==200.
+	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
+	ok=ok and restore_experiment_scene(payload).is_empty() and float(row_for(0)["source_target"])==200. and float(row_for(0)["target"])==95.
+	molecule_control(target,"heat",0.);refresh_world(true)
+	ok=ok and not bool(row_for(0)["heat"]) and float(row_for(0)["source_target"])==0.
+	load_preset(PRESETS.SHOWCASE);ok=ok and float(row_for(5)["target"])==200.
+	world.closure(5,1);world.step(.1);refresh_world(true)
+	ok=ok and float(row_for(5)["target"])<=95. and float(row_for(5)["source_target"])==200. and not bool(world.jet_snapshot()["valid"])
+	print("SOURCE_SETTING_SMOKE ",ok," requested=200 medium=95 zero=off dry_air_gate=checked")
 	get_tree().quit(0 if ok else 2)

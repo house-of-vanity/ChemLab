@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.0-rc3
+
+- Fresh Lab Showcase combines three independently working stations on a shared bench at 1x: water distillation (70 C target), warm-air jet (200 C dry-air source target), and connected evacuated flasks with an Admit air action.
+- All hotplates expose a 0–200 C source setting; ordinary chemistry explicitly limits the modeled medium to its 95 C domain.
+- Notes explain each station and visualization modes; camera framing adapts to portrait/landscape.
+- Retired the qualitative metal-grain illustration; generic conservative material physics is unchanged. Legacy saves remain readable with the obsolete illustration action removed.
+
 ## v0.1.0-rc2
 
 - New responsive workbench, Parts and Chem catalogs with searchable species and metadata, exact surface picking and hover/selection outlines.

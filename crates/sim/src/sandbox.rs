@@ -357,7 +357,8 @@ impl Sandbox{
    let jet=jet_id==Some(saved.id);
    let compatible=saved.kind==VesselKind::Flask&&saved.closure==Closure::Open&&saved.inv.phase_total(Phase::Liquid)<1e-9&&saved.inv.phase_total(Phase::Solid)<1e-9&&saved.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"));
    if jet {jet_found=true;if saved.kind!=VesselKind::Flask{return Err("Invalid air-jet source");}}
-   let max_temp=if jet&&compatible{120.}else{95.};
+   let isolated=!state.links.iter().any(|l|l.a==saved.id||l.b==saved.id);
+   let max_temp=if jet&&compatible&&isolated{crate::jet_foil::SOURCE_TEMP}else{95.};
    if !saved.temperature.is_finite()||!(5. ..=120.).contains(&saved.temperature)||saved.slabs.iter().any(|t|!t.is_finite()||!(5. ..=120.).contains(t))||saved.heat_target.is_some_and(|t|!t.is_finite()||!(5. ..=max_temp).contains(&t))||!saved.stir.is_finite()||!(0. ..=1.).contains(&saved.stir){return Err("Invalid thermal or equipment settings");}
    let mut v=Vessel::new(saved.id,saved.kind);
    v.closure=saved.closure;v.inv=saved.inv;v.temperature=saved.temperature;v.heat_target=saved.heat_target;v.stir=saved.stir;v.chemistry=saved.chemistry;

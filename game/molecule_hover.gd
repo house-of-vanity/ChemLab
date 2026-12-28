@@ -91,7 +91,7 @@ func create_equipment_control(id:String):
 	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",4);equipment_rows.add_child(row);control_rows[id]=row
 	var b=make_action_button(id);b.toggle_mode=true;b.custom_minimum_size.x=58.;row.add_child(b);action_buttons[id]=b
 	var slider=HSlider.new();slider.min_value=0.;slider.max_value=1.;slider.step=.001;slider.focus_mode=Control.FOCUS_NONE;slider.custom_minimum_size=Vector2(56.,48. if touch_mode else 30.);slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;slider.mouse_force_pass_scroll_events=false;row.add_child(slider);sliders[id]=slider
-	var value=tip_label(row,11,Color("bdd9e4"));value.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;value.custom_minimum_size.x=48.;control_values[id]=value
+	var value=tip_label(row,11,Color("bdd9e4"));value.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;value.custom_minimum_size.x=74. if id=="heat" else 48.;control_values[id]=value
 	slider.drag_started.connect(func():active_sliders[id]=true)
 	slider.drag_ended.connect(func(_changed):active_sliders.erase(id))
 	slider.value_changed.connect(func(t):change_equipment_value(id,t))
@@ -105,7 +105,11 @@ func change_equipment_value(id:String,t:float):
 	control_values[id].text=control_caption(id,amount)
 	LabShell.invoke_inspector_value(id,amount)
 func control_caption(id:String,v:float)->String:
-	return "%.0f%sC"%[v,char(176)] if id=="heat" else "%.0f%%"%(v*100.)
+	if id=="heat":
+		if v<=0.:return "OFF"
+		var limit=float(control_specs.get(id,{}).get("effective_limit",200.))
+		return "%.0f→%.0f%sC"%[v,limit,char(176)] if v>limit else "%.0f%sC"%[v,char(176)]
+	return "%.0f%%"%(v*100.)
 func set_actions(actions:Array):
 	if action_grid==null:return
 	var needed={};var order=0;var control_order=0

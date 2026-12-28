@@ -45,7 +45,10 @@ fn corrupted_graphs_fail_validation() {
 fn dry_jet_configuration_keeps_its_bounded_setpoint() {
     let mut original=Sandbox::default();let id=original.add_vessel(VesselKind::Flask).unwrap();
     original.closure(id,Closure::Open);original.add(id,"Nitrogen",Phase::Gas,3.);
-    original.vessels.get_mut(&id).unwrap().heat_target=Some(110.);
+    original.vessels.get_mut(&id).unwrap().heat_target=Some(200.);
     let state=original.scenario_state();assert!(Sandbox::from_scenario(state.clone(),None).is_err());
-    assert_eq!(Sandbox::from_scenario(state,Some(id)).unwrap().vessels[&id].heat_target,Some(110.));
+    assert_eq!(Sandbox::from_scenario(state.clone(),Some(id)).unwrap().vessels[&id].heat_target,Some(200.));
+    let mut sealed=state.clone();sealed.vessels[0].closure=Closure::Sealed;assert!(Sandbox::from_scenario(sealed,Some(id)).is_err());
+    let mut wet=state.clone();wet.vessels[0].inv.species.insert("Water".into(),[1.,0.,0.]);assert!(Sandbox::from_scenario(wet,Some(id)).is_err());
+    let b=original.add_vessel(VesselKind::Flask).unwrap();assert!(original.connect(id,1,b,0));assert!(Sandbox::from_scenario(original.scenario_state(),Some(id)).is_err());
 }

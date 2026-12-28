@@ -19,7 +19,7 @@ var radius=.92
 var heat_on=false
 var stir_on=false
 var setpoint=25.
-var temp_max=95.
+var temp_max=200.
 var stir_setting=.60
 var surface_plate:MeshInstance3D
 var heat_button:MeshInstance3D
@@ -136,11 +136,11 @@ func slider_value(kind:int,camera:Camera3D,screen:Vector2)->float:
 	var p=ray_point(camera,screen)
 	if not is_finite(p.x):return setpoint if kind==TEMP_SLIDER else stir_setting
 	var t=clampf((p.x-(88. if kind==TEMP_SLIDER else 264.))/82.,0.,1.)
-	return roundf(5.+(temp_max-5.)*t) if kind==TEMP_SLIDER else maxf(.05,snappedf(t,.05))
+	return roundf(temp_max*t) if kind==TEMP_SLIDER else maxf(.05,snappedf(t,.05))
 func sync_state(heat:bool,target:float,stir:float):
 	var old=[heat_on,stir_on,setpoint,stir_setting]
 	heat_on=heat;stir_on=stir>0.
-	setpoint=clampf(target if heat_on else setpoint,5.,temp_max)
+	setpoint=clampf(target,0.,temp_max)
 	if stir_on:stir_setting=clampf(stir,.05,1.)
 	if old!=[heat_on,stir_on,setpoint,stir_setting]:update_visuals()
 func update_visuals():
@@ -149,7 +149,7 @@ func update_visuals():
 	stir_button.position.y=FACE_Y+(.027 if stir_on else .044)
 	heat_light.emission_energy_multiplier=.7 if heat_on else 0.
 	stir_light.emission_energy_multiplier=.7 if stir_on else 0.
-	heat_knob.position=pixel_to_local(Vector2(88.+82.*(setpoint-5.)/(temp_max-5.),103.),.042)
+	heat_knob.position=pixel_to_local(Vector2(88.+82.*setpoint/temp_max,103.),.042)
 	stir_knob.position=pixel_to_local(Vector2(264.+82.*stir_setting,103.),.042)
 	artwork.value=int(roundf(setpoint));artwork.active=heat_on;artwork.stirring=stir_on;artwork.queue_redraw()
 	display.render_target_update_mode=SubViewport.UPDATE_ONCE

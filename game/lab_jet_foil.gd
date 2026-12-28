@@ -30,6 +30,7 @@ var hose:MeshInstance3D
 var sleeve:MeshInstance3D
 var source_vessel:Dictionary
 var source_id:int
+var station_origin=Vector3.ZERO
 var inlet:Vector3
 var outlet:Vector3
 var animation=0.
@@ -60,7 +61,8 @@ func setup(world,id:int,vessel:Dictionary):
 	source_id=id;source_vessel=vessel;world.jet_enable(id)
 	inlet=vessel["port_mounts"][0].world_transform(vessel["root"]).origin
 	outlet=vessel["port_mounts"][1].world_transform(vessel["root"]).origin
-	source=Node3D.new();source.position=Vector3(-3.1,0.,0.);add_child(source)
+	station_origin=vessel["root"].position
+	source=Node3D.new();source.position=station_origin+Vector3(-3.1,0.,0.);add_child(source)
 	var dark=metal(Color("344454"));var steel=metal(Color("8e9ba1"));var paper=metal(Color("e3d4a9"),.9);paper.metallic=0.
 	box(source,Vector3(1.65,.45,1.35),Vector3(0,.25,0),dark)
 	box(source,Vector3(1.5,.018,.8),Vector3(0,.486,.25),paper)
@@ -120,7 +122,7 @@ func begin_drag(camera:Camera3D,point:Vector2):
 func move_to(world,camera:Camera3D,point:Vector2):
 	var p=point_on_height(camera,point,plate.global_position.y)+drag_offset
 	if not p.is_finite():return
-	plate.position.x=clampf(p.x,-4.,4.);plate.position.z=clampf(p.z,-3.,3.)
+	plate.position.x=clampf(p.x,maxf(-7.5,station_origin.x-4.),minf(7.5,station_origin.x+4.));plate.position.z=clampf(p.z,maxf(-4.0,station_origin.z-3.),minf(4.0,station_origin.z+3.))
 	sync_geometry(world)
 func change_power(world,camera:Camera3D,point:Vector2):
 	var p=source.to_local(point_on_height(camera,point,.57))
@@ -150,14 +152,15 @@ static func gradient(t:float)->Color:
 	if t<25.:return Color(.08,.2,.88).lerp(Color(.20,.70,.90),clampf((t-5.)/20.,0.,1.))
 	if t<50.:return Color(.20,.70,.90).lerp(Color(.98,.85,.18),clampf((t-25.)/25.,0.,1.))
 	if t<80.:return Color(.98,.85,.18).lerp(Color(.93,.13,.06),clampf((t-50.)/30.,0.,1.))
-	return Color(.93,.13,.06).lerp(Color(.88,.16,.80),clampf((t-80.)/40.,0.,1.))
+	if t<120.:return Color(.93,.13,.06).lerp(Color(.88,.16,.80),clampf((t-80.)/40.,0.,1.))
+	return Color(.88,.16,.80).lerp(Color(1.,.86,.95),clampf((t-120.)/80.,0.,1.))
 func refresh(world,layer:int):
 	snapshot=world.jet_snapshot()
 	if snapshot.is_empty():return
 	pump_on=bool(snapshot["on"]);pump_dir=float(snapshot["direction"]);pump_power=float(snapshot["power"])
 	var temps:PackedFloat32Array=snapshot["foil"];var gas:PackedFloat32Array=snapshot["gas"]
 	switch_mat.albedo_color=Color("5bbf72") if pump_on else Color("944643")
-	source_read.text="PUMP %s | %s %d%%\nOutlet %.1f°C"%["ON" if pump_on else "OFF","BLOW" if pump_dir>0. else "SUCTION",roundi(pump_power*100.),snapshot["outlet_c"]]
+	source_read.text="PUMP %s | %s %d%%\nWall %.1f°C · outlet %.1f°C"%["ON" if pump_on else "OFF","BLOW" if pump_dir>0. else "SUCTION",roundi(pump_power*100.),snapshot["wall_c"],snapshot["outlet_c"]]
 	if not bool(snapshot["valid"]):source_read.text+="\nOnly open empty air flask"
 	read.text="Thin steel foil | center %.1f°C"%temps[40]
 	if layer in [3,7]:
@@ -176,7 +179,7 @@ func refresh(world,layer:int):
 			var im=Image.create(5,5,false,Image.FORMAT_RGBA8)
 			for y in 5:
 				for x in 5:
-					var f=clampf((gas[x+5*(y+5*z)]-25.)/95.,0.,1.)
+					var f=clampf((gas[x+5*(y+5*z)]-25.)/175.,0.,1.)
 					im.set_pixel(x,y,Color(f,0.,0.,1.))
 			slices.append(im)
 		if gas_tex==null:gas_tex=ImageTexture3D.new();gas_tex.create(Image.FORMAT_RGBA8,5,5,5,false,slices)

@@ -6,7 +6,7 @@ pub const P:usize=9;
 pub const SIDE:f64=0.10;
 pub const FOIL_SIDE:f64=0.072;
 pub const AMBIENT:f64=25.;
-pub const SOURCE_TEMP:f64=120.;
+pub const SOURCE_TEMP:f64=200.;
 pub const FLOW_M3_S:f64=0.000020; // prescribed low-pressure educational source
 const DX:f64=SIDE/N as f64;
 const CELL_VOL:f64=DX*DX*DX;
@@ -75,7 +75,8 @@ impl JetFoil{
   // Wall heat is paid for by a bounded electric regulator; gas gains
   // precisely the sensible energy that the finite wall loses.
   if let Some(target)=self.heater_target{
-   let desired=((target.clamp(AMBIENT,SOURCE_TEMP)-self.wall_c())*1.1).clamp(0.,80.);
+   let target=target.clamp(AMBIENT,SOURCE_TEMP);
+   let desired=((target-self.wall_c())*1.1).clamp(0.,80.);
    let q=(desired*dt).min(((target-AMBIENT)*WALL_CAP-self.wall_j).max(0.));
    self.wall_j+=q;self.input_j+=q;
   }
@@ -149,6 +150,12 @@ mod tests{
  fn run(m:&mut JetFoil,dt:f64,seconds:f64){for _ in 0..(seconds/dt).round() as usize{m.step(dt);}}
  #[test]fn idle_is_ambient(){let mut m=JetFoil::default();run(&mut m,0.1,10.);assert_eq!(m.stored_j(),0.);assert_eq!(m.input_j,0.);}
  #[test]fn heat_then_cool_and_conserve(){let mut m=JetFoil::default();m.source_on=true;m.heater_target=Some(110.);run(&mut m,0.1,15.);let t=m.temperatures();assert!(t[40]>t[0]+0.1,"{t:?}");assert!(t[40]>AMBIENT+1.);assert!(t[39]>AMBIENT);assert!(t.iter().all(|&x|x>=AMBIENT&&x<=SOURCE_TEMP));assert!(m.balance_j().abs()<1e-8);let previous=m.foil.iter().sum::<f64>();m.source_on=false;m.heater_target=None;run(&mut m,0.1,100.);assert!(m.foil.iter().sum::<f64>()<previous);assert!(m.balance_j().abs()<1e-8);}
+ #[test]fn high_target_is_bounded_conservative_and_has_gradient(){
+  let mut m=JetFoil::default();m.source_on=true;m.heater_target=Some(200.);run(&mut m,0.1,100.);
+  let t=m.temperatures();assert!(m.wall_c()>120.&&m.wall_c()<=SOURCE_TEMP);assert!(m.outlet_c<m.wall_c()&&m.outlet_c>AMBIENT);
+  assert!(t[40]>t[0]+1.&&t[40]>AMBIENT);assert!(t.iter().chain(m.gas_temperatures().iter()).all(|&x|x>=AMBIENT&&x<=SOURCE_TEMP+1e-6));
+  assert!(m.balance_j().abs()<1e-7);assert!(m.input_j<=8000.+1e-8);
+ }
  #[test]fn move_outside_and_return(){let mut m=JetFoil::default();m.source_on=true;m.heater_target=Some(110.);m.move_plate(0.2,0.07,0.);run(&mut m,0.1,15.);assert_eq!(m.into_foil_j,0.);assert!(m.gas.iter().sum::<f64>()>0.);m.move_plate(0.,0.07,0.);run(&mut m,0.1,10.);assert!(m.into_foil_j>0.);assert!(m.balance_j().abs()<1e-8);}
  #[test]fn timestep_refinement_and_source_budget(){let mut a=JetFoil::default();a.source_on=true;a.heater_target=Some(110.);let mut b=a.clone();run(&mut a,0.1,15.);run(&mut b,0.01,15.);assert!((a.temperatures()[40]-b.temperatures()[40]).abs()<0.2);assert!(a.input_j<=15.*80.+1e-8);assert!(a.jet_input_j<a.input_j);assert!(a.foil.iter().sum::<f64>()<a.input_j);}
  #[test]fn pump_and_heater_are_both_required_and_suction_is_not_upward(){
