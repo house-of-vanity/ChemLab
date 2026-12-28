@@ -57,3 +57,13 @@ static func validate(mounts:Array[Mount])->bool:
 		for j in range(i+1,mounts.size()):
 			if mounts[i].origin.distance_to(mounts[j].origin)<=mounts[i].radius+mounts[j].radius:return false
 	return true
+
+# Column gas ports open into the bottom and top stages. Both liquid nozzles
+# attach to the elevated bottom receiver; port 3 is the gravity/reflux drain.
+static func column_mounts()->Array[Mount]:
+	var out:Array[Mount]=[]
+	out.append(Mount.new(Vector3(-.42,1.30,0),Vector3(-.66,1.30,0),Vector3.LEFT,.085))
+	out.append(Mount.new(Vector3(.42,3.8,0),Vector3(.66,3.8,0),Vector3.RIGHT,.085))
+	out.append(Mount.new(Vector3(.25,1.05,0),Vector3(.46,1.05,0),Vector3.RIGHT,HOSE_RADIUS))
+	out.append(Mount.new(Vector3(-.25,1.05,0),Vector3(-.47,.96,0),Vector3(-.22,-.09,0),HOSE_RADIUS))
+	return out

@@ -113,8 +113,8 @@ static func geometry(world,n:Dictionary,index:int,a:Dictionary,pa:int,b:Dictiona
 	var length=0.
 	for i in range(1,pts.size()):length+=pts[i].distance_to(pts[i-1])
 	var head=pts[0].y-pts[-1].y;var ok=true
-	var forward=int(a["kind"])==4 and pa==3
-	var reverse=int(b["kind"])==4 and pb==3
+	var forward=int(a["kind"]) in [4,5] and pa==3
+	var reverse=int(b["kind"]) in [4,5] and pb==3
 	if forward or reverse:
 		# Unprimed drain: no siphon assumption, no rising trap. Traverse in flow direction.
 		var low=pts[0].y if forward else pts[-1].y

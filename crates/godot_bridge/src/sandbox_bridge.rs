@@ -109,7 +109,7 @@ impl SandboxWorld{
  #[func]fn surface_wall(&self,id:i32)->PackedFloat32Array{if self.jet_id==Some(id as u32)&&self.jet_source_valid(){if let Some(j)=self.jet.as_ref(){return PackedFloat32Array::from([j.wall_c() as f32;8].as_slice());}}let p:Vec<_>=self.world.surface.wall(id as u32).into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
  #[func]fn surface_plate(&self,id:i32)->f64{if self.jet_id==Some(id as u32)&&self.jet_source_valid(){if let Some(j)=self.jet.as_ref(){return j.wall_c();}}self.world.surface.plate(id as u32)}
  #[func]fn surface_hose(&self,i:i32)->PackedFloat32Array{let a=self.world.links.get(i as usize).map(|l|self.world.surface.hose((l.a,l.port_a,l.b,l.port_b))).unwrap_or([25.;8]);let p:Vec<_>=a.into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
- #[func]fn gravity_drain_state(&self,i:i32)->i32{let Some(l)=self.world.links.get(i as usize)else{return 0;};if l.gas()||l.pump_ml_s!=0.{return 0;}let sign=if self.world.vessels[&l.a].kind==VesselKind::Condenser&&l.port_a==3{1.}else if self.world.vessels[&l.b].kind==VesselKind::Condenser&&l.port_b==3{-1.}else{return 0;};if l.drain_route_ok&&l.drain_head_m*sign>0.{1}else{-1}}
+ #[func]fn gravity_drain_state(&self,i:i32)->i32{let Some(l)=self.world.links.get(i as usize)else{return 0;};if l.gas()||l.pump_ml_s!=0.{return 0;}let sign=if self.world.vessels[&l.a].kind.cooled()&&l.port_a==3{1.}else if self.world.vessels[&l.b].kind.cooled()&&l.port_b==3{-1.}else{return 0;};if l.drain_route_ok&&l.drain_head_m*sign>0.{1}else{-1}}
  // Generic normalized passive tracer; intentionally not a strength / material-damage model.
  #[func]fn create_solid_contact(&mut self,nx:i32,ny:i32,nz:i32,capacity:f64,tracer:f64)->bool{
  let Some(grid)=SolidContactGrid::new([nx as usize,ny as usize,nz as usize],capacity,tracer)else{return false;};
@@ -171,7 +171,7 @@ impl SandboxWorld{
  let summary=if v.closure==Closure::Open{format!("Room air reference | net {}",rate_text(v.ambient_flow_mmol_s))}else{"Closed vent | remaining excess disperses".into()};
  out.push(&rows.sample(&format!("Vent {} / ambient",v.id+1),"mmol/s",&summary,"vent",v.id as i32));
  }
- if v.kind==VesselKind::Condenser{
+ if v.kind.cooled(){
  let mut rows=FlowRows::default();
  for l in &self.world.links{
  if l.a==v.id{directional_rates(&mut rows,&l.last_species,"OUT","IN");}
@@ -222,6 +222,12 @@ impl SandboxWorld{
  let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));
  d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{95.});d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
  d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("source_target",self.source_settings.get(&v.id).copied().unwrap_or(v.heat_target.unwrap_or(25.)));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("nearfield_active",v.nearfield.active());d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
+ if v.kind==VesselKind::Column{
+  let bands:Vec<_>=v.thermal.temperatures.into_iter().map(|t|t as f32).collect();
+  d.set("column_bands",&PackedFloat32Array::from(bands.as_slice()));
+  let bottom=self.world.links.iter().filter(|l|l.gas()&&l.open).map(|l|if l.a==v.id&&l.port_a==0{-l.last_gas_mmol_s}else if l.b==v.id&&l.port_b==0{l.last_gas_mmol_s}else{0.}).sum::<f64>();
+  d.set("column_bottom_flow",bottom);
+ }
  let mut names=PackedStringArray::new();let mut keys=PackedStringArray::new();let mut amounts=PackedFloat32Array::new();let mut phases=PackedInt32Array::new();
  for (s,a) in &v.inv.species{for (i,&q) in a.iter().enumerate(){if q>1e-9{
  names.push(&format!("{} ({})",s,["l/aq","s","g"][i]));keys.push(s.as_str());amounts.push(q as f32);phases.push(i as i32);

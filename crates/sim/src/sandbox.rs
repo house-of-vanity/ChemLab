@@ -13,11 +13,12 @@ pub const AIR:[&str;4]=["Oxygen","Nitrogen","Argon","Carbon dioxide"];
 pub enum Phase {Liquid=0,Solid=1,Gas=2}
 impl Phase {pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Liquid),1=>Some(Self::Solid),2=>Some(Self::Gas),_=>None}}}
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
-pub enum VesselKind {Beaker,Flask,Tube,Receiver,Condenser}
+pub enum VesselKind {Beaker,Flask,Tube,Receiver,Condenser,Column}
 impl VesselKind {
- pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),4=>Some(Self::Condenser),_=>None}}
- pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.,Self::Condenser=>80.}}
- pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver",Self::Condenser=>"Condenser"}}
+ pub fn cooled(self)->bool{matches!(self,Self::Condenser|Self::Column)}
+ pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),4=>Some(Self::Condenser),5=>Some(Self::Column),_=>None}}
+ pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.,Self::Condenser=>80.,Self::Column=>110.}}
+ pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver",Self::Condenser=>"Condenser",Self::Column=>"Staged column"}}
 }
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Closure{Open,Sealed,Vacuum}
@@ -139,7 +140,7 @@ pub struct Vessel{
 }
 impl Vessel{
  fn new(id:u32,kind:VesselKind)->Self{
- let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),temperature:25.,thermal:Default::default(),heat_target:if kind==VesselKind::Condenser{Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,ambient_species:BTreeMap::new(),nearfield:Default::default()};
+ let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,ambient_species:BTreeMap::new(),nearfield:Default::default()};
  v
  }
  pub fn volume(&self)->f64{
@@ -163,7 +164,7 @@ impl Vessel{
  /// Reduced surface-transfer geometry, in square metres.
  /// Approximate vessel radii; no calibrated hydrodynamic mass transfer.
  fn air_liquid_area(&self)->f64 {
- let r:f64=match self.kind{VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,VesselKind::Condenser=>0.015};
+ let r:f64=match self.kind{VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,VesselKind::Condenser=>0.015,VesselKind::Column=>0.025};
  let mut area=std::f64::consts::PI*r*r;
  if self.kind==VesselKind::Flask{
  let f=(self.liquid_ml()/self.kind.capacity()).clamp(0.,1.);let mut lo=0.;let mut hi=2.;
@@ -182,8 +183,9 @@ impl Vessel{
  (0.00105*self.air_liquid_area()/volume*thermal*(1.+3.*mixing)).clamp(0.005,0.4)
  }
  pub fn crystal_mass_g(&self)->f64{self.inv.get("Sodium chloride",Phase::Solid)*0.05844277}
- fn vapor_pressure(&self)->f64{
- let t=self.temperature+273.15;let c=MIX_CONSTANTS;let tau=1.-t/c[21];
+ fn vapor_pressure(&self)->f64{Self::water_vapor_pressure(self.temperature)}
+ fn water_vapor_pressure(temperature:f64)->f64{
+ let t=temperature+273.15;let c=MIX_CONSTANTS;let tau=1.-t/c[21];
  c[22]*(c[21]/t*(c[23]*tau+c[24]*tau.powf(1.5)+c[25]*tau.powi(3)+c[26]*tau.powf(3.5)+c[27]*tau.powi(4)+c[28]*tau.powf(7.5))).exp()
  }
  fn update_ph(&mut self){
@@ -206,10 +208,16 @@ impl Vessel{
  }
  result
  }
+ fn resize_thermal(&mut self,volume:f64,temperature:f64){
+  if self.kind==VesselKind::Column{self.thermal.volume_ml=volume;}else{self.thermal.resize(volume,temperature);}
+ }
  fn advance(&mut self,dt:f64){
  let liquid=self.liquid_ml();
- self.thermal.resize(liquid,self.temperature);
- if self.kind==VesselKind::Condenser||liquid<0.05{
+ self.resize_thermal(liquid,self.temperature);
+ if self.kind==VesselKind::Column{
+  // The graph supplies a stage-resolved thermal boundary before this step.
+  self.temperature=self.thermal.mean();
+ }else if self.kind==VesselKind::Condenser||liquid<0.05{
   // Existing lumped thermostat for the cooled gas tube or empty glass.
   if let Some(t)=self.heat_target{self.temperature+=(t-self.temperature)*(-(-dt/5.).exp_m1());}
   self.thermal.temperatures=[self.temperature;crate::sandbox_thermal::N];
@@ -326,9 +334,12 @@ impl Vessel{
  // Surface absorption enters the top cells, not every cell at once.
  self.field.sync(&self.inv,true);
  // Reduced equilibrium vapor exchange, finite water; heat is external reservoir.
- let total=self.inv.total("Water");let cap=self.vapor_pressure()*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15));
+ let total=self.inv.total("Water");let cap=if self.kind==VesselKind::Column{
+   crate::stage_column::saturation_capacity(self.thermal.temperatures,self.headspace(),Self::water_vapor_pressure)
+ }else{self.vapor_pressure()*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))};
  let d=(total.min(cap)-self.inv.get("Water",Phase::Gas))*(-(-dt/2.).exp_m1());
  self.condensing_mmol_s=-d/dt;
+ if self.kind==VesselKind::Column{self.notice="Staged water condenser; external thermal boundary; no multivolatile VLE or tray hydrodynamics".into();}
  if d>0.{self.inv.shift("Water",Phase::Liquid,Phase::Gas,d);}else{self.inv.shift("Water",Phase::Gas,Phase::Liquid,-d);}
  if self.chemistry{
  let names=["Acetic acid","Ethanol","Ethyl acetate","Water"];
@@ -350,7 +361,7 @@ impl Vessel{
  if self.chemistry{self.grignard(dt);}
  self.field.sync(&self.inv,false);
  self.field.advance(self.volume(),dt,self.motion.swirl.max(self.motion.turnover));
- self.thermal.resize(self.liquid_ml(),self.temperature);
+ self.resize_thermal(self.liquid_ml(),self.temperature);
  self.update_ph();
  }
  /// Transferable symbolic reaction graph. No operating parameters or kinetics;
@@ -429,7 +440,7 @@ impl Sandbox{
    let mut v=Vessel::new(saved.id,saved.kind);
    v.closure=saved.closure;v.inv=saved.inv;v.temperature=saved.temperature;v.heat_target=saved.heat_target;v.stir=saved.stir;v.chemistry=saved.chemistry;
    if !v.volume().is_finite()||v.volume()< -0.001||v.volume()>v.kind.capacity()*0.92||!v.gas_pressure().is_finite()||v.gas_pressure()>1e5{return Err("Invalid vessel inventory volume or pressure");}
-   v.thermal.resize(v.liquid_ml(),v.temperature);v.thermal.temperatures=saved.slabs;
+   v.resize_thermal(v.liquid_ml(),v.temperature);v.thermal.temperatures=saved.slabs;
    v.field.initialize_uniform(&v.inv);v.salt.sync(v.crystal_mass_g()/1000.,0.);v.update_ph();
    for(s,a)in &v.inv.species{*result.boundary.entry(s.clone()).or_default()-=a.iter().sum::<f64>();}
    result.next_id=result.next_id.max(v.id+1);result.vessels.insert(v.id,v);
@@ -464,7 +475,7 @@ impl Sandbox{
  }
  if accepted<=0.{return 0.;}
  v.inv.add(s,p,accepted);
- if p==Phase::Liquid{v.thermal.resize(v.liquid_ml(),v.temperature);}
+ if p==Phase::Liquid{v.resize_thermal(v.liquid_ml(),v.temperature);}
  if p==Phase::Liquid{v.field.sync(&v.inv,true);if let Some(f)=factor{v.motion.turnover=v.motion.turnover.max(0.45*(accepted*f/v.liquid_ml().max(1e-12)).clamp(0.,1.).sqrt());}}
  if s=="Sodium chloride"&&p==Phase::Solid{v.salt.add_solid(accepted*0.00005844277);}
  *self.boundary.entry(s.into()).or_default()-=accepted;
@@ -473,7 +484,7 @@ impl Sandbox{
  pub fn take(&mut self,id:u32,s:&str,p:Phase,n:f64)->f64{
  if !n.is_finite()||n<=0.{return 0.;}
  let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
- let q=n.min(v.inv.get(s,p));v.inv.add(s,p,-q);v.thermal.resize(v.liquid_ml(),v.temperature);v.field.sync(&v.inv,false);
+ let q=n.min(v.inv.get(s,p));v.inv.add(s,p,-q);v.resize_thermal(v.liquid_ml(),v.temperature);v.field.sync(&v.inv,false);
  if s=="Sodium chloride"&&p==Phase::Solid{v.salt.sync(v.crystal_mass_g()/1000.,0.);}
  *self.boundary.entry(s.into()).or_default()+=q;v.update_ph();q
  }
@@ -536,8 +547,8 @@ impl Sandbox{
  let gas_moves:Vec<_>=if sweep{let frac=(n/src.headspace()).min(1.);src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*frac)).collect()}else{Vec::new()};
  for (s,q) in gas_moves{self.vessels.get_mut(&a).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&b).unwrap().inv.add(&s,Phase::Gas,q);}
  for(s,q)in items{self.vessels.get_mut(&a).unwrap().inv.add(&s,Phase::Liquid,-q);self.vessels.get_mut(&b).unwrap().inv.add(&s,Phase::Liquid,q);}
- let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.thermal.resize(dst_liquid,dst.temperature);dst.thermal.resize(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
- let src=self.vessels.get_mut(&a).unwrap();src.thermal.resize(src.liquid_ml(),src.temperature);src.field.sync(&src.inv,false);src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
+ let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.resize_thermal(dst_liquid,dst.temperature);dst.resize_thermal(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
+ let src=self.vessels.get_mut(&a).unwrap();src.resize_thermal(src.liquid_ml(),src.temperature);src.field.sync(&src.inv,false);src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
  }
  fn advance_surface(&mut self,dt:f64){
   let mut incoming:BTreeMap<u32,(f64,f64,bool)>=BTreeMap::new();
@@ -556,13 +567,25 @@ impl Sandbox{
    }
   }
   for v in self.vessels.values(){
-   if v.kind==VesselKind::Condenser{let (rate,heat,left)=incoming.get(&v.id).copied().unwrap_or((0.,0.,true)); self.surface.update_condenser(v.id,if rate>0.{heat/rate}else{crate::surface_thermal::ROOM_C},rate,left,v.heat_target,dt);}
+   if v.kind==VesselKind::Column{self.surface.walls.insert(v.id,crate::surface_thermal::wall_step(self.surface.wall(v.id),v.thermal.temperatures,[false;8],v.gas_pressure()>0.1,dt));}
+   else if v.kind==VesselKind::Condenser{let (rate,heat,left)=incoming.get(&v.id).copied().unwrap_or((0.,0.,true)); self.surface.update_condenser(v.id,if rate>0.{heat/rate}else{crate::surface_thermal::ROOM_C},rate,left,v.heat_target,dt);}
    else{let gas_temp=incoming.get(&v.id).filter(|x|x.0>1e-8).map_or(v.temperature,|x|x.1/x.0);self.surface.update_wall(v.id,v.thermal.temperatures,v.liquid_ml()/v.kind.capacity(),gas_temp,v.gas_pressure()>0.1,v.heat_target,dt);}
   }
  }
  pub fn step(&mut self,dt:f64){
  if !dt.is_finite()||dt<=0.{return;}let dt=dt.min(2.);
- for v in self.vessels.values_mut(){v.advance(dt);}
+ // Advect the measured prior gas traffic into a small temperature-stage
+ // boundary; no injected stream or independent inventory is manufactured.
+ let mut incoming:BTreeMap<u32,(f64,f64)>=BTreeMap::new();
+ for l in &self.links{if l.open && l.gas() && l.last_gas_mmol_s.abs()>1e-10{
+  let (from,to)=if l.last_gas_mmol_s>0.{(l.a,l.b)}else{(l.b,l.a)};
+  if self.vessels[&to].kind==VesselKind::Column{let rate=l.last_gas_mmol_s.abs();let e=incoming.entry(to).or_default();e.0+=rate;e.1+=rate*self.vessels[&from].temperature;}
+ }}
+ for v in self.vessels.values_mut(){if v.kind==VesselKind::Column{
+  let (q,t)=incoming.get(&v.id).copied().unwrap_or_default();
+  let sink=v.heat_target.unwrap_or(25.);
+  v.thermal.temperatures=crate::stage_column::advance_temperatures(v.thermal.temperatures,if q>0.{t/q}else{sink},q,sink,dt);
+ }v.advance(dt);}
  for (i,l) in self.links.clone().into_iter().enumerate(){
  self.links[i].last_gas_mmol_s=0.;self.links[i].last_liquid_ml_s=0.;self.links[i].last_species.clear();
  if !l.open{continue;}
@@ -587,8 +610,8 @@ impl Sandbox{
  }else{
  let moved=if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,l.pump_ml_s*dt)}
  else if l.pump_ml_s<0.{-self.transfer_liquid(l.b,l.a,-l.pump_ml_s*dt)}
- else if self.vessels[&l.a].kind==VesselKind::Condenser&&l.port_a==3{self.transfer_liquid_inner(l.a,l.b,crate::surface_thermal::gravity_rate_ml_s(l.drain_head_m,l.drain_route_ok)*dt,true)}
- else if self.vessels[&l.b].kind==VesselKind::Condenser&&l.port_b==3{-self.transfer_liquid_inner(l.b,l.a,crate::surface_thermal::gravity_rate_ml_s(-l.drain_head_m,l.drain_route_ok)*dt,true)}
+ else if self.vessels[&l.a].kind.cooled()&&l.port_a==3{self.transfer_liquid_inner(l.a,l.b,crate::surface_thermal::gravity_rate_ml_s(l.drain_head_m,l.drain_route_ok)*dt,true)}
+ else if self.vessels[&l.b].kind.cooled()&&l.port_b==3{-self.transfer_liquid_inner(l.b,l.a,crate::surface_thermal::gravity_rate_ml_s(-l.drain_head_m,l.drain_route_ok)*dt,true)}
  else{0.};
  self.links[i].last_liquid_ml_s=moved/dt;
  }

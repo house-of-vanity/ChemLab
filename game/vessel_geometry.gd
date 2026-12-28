@@ -18,6 +18,8 @@ static func shape(kind:int,r:float,h:float,inner:bool)->PackedVector2Array:
 			p.append(Vector2(y,R*sqrt(maxf(0.,1.-q*q))))
 		p.append(Vector2(shoulder+.035,R*.32))
 		p.append(Vector2(top,R*.32))
+	elif kind==5:
+		p.append(Vector2(.91,.27-shrink));p.append(Vector2(1.15,R));p.append(Vector2(top,R))
 	elif kind==4:
 		p.append(Vector2(.20,.095));p.append(Vector2(1.10,.095))
 	elif kind==2:
