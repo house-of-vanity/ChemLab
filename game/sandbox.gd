@@ -11,6 +11,8 @@ const NUMBER_FIELD=preload("res://lab_number_field.gd")
 const GESTURES=preload("res://lab_gestures.gd")
 const CAT=preload("res://molecule_catalog.gd")
 const FLOW_INSPECT=preload("res://molecule_flow.gd")
+const HISTORY=preload("res://lab_history.gd")
+var lab_history=HISTORY.new()
 const THROUGHPUT=preload("res://lab_throughput.gd")
 var throughput_overlay
 const PRESETS=preload("res://sandbox_presets.gd")
@@ -325,6 +327,7 @@ func _ready():
 	elif "--sandbox-shape-smoke" in args:shape_smoke.call_deferred()
 	elif "--sandbox-condenser-preview" in args:condenser_preview.call_deferred()
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
+	elif "--sandbox-history-smoke" in args:history_smoke.call_deferred()
 	elif "--sandbox-touch-hold-smoke" in args:touch_hold_smoke.call_deferred()
 	elif "--sandbox-group-outline-smoke" in args:group_outline_smoke.call_deferred()
 	elif "--sandbox-stopper-smoke" in args:stopper_smoke.call_deferred()
@@ -1704,6 +1707,7 @@ func refresh_world(rebuild=false):
 			n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
 	refresh_selection(rebuild)
 	if rebuild:refresh_links()
+	sample_lab_history(rebuild)
 	refresh_throughput(rebuild)
 	for key in hose_nodes:
 		var hose=hose_nodes[key];SURFACE.apply_hose(hose,world,int(hose["idx"]),link_layer(key)==SURFACE.LAYER)
@@ -2027,6 +2031,55 @@ func transit_views()->Array:
 			if valves[idx]==0 or links[i+1]<2.:continue
 			if (a==int(j["source"]) and b==int(j["target"])) or (b==int(j["source"]) and a==int(j["target"])):merge_manual_flux(result[idx],j,a,b);break
 	return result
+func sample_lab_history(force:bool=false):
+	if not lab_history.begin(float(world.time()),Time.get_ticks_msec(),force):return
+	var active={};var views=transit_views();var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves();var net:PackedFloat32Array=world.link_flows()
+	# Index once, then accumulate each accepted link at its two endpoints.
+	# No vessel x link matrix, no per-cell diagnostic reads.
+	var index={};var boundary={};var complete={}
+	for sample in views:index[str(sample.get("probe_kind",""))+"/"+str(sample.get("probe_id",-1))]=sample
+	for row in rows:
+		var id=int(row["id"]);var group="v/"+str(id);active[group]=true
+		lab_history.record(group,HISTORY.inventory(row),true)
+		boundary[id]=[];complete[id]=true
+		var vent=vent_flow(views,id,"Vent exchange")
+		boundary[id].append_array(FLOW_INSPECT.rows_from(vent,id))
+		if str(vent.get("flow_status","unknown"))=="unknown":complete[id]=false
+		if int(row.get("kind",0)) in [4,5]:
+			var conversion=index.get("condenser/"+str(id),{})
+			if conversion.is_empty():complete[id]=false
+			for e in FLOW_INSPECT.rows_from(conversion,id):
+				if e["direction"] in ["G->L","L->G"]:boundary[id].append(e)
+	for key in hose_nodes:
+		var idx=int(hose_nodes[key]["idx"])
+		if idx<0 or idx*5+4>=links.size():continue
+		var raw=index.get("link/"+str(idx),{})
+		var a=int(links[idx*5]);var b=int(links[idx*5+2]);var closed=idx<valves.size() and valves[idx]==0
+		var known=closed or (not raw.is_empty() and (not raw.get("amounts",[]).is_empty() or (idx*2+1<net.size() and absf(net[idx*2])+absf(net[idx*2+1])<=1e-12)))
+		for ref in [a,b]:
+			var entries=[] if closed else FLOW_INSPECT.rows_from(raw,ref)
+			var group="l/"+str(key)+"/"+str(ref);active[group]=true
+			lab_history.record(group,HISTORY.rates(entries),known)
+			if boundary.has(ref):
+				boundary[ref].append_array(entries)
+				complete[ref]=bool(complete[ref]) and known
+	for job in flow_jobs:
+		if job.get("sealed",false):continue
+		var source=int(job["source"]);var target=int(job["target"])
+		if source>=0:
+			var flux:Dictionary=job.get("flux",{})
+			for id in [source,target]:
+				if not boundary.has(id):continue
+				if flux.is_empty():
+					if float(job.get("accepted_rate",0.))>0.:complete[id]=false
+				else:boundary[id].append_array(FLOW_INSPECT.rows_from(flux,id))
+		elif boundary.has(target) and float(job.get("accepted_rate",0.))>0.:
+			boundary[target].append({"key":str(job["name"]),"phase":int(job["phase"]),"q":float(job["accepted_rate"]),"direction":"IN"})
+	for id in boundary:
+		var group="f/"+str(id);active[group]=true
+		lab_history.record(group,HISTORY.rates(boundary[id]),bool(complete[id]))
+	lab_history.prune(active)
+
 func refresh_throughput(force:bool=false)->void:
 	if is_instance_valid(throughput_overlay) and world!=null and throughput_overlay.should_sync(paused,selected,force):
 		throughput_overlay.sync(camera,nodes,hose_nodes,world.links(),world.link_valves(),transit_views(),paused,selected,LabShell.compact_layout)
@@ -2270,6 +2323,13 @@ func molecule_dashboard_for(target:Dictionary,sample:Dictionary)->Dictionary:
 			extra["wall"]=world.surface_wall(id)
 	var dashboard=preload("res://lab_layer_dashboard.gd").build(layer,kind,sample,row,extra)
 	if kind=="condenser" and not row.is_empty():dashboard["inventory_snapshot"]=row
+	dashboard["history_revision"]=lab_history.revision
+	if kind=="link":
+		var key=str(target.get("link",""));var ends=link_endpoints(key);var ref=int(target.get("ref",ends.x))
+		dashboard["history"]=lab_history.view("l/"+key+"/"+str(ref))
+	elif kind in ["vessel","condenser"]:
+		var tracks=lab_history.view("v/"+str(id)).duplicate();tracks.merge(lab_history.view("f/"+str(id)))
+		dashboard["history"]=tracks
 	return dashboard
 func molecule_sample_for(target:Dictionary)->Dictionary:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
@@ -2392,6 +2452,7 @@ func reset_lab():
 	if scenario_ui!=null:scenario_ui.reset()
 	else:load_preset(active_preset)
 func clear_lab():
+	lab_history.reset()
 	vent_drag=-1;vent_dragged=false;reset_touch_hold()
 	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
 	jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0;equipment_drag=Vector2i(-1,-1)
@@ -4683,4 +4744,30 @@ func stopper_smoke():
 	for i in 20:tick_vent_pose(a,0,.03)
 	ok=ok and nodes[a]["vent"].position.is_equal_approx(nodes[a]["vent_park"])
 	print("SANDBOX_STOPPER ",ok," parking=",park," closure=",row_for(a)["closure"]," links=",world.links().size()/5)
+	get_tree().quit(0 if ok else 2)
+
+
+func history_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(0);var id=place_vessel(0,Vector3.ZERO)
+	world.dose(id,"Water",0,10.);world.dose(id,"Sucrose",0,1.);refresh_world(true)
+	var group="v/"+str(id);var water=HISTORY.key("I",0,"Water");var sugar=HISTORY.key("I",0,"Sucrose")
+	var ok=lab_history.view(group).has(water) and lab_history.view(group).has(sugar)
+	var before=float(lab_history.view(group)[sugar][-1].y)
+	world.step(1.);world.dose(id,"Water",0,10.);refresh_world(true)
+	var points:PackedVector2Array=lab_history.view(group)[water]
+	ok=ok and points.size()>=2 and points[-1].y>points[0].y and is_equal_approx(float(lab_history.view(group)[sugar][-1].y),before)
+	var fixture=HISTORY.new()
+	for i in 200:
+		fixture.begin(float(i),i*250,true);fixture.record("test",{"x":float(i)},true)
+	ok=ok and fixture.view("test")["x"].size()==HISTORY.MAX_POINTS
+	fixture.begin(200.,50000,true);fixture.record("test",{},false);ok=ok and not is_finite(fixture.view("test")["x"][-1].y)
+	fixture.begin(201.,50250,true);fixture.record("test",{},true);ok=ok and fixture.view("test")["x"][-1].y==0.
+	var card=LabShell.molecule_hover;var target={"kind":"vessel","id":id}
+	LabShell.refresh_card(self,target);await get_tree().process_frame
+	ok=ok and card.entries.size()>0 and card.current_dashboard["history"].has(water)
+	var size_before=card.size
+	LabShell.refresh_card(self,target);await get_tree().process_frame
+	ok=ok and card.size==size_before
+	load_preset(0);ok=ok and lab_history.view(group).is_empty()
+	print("SANDBOX_HISTORY ",ok," points=",points.size()," water=",points[0].y," -> ",points[-1].y," sucrose=",before)
 	get_tree().quit(0 if ok else 2)

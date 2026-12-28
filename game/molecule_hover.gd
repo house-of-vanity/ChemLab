@@ -4,6 +4,8 @@ extends PanelContainer
 const CATALOG=preload("res://molecule_catalog.gd")
 const SCI=preload("res://lab_scientific_display.gd")
 const FLOW=preload("res://molecule_flow.gd")
+const HISTORY=preload("res://lab_history.gd")
+const SPARK=preload("res://lab_sparkline.gd")
 const SUMMARY=preload("res://molecule_summary.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const SUB_CODES=[8320,8321,8322,8323,8324,8325,8326,8327,8328,8329]
@@ -17,6 +19,8 @@ var dashboard_summary:Label
 var dashboard_basis:Label
 var dashboard_mode:Label
 var metric_cells:Array=[]
+var metric_roots:Array=[]
+var metric_plots:Array=[]
 var compact_metrics:Label
 var metric_grid:GridContainer
 var overflow_button:Button
@@ -84,7 +88,9 @@ func _ready():
 	compact_metrics=tip_label(dashboard,10,Color("c7dce2"));compact_metrics.hide()
 	metric_grid=GridContainer.new();metric_grid.columns=2;metric_grid.add_theme_constant_override("h_separation",3);metric_grid.add_theme_constant_override("v_separation",1);dashboard.add_child(metric_grid)
 	for i in 12:
-		var cell=tip_label(metric_grid,10,Color("c7dce2"));cell.custom_minimum_size=Vector2(0,14);cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL;metric_cells.append(cell)
+		var metric_row=HBoxContainer.new();metric_row.add_theme_constant_override("separation",1);metric_row.mouse_filter=Control.MOUSE_FILTER_IGNORE;metric_row.size_flags_horizontal=Control.SIZE_EXPAND_FILL;metric_grid.add_child(metric_row);metric_roots.append(metric_row)
+		var cell=tip_label(metric_row,10,Color("c7dce2"));cell.custom_minimum_size=Vector2(0,14);cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL;metric_cells.append(cell)
+		var plot=SPARK.new();metric_row.add_child(plot);plot.custom_minimum_size.x=33.;plot.held.connect(show_badge_help);plot.hide();metric_plots.append(plot)
 	overflow_button=Button.new();overflow_button.flat=true;overflow_button.custom_minimum_size.y=22;overflow_button.add_theme_font_size_override("font_size",10);overflow_button.pressed.connect(LabShell.open_touch_details);body.add_child(overflow_button);overflow_button.hide()
 
 	dashboard.hide()
@@ -107,6 +113,7 @@ func set_mode(value:int):
 	scroll.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if metric_grid!=null:
 		for cell in metric_cells:cell.mouse_filter=Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
+		for plot in metric_plots:plot.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if overflow_button!=null:overflow_button.disabled=not active
 	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		# Retain blank width in hover mode, so freezing never shifts the card.
@@ -123,7 +130,7 @@ func set_mode(value:int):
 		equipment_rows.visible=active and not control_rows.is_empty();last_height=-1.
 	for h in phase_headers.values():h["text"].mouse_filter=Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
 	for e in entries.values():
-		for field in ["formula","qty"]:e[field].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
+		for field in ["formula","qty","plot"]:e[field].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 func set_view_pin(state:Dictionary):
 	view_pin_button.visible=not state.is_empty()
 	if state.is_empty():return
@@ -239,7 +246,8 @@ func create_row(key:String,parent:Control)->Dictionary:
 	parent.add_child(plate)
 	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",1);plate.add_child(row)
 	var formula=tip_label(row,11,Color("d9edf0"));formula.text=SCI.glyph(formula_for(key),str(CATALOG.info(key).get("formula",key)));formula.size_flags_horizontal=Control.SIZE_EXPAND_FILL;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
-	var qty=tip_label(row,10,Color("a9c6d5"));qty.custom_minimum_size.x=58.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	var plot=SPARK.new();row.add_child(plot);plot.custom_minimum_size.x=23.;plot.held.connect(show_badge_help);plot.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
+	var qty=tip_label(row,10,Color("a9c6d5"));qty.custom_minimum_size.x=55.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	# Keep numeric presentation tabular even when the fallback font is used.
 	qty.add_theme_font_override("font",SCI.font()) # bundled tabular figures and fixed field
 	for target in [formula,qty]:
@@ -252,10 +260,10 @@ func create_row(key:String,parent:Control)->Dictionary:
 					var held=Time.get_ticks_msec()-int(badge_press[formula]);badge_press.erase(formula)
 					if held>=400:show_badge_help(formula.tooltip_text))
 	builds+=1
-	return {"row":plate,"formula":formula,"name":formula,"qty":qty}
+	return {"row":plate,"formula":formula,"name":formula,"qty":qty,"plot":plot}
 
 func show_badge_help(text:String):
-	header_help.text=text;header_help.show();get_tree().create_timer(2.6).timeout.connect(func():header_help.hide())
+	header_help.text=text;header_help.show();get_tree().create_timer(4.0).timeout.connect(func():header_help.hide())
 
 func direction_icon(d:String)->Texture2D:
 	if direction_icons.has(d):return direction_icons[d]
@@ -301,9 +309,12 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 		dashboard_summary.visible=not dashboard_summary.text.is_empty();dashboard_basis.visible=false;dashboard_mode.visible=not dashboard_mode.text.is_empty()
 		var slots:Array=stats.get("slots",[]).filter(func(slot):return str(slot["label"]) not in [">","<"]);metric_grid.columns=2 if slots.size()<=8 else 3
 		for i in metric_cells.size():
-			var cell:Label=metric_cells[i];cell.visible=i<slots.size()
-			if cell.visible:
+			var cell:Label=metric_cells[i];metric_roots[i].visible=i<slots.size()
+			var plot=metric_plots[i];plot.hide()
+			if metric_roots[i].visible:
 				var slot=slots[i];set_text(cell,str(slot["label"])+" "+str(slot["value"]));cell.tooltip_text=str(slot["hint"])+": "+str(slot["value"])
+				if str(slot["label"])=="T" and stats.has("history"):
+					plot.show();plot.configure(stats["history"].get("T",PackedVector2Array()),"Bulk temperature","°C",Color("e5a56d"),false,int(stats.get("history_revision",-1)))
 	var inventory:Dictionary=stats.get("inventory_snapshot",s)
 	var sections=SUMMARY.sections(inventory).filter(func(x):return str(x["key"]).begins_with("inventory/"))
 	var flow_samples=s.get("flow_samples",[])
@@ -331,7 +342,7 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 		var key=str(section["key"])
 		var h=section_header(key,"",rows,2,needed_phases)
 		var inv_basis=str(inventory.get("basis",""))
-		set_text(h["text"],str(section["title"])+" | "+("mol%" if inv_basis.begins_with("mmol") else ("mass%" if inv_basis.begins_with("g") else "share%")))
+		set_text(h["text"],("Inside: " if stats.has("inventory_snapshot") else "")+str(section["title"])+" | "+("mol%" if inv_basis.begins_with("mmol") else ("mass%" if inv_basis.begins_with("g") else "share%")))
 		h["text"].add_theme_color_override("font_color",section["tint"]);rows.move_child(h["root"],order);order+=1;rows.move_child(h["grid"],order);order+=1
 		render_badges(section,h,count,needed)
 	if not flow_samples.is_empty():
@@ -392,6 +403,10 @@ func render_badges(section:Dictionary,h:Dictionary,count:int,needed:Dictionary):
 		set_text(e["qty"],share)
 		var hint=caption+" ("+str(CATALOG.info(substance).get("formula",formula_for(substance)))+") | "+share+" of this phase"+(" and direction (molar flux)" if rate else " inventory")+" | "+SUMMARY.amount(float(amounts[i]),basis)
 		e["formula"].tooltip_text=hint;e["qty"].tooltip_text=hint;e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24))
+		var phases=sample.get("phases",[]);var phase=int(phases[i]) if i<phases.size() else -1
+		var history_key=HISTORY.key(str(section["direction"]) if rate else "I",phase,substance)
+		var track:PackedVector2Array=current_dashboard.get("history",{}).get(history_key,PackedVector2Array())
+		e["plot"].configure(track,caption+" / "+SUMMARY.phase_short(phase)+(" "+str(section["direction"])+" accepted flux" if rate else " amount"),"mmol/s" if rate else "mmol",tint.lerp(Color.WHITE,.28),true,int(current_dashboard.get("history_revision",-1)))
 		if e["row"].get_index()!=j:h["grid"].move_child(e["row"],j)
 		row_count+=1
 
