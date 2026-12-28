@@ -25,3 +25,25 @@ fn column_graph_preserves_inventory_and_returns_only_actual_liquid(){
  assert!(world.vessels[&column].thermal.temperatures.iter().all(|t|(*t-15.).abs()<0.1));
  assert!(Sandbox::from_scenario(world.scenario_state(),None).is_ok());
 }
+
+#[test]
+fn binary_column_selectively_returns_pg_and_delivers_water_rich_top(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();let c=w.add_vessel(VesselKind::Column).unwrap();let d=w.add_vessel(VesselKind::Condenser).unwrap();let r=w.add_vessel(VesselKind::Receiver).unwrap();
+ let names=["Water","Propylene glycol"];let initial=[w.add(a,names[0],Phase::Liquid,3200.),w.add(a,names[1],Phase::Liquid,900.)];
+ w.vessels.get_mut(&a).unwrap().heat_target=Some(80.);w.vessels.get_mut(&c).unwrap().heat_target=Some(40.);
+ assert!(w.connect(a,1,c,0));assert!(w.connect(c,1,d,0));assert!(w.connect(d,3,r,2));assert!(w.connect(c,3,a,2));
+ w.set_link_geometry(2,0.2,0.02,true);w.set_link_geometry(3,0.2,0.02,true);
+ let mut inlet=[0.;2];let mut top=[0.;2];let mut reflux=[0.;2];let mut max_pg_deposition:f64=0.;
+ for _ in 0..2400{w.step(0.1);for i in 0..2{
+  inlet[i]+=w.links[0].last_species.get(names[i]).map_or(0.,|v|v[2])*0.1;
+  top[i]+=w.links[1].last_species.get(names[i]).map_or(0.,|v|v[2])*0.1;
+  reflux[i]+=w.links[3].last_species.get(names[i]).map_or(0.,|v|v[0])*0.1;
+ }max_pg_deposition=max_pg_deposition.max(w.vessels[&c].vapor_phase_rates[1]);}
+ for i in 0..2{let total=w.vessels.values().map(|v|v.inv.total(names[i])).sum::<f64>();assert!((total-initial[i]).abs()<1e-6)}
+ let fraction=|q:[f64;2]|q[1]/q.iter().sum::<f64>();let residue=names.map(|n|w.vessels[&a].inv.total(n));
+ let receiver=names.map(|n|w.vessels[&r].inv.total(n));
+ println!("in={inlet:?} top={top:?} return={reflux:?} receiver={receiver:?} PG mol shares in={} top={} reflux={} receiver={} residue={} peak deposition={max_pg_deposition}",fraction(inlet),fraction(top),fraction(reflux),fraction(receiver),fraction(residue));
+ assert!(inlet[1]>0.&&top[1]>0.&&reflux[1]>0.&&receiver[1]>0.&&max_pg_deposition>0.);
+ assert!(fraction(top)<fraction(inlet)&&fraction(reflux)>fraction(inlet));
+ assert!(fraction(receiver)<fraction(initial)&&fraction(residue)>fraction(initial));
+}

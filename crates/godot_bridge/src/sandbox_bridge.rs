@@ -177,9 +177,8 @@ impl SandboxWorld{
  if l.a==v.id{directional_rates(&mut rows,&l.last_species,"OUT","IN");}
  else if l.b==v.id{directional_rates(&mut rows,&l.last_species,"IN","OUT");}
  }
- if v.condensing_mmol_s>0.{rows.add("Water",0,v.condensing_mmol_s,"G->L");}
- else if v.condensing_mmol_s<0.{rows.add("Water",2,v.condensing_mmol_s,"L->G");}
- out.push(&rows.sample(&format!("Condenser {} transit",v.id+1),"mmol/s",&format!("Water condensation {}",rate_text(v.condensing_mmol_s)),"condenser",v.id as i32));
+ for (name,q) in ["Water","Propylene glycol"].into_iter().zip(v.vapor_phase_rates){if q>0.{rows.add(name,0,q,"G->L");}else if q<0.{rows.add(name,2,q,"L->G");}}
+ out.push(&rows.sample(&format!("Condenser {} transit",v.id+1),"mmol/s",&format!("Net phase exchange {}",rate_text(v.condensing_mmol_s)),"condenser",v.id as i32));
  }
  }
  if self.world.vessels.values().any(|v|v.closure==Closure::Open||v.nearfield.active()){
@@ -231,6 +230,17 @@ impl SandboxWorld{
   d.set("column_top_flow",top);
   let deposition:Vec<_>=v.column_deposition.into_iter().map(|v|v as f32).collect();d.set("column_deposition",&PackedFloat32Array::from(deposition.as_slice()));
   let water:Vec<_>=chemlab_sim::stage_column::apportioned_gas(v.thermal.temperatures,v.inv.get("Water",Phase::Gas)).into_iter().map(|v|v as f32).collect();d.set("column_water_gas",&PackedFloat32Array::from(water.as_slice()));
+  let pg:Vec<_>=chemlab_sim::stage_column::apportioned_gas(v.thermal.temperatures,v.inv.get("Propylene glycol",Phase::Gas)).into_iter().map(|v|v as f32).collect();d.set("column_pg_gas",&PackedFloat32Array::from(pg.as_slice()));
+  // Instantaneous solvent-only directional shares from accepted link rates.
+  // Empty/reversed streams omit the field rather than manufacturing 0%.
+  let mut streams=[[0.;2];3];
+  for l in &self.world.links{if !l.open{continue;}
+   let (port,into)=if l.b==v.id{(l.port_b,1.)}else if l.a==v.id{(l.port_a,-1.)}else{continue;};
+   let (slot,phase,sign)=match(port,l.gas()){(0,true)=>(0,2,into),(1,true)=>(1,2,-into),(3,false)=>(2,0,-into),_=>continue};
+   for (i,name) in ["Water","Propylene glycol"].into_iter().enumerate(){streams[slot][i]+=l.last_species.get(name).map_or(0.,|a|(a[phase]*sign).max(0.));}
+  }
+  for (key,q) in ["column_pg_in","column_pg_top","column_pg_reflux"].into_iter().zip(streams){let sum=q[0]+q[1];if sum>1e-10{d.set(key,q[1]*100./sum);}}
+
  }
  let mut names=PackedStringArray::new();let mut keys=PackedStringArray::new();let mut amounts=PackedFloat32Array::new();let mut phases=PackedInt32Array::new();
  for (s,a) in &v.inv.species{for (i,&q) in a.iter().enumerate(){if q>1e-9{

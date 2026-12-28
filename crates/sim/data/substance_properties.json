@@ -1256,6 +1256,17 @@
       "notes": "JECFA freely soluble in ethanol; qualitative only."
     },
     {
+      "id": "water-propylene-glycol-vle-ideal",
+      "participants": ["water", "propylene-glycol"],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://trc.nist.gov/ThermoML/10.1021/je4009014.html",
+      "notes": "Measured total vapor pressure and nonideal correlation. Sandbox uses ideal finite Raoult phase split, pure-component curves, and labeled low-temperature PG continuation; not the calibrated NRTL model or measured atmospheric VLE. Linked stage temperatures are externally bounded.",
+      "temperature_min_k": 295.15,
+      "temperature_max_k": 460.15,
+      "pressure_max_pa": 34529
+    },
+    {
       "id": "ethanol-propylene-glycol-miscibility",
       "participants": [
         "ethanol",

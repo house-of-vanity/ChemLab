@@ -136,11 +136,11 @@ pub struct Vessel{
  pub id:u32,pub kind:VesselKind,pub closure:Closure,pub inv:Inventory,
  pub temperature:f64,pub thermal:crate::sandbox_thermal::ThermalColumn,pub heat_target:Option<f64>,pub stir:f64,pub motion:LiquidMotion,
  pub salt:CrystalPopulation,pub field:VesselField,pub ph:Option<f64>,pub ph_outside:bool,
- pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub nearfield:crate::nearfield::NearField,
+ pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub vapor_phase_rates:[f64;2],pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub nearfield:crate::nearfield::NearField,
 }
 impl Vessel{
  fn new(id:u32,kind:VesselKind)->Self{
- let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),nearfield:Default::default()};
+ let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),nearfield:Default::default()};
  v
  }
  pub fn volume(&self)->f64{
@@ -333,14 +333,47 @@ impl Vessel{
  }}
  // Surface absorption enters the top cells, not every cell at once.
  self.field.sync(&self.inv,true);
- // Reduced equilibrium vapor exchange, finite water; heat is external reservoir.
- let total=self.inv.total("Water");let cap=if self.kind==VesselKind::Column{
-   crate::stage_column::saturation_capacity(self.thermal.temperatures,self.headspace(),Self::water_vapor_pressure)
- }else{self.vapor_pressure()*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))};
- let d=(total.min(cap)-self.inv.get("Water",Phase::Gas))*(-(-dt/2.).exp_m1());
- self.condensing_mmol_s=-d/dt;
- if self.kind==VesselKind::Column{self.column_deposition=crate::stage_column::deposition(self.thermal.temperatures,self.headspace(),self.inv.get("Water",Phase::Gas),self.condensing_mmol_s,Self::water_vapor_pressure);self.notice="Staged water condenser; external thermal boundary; no multivolatile VLE or tray hydrodynamics".into();}
- if d>0.{self.inv.shift("Water",Phase::Liquid,Phase::Gas,d);}else{self.inv.shift("Water",Phase::Gas,Phase::Liquid,-d);}
+ // Conservative finite phase exchange. Only the explicit benign water/PG
+ // pair is enabled here; other mixed solvents still have no universal VLE.
+ let pg=self.inv.get("Propylene glycol",Phase::Gas)+self.inv.get("Propylene glycol",Phase::Liquid);
+ let supported_matrix=self.inv.species.iter().all(|(name,p)|p[0]<=1e-10||matches!(name.as_str(),"Water"|"Propylene glycol"|"Oxygen"|"Nitrogen"|"Argon"|"Carbon dioxide"|"Helium"|"Neon"));
+ let temps=if self.kind==VesselKind::Column{self.thermal.temperatures}else{[self.temperature;crate::sandbox_thermal::N]};
+ let headspace=self.headspace();let mut binary=false;self.vapor_phase_rates=[0.;2];self.column_deposition=[0.;crate::sandbox_thermal::N];
+ if pg>1e-12&&supported_matrix&&temps.iter().all(|&t|crate::mixture_vle::pg_psat_kpa(t).is_some()){
+  const NAMES:[&str;2]=["Water","Propylene glycol"];
+  let total=NAMES.map(|n|self.inv.get(n,Phase::Liquid)+self.inv.get(n,Phase::Gas));
+  let psat_pg=|t|crate::mixture_vle::pg_psat_kpa(t).unwrap_or(0.);
+  let capacity=[crate::stage_column::saturation_capacity(temps,headspace,Self::water_vapor_pressure),crate::stage_column::saturation_capacity(temps,headspace,psat_pg)];
+  if let Some((target_gas,x))=crate::mixture_vle::ideal_split(total,capacity){
+   let old=NAMES.map(|n|self.inv.get(n,Phase::Gas));
+   let relax=-(-dt/2.).exp_m1();let mut delta:[f64;2]=std::array::from_fn(|i|(target_gas[i]-old[i])*relax);
+   let volume=NAMES.map(|n|liquid_volume(n).unwrap_or(0.));
+   // Available condensed volume plus space freed by simultaneous evaporation.
+   let free=(self.kind.capacity()*0.90-self.volume()).max(0.)+(0..2).map(|i|delta[i].max(0.)*volume[i]).sum::<f64>();
+   let incoming=(0..2).map(|i|(-delta[i]).max(0.)*volume[i]).sum::<f64>();
+   if incoming>free&&incoming>0.{for d in &mut delta{if *d<0.{*d*=free/incoming;}}}
+   for i in 0..2{
+    let d=delta[i].clamp(-old[i],self.inv.get(NAMES[i],Phase::Liquid));
+    if d>0.{self.inv.shift(NAMES[i],Phase::Liquid,Phase::Gas,d);}else if d<0.{self.inv.shift(NAMES[i],Phase::Gas,Phase::Liquid,-d);}
+    self.vapor_phase_rates[i]=-d/dt;
+    if self.kind==VesselKind::Column{
+     let flux=crate::stage_column::deposition(temps,headspace,old[i],-d/dt,|t|if i==0{x[i]*Self::water_vapor_pressure(t)}else{x[i]*psat_pg(t)});
+     for (j,q) in flux.into_iter().enumerate(){self.column_deposition[j]+=q;}
+    }
+   }
+   binary=true;
+   self.notice="Water/PG ideal VLE estimate; low-temperature PG continuation; external heat boundary; aggregate stages, no calibrated activity or tray hydraulics".into();
+  }
+ }
+ if !binary{
+  let total=self.inv.total("Water");let cap=if self.kind==VesselKind::Column{crate::stage_column::saturation_capacity(temps,headspace,Self::water_vapor_pressure)}else{self.vapor_pressure()*headspace/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))};
+  let d=(total.min(cap)-self.inv.get("Water",Phase::Gas))*(-(-dt/2.).exp_m1());
+  self.vapor_phase_rates[0]=-d/dt;
+  if self.kind==VesselKind::Column{self.column_deposition=crate::stage_column::deposition(temps,headspace,self.inv.get("Water",Phase::Gas),-d/dt,Self::water_vapor_pressure);self.notice="Staged water condenser; external thermal boundary; no multivolatile VLE or tray hydrodynamics".into();}
+  if pg>1e-12{self.notice="PG phase equilibrium outside modeled binary matrix/temperature; existing water-only exchange".into();}
+  if d>0.{self.inv.shift("Water",Phase::Liquid,Phase::Gas,d);}else{self.inv.shift("Water",Phase::Gas,Phase::Liquid,-d);}
+ }
+ self.condensing_mmol_s=self.vapor_phase_rates.iter().sum();
  if self.chemistry{
  let names=["Acetic acid","Ethanol","Ethyl acetate","Water"];
  let amounts=names.map(|s|self.inv.get(s,Phase::Liquid));
@@ -622,7 +655,7 @@ impl Sandbox{
  // Open boundary has finite ingress/egress; water vapor exchange first.
  let ambient_vapor=1.58*v.headspace()/(IDEAL_GAS_R_J_MOL_K*(v.temperature+273.15));
  let leak=(vapor-ambient_vapor)*(-(-dt/6.).exp_m1());v.inv.add("Water",Phase::Gas,-leak);*self.boundary.entry("Water".into()).or_default()+=leak;
- let vapor=v.inv.get("Water",Phase::Gas);
+ let vapor=v.inv.get("Water",Phase::Gas)+v.inv.get("Propylene glycol",Phase::Gas);
  let names:std::collections::BTreeSet<_>=v.inv.species.keys().cloned().chain(AIR.map(str::to_string)).collect();
  let alpha=-(-dt/2.).exp_m1();
  let mut targets=BTreeMap::new();for(s,f)in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){targets.insert(s.to_string(),(total-vapor).max(0.)*f);}

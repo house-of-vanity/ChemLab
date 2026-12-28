@@ -6,10 +6,10 @@ const CAT=preload("res://molecule_catalog.gd")
 const MAX_CHARS=180
 const MAX_TOKENS=8
 const EMPTY="—"
-const FIELDS={"temp":"temperature","pressure":"pressure","ph":"ph","liquid":"liquid_ml","volume":"volume","condense":"condensing","stir":"stir"}
-const OPTIONS=["Temp °C","pH","Pressure kPa","Liquid mL","Water mL","Stage Δ°C","Condense mmol/s","Model time s","Amount mmol"]
-const OPTION_FIELDS=["temp","ph","pressure","liquid","water","stage_delta","condense","time","amount"]
-const OPTION_UNITS=[" °C",""," kPa"," mL"," mL"," °C"," mmol/s"," s"," mmol"]
+const FIELDS={"temp":"temperature","pressure":"pressure","ph":"ph","liquid":"liquid_ml","volume":"volume","condense":"condensing","stir":"stir","pg_in":"column_pg_in","pg_top":"column_pg_top","pg_reflux":"column_pg_reflux"}
+const OPTIONS=["Temp °C","pH","Pressure kPa","Liquid mL","Water mL","Stage Δ°C","Condense mmol/s","Model time s","Amount mmol","Liquid share mol%"]
+const OPTION_FIELDS=["temp","ph","pressure","liquid","water","stage_delta","condense","time","amount","liquid_share"]
+const OPTION_UNITS=[" °C",""," kPa"," mL"," mL"," °C"," mmol/s"," s"," mmol"," mol%"]
 
 static func compile(text:String)->Array:
 	var input=text.left(MAX_CHARS);var result:Array=[];var cursor=0;var count=0
@@ -36,10 +36,10 @@ static func parse_token(token:String)->Dictionary:
 	var id=int(parts[0])
 	if id<1 or id>1000001 or str(id)!=parts[0]:return {}
 	var field=parts[1];var name=""
-	if field.begins_with("amount."):
-		name=field.substr(7)
+	if field.begins_with("amount.") or field.begins_with("liquid_share."):
+		name=field.substr(field.find(".")+1)
 		if name.is_empty() or name.length()>96 or name.contains("{") or name.contains("}"):return {}
-		field="amount"
+		field="amount" if field.begins_with("amount.") else "liquid_share"
 	elif field not in FIELDS and field not in ["water","stage_delta"]:return {}
 	return {"id":id-1,"field":field,"name":name,"precision":precision}
 
@@ -61,6 +61,12 @@ static func value(binding:Dictionary,by_id:Dictionary,time:float,water_molar_vol
 	var row:Dictionary=by_id.get(binding["id"],{})
 	if row.is_empty():return null
 	if field=="amount":return amount(row,binding["name"],false)
+	if field=="liquid_share":
+		var q=amount(row,binding["name"],true);var liquid=0.
+		var values=row.get("amounts",[]);var phases=row.get("phases",[])
+		for i in mini(values.size(),phases.size()):
+			if int(phases[i])==0:liquid+=float(values[i])
+		return 100.*float(q)/liquid if q!=null and liquid>1e-10 else null
 	if field=="water":
 		var q=amount(row,"Water",true)
 		return float(q)*water_molar_volume if q!=null and water_molar_volume>0. else null
@@ -91,7 +97,7 @@ static func insertion(display_id:int,field_index:int,material:String="")->String
 	if field_index<0 or field_index>=OPTION_FIELDS.size():return ""
 	var field=str(OPTION_FIELDS[field_index])
 	if field!="time" and display_id<1:return ""
-	if field=="amount":
+	if field in ["amount","liquid_share"]:
 		if material.is_empty():return ""
 		field+="."+material
 	var target="time" if field=="time" else str(display_id)+"."+field

@@ -74,12 +74,12 @@ static func showcase(distill:Dictionary,vacuum:Dictionary,jet:Dictionary)->Dicti
 # educational approximations, not a practical chemical procedure.
 static func connected_demo()->Dictionary:
 	var spec:Dictionary={
-		"name":"Water to carbon dioxide (model)","connected_demo":true,
+		"name":"Water / glycol separation (model)","connected_demo":true,
 		"vessels":[vessel(1,-6.,100.),vessel(5,-3.6),vessel(4,-.6),vessel(3,2.6),vessel(0,5.1,100.)],
-		"setup":[air(3,0),air(4,0),dose(0,"Sodium chloride",1,20.),dose(0,"Sucrose",1,10.),dose(4,"Helium",2,.04),dose(3,"Calcium carbonate",1,.12),dose(3,"Citric acid",1,.08),dose(4,"Bromothymol blue",0,.001),dose(4,"Sodium hydroxide",0,.0002),equipment(4,false,25.,.45),equipment(1,true,40.,0.)],
+		"setup":[air(3,0),air(4,0),dose(0,"Propylene glycol",0,1500.),dose(4,"Helium",2,.04),dose(3,"Calcium carbonate",1,.12),dose(3,"Citric acid",1,.08),dose(4,"Bromothymol blue",0,.001),dose(4,"Sodium hydroxide",0,.0002),equipment(4,false,25.,.45),equipment(1,true,40.,0.)],
 		"links":[[0,1,1,0],[1,1,2,0],[2,3,3,2,5],[3,1,4,0],[1,3,0,3,5]],
 		"autostart":[equipment(0,true,80.,.3)],
-		"notes":[note("Warm enough? {{1.temp:0}} °C",-4.8,1.7,"Heat water",equipment(0,true,80.,.3)),note("Clear droplets: {{4.water:1}} mL. Sugar here? {{4.amount.Sucrose:2}} mmol.",0.,1.7),note("Watch the shift: pH {{5.ph:2}}.",4.4,1.7),note("Column Δ {{2.stage_delta:1}} °C. Try the view modes.",0.,-3.1)]}
+		"notes":[note("Feed PG {{1.liquid_share.Propylene glycol:1}} mol% | {{1.temp:0}} °C",-4.8,1.7,"Heat mixture",equipment(0,true,80.,.3)),note("Product PG {{4.liquid_share.Propylene glycol:3}} mol% | {{4.amount.Propylene glycol:3}} mmol. Water {{4.water:1}} mL.",0.,1.7),note("Watch the shift: pH {{5.ph:2}}.",4.4,1.7),note("Column PG mol%: in {{2.pg_in:2}}, top {{2.pg_top:2}}, reflux {{2.pg_reflux:2}}. dT {{2.stage_delta:1}} C.",0.,-3.1)]}
 	# Distinct local diagnostics while the remaining glass and links inherit global mode.
 	spec["vessels"][0]["view_pin"]=3
 	spec["vessels"][1]["view_pin"]=3

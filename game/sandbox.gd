@@ -1700,7 +1700,7 @@ func refresh_world(rebuild=false):
 			if overlay.visible:SURFACE.configure(overlay.material_override,bands,n["root"].to_global(Vector3(0,1.12,0)),n["root"].global_basis.y,2.72)
 			n["gas"].visible=mode in [4,6] and float(d["pressure"])>.001
 			if mode==3:n["read"].text="Stages %.1f-%.1f C"%[Array(bands).min(),Array(bands).max()]
-			if mode==1:n["read"].text="Water vapor / condensate (reduced)"
+			if mode==1:n["read"].text="Vapor / condensate (aggregate)"
 		SURFACE.apply_vessel(n,world,id,mode==SURFACE.LAYER)
 		if mode==SURFACE.LAYER:
 			var surface:PackedFloat32Array=world.surface_wall(id)
@@ -2671,7 +2671,7 @@ func build_note_dialog():
 	note_bind_field=option(live,NOTE_BINDINGS.OPTIONS);note_bind_field.tooltip_text="Insert a read-only live value; edit :1 for 0–3 decimals"
 	var insert=button(live,"+ Live",insert_note_binding);insert.size_flags_horizontal=Control.SIZE_SHRINK_END
 	note_bind_material=option(content,world_material_names());note_bind_material.hide()
-	note_bind_field.item_selected.connect(func(i):note_bind_material.visible=i==8)
+	note_bind_field.item_selected.connect(func(i):note_bind_material.visible=i in [8,9])
 	note_button_text=LineEdit.new();note_button_text.placeholder_text="Action button label (optional)";note_button_text.max_length=28;content.add_child(note_button_text)
 	label(content,"ACTION",10,Color("92d3da"))
 	note_kind=option(content,["No action","Add substance","Set heat / stir","Atmosphere"])
@@ -4341,7 +4341,7 @@ func connected_smoke():
 	var ok=nodes.size()==5 and world.scenario_snapshot()["links"].size()==5 and view_layer==5
 	for id in nodes:ok=ok and valid_position(nodes[id]["root"].position,int(row_for(id)["kind"]),id)
 	run_note(0)
-	var moved=false;var gas=false;var reflux=false;var low_ph=14.
+	var moved=false;var gas=false;var reflux=false;var low_ph=14.;var selective=false
 	for i in 800:
 		world.step(.25)
 		var flows:PackedFloat32Array=world.link_flows()
@@ -4351,12 +4351,16 @@ func connected_smoke():
 		if sample.size()>3:gas=gas or sample[3].get("keys",[]).has("Carbon dioxide")
 		if i%10==0:
 			refresh_world(false);low_ph=minf(low_ph,float(row_for(4)["ph"]))
+			var col=row_for(1)
+			if col.has("column_pg_in") and col.has("column_pg_top") and col.has("column_pg_reflux"):
+				selective=selective or (float(col["column_pg_top"])<float(col["column_pg_in"]) and float(col["column_pg_reflux"])>float(col["column_pg_in"]))
 	refresh_world(true);update_hose_motion(.2)
 	var d=row_for(3);var product=false
 	for i in d["keys"].size():
 		if d["keys"][i]=="Calcium citrate (formal ledger)":product=product or float(d["amounts"][i])>0.
-	ok=ok and moved and gas and reflux and product and low_ph<7. and int(row_for(3)["closure"])==0 and int(row_for(4)["closure"])==0
-	print("SANDBOX_CONNECTED ",ok," drain=",moved," gas=",gas," reflux=",reflux," product=",product," pH min=",low_ph)
+	var receiver_pg=NOTE_BINDINGS.amount(d,"Propylene glycol",false)
+	ok=ok and receiver_pg!=null and float(receiver_pg)>0. and selective and moved and gas and reflux and product and low_ph<7. and int(row_for(3)["closure"])==0 and int(row_for(4)["closure"])==0
+	print("SANDBOX_CONNECTED ",ok," drain=",moved," gas=",gas," reflux=",reflux," product=",product," pH min=",low_ph," PG product mmol=",receiver_pg," column selective=",selective)
 	get_tree().quit(0 if ok else 2)
 
 func view_pin_smoke():
@@ -4600,12 +4604,12 @@ func live_note_smoke():
 	var before_text:String=note_live_labels[0].text
 	var before_water:String=note_live_labels[1].text
 	var raw:String=notes[1]["text"]
-	var ok=before_text.contains("25") and before_water.contains("0.00 mmol") and raw.contains("{{4.amount.Sucrose:2}}")
+	var ok=before_text.contains("25") and before_water.contains("0.000 mmol") and raw.contains("{{4.amount.Propylene glycol:3}}")
 	var paper_id=note_visuals[0].get_instance_id();var view_id=note_viewports[0].get_instance_id()
 	for i in 700:world.step(.25)
 	refresh_world(true);await get_tree().process_frame
 	var after_text:String=note_live_labels[0].text;var after_water:String=note_live_labels[1].text
-	ok=ok and after_text!=before_text and after_water!=before_water and after_water.contains("0.00 mmol") and notes[1]["text"]==raw
+	ok=ok and after_text!=before_text and after_water!=before_water and not after_water.contains("0.000 mmol") and notes[1]["text"]==raw
 	ok=ok and paper_id==note_visuals[0].get_instance_id() and view_id==note_viewports[0].get_instance_id()
 	var indexed=NOTE_BINDINGS.index_rows(rows);var time_before=float(world.time());var water=float(world.molar_volume("Water"))
 	var invalid=NOTE_BINDINGS.render(NOTE_BINDINGS.compile("{{99.temp:2}} {{1.exec:1}} {{1.temp:9}} {{1.amount.No such substance:1}}"),indexed,time_before,water)

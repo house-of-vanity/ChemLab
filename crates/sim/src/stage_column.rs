@@ -1,7 +1,7 @@
-//! Reduced eight equal-volume water-vapor stages. Gas pressure is lumped;
-//! no volatile-organic VLE, hydraulic trays or calibrated energy balance.
-//! Each stage has a local water saturation capacity at its temperature, and
-//! the graph owns the conserved water inventory and real return/drain links.
+//! Reduced eight equal-volume thermal stages. Gas pressure is lumped;
+//! no independent hydraulic trays or calibrated energy balance.
+//! Each stage has local component saturation capacities at its temperature;
+//! the graph owns conserved component inventories and real return/drain links.
 //! External cooler supplies the thermal boundary (not a solved heat duty).
 use crate::atmosphere::IDEAL_GAS_R_J_MOL_K;
 use crate::sandbox_thermal::N;
