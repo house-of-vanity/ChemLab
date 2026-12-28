@@ -425,15 +425,15 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var root=Node3D.new();add_child(root);root.position=pos
 	var d=dimensions(kind);var r=d.x;var h=d.y
 	var glass=RENDER_ROOM.glass(Color(.91,.97,1.,.040),.54 if kind==5 else .48);root.set_meta("render_glass_material",glass);var metal=RENDER_ROOM.metal(Color("a9bdc8"),.28)
-	var profile=GEOM.shape(kind,r,h,true)
-	var outer=GEOM.shape(kind,r,h,false)
+	var profile=LABWARE.inner_profile(kind,r,h)
+	var outer=LABWARE.outer_profile(kind,r,h)
 	var rim_radius=float(outer[outer.size()-1].y);var imported=false
 	var vessel:MeshInstance3D
 	var condensate:MeshInstance3D=null
 	var outline_internal:Array=[]
 	var condenser_vapor:MeshInstance3D=null;var condenser_liquid:MeshInstance3D=null
 	if kind==5:
-		vessel=add_mesh(root,GEOM.lathe_static(outer,true,true),Vector3.ZERO,glass)
+		vessel=LABWARE.build_shell(root,kind,r,h,glass)
 		# Open ring packing (not impervious decorative plates) and stand.
 		for i in 8:outline_internal.append(ring(root,.34,Vector3(0,1.20+i*.35,0),metal))
 		box(root,Vector3(1.2,.09,.75),Vector3(0,.045,0),mat(Color("47555b")))
@@ -442,10 +442,8 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	elif kind==4:
 		var direction=PORT_GEOMETRY.condenser_axis()
 		var jacket=RENDER_ROOM.glass(Color(.77,.90,.96,.08),.56)
-		vessel=cyl(root,.30,2.35,PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
-		var core=cyl(root,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CENTER,glass,true);core.basis=Basis(Quaternion(Vector3.UP,direction));outline_internal.append(core)
-		for x in [-1.,1.]:
-			var end=cyl(root,.315,.08,PORT_GEOMETRY.condenser_point(x*1.13),metal);end.basis=Basis(Quaternion(Vector3.UP,direction))
+		vessel=add_mesh(root,LABWARE.straight_glass(2.35,.30,.029,true),PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
+		var core=add_mesh(root,LABWARE.straight_glass(PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,.017),PORT_GEOMETRY.CONDENSER_CENTER,glass);core.basis=Basis(Quaternion(Vector3.UP,direction));outline_internal.append(core)
 		# Two stand feet with a slim support.
 		box(root,Vector3(.55,.08,.66),Vector3(-.84,.04,0),mat(Color("47555b")))
 		box(root,Vector3(.55,.08,.66),Vector3(.84,.04,0),mat(Color("47555b")))
@@ -463,7 +461,10 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 			ring(root,rim_radius,Vector3(0,h,0),metal)
 	vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Ring support for round-bottom flasks, rather than a full flashing disc.
-	if kind==1:ring(root,r*.43,Vector3(0,.22,0),mat(Color("52616a"),.45))
+	if kind==1:
+		var support=add_mesh(root,LABWARE.straight_glass(.11,r*.47,.065),Vector3(0,.22,0),mat(Color("52616a"),.45));support.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	elif kind==2:box(root,Vector3(.68,.16,.68),Vector3(0,.07,0),mat(Color("52616a"),.52))
+	elif kind==3:add_mesh(root,LABWARE.straight_glass(.16,r*.86,.062),Vector3(0,.085,0),mat(Color("52616a"),.52))
 	# Only physical parts are hose blockers. Never include liquid, labels,
 	# selection rings, diagnostic grids, or hidden editor port markers.
 	var hose_obstacles:Array=root.find_children("*","MeshInstance3D",true,false)
@@ -537,17 +538,32 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	if not PORT_GEOMETRY.validate(mounts):
 		push_error("Invalid/incomplete labware mounting geometry: %d"%kind)
 		mounts.clear()
+	# The optical apertures are cut through both glass walls at the exact
+	# connector seat. Picking remains based on the separate logical ports.
+	for i in mounts.size():
+		if (kind<4 and i<2) or (kind==4 and i<2):continue
+		var m=mounts[i];var c=m.seat-m.axis*.016
+		if kind==4:c=Basis(Quaternion(Vector3.UP,PORT_GEOMETRY.condenser_axis())).inverse()*(c-PORT_GEOMETRY.CONDENSER_CENTER)
+		glass.set_shader_parameter("aperture_%d"%i,Vector4(c.x,c.y,c.z,m.radius*.86))
 	for i in mounts.size():
 		var mount=mounts[i]
 		# Gas sockets on the condenser ARE the already-built core ends.
 		# Other ports get a tube whose exact endpoint is the mounting plane.
 		if kind!=4 or i>=2:
-			var nozzle=CylinderMesh.new();nozzle.top_radius=mount.radius;nozzle.bottom_radius=mount.radius*1.13;nozzle.height=mount.seat.distance_to(mount.origin);nozzle.radial_segments=12;nozzle.rings=1;nozzle.cap_top=false;nozzle.cap_bottom=false
-			var stem=add_mesh(root,nozzle,(mount.seat+mount.origin)*.5,glass)
-			stem.basis=mount.local_transform().basis;stem.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# Side junction roots use the very same inner and outer meridians;
+			# the flare conforms to the curved wall instead of floating above it.
+			var conform=(kind<4 and i>=2) or kind==5
+			var nozzle=LABWARE.nozzle_mesh(mount,outer if conform else PackedVector2Array(),profile if conform else PackedVector2Array())
+			var nozzle_mat=glass.duplicate() as ShaderMaterial
+			for cut in 4:nozzle_mat.set_shader_parameter("aperture_%d"%cut,Vector4.ZERO)
+			var stem=add_mesh(root,nozzle,Vector3.ZERO,nozzle_mat);stem.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;stem.set_meta("mount_tip",mount.origin);stem.set_meta("mount_axis",mount.axis);stem.set_meta("mount_radius",mount.radius)
 			fittings.append(stem);hose_obstacles.append(stem);outline_parts.append(stem)
 		else:fittings.append(null)
-		var lip=add_mesh(root,ASSETS.torus(maxf(.005,mount.radius-.010),mount.radius+.009,16,6),mount.origin-mount.axis*.010,metal)
+		# A flame-polished glass lip, with an actual open bore and no metal cap
+		# across the unoccupied connector's end.
+		var lip_mat=glass.duplicate() as ShaderMaterial
+		for cut in 4:lip_mat.set_shader_parameter("aperture_%d"%cut,Vector4.ZERO)
+		var lip=add_mesh(root,ASSETS.torus(maxf(.005,mount.radius*.72),mount.radius*1.12,32,12),mount.origin-mount.axis*.010,lip_mat)
 		lip.basis=mount.local_transform().basis;hose_obstacles.append(lip);outline_parts.append(lip)
 		var port=sphere(root,.115,mount.origin,mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
 		# Unlinked process sockets are closed, even if the separate central vent is open.
@@ -3900,9 +3916,9 @@ func port_smoke():
 			var m=mounts[i];var t=port_transform(id,i)
 			err=maxf(err,t.origin.distance_to(n["ports"][i].global_position))
 			if n["port_fittings"][i]!=null:
-				var fitting:MeshInstance3D=n["port_fittings"][i];var cm=fitting.mesh as CylinderMesh
-				err=maxf(err,(fitting.position+fitting.basis.y*cm.height*.5).distance_to(m.origin))
-				ok=ok and fitting.basis.y.dot(m.axis)>.9999 and absf(cm.top_radius-m.radius)<.0001
+				var fitting:MeshInstance3D=n["port_fittings"][i]
+				err=maxf(err,Vector3(fitting.get_meta("mount_tip")).distance_to(m.origin))
+				ok=ok and Vector3(fitting.get_meta("mount_axis")).dot(m.axis)>.9999 and absf(float(fitting.get_meta("mount_radius"))-m.radius)<.0001 and fitting.mesh.get_surface_count()==1
 			else:
 				var sign=-1. if i==0 else 1.
 				err=maxf(err,m.origin.distance_to(PORT_GEOMETRY.condenser_point(sign*PORT_GEOMETRY.CONDENSER_CORE_LENGTH*.5)))

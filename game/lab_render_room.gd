@@ -24,7 +24,7 @@ static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMateri
 	m.set_shader_parameter("glass_tint",Vector3(tint.r,tint.g,tint.b))
 	m.set_shader_parameter("face_alpha",tint.a)
 	m.set_shader_parameter("edge_alpha",edge)
-	if desktop_quality():m.set_shader_parameter("refraction_strength",.014 if tint.a>.07 else .025)
+	if desktop_quality():m.set_shader_parameter("refraction_strength",.016 if tint.a>.07 else .028)
 	return m
 
 static func metal(tint:Color=Color("#b9c3c6"),roughness:float=.30)->StandardMaterial3D:

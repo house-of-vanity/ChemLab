@@ -6,6 +6,10 @@ uniform float edge_alpha : hint_range(0.,1.)=.46;
 uniform float ior=1.47;
 varying float glass_world_y;
 uniform float condensation : hint_range(0.,1.)=0.;
+uniform vec4 aperture_0=vec4(0.);
+uniform vec4 aperture_1=vec4(0.);
+uniform vec4 aperture_2=vec4(0.);
+uniform vec4 aperture_3=vec4(0.);
 uniform float condensation_floor=-100.;
 uniform float effect_clock=0.;
 varying vec3 glass_local;
@@ -38,6 +42,7 @@ float strip_lobe(vec3 r,vec3 axis,vec2 extent,float soft){
 }
 
 void fragment(){
+ if((aperture_0.w>.0 && distance(glass_local,aperture_0.xyz)<aperture_0.w) || (aperture_1.w>.0 && distance(glass_local,aperture_1.xyz)<aperture_1.w) || (aperture_2.w>.0 && distance(glass_local,aperture_2.xyz)<aperture_2.w) || (aperture_3.w>.0 && distance(glass_local,aperture_3.xyz)<aperture_3.w)) discard;
  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
  float r0=pow((ior-1.)/(ior+1.),2.);
  // A broad, cheap rim envelope keeps thin walls readable at mobile scale.
@@ -67,4 +72,6 @@ void fragment(){
   ROUGHNESS=mix(ROUGHNESS,.43,w.x);
   ALPHA=clamp(ALPHA+w.x*.28+w.y*.24,0.,.85);
  }
+ // Back faces are a weaker secondary optical interface, not another full exposed wall.
+ ALPHA*=FRONT_FACING?1.:.48;
 }

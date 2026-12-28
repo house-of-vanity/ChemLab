@@ -88,16 +88,14 @@ static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true)->ArrayMesh:
 			var t=TAU*float(j)/sides
 			_circle.append(Vector3(cos(t),0.,sin(t)))
 	var vertices=PackedVector3Array();var normals=PackedVector3Array();var indices=PackedInt32Array()
-	for i in range(p.size()-1):
-		var a=p[i];var b=p[i+1];var slope=(b.y-a.y)/maxf(.00001,b.x-a.x)
-		var base=vertices.size()
+	for i in p.size():
+		var a=(p[i]-p[maxi(0,i-1)]).normalized();var b=(p[mini(i+1,p.size()-1)]-p[i]).normalized();var tangent=(a+b).normalized()
+		if tangent.length_squared()<.001:tangent=Vector2.RIGHT
 		for j in sides:
-			var d=_circle[j];var n=(d-Vector3.UP*slope).normalized()
-			vertices.append(d*a.y+Vector3.UP*a.x);normals.append(n)
-			vertices.append(d*b.y+Vector3.UP*b.x);normals.append(n)
-		for j in sides:
-			var a0=base+j*2;var b0=base+((j+1)%sides)*2
-			indices.append_array(PackedInt32Array([a0,b0,a0+1,b0,b0+1,a0+1]))
+			var d=_circle[j];vertices.append(d*p[i].y+Vector3.UP*p[i].x);normals.append((d*tangent.x-Vector3.UP*tangent.y).normalized())
+		if i>0:
+			for j in sides:
+				var a0=(i-1)*sides+j;var b0=(i-1)*sides+(j+1)%sides;var a1=i*sides+j;var b1=i*sides+(j+1)%sides;indices.append_array(PackedInt32Array([a0,b0,a1,b0,b1,a1]))
 	for k in range(2):
 		if (k==0 and not cap_low) or (k==1 and not cap_high):continue
 		var a=p[0] if k==0 else p[p.size()-1]

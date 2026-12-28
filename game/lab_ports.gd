@@ -7,14 +7,18 @@ class Mount:
 	var origin:Vector3
 	var axis:Vector3
 	var radius:float
-	func _init(base:Vector3,tip:Vector3,outward:Vector3,outer_radius:float):
-		seat=base;origin=tip;axis=outward.normalized();radius=outer_radius
+	var path:PackedVector3Array
+	func _init(base:Vector3,tip:Vector3,outward:Vector3,outer_radius:float,curve:PackedVector3Array=PackedVector3Array()):
+		seat=base;origin=tip;axis=outward.normalized();radius=outer_radius;path=curve
 	func local_transform()->Transform3D:
 		return Transform3D(Basis(Quaternion(Vector3.UP,axis)),origin)
 	func world_transform(root:Node3D)->Transform3D:
 		return root.global_transform*local_transform()
 	func is_valid()->bool:
-		return seat.is_finite() and origin.is_finite() and axis.is_finite() and absf(axis.length()-1.)<.0001 and radius>0. and (origin-seat).cross(axis).length()<.0001 and (origin-seat).dot(axis)>=0.
+		var valid=seat.is_finite() and origin.is_finite() and axis.is_finite() and absf(axis.length()-1.)<.0001 and radius>0.
+		if not valid:return false
+		if not path.is_empty():return path.size()>=2 and path[0].is_equal_approx(seat) and path[-1].is_equal_approx(origin) and (path[-1]-path[-2]).normalized().dot(axis)>.9999
+		return (origin-seat).cross(axis).length()<.0001 and (origin-seat).dot(axis)>=0.
 
 const CONDENSER_CENTER=Vector3(0.,2.05,0.)
 const CONDENSER_CORE_LENGTH=2.75
@@ -48,7 +52,12 @@ static func vessel_mounts(rim:float,h:float,outer_radius_at_side:float,_inner_ra
 	var gas_r=minf(HOSE_RADIUS,rim*.19)
 	for sign in [-1.,1.]:
 		var p=Vector3(sign*rim*.65,h+.084,0.)
-		out.append(Mount.new(p,Vector3(sign*rim*.65,h+.23,0.),Vector3.UP,gas_r))
+		# Glass rising from the lid first turns gradually outward. Exact
+		# final tangent is shared with the hose-routing attachment.
+		var path=PackedVector3Array()
+		for k in 13:
+			var t=float(k)/12.;path.append(p+Vector3(sign*.085*t*t,.18*t,0.))
+		out.append(Mount.new(p,path[-1],(path[-1]-path[-2]).normalized(),gas_r,path))
 	for sign in [-1.,1.]:
 		var axis=Vector3(sign,0.,0.);var p=Vector3(sign*maxf(0.,outer_radius_at_side-.006),side_y,0.)
 		var tip=Vector3(sign*(outer_radius_at_side+.19),side_y,0.)

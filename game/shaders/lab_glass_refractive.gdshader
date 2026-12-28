@@ -11,6 +11,10 @@ uniform float refraction_strength : hint_range(0.,.04)=.025;
 uniform float liquid_level=-100.;
 varying float glass_world_y;
 uniform float condensation : hint_range(0.,1.)=0.;
+uniform vec4 aperture_0=vec4(0.);
+uniform vec4 aperture_1=vec4(0.);
+uniform vec4 aperture_2=vec4(0.);
+uniform vec4 aperture_3=vec4(0.);
 uniform float condensation_floor=-100.;
 uniform float effect_clock=0.;
 varying vec3 glass_local;
@@ -45,6 +49,7 @@ float softbox(vec3 r, vec3 axis, vec2 extent, float softness){
  return mask.x*mask.y*smoothstep(.02,.24,facing);
 }
 void fragment(){
+ if((aperture_0.w>.0 && distance(glass_local,aperture_0.xyz)<aperture_0.w) || (aperture_1.w>.0 && distance(glass_local,aperture_1.xyz)<aperture_1.w) || (aperture_2.w>.0 && distance(glass_local,aperture_2.xyz)<aperture_2.w) || (aperture_3.w>.0 && distance(glass_local,aperture_3.xyz)<aperture_3.w)) discard;
  vec3 n=normalize(NORMAL);
  vec3 v=normalize(VIEW);
  if(dot(n,v)<0.) n=-n;
@@ -84,4 +89,6 @@ void fragment(){
   ROUGHNESS=mix(ROUGHNESS,.43,w.x);
   ALPHA=clamp(ALPHA+w.x*.26+w.y*.22,0.,.85);
  }
+ // Back faces are a weaker secondary optical interface, not another full exposed wall.
+ ALPHA*=FRONT_FACING?1.:.48;
 }
