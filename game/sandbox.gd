@@ -2214,7 +2214,8 @@ func update_equipment_outline(point:Vector2,touch=false):
 			source=board.surface_plate if physical.get("mesh")==board.surface_plate else board.control_face
 		elif is_instance_valid(jet_foil) and jet_hit(point,false,physical) in [1,3,4,5]:
 			source=jet_foil.control_face
-	equipment_outline.show_target(source,camera,active)
+	if not touch and is_instance_valid(source):equipment_outline.show_group([source],source,camera,active,4.,OUTLINE.HOLD_ARMED if active else OUTLINE.HOLD_AMBER)
+	else:equipment_outline.show_target(source,camera,active)
 func update_object_outline():
 	if not is_instance_valid(object_outline):return
 	if not touch_hold_kind.is_empty():
@@ -2236,13 +2237,17 @@ func update_object_outline():
 		return
 	var active=LabShell.inspector_mode>0
 	if active:
-		show_logical_outline(LabShell.inspector_target,true)
+		if LabShell.compact_layout:show_logical_outline(LabShell.inspector_target,true)
+		else:show_logical_outline(LabShell.inspector_target,true,4.,OUTLINE.HOLD_ARMED)
 		return
 	if tool==1 and port_hover_id.x>=0 and nodes.has(port_hover_id.x):
 		var p=nodes[port_hover_id.x]["ports"]
-		if port_hover_id.y>=0 and port_hover_id.y<p.size():object_outline.show_target(p[port_hover_id.y],camera,false);return
+		if port_hover_id.y>=0 and port_hover_id.y<p.size():
+			if LabShell.compact_layout:object_outline.show_target(p[port_hover_id.y],camera,false)
+			else:object_outline.show_group([p[port_hover_id.y]],p[port_hover_id.y],camera,false,4.,OUTLINE.HOLD_AMBER)
+			return
 	if not LabShell.compact_layout and can_inspect() and world_area(get_viewport().get_mouse_position()) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) and not equipment_outline.visible:
-		show_logical_outline(outline_hit,false)
+		show_logical_outline(outline_hit,false,4.,OUTLINE.HOLD_AMBER)
 	else:object_outline.clear_group()
 func link_endpoints(key:String)->Vector4i:
 	var ends=key.split("-");var a=ends[0].split(":");var b=ends[1].split(":")
@@ -4566,6 +4571,8 @@ func layer_dashboard_smoke():
 		if layer==0:stable=card.size
 		else:ok=ok and card.size.x==stable.x
 		ok=ok and not card.current_dashboard["groups"].is_empty() and card.action_buttons.is_empty()
+		ok=ok and card.contents_header.visible and card.throughput_header.visible and card.metric_icons[0].texture==ICON.icon("temperature") and card.metric_icons[1].texture==ICON.icon("pressure")
+		ok=ok and card.phase_headers["inventory/0"]["phase_icon"].texture==ICON.icon("phase_liquid")
 	# Effective pinned mode must override the global mode in the same card.
 	set_layer(3);toggle_view_pin(target);set_layer(5)
 	LabShell.inspect_target(self,target,Vector2(350,160),true)
@@ -4587,6 +4594,7 @@ func layer_dashboard_smoke():
 	set_layer(5);toggle_view_pin(link);set_layer(2)
 	LabShell.inspect_target(self,link,Vector2(350,160),true);await get_tree().process_frame
 	ok=ok and int(card.current_dashboard["layer"])==5 and card.current_dashboard["basis"].contains("mmol/s") and card.action_buttons.has("valve")
+	ok=ok and card.throughput_header.visible and not card.contents_header.visible and card.metric_icons[0].texture==ICON.icon("pressure") and card.phase_headers["flow/head/IN"]["icon"].texture==ICON.icon("flow_in")
 	ok=ok and card.percentage(.0000001,1.)=="<0.001%" and card.percentage(.12345,1.)=="12.345%"
 	world.equipment(0,true,74.5,.3,true);refresh_world(true)
 	var board=nodes[0]["heater"]

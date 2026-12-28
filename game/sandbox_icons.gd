@@ -4,6 +4,14 @@ static var cache:Dictionary={}
 static func icon(key:String)->Texture2D:
 	if cache.has(key):return cache[key]
 	var paths={
+	"volume":'<path d="M13 5h22v37H13zM13 15h10m-10 7h14m-14 7h10m-10 7h14"/>',
+	"phase_liquid":'<path d="M24 5C18 15 10 24 10 31a14 14 0 0 0 28 0C38 24 30 15 24 5zM15 31q0 8 8 9"/>',
+	"phase_solid":'<path d="m24 5 17 10v19L24 44 7 34V15zM7 15l17 10 17-10M24 25v19"/>',
+	"phase_gas":'<path d="M4 14h27q7 0 7-7M4 24h39M4 34h26q7 0 7 7"/>',
+	"flow_in":'<path d="M24 5v34m-12-13 12 13 12-13"/>',
+	"flow_out":'<path d="M24 43V9M12 22 24 9l12 13"/>',
+	"phase_change":'<path d="M7 15h34m-9-8 9 8-9 8M41 33H7m9-8-9 8 9 8"/>',
+	"valve":'<path d="M4 15l20 10L4 35zM44 15 24 25l20 10zM24 25V8m-9 0h18"/>',
 	"normal":'<path d="M4 24q20-25 40 0Q24 49 4 24z"/><circle cx="24" cy="24" r="7"/>',
 	"composition":'<circle cx="14" cy="14" r="5"/><circle cx="34" cy="14" r="5"/><circle cx="14" cy="34" r="5"/><circle cx="34" cy="34" r="5"/><path d="M19 14h10m-15 5v10m20-10v10M19 34h10"/>',
 	"ph":'<path d="M5 8h38v10q0 12-19 25Q5 30 5 18zM12 17v12m8-16v19m8-16v12m8-10v8"/>',

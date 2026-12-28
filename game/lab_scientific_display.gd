@@ -22,6 +22,14 @@ static func symbol(key:String)->String:
 static func unit(key:String)->String:
 	var item=QUANTITIES.get(key,[key,key,""])
 	return glyph(str(item[2]),str(item[2]).replace("°"," degrees ").replace("³","^3"))
+# Shared scientific icon vocabulary. A quantity has the same glyph on any
+# apparatus; endpoint letters and units remain in the short text labels.
+const METRIC_ICONS={"T":"temperature","Range":"temperature","Wall":"temperature","Outlet":"temperature","Center":"temperature","p":"pressure","pA":"pressure","pB":"pressure","pH":"ph","V":"volume","Swirl":"stir","Turnover":"stir","Cond.":"phase_change","Heat":"heat","Bottom":"motion","Top":"motion","Gas net":"motion","L net":"motion","Air":"motion",">":"flow_in","<":"flow_out","Valve":"valve"}
+static func metric_icon(label:String)->String:return METRIC_ICONS.get(label,"")
+static func phase_icon(phase:int)->String:
+	return ["phase_liquid","phase_solid","phase_gas"][phase] if phase in [0,1,2] else "composition"
+static func direction_icon(direction:String)->String:
+	return {"IN":"flow_in","OUT":"flow_out","G->L":"phase_change","L->G":"phase_change"}.get(direction,"motion")
 static func description(key:String)->String:
 	var item=QUANTITIES.get(key,[key,key,""])
 	return str(item[1])+ (" ("+str(item[2])+")" if not str(item[2]).is_empty() else "")

@@ -52,7 +52,7 @@ static func flow_metrics(sample:Dictionary)->Dictionary:
 static func slot(label:String,value:String,hint:String,zero_dash=false)->Dictionary:
 	var token=value.split(" ",false)[0].replace("%","") if not value.is_empty() else ""
 	if value in [NA,"-","None","Unavailable","Rates unavailable"] or (zero_dash and token.is_valid_float() and float(token)==0.):value="--"
-	return {"label":label,"value":value,"hint":hint}
+	return {"label":label,"value":value,"hint":hint,"icon":SCI.metric_icon(label)}
 
 static func group(title:String,items:Array)->Dictionary:
 	var values:Array[String]=[]
@@ -114,4 +114,9 @@ static func build(layer:int,kind:String,sample:Dictionary,row:Dictionary,extra:D
 			slots[8]=slot("Bottom",val(row,"column_bottom_flow","mmol/s",3),"Signed column bottom gas flow",true)
 			slots[9]=slot("Top",val(row,"column_top_flow","mmol/s",3),"Signed column top gas flow",true)
 	data["slots"]=slots
+	# Keep one-line summaries readable with semantic icons on each quantity.
+	if kind in ["vessel","condenser"]:
+		data["summary_items"]=[{"icon":"volume","text":val(row,"liquid_ml","mL",2)+" liquid","hint":"Occupied liquid volume"},{"icon":"pressure","text":val(row,"pressure","kPa",2),"hint":"Gas pressure"}]
+	else:
+		data["summary_items"]=[{"icon":"phase_solid" if kind=="jetfoil" else ("connect" if kind=="link" else "phase_gas"),"text":data["summary"],"hint":data["summary"]}]
 	return data
