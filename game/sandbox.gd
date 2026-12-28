@@ -379,6 +379,7 @@ func build_world():
 func update_camera():
 	camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*zoom+Vector3.UP*.85;camera.look_at(pivot+Vector3.UP*.85,Vector3.UP)
 	if render_room!=null:render_room.update_view(camera.global_position)
+	if is_instance_valid(throughput_overlay):throughput_overlay.orient(camera)
 func dimensions(kind:int)->Vector2:
 	return [Vector2(.92,2.15),Vector2(1.02,2.55),Vector2(.40,2.35),Vector2(.75,2.15),Vector2(1.42,2.38),Vector2(.42,4.0)][kind]
 func build_vessel(id:int,kind:int,pos:Vector3):
@@ -930,6 +931,7 @@ func refresh_links(update_ui=true):
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
 	if update_ui:update_link_controls()
 	sync_surface_geometry()
+	if is_instance_valid(throughput_overlay):throughput_overlay.sync_geometry(camera,nodes,hose_nodes)
 func sync_surface_geometry():
 	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
 	for i in range(0,links.size(),5):
@@ -958,7 +960,7 @@ func panel(parent:Control,rect:Vector4,anchor_right=false)->PanelContainer:
 func build_ui():
 	var ui=CanvasLayer.new();add_child(ui);var canvas=LabShell.full_canvas(ui)
 	sticky_layer=Control.new();sticky_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);sticky_layer.mouse_filter=Control.MOUSE_FILTER_IGNORE;canvas.add_child(sticky_layer)
-	throughput_overlay=THROUGHPUT.new();canvas.add_child(throughput_overlay)
+	throughput_overlay=THROUGHPUT.new();add_child(throughput_overlay)
 	var left=panel(canvas,Vector4(10,66,266,-12));left_panel=left
 	catalog_shell=VBoxContainer.new();catalog_shell.add_theme_constant_override("separation",3);left.add_child(catalog_shell)
 	var workbench_header=HBoxContainer.new();catalog_shell.add_child(workbench_header)
@@ -1541,7 +1543,7 @@ func refresh_world(rebuild=false):
 			n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
 	refresh_selection(rebuild)
 	if rebuild:refresh_links()
-	refresh_throughput()
+	refresh_throughput(rebuild)
 	for key in hose_nodes:
 		var hose=hose_nodes[key];SURFACE.apply_hose(hose,world,int(hose["idx"]),link_layer(key)==SURFACE.LAYER)
 	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | %.2f s physics step | requested %.2f×%s"%[nodes.size(),MODEL_STEP,rate," | CPU budget limited" if budget_limited else ""],last_tick,0. if paused else rate,world.time())
@@ -1772,7 +1774,6 @@ func _process(delta:float):
 	animation_rate=visual_delta/maxf(delta,1e-9)
 	if is_instance_valid(jet_foil):jet_foil.tick(delta,paused,animation_rate)
 	position_notes()
-	if is_instance_valid(throughput_overlay):throughput_overlay.layout(camera)
 	update_hose_motion(delta)
 	if placement>=0:
 		var p=snap(plane_point(get_viewport().get_mouse_position()));ghost.position=p+Vector3.UP*.025
@@ -1857,8 +1858,8 @@ func transit_views()->Array:
 			if valves[idx]==0 or links[i+1]<2.:continue
 			if (a==int(j["source"]) and b==int(j["target"])) or (b==int(j["source"]) and a==int(j["target"])):merge_manual_flux(result[idx],j,a,b);break
 	return result
-func refresh_throughput()->void:
-	if is_instance_valid(throughput_overlay) and world!=null:
+func refresh_throughput(force:bool=false)->void:
+	if is_instance_valid(throughput_overlay) and world!=null and throughput_overlay.should_sync(paused,selected,force):
 		throughput_overlay.sync(camera,nodes,hose_nodes,world.links(),world.link_valves(),transit_views(),paused,selected,LabShell.compact_layout)
 func molecule_snapshots()->Array:
 	var result=rows.duplicate();result.append_array(transit_views())
@@ -4064,18 +4065,29 @@ func throughput_smoke():
 	var a=place_vessel(1,Vector3(-2,0,0));var b=place_vessel(1,Vector3(2,0,0))
 	world.dose(a,"Nitrogen",2,3.);world.dose(a,"Oxygen",2,1.);world.connect_ports(a,1,b,0);refresh_world(true)
 	var key="h:%d:1-%d:0"%[a,b];var idle=throughput_overlay.card_text(key)
-	world.step(.1);refresh_world(false)
+	world.step(.1);refresh_world(false);refresh_throughput(true)
 	var p=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
 	var text_before=throughput_overlay.card_text(key)
-	var far_size=int(throughput_overlay.font_sizes.get(key,0));var old_zoom=zoom
-	zoom*=.55;update_camera();throughput_overlay.layout(camera)
-	var near_size=int(throughput_overlay.font_sizes.get(key,0));zoom=old_zoom;update_camera();throughput_overlay.layout(camera)
-	var ok=near_size>far_size and not text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
+	var label_group:Node3D=throughput_overlay.cards[key];var label:Label3D=label_group.get_child(0)
+	var world_size=label.pixel_size;var anchor=label_group.global_position;var old_zoom=zoom
+	var axis:Vector3=label_group.get_meta("axis")
+	var far_size=camera.unproject_position(anchor).distance_to(camera.unproject_position(anchor+camera.global_basis.y*.1))
+	zoom*=.55;update_camera()
+	var near_size=camera.unproject_position(anchor).distance_to(camera.unproject_position(anchor+camera.global_basis.y*.1))
+	var ok=near_size>far_size and label.pixel_size==world_size and label_group.global_position.is_equal_approx(anchor) and absf(label_group.global_basis.x.dot(axis))>.999
+	zoom=old_zoom;update_camera()
+	ok=ok and not text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
+	var updates:int=throughput_overlay.formatting_updates;var cached_geometry:int=throughput_overlay.geometry_updates
+	for i in 12:refresh_throughput(true)
+	ok=ok and updates==throughput_overlay.formatting_updates and cached_geometry==throughput_overlay.geometry_updates
+	var old_position=nodes[b]["root"].position;nodes[b]["root"].position+=Vector3(0,0,.7);refresh_links()
+	ok=ok and throughput_overlay.geometry_updates>cached_geometry and not label_group.global_position.is_equal_approx(anchor)
+	nodes[b]["root"].position=old_position;refresh_links()
 	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("75") and text_before.contains("25") and text_before.contains("mol%")
 	set_rate(60.);refresh_world(false);ok=ok and throughput_overlay.card_text(key)==text_before
 	paused=true;refresh_world(false);ok=ok and throughput_overlay.card_text(key)=="Paused"
-	paused=false;world.set_valve(0,false);refresh_world(false);ok=ok and throughput_overlay.card_text(key).contains("Closed")
-	world.set_valve(0,true);world.dose(b,"Oxygen",2,5.);world.step(.1);refresh_world(false)
+	paused=false;world.set_valve(0,false);refresh_world(false);refresh_throughput(true);ok=ok and throughput_overlay.card_text(key).contains("Closed")
+	world.set_valve(0,true);world.dose(b,"Oxygen",2,5.);world.step(.1);refresh_world(false);refresh_throughput(true)
 	var rev=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
 	ok=ok and THROUGHPUT.total(rev["reverse"])>0.
 	var counter=THROUGHPUT.breakdown({"keys":["Nitrogen","Oxygen"],"amounts":[2.,1.],"directions":["1->2","2->1"]},"1->2","2->1")
@@ -4084,17 +4096,15 @@ func throughput_smoke():
 	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
 	ok=ok and restore_experiment_scene(payload).is_empty();refresh_world(true)
 	ok=ok and throughput_overlay.card_text(key).contains("Idle")
-	load_preset(PRESETS.SHOWCASE);refresh_world(true)
+	load_preset(PRESETS.CONNECTED);refresh_world(true)
 	await get_tree().process_frame
-	throughput_overlay.layout(camera)
-	var visible_rects:Array[Rect2]=[]
-	for panel in throughput_overlay.cards.values():
-		if not panel.visible:continue
-		var rect=panel.get_global_rect()
-		for other in visible_rects:ok=ok and not rect.intersects(other)
-		visible_rects.append(rect)
-	ok=ok and throughput_overlay.cards.size()>=9 and visible_rects.size()>=5
-	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," zoom fonts=",far_size,"/",near_size," labels=",visible_rects.size()," viewport=",get_viewport().get_visible_rect().size)
+	var visible=0
+	for row in throughput_overlay.cards.values():
+		if not row.visible:continue
+		visible+=1
+		ok=ok and row.get_child(0) is Label3D and float(row.get_meta("world_width",0.))<=float(row.get_meta("available",0.))+.0001
+	ok=ok and throughput_overlay.cards.size()>=9 and visible>=9
+	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," projection=",far_size,"/",near_size," labels=",visible," geometry=",throughput_overlay.geometry_updates," text_updates=",throughput_overlay.formatting_updates)
 	get_tree().quit(0 if ok else 2)
 
 func equipment_hit_smoke():
@@ -4163,7 +4173,7 @@ func throughput_preview():
 	await get_tree().process_frame
 	load_preset(PRESETS.CONNECTED)
 	for i in 550:world.step(.25)
-	refresh_world(true);update_hose_motion(.2);throughput_overlay.layout(camera)
+	refresh_world(true);update_hose_motion(.2);throughput_overlay.orient(camera)
 	await get_tree().process_frame;await RenderingServer.frame_post_draw
 	var path=ProjectSettings.globalize_path("res://../throughput-portrait.png" if portrait else "res://../throughput-desktop.png")
 	print("THROUGHPUT_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path))
