@@ -1,4 +1,5 @@
 extends RefCounted
+const SCI=preload("res://lab_scientific_display.gd")
 ## Catalog facts only. Values are read from the bundled RDKit registry and
 ## reduced sandbox model. Missing fields remain unknown; no real-world recipes.
 const CAT=preload("res://molecule_catalog.gd")
@@ -39,12 +40,12 @@ static func append_registry(col:Control,name:String,record:Dictionary,compact:bo
 	if not compact:
 		var identity_source=str(record.get("source",""))
 		if not identity_source.is_empty():text(col,"Identity source: "+identity_source,11,Color("aac8d5"))
-	var names:Dictionary={"density_kg_m3":"Density","heat_capacity_j_kg_k":"Heat capacity","vapor_pressure_pa":"Vapor pressure","water_solubility_g_l":"Water solubility","melting_point_k":"Melting point","boiling_point_k":"Boiling point","henry_mol_kg_bar":"Henry constant","diffusivity_m2_s":"Diffusivity"}
+	var names:Dictionary={"density_kg_m3":SCI.symbol("density")+" (density)","dynamic_viscosity_pa_s":SCI.symbol("viscosity")+" (dynamic viscosity)","heat_capacity_j_kg_k":"Heat capacity","vapor_pressure_pa":"Vapor pressure","water_solubility_g_l":"Water solubility","melting_point_k":"Melting point","boiling_point_k":"Boiling point","henry_mol_kg_bar":"Henry constant","diffusivity_m2_s":"Diffusivity"}
 	var shown=0
 	for key in props.keys():
 		if compact and shown>=2:break
 		var p:Dictionary=props[key]
-		var line=str(names.get(key,key))+": "+str(p["value"])+" "+str(p["unit"])
+		var line=str(names.get(key,key))+": "+SCI.number(p["value"],str(p["unit"]),3)
 		var conditions:Array[String]=[]
 		if p.get("temperature_k")!=null:conditions.append("%.2f K"%float(p["temperature_k"]))
 		if p.get("pressure_pa")!=null:conditions.append(str(p["pressure_pa"])+" Pa")

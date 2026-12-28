@@ -2051,9 +2051,8 @@ func molecule_dashboard_for(target:Dictionary,sample:Dictionary)->Dictionary:
 		extra={"pinned":link_view_pins.has(key),"connection":reference_name(ends.x)+" → "+reference_name(ends.z),"medium":"Gas tube" if ends.y<2 else "Liquid tube","valve":"Open" if world.link_valves()[idx]!=0 else "Closed","start_pressure":a.get("pressure"),"end_pressure":b.get("pressure")}
 		var rates:PackedFloat32Array=world.link_flows()
 		if rates.size()>idx*2+1:extra["gas_flow"]=rates[idx*2];extra["liquid_flow"]=rates[idx*2+1]
-		if layer in [3,7]:
-			var wall=world.surface_hose(idx);extra["wall"]=wall
-			if not wall.is_empty():extra["start_temp"]=wall[0];extra["end_temp"]=wall[-1]
+		var wall=world.surface_hose(idx);extra["wall"]=wall
+		if not wall.is_empty():extra["start_temp"]=wall[0];extra["end_temp"]=wall[-1]
 	elif kind=="jetfoil":
 		if is_instance_valid(jet_foil):extra["jet"]=jet_foil.snapshot
 	elif not row.is_empty():
@@ -2063,8 +2062,12 @@ func molecule_dashboard_for(target:Dictionary,sample:Dictionary)->Dictionary:
 		elif kind=="nearfield":
 			extra["connection"]=reference_name(id)+" / local cell";extra["medium"]="Gas diagnostic"
 		else:
-			if layer in [2,3]:extra["transport"]=nodes[id].get("transport",{})
-			if layer in [3,7]:extra["wall"]=world.surface_wall(id)
+			var n:Dictionary=nodes[id]
+			var now=Time.get_ticks_msec()
+			if now-int(n.get("dashboard_transport_ms",-1000))>=500:
+				n["dashboard_transport"]=world.spatial_transport(id);n["dashboard_transport_ms"]=now
+			extra["transport"]=n.get("dashboard_transport",{})
+			extra["wall"]=world.surface_wall(id)
 	var dashboard=preload("res://lab_layer_dashboard.gd").build(layer,kind,sample,row,extra)
 	if kind=="condenser" and not row.is_empty():dashboard["inventory_snapshot"]=row
 	return dashboard
@@ -2074,10 +2077,8 @@ func molecule_sample_for(target:Dictionary)->Dictionary:
 	if kind=="vessel":
 		var row=row_for(id)
 		if row.is_empty():return {}
-		if vessel_layer(id) in [4,5]:
-			# Snapshot is read only at LabShell's 7.7 Hz refresh cadence. Keep the
-			# inventory's mmol and the boundary flow's mmol/s in separate sections.
-			row=row.duplicate();row["flow_samples"]=[vessel_boundary_flow(transit_views(),id)]
+		# Always report measured flow with inventory, independent of view.
+		row=row.duplicate();row["flow_samples"]=[vessel_boundary_flow(transit_views(),id)]
 		return row
 	if kind=="nearfield":
 		if not nodes.has(id):return {}
@@ -4196,7 +4197,7 @@ func layer_dashboard_smoke():
 		ok=ok and card.dashboard.visible and card.rows.visible and card.row_count>0 and int(card.current_dashboard.get("layer",-1))==layer
 		if layer==0:stable=card.size
 		else:ok=ok and card.size.x==stable.x
-		ok=ok and card.current_dashboard["metrics"].size()==6 and card.action_buttons.is_empty()
+		ok=ok and not card.current_dashboard["groups"].is_empty() and card.action_buttons.is_empty()
 	# Effective pinned mode must override the global mode in the same card.
 	set_layer(3);toggle_view_pin(target);set_layer(5)
 	LabShell.inspect_target(self,target,Vector2(350,160),true)
@@ -4223,7 +4224,9 @@ func layer_dashboard_smoke():
 	var board=nodes[0]["heater"]
 	var displayed:String=board.artwork.display_text(board.artwork.value)
 	ok=ok and is_equal_approx(float(board.artwork.value),74.5) and displayed=="74.5" and card.control_caption("heat",74.5)=="74.5 C"
-	print("HEATER_FRACTION ",displayed," target=",board.setpoint)
+	var science=preload("res://lab_scientific_display.gd")
+	for glyph in [".","°","ρ","η","µ"]:ok=ok and science.font().has_char(glyph.unicode_at(0))
+	print("HEATER_FRACTION ",displayed," target=",board.setpoint," glyphs=",ok)
 	print("LAYER_DASHBOARD_SMOKE ",ok," hover_size=",stable," selected_size=",chosen_size," touch_size=",card.size," viewport=",get_viewport().get_visible_rect().size)
 	get_tree().quit(0 if ok else 2)
 

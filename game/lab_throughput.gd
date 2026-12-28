@@ -1,6 +1,7 @@
 extends Node3D
 ## Cached, depth-tested world-space labels. All rates are last accepted model-time
 ## species transfers, not concentrations, pump targets or wall-clock rates.
+const SCI=preload("res://lab_scientific_display.gd")
 const CAT=preload("res://molecule_catalog.gd")
 const EPS=1e-12
 var cards:Dictionary={}
@@ -20,13 +21,7 @@ const FLOW_OUT=Color("f1a6a4")
 const MUTED=Color("bbccd4")
 
 static func rate(value:float)->String:
-	if value<=EPS:return "0 mmol/s"
-	if value<.001:
-		if value<.000001:
-			if value<.000000001:return "%.2f pmol/s"%(value*1e9)
-			return "%.2f nmol/s"%(value*1e6)
-		return "%.2f µmol/s"%(value*1000.)
-	return "%.3f mmol/s"%value
+	return SCI.molar_rate(value)
 
 static func add_species(sums:Dictionary,key:String,value:float)->void:
 	if is_finite(value) and value>EPS:sums[key]=float(sums.get(key,0.))+value
@@ -103,7 +98,7 @@ func should_sync(paused:bool,selected:int,force:bool=false)->bool:
 func make_group(key:String)->Node3D:
 	var row=Node3D.new();row.name="Flow label "+key.replace(":","_");add_child(row)
 	for i in 2:
-		var label=Label3D.new();label.font=ThemeDB.fallback_font;label.font_size=FONT_SIZE;label.pixel_size=WORLD_PIXEL;label.shaded=false
+		var label=Label3D.new();label.font=SCI.font();label.font_size=FONT_SIZE;label.pixel_size=WORLD_PIXEL;label.shaded=false
 		label.outline_size=4;label.outline_modulate=Color("19242d");label.no_depth_test=false;label.double_sided=false
 		label.billboard=BaseMaterial3D.BILLBOARD_ENABLED if key.begins_with("v:") else BaseMaterial3D.BILLBOARD_DISABLED
 		label.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;label.hide();row.add_child(label)

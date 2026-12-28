@@ -1,6 +1,7 @@
 extends RefCounted
 ## Tiny read-only interpolation grammar. No evaluator, methods, expressions,
 ## object lookup or script access; only numeric data from current snapshots.
+const SCI=preload("res://lab_scientific_display.gd")
 const CAT=preload("res://molecule_catalog.gd")
 const MAX_CHARS=180
 const MAX_TOKENS=8
@@ -78,7 +79,7 @@ static func render(tokens:Array,by_id:Dictionary,time:float,water_molar_volume:f
 		var v=value(part,by_id,time,water_molar_volume)
 		if not (v is float or v is int) or not is_finite(float(v)):output+=EMPTY;continue
 		var precision=clampi(int(part.get("precision",1)),0,3)
-		output+=("%."+str(precision)+"f")%float(v)
+		output+=SCI.fixed(float(v),precision)
 	return output.left(240)
 
 static func index_rows(rows:Array)->Dictionary:

@@ -99,6 +99,7 @@ Public visibility alone does not grant an open-source license for that code.</p>
 <a href="Godot-COPYRIGHT.txt">Godot and bundled third-party copyright notices</a>,
 <a href="Godot-AUTHORS.md">authors</a>.
 <a href="https://godotengine.org/license">Godot licensing information</a>.</li>
+<li>Liberation Sans Bold: <a href="LiberationSansBoldLICENSE.txt">SIL Open Font License 1.1</a>.</li>
 <li>Rust standard library (nightly 2026-12-27): <a href="Rust-std-COPYRIGHT-library.html">copyright and license notices</a>.</li>
 <li>Emscripten 6.0.12: <a href="Emscripten-LICENSE.txt">MIT / University of Illinois–NCSA license</a>.</li>
 </ul>

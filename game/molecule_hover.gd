@@ -2,6 +2,7 @@ extends PanelContainer
 ## One compact inspector, independent of the solver and pointer. The shell sets
 ## snapshots at a bounded cadence; mouse and billboard positioning stay cheap.
 const CATALOG=preload("res://molecule_catalog.gd")
+const SCI=preload("res://lab_scientific_display.gd")
 const SUMMARY=preload("res://molecule_summary.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const SUB_CODES=[8320,8321,8322,8323,8324,8325,8326,8327,8328,8329]
@@ -26,7 +27,10 @@ var detail_button:Button
 var body:VBoxContainer
 var action_grid:HBoxContainer
 var action_scroll:ScrollContainer
-var equipment_rows:VBoxContainer
+var equipment_rows:HBoxContainer
+var header_actions:HBoxContainer
+var header_help:Label
+var header_press:Dictionary={}
 var control_rows:Dictionary={}
 var control_specs:Dictionary={}
 var sliders:Dictionary={}
@@ -50,26 +54,33 @@ func _ready():
 	var c=VBoxContainer.new();c.mouse_filter=Control.MOUSE_FILTER_IGNORE;c.add_theme_constant_override("separation",3);add_child(c)
 	var top=HBoxContainer.new();top.mouse_filter=Control.MOUSE_FILTER_IGNORE;top.add_theme_constant_override("separation",2);c.add_child(top)
 	heading=tip_label(top,13,Color("bdd9e4"));heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL;heading.clip_text=true
+	header_actions=HBoxContainer.new();header_actions.add_theme_constant_override("separation",1);header_actions.hide();top.add_child(header_actions)
 	# Short independent header controls never alter row layout when pinning.
 	pin_button=header_button(top,"","Attach to object",func():LabShell.toggle_world_inspector())
 	var pin_img=Image.new();pin_img.load_svg_from_string('<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M6 2h7v2h-1v4l2 2H8l-1 1-3 3 3-4H3l2-2V4H4V2z" fill="#b8dce8"/></svg>');pin_button.icon=ImageTexture.create_from_image(pin_img)
 	view_pin_button=header_button(top,"","Lock displayed mode",func():LabShell.toggle_inspector_view_pin());view_pin_button.icon=ICON.icon("open");view_pin_button.add_theme_constant_override("icon_max_width",18);view_pin_button.hide()
 	detail_button=header_button(top,"...","Full structural details",func():LabShell.open_touch_details())
 	close_button=header_button(top,char(215),"Close",func():LabShell.hide_touch_summary())
+	header_help=tip_label(c,10,Color("bdd9e4"));header_help.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;header_help.hide()
 	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;scroll.mouse_force_pass_scroll_events=false;c.add_child(scroll)
 	body=VBoxContainer.new();body.mouse_filter=Control.MOUSE_FILTER_IGNORE;body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",3);scroll.add_child(body)
 	# Actions always appear between the title and statistics in a locked/pinned card.
 	# Sharing the bounded scroll body keeps even a short phone's close control reachable.
 	action_scroll=ScrollContainer.new();action_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;action_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;action_scroll.mouse_force_pass_scroll_events=false;action_scroll.mouse_filter=Control.MOUSE_FILTER_STOP;body.add_child(action_scroll);action_scroll.hide()
 	action_grid=HBoxContainer.new();action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("separation",3);action_scroll.add_child(action_grid)
-	equipment_rows=VBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",1);body.add_child(equipment_rows);equipment_rows.hide()
+	equipment_rows=HBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",3);body.add_child(equipment_rows);equipment_rows.hide()
 	meta=tip_label(body,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
 	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);body.add_child(rows)
 	dashboard=VBoxContainer.new();dashboard.mouse_filter=Control.MOUSE_FILTER_IGNORE;dashboard.add_theme_constant_override("separation",1);body.add_child(dashboard);body.move_child(dashboard,0)
 	dashboard_summary=tip_label(dashboard,12,Color("dce9ec"))
 	dashboard_basis=tip_label(dashboard,10,Color("a9c6d5"))
 	dashboard_mode=tip_label(dashboard,11,Color("80c5df"))
-	compact_metrics=tip_label(dashboard,10,Color("c7dce2"));compact_metrics.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;compact_metrics.clip_text=false;compact_metrics.text_overrun_behavior=TextServer.OVERRUN_NO_TRIMMING
+	compact_metrics=tip_label(dashboard,10,Color("c7dce2"));compact_metrics.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;compact_metrics.clip_text=false;compact_metrics.text_overrun_behavior=TextServer.OVERRUN_NO_TRIMMING;compact_metrics.reparent(body)
+	compact_metrics.gui_input.connect(func(event):
+		if event is InputEventScreenTouch:
+			if event.pressed:header_press["metrics"]=Time.get_ticks_msec()
+			elif Time.get_ticks_msec()-int(header_press.get("metrics",Time.get_ticks_msec()))>=450:
+				header_help.text=compact_metrics.tooltip_text;header_help.show();get_tree().create_timer(2.).timeout.connect(func():header_help.hide()))
 
 	dashboard.hide()
 	set_mode(0)
@@ -80,8 +91,8 @@ func set_touch_mode(on:bool):
 	touch_mode=on
 	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		if is_instance_valid(b):b.custom_minimum_size=Vector2(36,36) if on else Vector2(24,22)
-	for b in action_buttons.values():b.custom_minimum_size.y=48. if on else 30.
-	for slider in sliders.values():slider.custom_minimum_size.y=48. if on else 30.
+	for b in action_buttons.values():b.custom_minimum_size.y=36. if on else 26.
+	for slider in sliders.values():slider.custom_minimum_size.y=36. if on else 26.
 	last_height=-1.
 func set_mode(value:int):
 	mode=value
@@ -89,6 +100,7 @@ func set_mode(value:int):
 	mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if scroll==null:return
 	scroll.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
+	if compact_metrics!=null:compact_metrics.mouse_filter=Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
 	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		# Retain blank width in hover mode, so freezing never shifts the card.
 		b.modulate.a=1. if active else 0.
@@ -97,6 +109,8 @@ func set_mode(value:int):
 	pin_button.self_modulate=Color("80c5df") if mode==2 else Color.WHITE
 	pin_button.tooltip_text="Detach from object" if mode==2 else "Attach to object"
 	if mode!=2:scale=Vector2.ONE
+	header_actions.visible=active and header_actions.get_child_count()>0
+	if not active:header_help.hide()
 	if action_grid!=null:
 		action_grid.visible=active and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
 		equipment_rows.visible=active and not control_rows.is_empty();last_height=-1.
@@ -110,11 +124,20 @@ func set_view_pin(state:Dictionary):
 	view_pin_button.tooltip_text=("Unlock "+str(state["layer"])+" (follow global mode)") if pinned else ("Lock "+str(state["layer"])+" for this object")
 func make_action_button(id:String)->Button:
 	var b=Button.new();b.focus_mode=Control.FOCUS_NONE;b.flat=true;b.custom_minimum_size=Vector2(48,48. if touch_mode else 30.);b.add_theme_font_size_override("font_size",11);b.add_theme_constant_override("icon_max_width",16);b.clip_text=false;b.pressed.connect(LabShell.invoke_inspector_action.bind(id));return b
+func make_header_action(id:String)->Button:
+	var b=Button.new();b.flat=true;b.focus_mode=Control.FOCUS_NONE;b.custom_minimum_size=Vector2(28,32);b.add_theme_constant_override("icon_max_width",17)
+	b.button_down.connect(func():header_press[id]=Time.get_ticks_msec())
+	b.pressed.connect(func():
+		var held=Time.get_ticks_msec()-int(header_press.get(id,Time.get_ticks_msec()))
+		if held>=450:
+			header_help.text=b.tooltip_text;header_help.show();get_tree().create_timer(1.8).timeout.connect(func():header_help.hide())
+		else:LabShell.invoke_inspector_action(id))
+	return b
 func create_equipment_control(id:String):
-	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",4);equipment_rows.add_child(row);control_rows[id]=row
-	var b=make_action_button(id);b.toggle_mode=true;b.custom_minimum_size.x=58.;row.add_child(b);action_buttons[id]=b
-	var slider=HSlider.new();slider.min_value=0.;slider.max_value=1.;slider.step=.001;slider.focus_mode=Control.FOCUS_NONE;slider.custom_minimum_size=Vector2(56.,48. if touch_mode else 30.);slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;slider.mouse_force_pass_scroll_events=false;row.add_child(slider);sliders[id]=slider
-	var value=tip_label(row,11,Color("bdd9e4"));value.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;value.custom_minimum_size.x=74. if id=="heat" else 48.;control_values[id]=value
+	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",4);equipment_rows.add_child(row);row.size_flags_horizontal=Control.SIZE_EXPAND_FILL;control_rows[id]=row
+	var b=make_action_button(id);b.toggle_mode=true;b.custom_minimum_size=Vector2(34.,36. if touch_mode else 26.);row.add_child(b);action_buttons[id]=b
+	var slider=HSlider.new();slider.min_value=0.;slider.max_value=1.;slider.step=.001;slider.focus_mode=Control.FOCUS_NONE;slider.custom_minimum_size=Vector2(30.,36. if touch_mode else 26.);slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;slider.mouse_force_pass_scroll_events=false;row.add_child(slider);sliders[id]=slider
+	var value=tip_label(row,11,Color("bdd9e4"));value.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;value.custom_minimum_size.x=48. if id=="heat" else 30.;control_values[id]=value
 	slider.drag_started.connect(func():active_sliders[id]=true)
 	slider.drag_ended.connect(func(_changed):active_sliders.erase(id))
 	slider.value_changed.connect(func(t):change_equipment_value(id,t))
@@ -135,16 +158,18 @@ func control_caption(id:String,v:float)->String:
 	return "%.0f%%"%(v*100.)
 func set_actions(actions:Array):
 	if action_grid==null:return
-	var needed={};var order=0;var control_order=0
+	var needed={};var order=0;var control_order=0;var header_order=0
 	for action in actions:
 		var id=str(action["id"]);needed[id]=true
-		var is_control=bool(action.get("control",false))
+		var is_control=bool(action.get("control",false));var is_header=id in ["connect","controls"]
 		if not action_buttons.has(id):
 			if is_control:create_equipment_control(id)
+			elif is_header:
+				var h=make_header_action(id);header_actions.add_child(h);action_buttons[id]=h
 			else:
 				var b=make_action_button(id);action_grid.add_child(b);action_buttons[id]=b
 		var b:Button=action_buttons[id]
-		b.text=str(action["label"]);b.icon=ICON.icon(str(action["icon"]));b.tooltip_text=str(action.get("hint",action["label"]));b.disabled=bool(action.get("disabled",false))
+		b.text="" if is_header or is_control else str(action["label"]);b.icon=ICON.icon(str(action["icon"]));b.tooltip_text=str(action.get("hint",action["label"]));b.disabled=bool(action.get("disabled",false))
 		if is_control:
 			control_specs[id]=action.duplicate();b.set_pressed_no_signal(bool(action["enabled"]));b.self_modulate=Color("80c5df") if b.button_pressed else Color.WHITE
 			var slider:HSlider=sliders[id];var lo=float(action["min"]);var hi=float(action["max"]);var v=clampf(float(action["value"]),lo,hi)
@@ -153,6 +178,9 @@ func set_actions(actions:Array):
 			var row:HBoxContainer=control_rows[id]
 			if row.get_index()!=control_order:equipment_rows.move_child(row,control_order)
 			control_order+=1
+		elif is_header:
+			if b.get_index()!=header_order:header_actions.move_child(b,header_order)
+			header_order+=1
 		else:
 			if b.get_index()!=order:action_grid.move_child(b,order)
 			order+=1
@@ -160,13 +188,15 @@ func set_actions(actions:Array):
 		if not needed.has(id):
 			if control_rows.has(id):
 				equipment_rows.remove_child(control_rows[id]);control_rows[id].queue_free();control_rows.erase(id);sliders.erase(id);control_values.erase(id);control_specs.erase(id);active_sliders.erase(id)
-			else:action_grid.remove_child(action_buttons[id]);action_buttons[id].queue_free()
+			else:
+				var removed=action_buttons[id];removed.get_parent().remove_child(removed);removed.queue_free()
 			action_buttons.erase(id)
+	header_actions.visible=mode>0 and header_actions.get_child_count()>0
 	action_grid.visible=mode>0 and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
 	equipment_rows.visible=mode>0 and not control_rows.is_empty()
 	fit_card(get_viewport().get_visible_rect().size)
 func tip_label(parent:Control,font:int,tint:Color)->Label:
-	var l=Label.new();l.add_theme_font_size_override("font_size",font);l.add_theme_color_override("font_color",tint);l.mouse_filter=Control.MOUSE_FILTER_IGNORE;l.clip_text=true;l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;l.autowrap_mode=TextServer.AUTOWRAP_OFF;parent.add_child(l);return l
+	var l=Label.new();l.add_theme_font_override("font",SCI.font());l.add_theme_font_size_override("font_size",font);l.add_theme_color_override("font_color",tint);l.mouse_filter=Control.MOUSE_FILTER_IGNORE;l.clip_text=true;l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;l.autowrap_mode=TextServer.AUTOWRAP_OFF;parent.add_child(l);return l
 static func formula_for(key:String)->String:
 	var catalog_key={"Argon (atomic gas)":"Argon","Water vapor":"Water"}.get(key,key)
 	var entry=CATALOG.info(catalog_key)
@@ -213,10 +243,7 @@ func make_section_header(d:String)->Dictionary:
 	var text=tip_label(root,11,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	return {"root":root,"text":text,"icon":icon}
 static func percentage(q:float,total:float)->String:
-	if total<=0.:return "--"
-	var percent=maxf(0.,q/total*100.)
-	if q>0. and percent<.001:return "<0.001%"
-	return "%.3f%%"%percent
+	return SCI.share(q,total)
 
 func set_sample(s:Dictionary,stats:Dictionary={}):
 	updates+=1;current_sample=s;current_dashboard=stats
@@ -224,14 +251,17 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 	if not stats.is_empty():
 		set_text(dashboard_summary,str(stats.get("summary","")));set_text(dashboard_basis,str(stats.get("basis","")));set_text(dashboard_mode,str(stats.get("mode","")))
 		dashboard_summary.visible=not dashboard_summary.text.is_empty();dashboard_basis.visible=SUMMARY.is_rate(s)
+		dashboard_mode.visible=not dashboard_mode.text.is_empty()
 		var diagnostics:Array[String]=[]
-		for pair in stats.get("metrics",[]):
-			var k=str(pair[0]);var v=str(pair[1])
-			if k in ["-","Main liquid","Main gas","Main solid","Liquid volume","Liquid mol share"] or v in ["-","Not modeled","Not applicable","Unavailable","None","Rates unavailable"]:continue
-			if k=="Pressure" and dashboard_summary.text.contains("kPa"):continue
-			diagnostics.append(k+": "+v)
-		set_text(compact_metrics,"  |  ".join(diagnostics));compact_metrics.visible=not compact_metrics.text.is_empty()
+		for group in stats.get("groups",[]):diagnostics.append(str(group["title"])+": "+str(group["text"]))
+		set_text(compact_metrics,"\n".join(diagnostics));compact_metrics.visible=not compact_metrics.text.is_empty()
+		compact_metrics.tooltip_text="T: bulk temperature; liquid/stages and wall: modeled min-max. Peak: magnitude of modeled flux. In/out: accepted species flux per model second; swirl and turnover are mixing proxies, not fluid velocity. Cond.: signed water phase transfer. pH ~ indicates approximate/outside domain."
+
 	var sections=SUMMARY.sections(s)
+	if not SUMMARY.is_rate(s) and not stats.is_empty() and str(s.get("probe_kind",""))!="nearfield":
+		# For vessel inventory, compact card shows all present species; full
+		# directional ledgers remain in the detailed inspector. Totals above.
+		sections=sections.filter(func(x):return str(x["key"]).begins_with("inventory/"))
 	if stats.has("inventory_snapshot"):
 		sections=SUMMARY.sections(stats["inventory_snapshot"])+sections
 	# Inventories first; actual rate ledgers stay separate and never mix units.
@@ -282,12 +312,12 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 func fit_card(dims:Vector2):
 	var width=minf(WIDTH,maxf(220.,dims.x-16.))
 	var action_height=(58. if touch_mode else 40.) if action_scroll.visible else 0.
-	if equipment_rows.visible:action_height+=float(control_rows.size())*(49. if touch_mode else 31.)
+	if equipment_rows.visible:action_height+=39. if touch_mode else 29.
 	# Keep the entire card between the toolbar and bottom controls, including
 	# landscape phones. Long inventories/fluxes stay accessible by scrolling.
 	var available=maxf(100.,dims.y-114.-bottom_reserve(dims))
-	var limit=maxf(24.,minf(dims.y*.65,available-(50. if touch_mode else 40.)))
-	var content_height=float(row_count*ROW_HEIGHT+phase_headers.size()*17+maxi(0,row_count+phase_headers.size()-1))+ (84. if dashboard.visible else 24.)
+	var limit=maxf(24.,minf(minf(245. if mode==0 else 340.,dims.y*.65),available-(50. if touch_mode else 40.)))
+	var content_height=float(row_count*ROW_HEIGHT+phase_headers.size()*17+maxi(0,row_count+phase_headers.size()-1))+ (maxf(64.,float(compact_metrics.get_minimum_size().y)+42.) if dashboard.visible else 24.)
 	var height=minf(limit,content_height+action_height)
 	if width==last_width and height==last_height:return
 	last_width=width;last_height=height

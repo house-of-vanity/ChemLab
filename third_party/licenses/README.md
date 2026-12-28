@@ -9,4 +9,6 @@ These files are third-party copyright/notice texts, not a license grant for the 
 - Additional Cargo package notices are copied from source crates according to their exact resolved versions and SPDX metadata when building Pages. This conservatively includes build-only crates.
 - [Asset attribution](../../game/assets/labware/README.md) records the Tevy GLB sources and their CC0 license. [Visual material provenance](../../game/assets/lab_render/README.md) records the original generated textures.
 
+- Liberation Sans Bold 2.00.5, copied unchanged from the local Emscripten 6.0.12 FreeType test fixture. SIL OFL 1.1 copyright and license in `LiberationSansBoldLICENSE.txt`, bundled for deterministic scientific glyph rendering.
+
 The build stages all public notices at `target/web/licenses/`, linked via an HTML license relation from the game page. See [Pages deployment documentation](../../docs/pages.md).

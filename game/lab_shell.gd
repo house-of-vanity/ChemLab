@@ -1,5 +1,6 @@
 extends CanvasLayer
 # Persistent shell for the unified Sandbox editor.
+const SCI=preload("res://lab_scientific_display.gd")
 const ASSETS=preload("res://lab_assets.gd")
 const VIS=preload("res://lab_visuals.gd")
 const LABWARE=preload("res://labware_models.gd")
@@ -138,7 +139,7 @@ func style_debug_focus():
 	debug_style.bg_color=Color(.035,.06,.095,.94 if active else .34)
 	debug_style.border_color=Color(.35,.52,.62,.7 if active else .22)
 	debug_controls.visible=active
-	for l in [solver_title,solver_metrics,solver_details]:l.modulate.a=1. if active else .90
+	for l in [solver_title,solver_metrics,solver_details]:l.add_theme_font_override("font",SCI.font());l.modulate.a=1. if active else .90
 	position_debug_hud()
 
 func position_debug_hud():

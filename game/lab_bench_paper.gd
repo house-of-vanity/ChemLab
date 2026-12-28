@@ -2,11 +2,12 @@ extends Control
 ## Canvas drawn once into the note's own texture. Real paper edges and ruling,
 ## independent of camera or mouse. A shared font uses the bundled fallback, so
 ## handwriting-style text is available on desktop and web without system fonts.
+const SCI=preload("res://lab_scientific_display.gd")
 static var _hand:FontVariation
 static func handwriting()->FontVariation:
 	if _hand==null:
 		_hand=FontVariation.new()
-		_hand.base_font=ThemeDB.fallback_font
+		_hand.base_font=SCI.font()
 		_hand.variation_transform=Transform2D(Vector2(1.,0.),Vector2(-.14,1.),Vector2.ZERO)
 	return _hand
 
