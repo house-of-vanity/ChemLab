@@ -471,6 +471,16 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ambient_hint=text3(root,"OPEN · ambient",Vector3(0,h+.13,0),.0038);ambient_hint.modulate=Color("9cebc2");ambient_hint.hide()
 	if kind not in [4,5]:hose_obstacles.append_array([cap,vent_base,plug,plug_knob])
 	var entry_arrow=make_flow_arrow(root);entry_arrow.hide()
+	var plume=Node3D.new();root.add_child(plume)
+	if kind not in [4,5]:
+		for i in 5:
+			var az=float(i)*TAU/4.;var spread=Vector3(cos(az),0.,sin(az)) if i<4 else Vector3.ZERO
+			var lane=make_flow_sleeve(plume,Color("f52238"),1.)
+			var mouth=Vector3(0,h+.23,0.)
+			var pts=PackedVector3Array([mouth+spread*.035,mouth+Vector3.UP*.24+spread*.07,mouth+Vector3.UP*.63+spread*.27,mouth+Vector3.UP*(1.15 if i<4 else 1.33)+spread*.54])
+			set_flow_path(lane,pts,.035,.08,.28)
+			lane.set_meta("head_phase",float(i)*.19);lane.set_meta("line_phase",float(i)*.13)
+	plume.hide()
 	var field_arrows=Node3D.new();root.add_child(field_arrows)
 	for _i in 3:make_flow_arrow(field_arrows).hide()
 	field_arrows.hide()
@@ -544,7 +554,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"rim_radius":rim_radius,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"vent_plume":plume,"vent_out_rate":0.,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -620,34 +630,43 @@ func pick_vent(screen:Vector2,touch=false)->int:
 # camera-plane drag anchored to the clicked surface; all directions are valid.
 func vent_seat(n:Dictionary)->Vector3:
 	return Vector3(0.,float(n["height"])+.18,0.)
+func vent_park_basis(at:Vector3)->Basis:
+	var normal=Vector3(at.x,0.,at.z).normalized()
+	if normal.length_squared()<.01:normal=Vector3.FORWARD
+	var tangent=Vector3(normal.z,0.,-normal.x)
+	if tangent.z*normal.z<0.:tangent=-tangent
+	return Basis(Quaternion(Vector3.UP,tangent))
 func vent_parking_clear(id:int,point:Vector3)->bool:
-	var plug:Node3D=nodes[id]["vent"]
-	var box=AABB(point-Vector3(.14,.10,.14),Vector3(.28,.31,.28))
-	if absf(point.x)>8.1 or absf(point.z)>4.8:return false
-	for n in nodes.values():
-		for physical in n["hose_obstacles"]:
-			if not is_instance_valid(physical) or not physical.is_visible_in_tree() or physical==plug or plug.is_ancestor_of(physical):continue
+	var n:Dictionary=nodes[id];var root:Node3D=n["root"];var plug:MeshInstance3D=n["vent"]
+	var local=root.to_local(point);var pose=Transform3D(vent_park_basis(local),local)
+	var world_pose=root.global_transform*pose;var box=world_pose*plug.get_aabb()
+	for child in plug.get_children():
+		if child is MeshInstance3D:box=box.merge(world_pose*child.transform*child.get_aabb())
+	# The cap is the support plane; do not treat contact with it as obstruction.
+	for other in nodes.values():
+		for physical in other["hose_obstacles"]:
+			if not is_instance_valid(physical) or not physical.is_visible_in_tree() or physical==plug or plug.is_ancestor_of(physical) or physical==n["cap"]:continue
 			if box.intersects(physical.global_transform*physical.get_aabb()):return false
-	for h in hose_nodes.values():
-		var tube:MeshInstance3D=h["tube"]
-		if not tube.visible or tube.get_meta("hose_blocked",false):continue
+	for hose in hose_nodes.values():
+		var tube:MeshInstance3D=hose["tube"]
+		if not tube.visible:continue
 		var pts:PackedVector3Array=tube.get_meta("hose_spine",PackedVector3Array())
 		for i in range(1,pts.size()):
-			if point.distance_to(Geometry3D.get_closest_point_to_segment(point,pts[i-1],pts[i]))<.24:return false
+			if box.grow(.035).intersects_segment(pts[i-1],pts[i])!=null:return false
 	return true
 func vent_parking(id:int)->Vector3:
 	var n:Dictionary=nodes[id];var root:Node3D=n["root"]
-	var dirs=[Vector3(.707,0,.707),Vector3(-.707,0,.707),Vector3.RIGHT,Vector3.LEFT,Vector3(0,0,1),Vector3(.707,0,-.707),Vector3(-.707,0,-.707),Vector3(0,0,-1)]
-	# Park beside this mouth in its local frame, never down on the bench.
-	# Try the nearest visible side first, then slightly wider/higher offsets
-	# only when the actual fittings, adjacent glass or hoses obstruct it.
-	var seat=vent_seat(n)
-	for rise in [.10,.25,.42]:
-		for radius in [.56,.76,.96]:
-			for direction in dirs:
-				var at:Vector3=seat+direction*radius+Vector3.UP*rise
-				if vent_parking_clear(id,root.to_global(at)):return at
-	return seat+Vector3(.68,.48,.30)
+	var dirs=[Vector3(.66,0,.75),Vector3(.34,0,.9404),Vector3(-.66,0,.75),Vector3(-.34,0,.9404),Vector3(0,0,1),Vector3(.34,0,-.9404),Vector3(-.34,0,-.9404),Vector3.FORWARD]
+	var cap_y=float(n["height"])+.09
+	# Actual horizontal plug radius is .10 (knob). Its lowest point rests on
+	# the existing cap. Small necks prefer the front/right quadrant.
+	var radius=clampf(float(n.get("rim_radius",.35))*.61,.19,.30)
+	for rr in [radius,radius*.92]:
+		for direction in dirs:
+			var at=direction.normalized()*rr+Vector3.UP*(cap_y+.10)
+			if vent_parking_clear(id,root.to_global(at)):return at
+	# Tight layouts retain a cap-supported local pose, never an airborne or floor fallback.
+	return Vector3(0.,cap_y+.10,radius)
 func begin_vent(id:int,point:Vector2):
 	if not nodes.has(id) or int(nodes[id]["kind"]) in [4,5]:return
 	vent_drag=id;vent_anchor=point;vent_dragged=false;vent_began_open=int(row_for(id).get("closure",1))==0
@@ -659,7 +678,7 @@ func begin_vent(id:int,point:Vector2):
 	message("Drag stopper away to open; release near the mouth to seal.")
 func move_vent(point:Vector2):
 	if vent_drag<0 or not nodes.has(vent_drag):return
-	if not vent_dragged and point.distance_to(vent_anchor)<VENT_PULL_PIXELS:return
+	if not vent_dragged and point.distance_to(vent_anchor)<(1.25 if vent_began_open else VENT_PULL_PIXELS):return
 	var n:Dictionary=nodes[vent_drag];var plug:Node3D=n["vent"]
 	if not vent_dragged:
 		vent_dragged=true
@@ -695,8 +714,12 @@ func tick_vent_pose(id:int,closure:int,delta:float):
 	if closure!=0:n.erase("vent_park")
 	var target:Vector3=n.get("vent_park",vent_seat(n)) if closure==0 else vent_seat(n)
 	var pos:Vector3=n["vent"].position
-	if pos.distance_squared_to(target)<.000025:n["vent"].position=target
-	else:n["vent"].position=pos.lerp(target,1.-exp(-delta*VENT_SETTLE_SPEED))
+	var plug:Node3D=n["vent"];var blend=1.-exp(-delta*VENT_SETTLE_SPEED)
+	var target_rotation=vent_park_basis(target).get_rotation_quaternion() if closure==0 else Quaternion.IDENTITY
+	if pos.distance_squared_to(target)<.000025:plug.position=target
+	else:plug.position=pos.lerp(target,blend)
+	if plug.quaternion.angle_to(target_rotation)<.005:plug.quaternion=target_rotation
+	else:plug.quaternion=plug.quaternion.slerp(target_rotation,blend)
 func equipment_hit(screen:Vector2,physical:Variant=null,touch=false)->Vector2i:
 	var result=Vector2i(-1,-1);var best=INF
 	if physical==null:physical=physical_ray_pick(screen)
@@ -909,16 +932,18 @@ func make_flow_arrow(parent:Node3D,color:Color=Color("f52238"))->Node3D:
 	set_flow_path(sleeve,PackedVector3Array([Vector3(0,-.22,0),Vector3(0,.22,0)]),.034)
 	root.set_meta("flow_sleeve",sleeve)
 	return root
-func make_flow_sleeve(parent:Node3D,color:Color,count:float=3.)->MeshInstance3D:
+func make_flow_sleeve(parent:Node3D,color:Color,count:float=1.)->MeshInstance3D:
 	var sleeve=MeshInstance3D.new();parent.add_child(sleeve)
 	var m=ShaderMaterial.new();m.shader=HOSE_FLOW;m.set_shader_parameter("flow_color",color);m.set_shader_parameter("pattern_count",count);m.render_priority=4
 	sleeve.material_override=m;sleeve.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;sleeve.hide()
 	return sleeve
-func set_flow_path(sleeve:MeshInstance3D,pts:PackedVector3Array,radius:float):
+func set_flow_path(sleeve:MeshInstance3D,pts:PackedVector3Array,radius:float,fade_a:float=.12,fade_b:float=.12):
 	sleeve.mesh=HOSE.tube(pts,radius,8)
 	var length=0.
 	for i in range(1,pts.size()):length+=pts[i].distance_to(pts[i-1])
 	sleeve.material_override.set_shader_parameter("path_uv_length",length/maxf(.0001,radius*TAU))
+	sleeve.material_override.set_shader_parameter("fade_start",fade_a)
+	sleeve.material_override.set_shader_parameter("fade_end",fade_b)
 func make_valve(parent:Node3D)->Dictionary:
 	var root=Node3D.new();parent.add_child(root)
 	# Small opaque borosilicate/PTFE-style stopcock. The central hose is
@@ -1070,7 +1095,15 @@ func refresh_links(update_ui=true):
 			var blocked=bool(n["tube"].get_meta("hose_blocked",false))
 			n["valve"]["root"].visible=not blocked
 			n["tube"].visible=not blocked
-			set_flow_path(n["sleeve"],pts,.037)
+			# Extend only the visual spine through the glass nozzles, not the physical hose.
+			var visual_pts=PackedVector3Array()
+			var ma=nodes[a]["port_mounts"][pa];var mb=nodes[b]["port_mounts"][pb]
+			var ea=clampf(ma.origin.distance_to(ma.seat)-.006,.025,.25);var eb=clampf(mb.origin.distance_to(mb.seat)-.006,.025,.25)
+			if pts.size()>=2:
+				visual_pts.append(start-da*ea);visual_pts.append_array(pts);visual_pts.append(end-db*eb)
+			var visual_length=0.
+			for k in range(1,visual_pts.size()):visual_length+=visual_pts[k].distance_to(visual_pts[k-1])
+			set_flow_path(n["sleeve"],visual_pts,minf(.047,minf(ra,rb)*.72),clampf(ea/maxf(visual_length,.01),.025,.22),clampf(eb/maxf(visual_length,.01),.025,.22))
 			if blocked:n["sleeve"].hide()
 			if blocked and not was_blocked:message("Hose route blocked: move equipment apart. Connection retained in simulation.")
 			if pts.size()>2:place_valve(n["valve"],pts)
@@ -1721,22 +1754,11 @@ func indicator_color(ph:float)->Color:
 func ph_color(value:float)->Color:
 	return Color(.9,.22,.11).lerp(Color(.12,.72,.35),value/7.) if value<7. else Color(.12,.72,.35).lerp(Color(.1,.3,.92),clampf((value-7.)/7.,0.,1.))
 func refresh_nearfield(n:Dictionary,d:Dictionary):
-	var mm:MultiMesh=n["near_mesh"]
-	mm.visible_instance_count=0
+	# Diagnostic cell values/picking stay intact; no floating voxel markers.
+	n["near_mesh"].visible_instance_count=0
+	n["near_grid"].hide()
 	if not d.get("nearfield_active",false):n["near_pick_values"]=PackedFloat32Array();return
-	var values:PackedFloat32Array=world.nearfield_preview(int(d["id"]))
-	n["near_pick_values"]=values
-	if int(n.get("effective_layer",view_layer))!=5:return
-	var size=NEAR_EXTENT/float(NEAR_SIZE);var count=0
-	for i in values.size():
-		var v=float(values[i])
-		if v<.0005:continue
-		var x=i%NEAR_SIZE;var y=int(i/NEAR_SIZE)%NEAR_SIZE;var z=int(i/(NEAR_SIZE*NEAR_SIZE))
-		var pos=Vector3((float(x)+.5)*size-NEAR_EXTENT*.5,float(n["height"])+.22+(float(y)+.5)*size,(float(z)+.5)*size-NEAR_EXTENT*.5)
-		var scale=size*(.35+.32*sqrt(v))
-		mm.set_instance_transform(count,Transform3D(Basis.from_scale(Vector3.ONE*scale),pos))
-		mm.set_instance_color(count,Color(.96,.57,.21,clampf(sqrt(v)*.65,0.,.56)));count+=1
-	mm.visible_instance_count=count
+	n["near_pick_values"]=world.nearfield_preview(int(d["id"]))
 func build_motion_lines(n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
 	var lanes=n["motion_lines"].get_children()
 	for i in lanes.size():
@@ -1754,15 +1776,14 @@ func update_motion_appearance(n:Dictionary,d:Dictionary,dt:float):
 		var shown=MOTION.animate(lane,activity,MOTION.SWIRL_FLOOR,1.,dt,0. if paused else dt*animation_rate)
 		any=any or shown
 		if not paused and dt>0. and activity>MOTION.SWIRL_FLOOR:
-			lane.rotation.y-=MOTION.line_rate(MOTION.log_strength(activity,MOTION.SWIRL_FLOOR,1.))*dt*animation_rate
+			lane.rotation.y-=MOTION.line_rate(MOTION.log_strength(activity,MOTION.SWIRL_FLOOR,1.))*MOTION.visual_dt_for(dt,dt*animation_rate)
 	n["motion_lines"].visible=any
 	var readout:Label3D=n["motion_label"]
-	readout.visible=active and int(d["id"])==selected
-	if readout.visible:
-		# Display is relative to full drive, not measured metres per second.
-		readout.text="Motion estimate (relative)\nLow %.0f%%  |  Mid %.0f%%  |  Top %.0f%%"%[levels[0]*100.,levels[1]*100.,levels[2]*100.]
-		readout.position=Vector3(0,float(n["height"])+1.62 if n["ph_badge"].visible else float(n["height"])+1.02,0.)
-	if not paused and dt>0.:n["stir"].rotation.y+=MOTION.angle_step(float(d["swirl"]),dt*animation_rate,12.)
+	# The old giant floating diagnostic overlapped the hose. Keep the
+	# same relative information in the compact selected equipment badge.
+	readout.hide()
+	n["motion_summary"]="L%.0f M%.0f T%.0f%%"%[levels[0]*100.,levels[1]*100.,levels[2]*100.] if active and int(d["id"])==selected else ""
+	if not paused and dt>0.:n["stir"].rotation.y+=MOTION.angle_step(float(d["swirl"]),MOTION.visual_dt_for(dt,dt*animation_rate),4.)
 func build_condense_path(n:Dictionary)->PackedVector3Array:
 	var pts=PackedVector3Array()
 	if int(n["kind"])==4:
@@ -1794,7 +1815,7 @@ func update_condensing(n:Dictionary,d:Dictionary,dt:float):
 	if pts.size()<2:MOTION.clear(sleeve);drop.hide();return
 	if show:MOTION.animate(sleeve,amount,MOTION.GAS_FLOOR,10.,dt,0. if paused else dt*animation_rate)
 	if not paused and amount>MOTION.GAS_FLOOR:
-		n["condense_phase"]=fposmod(float(n["condense_phase"])+dt*animation_rate*MOTION.line_rate(MOTION.log_strength(amount,MOTION.GAS_FLOOR,10.)),1.)
+		n["condense_phase"]=fposmod(float(n["condense_phase"])+MOTION.visual_dt_for(dt,dt*animation_rate)*MOTION.line_rate(MOTION.log_strength(amount,MOTION.GAS_FLOOR,10.)),1.)
 	var t=float(n["condense_phase"]);var kf=clampf(t,.05,.95)*float(pts.size()-1);var k=clampi(int(kf),0,pts.size()-2)
 	drop.position=pts[k].lerp(pts[k+1],kf-float(k))
 func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
@@ -1861,7 +1882,7 @@ func temperature_color(t:float)->Color:
 func update_field_arrows(n:Dictionary,dt:float):
 	var group:Node3D=n["field_arrows"]
 	group.visible=int(n.get("effective_layer",view_layer)) in [2,3] and float(n["drawn_fill"])>.000001 and int(n["kind"]) not in [4,5]
-	n["field_read"].hide()
+	n["field_read"].hide();n["field_summary"]=""
 	if not group.visible:return
 	var data:Dictionary=n["transport"]
 	var flux:PackedFloat32Array=data.get("heat_flux" if int(n.get("effective_layer",view_layer))==3 else "species_flux",PackedFloat32Array())
@@ -1899,8 +1920,7 @@ func update_field_arrows(n:Dictionary,dt:float):
 		arrow.basis=Basis.from_scale(Vector3.ONE*size)
 	group.visible=any
 	if any and int(n["kind"]) not in [4,5]:
-		var readout:Label3D=n["field_read"];readout.visible=true
-		readout.text=("Heat flux ~%.2f W"%best) if int(n.get("effective_layer",view_layer))==3 else ("%s flux ~%.3f mmol/s"%[data.get("species","Reagent"),best])
+		n["field_summary"]=("Heat %.1f W"%best) if int(n.get("effective_layer",view_layer))==3 else ("Flux %.3f"%best)
 # Requested model time is queued, but only complete, fixed .10s world steps
 # advance physics. Limit per-frame work and cap queued debt, not the timestep.
 # An overloaded device runs slower than requested and reports measured speed.
@@ -1974,7 +1994,18 @@ func _process(delta:float):
 				if mode==5 and int(j["target"])==id and not j.get("sealed",false):flow+=float(j.get("accepted_rate",0.))
 			var arrow:Node3D=n["entry_arrow"]
 			var sleeve:MeshInstance3D=arrow.get_meta("flow_sleeve")
-			var show=mode in [4,5] and int(n["kind"]) not in [4,5]
+			var plume:Node3D=n["vent_plume"]
+			var mouth_open=int(d["closure"])==0 and int(n["kind"]) not in [4,5]
+			var outward=maxf(maxf(-float(d.get("ambient_flow",0.)),0.),float(n.get("vent_out_rate",0.))) if mouth_open else 0.
+			var plume_enabled=mode==5 and mouth_open
+			var any_plume=false
+			for lane in plume.get_children():
+				if plume_enabled:any_plume=MOTION.animate(lane,outward*.2,MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate) or any_plume
+				else:MOTION.clear(lane)
+			plume.visible=any_plume
+			# Keep a single incoming/pressure probe when relevant; outward Motion
+			# is the visual cone, not both a cone and a redundant straight jet.
+			var show=mode in [4,5] and mouth_open and not (mode==5 and outward>MOTION.GAS_FLOOR and flow<=0.)
 			if not show:MOTION.clear(sleeve);arrow.hide()
 			else:
 				var tint=Color("3aa8ff") if mode==4 and flow<0. else Color("f52238")
@@ -2043,7 +2074,11 @@ func sample_lab_history(force:bool=false):
 		lab_history.record(group,HISTORY.inventory(row),true)
 		boundary[id]=[];complete[id]=true
 		var vent=vent_flow(views,id,"Vent exchange")
-		boundary[id].append_array(FLOW_INSPECT.rows_from(vent,id))
+		var vent_rows=FLOW_INSPECT.rows_from(vent,id);boundary[id].append_array(vent_rows)
+		var out_rate=0.
+		for e in vent_rows:
+			if e["direction"]=="OUT":out_rate+=float(e["q"])
+		if nodes.has(id):nodes[id]["vent_out_rate"]=out_rate
 		if str(vent.get("flow_status","unknown"))=="unknown":complete[id]=false
 		if int(row.get("kind",0)) in [4,5]:
 			var conversion=index.get("condenser/"+str(id),{})
@@ -3059,7 +3094,7 @@ func transit_smoke():
 	ok=ok and probe.size()==125 and probe[52]>0.
 	var sample:Dictionary=world.nearfield_sample(id,52);var sum=0.
 	for q in sample["amounts"]:sum+=float(q)
-	ok=ok and absf(sum-.327)<.005 and near["near_mesh"].visible_instance_count>0
+	ok=ok and absf(sum-.327)<.005 and near["near_mesh"].visible_instance_count==0 and near["near_pick_values"].size()==125
 	print("NEARFIELD cell52 excess share=",probe[52]," reference amount=",sum)
 	print("SANDBOX_TRANSIT ",ok," manual=",transfer_view.get("summary",""))
 	get_tree().quit(0 if ok else 2)
@@ -3159,7 +3194,7 @@ func motion_smoke():
 	refresh_world(true)
 	update_motion_appearance(n,row_for(0),.5)
 	for line in lanes:ok=ok and not line.visible and float(line.get_meta("flow_alpha",0.))==0.
-	ok=ok and not n["motion_lines"].visible and n["motion_label"].visible
+	ok=ok and not n["motion_lines"].visible and not n["motion_label"].visible and not str(n["motion_summary"]).is_empty()
 	print("MOTION_PROFILE ",before," -> ",slowing," Full/slow rotation ",full_speed,"/",slow_speed," alpha ",full_alpha,"/",slow_alpha,"/",faint_alpha)
 	print("SANDBOX_MOTION ",ok)
 	get_tree().quit(0 if ok else 2)
@@ -3288,10 +3323,10 @@ func condenser_preview():
 
 func orbit_delta(delta:Vector2):
 	var scale=3.3/maxf(160.,get_viewport().get_visible_rect().size.y)
-	yaw-=delta.x*scale;pitch=clampf(pitch+delta.y*scale,.12,1.15);update_camera()
+	yaw-=delta.x*scale;pitch=clampf(pitch+delta.y*scale,.055 if LabShell.compact_layout else .12,1.15);update_camera()
 func zoom_at(pos:Vector2,factor:float):
 	if not is_finite(factor) or factor<=0.:return
-	var anchor=plane_point(pos);zoom=clampf(zoom/factor,5.5,32. if nodes.size()>=6 else 25.);update_camera()
+	var anchor=plane_point(pos);zoom=clampf(zoom/factor,2.8 if LabShell.compact_layout else 5.5,32. if nodes.size()>=6 else 25.);update_camera()
 	var next=plane_point(pos)
 	if anchor.length()<100. and next.length()<100.:pivot+=anchor-next;update_camera()
 func pan_at(pos:Vector2,delta:Vector2):
@@ -4729,15 +4764,15 @@ func stopper_smoke():
 	move_vent(origin+Vector2(18.,0.));ok=ok and int(row_for(a)["closure"])==0 and world.links().size()==5
 	ok=ok and camera.unproject_position(plug.global_position).distance_to(origin+Vector2(18.,0.))<1.
 	finish_vent();var park:Vector3=n["vent_park"]
-	var offset=park-vent_seat(n);ok=ok and offset.y>=0. and offset.y<=.5 and Vector2(offset.x,offset.z).length()>=.5 and Vector2(offset.x,offset.z).length()<=1.1
+	var offset=park-vent_seat(n);ok=ok and absf(park.y-(float(n["height"])+.19))<.001 and Vector2(offset.x,offset.z).length()>=.17 and Vector2(offset.x,offset.z).length()<=.31
 	ok=ok and plug.position.distance_to(park)>.01
 	for i in 20:tick_vent_pose(a,0,.03)
-	ok=ok and plug.position.is_equal_approx(park) and vent_parking_clear(a,plug.global_position)
+	ok=ok and plug.position.is_equal_approx(park) and absf(plug.basis.y.dot(Vector3.UP))<.02
 	var parked=camera.unproject_position(plug.global_position);var mouth=camera.unproject_position(n["root"].to_global(vent_seat(n)))
 	begin_vent(a,parked);move_vent(mouth);finish_vent()
 	ok=ok and int(row_for(a)["closure"])==1 and world.links().size()==5
 	for i in 20:tick_vent_pose(a,1,.03)
-	ok=ok and plug.position.is_equal_approx(vent_seat(n))
+	ok=ok and plug.position.is_equal_approx(vent_seat(n)) and plug.basis.y.dot(Vector3.UP)>.99
 	var tp=camera.unproject_position(plug.to_global(Vector3(0.,.085,0.)))
 	# In a packed bench the exact tiny knob can have nearby pick candidates;
 	# this fixture exercises the actual shared stationary-hold recognizer.
@@ -4758,7 +4793,6 @@ func stopper_smoke():
 	ok=ok and nodes[a]["vent"].position.is_equal_approx(nodes[a]["vent_park"])
 	print("SANDBOX_STOPPER ",ok," parking=",park," closure=",row_for(a)["closure"]," links=",world.links().size()/5)
 	get_tree().quit(0 if ok else 2)
-
 
 func history_smoke():
 	set_process(false);LabShell.set_process(false);load_preset(0);var id=place_vessel(0,Vector3.ZERO)

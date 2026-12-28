@@ -23,6 +23,8 @@ var camera_basis=Basis.IDENTITY
 var camera_seen=false
 var camera_position=Vector3.ZERO
 var camera_view=Vector2.ZERO
+var anchor_nodes:Dictionary={}
+var anchor_hoses:Dictionary={}
 const FLOW_IN=Color("a9dfbd")
 const FLOW_OUT=Color("f1a6a4")
 const MUTED=Color("bbccd4")
@@ -245,12 +247,49 @@ func pick_mini(camera:Camera3D,point:Vector2,touch=false)->String:
 		if d<distance:best=str(key);distance=d
 	return best
 
+# Try a few nearby front-facing anchors and prefer one away from the
+# connected tube's first spans. No global screen sorting/collision solver.
+func vessel_anchor(id:int,n:Dictionary,camera:Camera3D)->Vector3:
+	var root:Node3D=n["root"]
+	var front=camera.global_basis.z;front.y=0.;front=front.normalized()
+	var right=camera.global_basis.x;right.y=0.;right=right.normalized()
+	var base=root.global_position+Vector3.UP*(float(n["height"])+.38)+front*clampf(float(n.get("rim_radius",.5))*.75,.47,.74)
+	var lines:Array=[];var tags:Array[Vector2]=[]
+	for k in anchor_hoses:
+		var ends=str(k).split("-")
+		if ends.size()!=2:continue
+		var left=int(ends[0].get_slice(":",0));var last=int(ends[1].get_slice(":",0))
+		if id!=left and id!=last:continue
+		var tube:MeshInstance3D=anchor_hoses[k]["tube"]
+		var pts:PackedVector3Array=tube.get_meta("hose_spine",PackedVector3Array())
+		if pts.size()<2:continue
+		var pp:Array[Vector2]=[]
+		for j in [0,2,5,8]:
+			var ix=mini(j,pts.size()-1) if id==left else maxi(0,pts.size()-1-j)
+			pp.append(camera.unproject_position(pts[ix]))
+		lines.append(pp)
+		var tag:Node3D=cards.get("h:"+str(k))
+		if is_instance_valid(tag) and tag.visible:tags.append(camera.unproject_position(tag.global_position))
+	var best=base;var best_score=-1.
+	for offset in [0.,-.48,.48,-.8,.8]:
+		var point=base+right*float(offset);var projected=camera.unproject_position(point);var gap=80.
+		for line in lines:
+			for j in range(1,line.size()):gap=minf(gap,projected.distance_to(Geometry2D.get_closest_point_to_segment(projected,line[j-1],line[j])))
+		for tag in tags:gap=minf(gap,projected.distance_to(tag))
+		var score=gap-absf(float(offset))*8.
+		if score>best_score:best_score=score;best=point
+	return best
 func orient(camera:Camera3D):
 	if camera==null:return
 	var view=camera.get_viewport().get_visible_rect().size
 	if camera_seen and camera.global_basis.is_equal_approx(camera_basis) and camera.global_position.is_equal_approx(camera_position) and camera_view==view:return
 	camera_seen=true;camera_basis=camera.global_basis;camera_position=camera.global_position;camera_view=view
-	for row in cards.values():face(row,camera)
+	for key in cards:
+		var row:Node3D=cards[key]
+		if str(key).begins_with("v:"):
+			var id=int(str(key).substr(2))
+			if anchor_nodes.has(id):row.global_position=vessel_anchor(id,anchor_nodes[id],camera)
+		face(row,camera)
 
 func apply_anchor(row:Node3D,data:Dictionary,camera:Camera3D):
 	if data.is_empty():row.set_meta("anchor_valid",false);row.hide();return
@@ -264,6 +303,7 @@ func apply_anchor(row:Node3D,data:Dictionary,camera:Camera3D):
 # Called after actual hose transforms or the throttled data refresh. Comparing
 # mesh IDs avoids traversing baked points on unchanged geometry.
 func sync_geometry(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary):
+	anchor_nodes=scene_nodes;anchor_hoses=hoses
 	for key in cards:
 		var row:Node3D=cards[key]
 		if str(key).begins_with("h:"):
@@ -289,10 +329,11 @@ func sync_geometry(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary):
 		if not scene_nodes.has(id):row.hide();continue
 		var n:Dictionary=scene_nodes[id];var root:Node3D=n["root"];var kind=int(n["kind"])
 		var transform=root.global_transform
-		if row.get_meta("vessel_transform",Transform3D())==transform and int(row.get_meta("vessel_kind",-1))==kind:continue
+		if not str(key).begins_with("v:") and row.get_meta("vessel_transform",Transform3D())==transform and int(row.get_meta("vessel_kind",-1))==kind:continue
 		row.set_meta("vessel_transform",transform);row.set_meta("vessel_kind",kind)
 		if str(key).begins_with("v:"):
-			apply_anchor(row,{"point":root.to_global(Vector3(0,float(n["height"])+.48,0)),"available":2.7},camera)
+			var point=vessel_anchor(id,n,camera)
+			if not row.get_meta("anchor_valid",false) or not row.global_position.is_equal_approx(point):apply_anchor(row,{"point":point,"available":2.7},camera)
 		else:
 			var point=Vector3(0,3.55,.67) if kind==5 else Vector3(0,1.94,.55)
 			var axis=Vector3.RIGHT if kind==5 else Vector3(1.,-.13,0.).normalized()
@@ -308,7 +349,10 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 		var reading=str(n["read"].text)
 		var key="v:%d"%id;keep[key]=true
 		var short_read=reading.length()<=14 and (reading.ends_with(" C") or reading.ends_with(" kPa") or reading.ends_with(" mL") or reading.begins_with("pH "))
-		card(key,[segment(heading+("\n"+reading if short_read else ""),FLOW_IN if id==selected else MUTED)])
+		var diagnostic=str(n.get("motion_summary",""))
+		if diagnostic.is_empty():diagnostic=str(n.get("field_summary","")) if id==selected else ""
+		if not diagnostic.is_empty():reading=diagnostic;short_read=true
+		card(key,[segment(heading+("\n"+reading if short_read else ""),Color("d2eee9") if id==selected else Color("c4d6db"))])
 		if int(n["kind"]) in [4,5]:endpoint[id]={"in":{},"out":{}}
 	for i in range(0,links.size(),5):
 		var index=int(i/5);var a=int(links[i]);var b=int(links[i+2]);var key="%d:%d-%d:%d"%[a,int(links[i+1]),b,int(links[i+3])]

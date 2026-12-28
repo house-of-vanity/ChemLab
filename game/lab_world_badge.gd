@@ -4,18 +4,18 @@ extends RefCounted
 ## close cap only runs on camera/geometry changes, never a screen layout pass.
 const SCI=preload("res://lab_scientific_display.gd")
 const FONT_SIZE=24
-const WORLD_PIXEL=.0092
-const MAX_CLOSE_PX=22.
-const PAD_X=.075
-const PAD_Y=.045
+const WORLD_PIXEL=.0067
+const MAX_CLOSE_PX=16.
+const PAD_X=.052
+const PAD_Y=.035
 static var quad:QuadMesh
-static var flat:StandardMaterial3D
+static var flat:Material
 static var billboard_flat:StandardMaterial3D
 static var valve_plates:Dictionary={}
 
 static func style_label(label:Label3D,billboard=false):
 	label.font=SCI.font();label.font_size=FONT_SIZE;label.pixel_size=WORLD_PIXEL;label.shaded=false
-	label.outline_size=3;label.outline_modulate=Color("19242d");label.no_depth_test=false;label.double_sided=false
+	label.outline_size=2;label.outline_modulate=Color("19242d");label.no_depth_test=false;label.double_sided=false
 	label.render_priority=2;label.billboard=BaseMaterial3D.BILLBOARD_ENABLED if billboard else BaseMaterial3D.BILLBOARD_DISABLED
 	label.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -23,11 +23,24 @@ static func make_plate(parent:Node3D,billboard=false)->MeshInstance3D:
 	if quad==null:quad=QuadMesh.new();quad.size=Vector2.ONE
 	var material= billboard_flat if billboard else flat
 	if material==null:
-		material=StandardMaterial3D.new();material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.albedo_color=Color(.025,.045,.060,.82);material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED;material.cull_mode=BaseMaterial3D.CULL_DISABLED;material.render_priority=-2
-		if billboard:material.billboard_mode=BaseMaterial3D.BILLBOARD_ENABLED;billboard_flat=material
-		else:flat=material
+		if billboard:
+			var fallback=StandardMaterial3D.new();fallback.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+			fallback.albedo_color=Color(.045,.085,.11,.84);fallback.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+			fallback.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED;fallback.cull_mode=BaseMaterial3D.CULL_DISABLED;fallback.billboard_mode=BaseMaterial3D.BILLBOARD_ENABLED
+			material=fallback;billboard_flat=material
+		else:
+			var rounded=Shader.new()
+			rounded.code="""shader_type spatial;
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_never, shadows_disabled;
+void fragment(){
+ vec2 p=abs(UV-vec2(.5));
+ vec2 q=p-vec2(.425,.365);
+ float d=length(max(q,vec2(0.)) / vec2(.075,.135));
+ ALBEDO=vec3(.045,.085,.11);
+ ALPHA=.84*(1.-smoothstep(.88,1.,d));
+}"""
+			var panel=ShaderMaterial.new();panel.shader=rounded;material=panel;flat=material
+		material.render_priority=-2
 	var plate=MeshInstance3D.new();plate.mesh=quad;plate.material_override=material;plate.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(plate);plate.position.z=-.012
 	return plate

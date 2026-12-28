@@ -30,9 +30,11 @@ static func log_strength(amount:float,floor:float,reference:float)->float:
 	if x<=floor:return 0.
 	return clampf(log(x/floor)/log(reference/floor),0.,1.)
 static func line_rate(strength:float)->float:
-	return lerpf(.035,.46,pow(clampf(strength,0.,1.),1.25))
+	return lerpf(.028,.24,pow(clampf(strength,0.,1.),1.30))
 static func head_rate(strength:float)->float:
-	return lerpf(.06,3.8,pow(clampf(strength,0.,1.),1.65))
+	return lerpf(.075,.57,pow(clampf(strength,0.,1.),1.35))
+static func visual_dt_for(wall_dt:float,model_dt:float)->float:
+	return clampf(model_dt,0.,maxf(wall_dt*1.25,0.))
 static func opacity(relative:float)->float:
 	return lerpf(.74,1.,clampf(relative,0.,1.))
 ## Shared cheap pattern phases and bounded fade. Keep a last direction
@@ -59,7 +61,7 @@ static func animate(sleeve:MeshInstance3D,amount:float,floor:float,reference:flo
 	if active and model_dt>0.:
 		# A visual rate cap prevents 60x playback from aliasing into a
 		# stationary/reversed pattern; numerical transport is unchanged.
-		var visible_dt=minf(model_dt,maxf(wall_dt*2.,.000001))
+		var visible_dt=visual_dt_for(wall_dt,model_dt)
 		line=fposmod(line+line_rate(strength)*visible_dt*direction,1.)
 		head=fposmod(head+head_rate(strength)*visible_dt*direction,1.)
 	sleeve.set_meta("line_phase",line);sleeve.set_meta("head_phase",head)
@@ -84,7 +86,7 @@ static func create_lanes(parent:Node3D)->Node3D:
 static func build_arc(lane:MeshInstance3D,y:float,radius:float,index:int,outer_limit:float):
 	if radius<.006:lane.mesh=ArrayMesh.new();return
 	var a0=float(index)*TAU/3.;var span=1.55
-	var width=minf(.026,minf(radius*.10,maxf(.001,(outer_limit-radius)*.30)))
+	var width=minf(.048,minf(radius*.16,maxf(.001,(outer_limit-radius)*.38)))
 	var points=PackedVector3Array()
 	for j in 17:
 		var a=a0+span*float(j)/16.
