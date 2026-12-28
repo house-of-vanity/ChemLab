@@ -269,6 +269,7 @@ var vent_anchor=Vector2.ZERO
 var vent_plane=Plane()
 var vent_grab_offset=Vector3.ZERO
 var vent_dragged=false
+var vent_began_open=false
 const VENT_PULL_PIXELS=12.
 const VENT_SNAP_PIXELS=27.
 const VENT_SETTLE_SPEED=20.
@@ -646,7 +647,7 @@ func vent_parking(id:int)->Vector3:
 	return vent_seat(n)+Vector3(0.,.80,.72)
 func begin_vent(id:int,point:Vector2):
 	if not nodes.has(id) or int(nodes[id]["kind"]) in [4,5]:return
-	vent_drag=id;vent_anchor=point;vent_dragged=false
+	vent_drag=id;vent_anchor=point;vent_dragged=false;vent_began_open=int(row_for(id).get("closure",1))==0
 	var plug:Node3D=nodes[id]["vent"]
 	vent_plane=Plane(camera.global_basis.z,plug.global_position)
 	var hit=vent_plane.intersects_ray(camera.project_ray_origin(point),camera.project_ray_normal(point))
@@ -673,7 +674,7 @@ func finish_vent(cancelled=false):
 	if not nodes.has(id):vent_dragged=false;return
 	var n:Dictionary=nodes[id];var plug:Node3D=n["vent"]
 	var mouth=n["root"].to_global(vent_seat(n))
-	if not cancelled and vent_dragged and int(row_for(id).get("closure",1))==0:
+	if not cancelled and vent_dragged and vent_began_open and int(row_for(id).get("closure",1))==0:
 		# A camera-plane drag of a parked stopper can differ in depth from the
 		# mouth. A generous projected snap applies only to a deliberate drag.
 		var near=not camera.is_position_behind(mouth) and not camera.is_position_behind(plug.global_position) and camera.unproject_position(mouth).distance_to(camera.unproject_position(plug.global_position))<=VENT_SNAP_PIXELS
@@ -4645,8 +4646,8 @@ func stopper_smoke():
 	var n:Dictionary=nodes[a];var plug:Node3D=n["vent"]
 	var origin=camera.unproject_position(plug.global_position)
 	begin_vent(a,origin);move_vent(origin+Vector2(5.,0.));var ok=int(row_for(a)["closure"])==1
-	move_vent(origin+Vector2(65.,12.));ok=ok and int(row_for(a)["closure"])==0 and world.links().size()==5
-	ok=ok and camera.unproject_position(plug.global_position).distance_to(origin+Vector2(65.,12.))<1.
+	move_vent(origin+Vector2(18.,0.));ok=ok and int(row_for(a)["closure"])==0 and world.links().size()==5
+	ok=ok and camera.unproject_position(plug.global_position).distance_to(origin+Vector2(18.,0.))<1.
 	finish_vent();var park:Vector3=n["vent_park"]
 	ok=ok and plug.position.distance_to(park)>.01
 	for i in 20:tick_vent_pose(a,0,.03)
