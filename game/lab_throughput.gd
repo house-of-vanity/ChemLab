@@ -82,7 +82,7 @@ func card(key:String,accent:bool,priority:int,text:String,point:Vector3)->void:
 		panel.add_theme_stylebox_override("panel",style);add_child(panel)
 		var label=Label.new();label.mouse_filter=Control.MOUSE_FILTER_IGNORE;label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;panel.add_child(label);cards[key]=panel
 	var panel:PanelContainer=cards[key];var label:Label=panel.get_child(0)
-	label.add_theme_font_size_override("font_size",12 if compact else 13)
+	label.add_theme_font_size_override("font_size",10 if compact else 13)
 	label.add_theme_color_override("font_color",Color("9de0c9") if accent else Color("c4d5dd"))
 	if label.text!=text:label.text=text
 	panel.size=panel.get_combined_minimum_size()
@@ -127,6 +127,26 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 func layout(camera:Camera3D)->void:
 	if camera==null:return
 	var size_px=get_viewport_rect().size;var occupied:Array[Rect2]=[];leaders.clear()
+	# The touch HUD must remain visible and interactive. A portrait overview
+	# has free vertical space: favor cards outside the apparatus silhouette,
+	# retaining a leader to the measured link rather than obscuring glass.
+	var portrait=compact and size_px.x<size_px.y
+	if portrait:
+		occupied.append(Rect2(Vector2(size_px.x-64.,104.),Vector2(64.,348.)))
+		occupied.append(Rect2(Vector2.ZERO,Vector2(size_px.x,105.)))
+		occupied.append(Rect2(Vector2(0,size_px.y-118.),Vector2(size_px.x,118.)))
+		var silhouette=Rect2();var visible_vessels=0
+		for key in anchors:
+			if not str(key).begins_with("v:"):continue
+			var point:Vector3=anchors[key]
+			if camera.is_position_behind(point):continue
+			var high=camera.unproject_position(point);var low=camera.unproject_position(point-Vector3.UP*2.7)
+			if not Rect2(Vector2.ZERO,size_px).has_point(high):continue
+			var box=Rect2(high,Vector2.ZERO).expand(low).grow(14.)
+			silhouette=box if visible_vessels==0 else silhouette.merge(box)
+			visible_vessels+=1
+		if visible_vessels>=4 and silhouette.size.y<size_px.y*.35:
+			occupied.append(silhouette)
 	var ordered=anchors.keys();ordered.sort_custom(func(a,b):return int(priorities[a])<int(priorities[b]) if priorities[a]!=priorities[b] else str(a)<str(b))
 	for key in ordered:
 		var panel:PanelContainer=cards[key];var point:Vector3=anchors[key]
@@ -137,6 +157,12 @@ func layout(camera:Camera3D)->void:
 		var extent=panel.get_combined_minimum_size();panel.size=extent
 		var base=Vector2(pixel.x-extent.x*.5,pixel.y-extent.y-8.)
 		var alternatives=[Vector2.ZERO,Vector2(0,-extent.y-5),Vector2(-extent.x*.60,-extent.y*.6),Vector2(extent.x*.60,-extent.y*.6),Vector2(0,extent.y+16),Vector2(-extent.x-4,0),Vector2(extent.x+4,0),Vector2(0,-2.*extent.y-10),Vector2(0,2.*extent.y+18),Vector2(-extent.x*.65,extent.y+14),Vector2(extent.x*.65,extent.y+14),Vector2(-extent.x*.65,-2.*extent.y-8),Vector2(extent.x*.65,-2.*extent.y-8)]
+		if portrait:
+			for i in range(3,8):
+				var dy=(extent.y+6.)*float(i)
+				alternatives.append(Vector2(0,-dy));alternatives.append(Vector2(0,dy))
+				alternatives.append(Vector2(-extent.x*.55,-dy));alternatives.append(Vector2(extent.x*.55,-dy))
+				alternatives.append(Vector2(-extent.x*.55,dy));alternatives.append(Vector2(extent.x*.55,dy))
 		for offset in alternatives:
 			var candidate=base+offset
 			candidate.x=clampf(candidate.x,4.,maxf(4.,size_px.x-extent.x-4.));candidate.y=clampf(candidate.y,52.,maxf(52.,size_px.y-extent.y-45.))
