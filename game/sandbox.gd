@@ -420,7 +420,6 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		var core=cyl(root,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CENTER,glass,true);core.basis=Basis(Quaternion(Vector3.UP,direction))
 		for x in [-1.,1.]:
 			var end=cyl(root,.315,.08,PORT_GEOMETRY.condenser_point(x*1.13),metal);end.basis=Basis(Quaternion(Vector3.UP,direction))
-			var water_port=cyl(root,.065,.36,PORT_GEOMETRY.condenser_point(x*.72)+Vector3(0,.31,.04),jacket);water_port.rotation.z=.30*x
 		# Two stand feet with a slim support.
 		box(root,Vector3(.55,.08,.66),Vector3(-.84,.04,0),mat(Color("47555b")))
 		box(root,Vector3(.55,.08,.66),Vector3(.84,.04,0),mat(Color("47555b")))
@@ -456,6 +455,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var vent_base=cyl(root,.10,.03,Vector3(0,h+.098,0),mat(Color("141a23"),.5))
 	var plug=cyl(root,.075,.16,Vector3(0,h+.18,0),mat(Color("c49858"),.32))
 	var plug_knob=sphere(plug,.10,Vector3(0,.085,0),mat(Color("deab65"),.33))
+	var ambient_hint=text3(root,"OPEN · ambient",Vector3(0,h+.13,0),.0038);ambient_hint.modulate=Color("9cebc2");ambient_hint.hide()
 	if kind not in [4,5]:hose_obstacles.append_array([cap,vent_base,plug,plug_knob])
 	var entry_arrow=make_flow_arrow(root);entry_arrow.hide()
 	var field_arrows=Node3D.new();root.add_child(field_arrows)
@@ -480,7 +480,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var near_box=BoxMesh.new();near_box.size=Vector3.ONE;near_mesh.mesh=near_box;near_mesh.instance_count=NEAR_SIZE*NEAR_SIZE*NEAR_SIZE;near_mesh.visible_instance_count=0
 	var near_grid=MultiMeshInstance3D.new();near_grid.multimesh=near_mesh;root.add_child(near_grid)
 	var nm=mat(Color.WHITE,.5);nm.vertex_color_use_as_albedo=true;nm.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;nm.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;near_grid.material_override=nm;near_grid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ports=[];var fittings=[]
+	var ports=[];var fittings=[];var stoppers=[]
 	# The receiver inlet sits on the upper shoulder, above expected
 	# collection level. The raised sloping condenser can drain downward.
 	var side_y=1.40 if kind==3 else .70
@@ -496,13 +496,17 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		# Gas sockets on the condenser ARE the already-built core ends.
 		# Other ports get a tube whose exact endpoint is the mounting plane.
 		if kind!=4 or i>=2:
-			var stem=add_mesh(root,ASSETS.cylinder(mount.radius,mount.seat.distance_to(mount.origin),16,true),(mount.seat+mount.origin)*.5,glass)
+			var nozzle=CylinderMesh.new();nozzle.top_radius=mount.radius;nozzle.bottom_radius=mount.radius*1.13;nozzle.height=mount.seat.distance_to(mount.origin);nozzle.radial_segments=12;nozzle.rings=1;nozzle.cap_top=false;nozzle.cap_bottom=false
+			var stem=add_mesh(root,nozzle,(mount.seat+mount.origin)*.5,glass)
 			stem.basis=mount.local_transform().basis;stem.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			fittings.append(stem);hose_obstacles.append(stem)
 		else:fittings.append(null)
 		var lip=add_mesh(root,ASSETS.torus(maxf(.005,mount.radius-.010),mount.radius+.009,16,6),mount.origin-mount.axis*.010,metal)
 		lip.basis=mount.local_transform().basis;hose_obstacles.append(lip)
 		var port=sphere(root,.115,mount.origin,mat(GAS if i<2 else LIQUID));text3(port,["G1","G2","L1","L2"][i],Vector3(0,.18,0),.0038);port.hide();ports.append(port)
+		# Unlinked process sockets are closed, even if the separate central vent is open.
+		var stopper=add_mesh(root,ASSETS.cylinder(mount.radius*1.03,maxf(.035,mount.radius*.70),12),mount.origin+mount.axis*.016,mat(Color("618b9d") if i<2 else Color("b99564"),.52))
+		stopper.basis=mount.local_transform().basis;stoppers.append(stopper)
 	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;sm.mesh=COMPOSITION.granule_mesh();sm.instance_count=COMPOSITION.MAX_GRANULES;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;solids.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(solids)
 	var stage_overlay:MeshInstance3D=null
 	var stage_up:MeshInstance3D=null
@@ -525,7 +529,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -564,6 +568,7 @@ func physical_ray_pick(screen:Vector2)->Dictionary:
 			result=consider_pick(result,mesh,origin,ray,{"kind":kind,"id":id})
 		for i in n["ports"].size():
 			result=consider_pick(result,n["ports"][i],origin,ray,{"kind":"port","id":id,"port":i})
+			result=consider_pick(result,n["port_stoppers"][i],origin,ray,{"kind":"port" if tool==1 else "vessel","id":id,"port":i})
 		if n["entry_arrow"].visible:
 			for mesh in n["entry_arrow"].get_children():
 				if mesh is MeshInstance3D:result=consider_pick(result,mesh,origin,ray,{"kind":"vent_flow","id":id})
@@ -679,8 +684,7 @@ func set_tool(value:int):
 	if grid_lines!=null:grid_lines.hide()
 	dragging=false
 	if is_instance_valid(tool_cancel):tool_cancel.visible=tool!=0
-	for id in nodes:
-		for p in nodes[id]["ports"]:p.visible=tool==1
+	sync_port_stoppers()
 	if tool==1:message("G = gas · L = liquid. Click two matching ports.")
 	elif tool==2:message("Click the source vessel, then the destination.")
 	else:message("Click vessel to inspect · drag to move")
@@ -931,7 +935,17 @@ func physical_hose_obstacles()->Array:
 			var bounds:AABB=physical.global_transform*physical.get_aabb()
 			if bounds.size.length_squared()>.000001:result.append({"owner":id,"box":bounds})
 	return result
+func sync_port_stoppers()->void:
+	if world==null:return
+	var occupied:Dictionary={};var links:PackedFloat32Array=world.links()
+	for i in range(0,links.size(),5):
+		occupied[Vector2i(int(links[i]),int(links[i+1]))]=true;occupied[Vector2i(int(links[i+2]),int(links[i+3]))]=true
+	for id in nodes:
+		var n:Dictionary=nodes[id]
+		for p in n["port_stoppers"].size():
+			var free=not occupied.has(Vector2i(id,p));n["port_stoppers"][p].visible=free;n["ports"][p].visible=free and tool==1
 func refresh_links(update_ui=true):
+	sync_port_stoppers()
 	var obstacles=physical_hose_obstacles()
 	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
 	var old=-1;var keep={}
@@ -1534,6 +1548,7 @@ func refresh_world(rebuild=false):
 		n["cap"].visible=int(n["kind"]) not in [4,5]
 		n["vent_base"].visible=int(n["kind"]) not in [4,5]
 		n["vent"].visible=int(n["kind"]) not in [4,5]
+		n["ambient_hint"].visible=int(n["kind"]) in [4,5] and int(d["closure"])==0
 		refresh_nearfield(n,d)
 		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
 		if mode==5 and visible_fill and active_motion>0. and int(n["kind"]) not in [4,5] and absf(float(n["motion_height"])-y)>.006:
@@ -3692,6 +3707,20 @@ func port_smoke():
 	ok=ok and drain.size()>3 and highest_rise<.0001 and drain[-1].y>expected_level+.05
 	print("PORT_GRAVITY_DRAIN upward step=",highest_rise," head=",drain[0].y-drain[-1].y," receiver inlet=",drain[-1].y," expected fill=",expected_level)
 	ok=ok and err<.0001
+	# Actual graph link membership controls individual seals, independently
+	# of the open atmosphere vent. Every supported kind has four sockets.
+	load_preset(PRESETS.CONNECTED)
+	var occupied:Dictionary={};var actual:PackedFloat32Array=world.links()
+	for j in range(0,actual.size(),5):occupied[Vector2i(int(actual[j]),int(actual[j+1]))]=true;occupied[Vector2i(int(actual[j+2]),int(actual[j+3]))]=true
+	for id in nodes:
+		ok=ok and nodes[id]["port_stoppers"].size()==4
+		for p in 4:ok=ok and nodes[id]["port_stoppers"][p].visible==(not occupied.has(Vector2i(id,p)))
+	var a=int(actual[0]);var pa=int(actual[1]);var b=int(actual[2]);var pb=int(actual[3])
+	world.disconnect_link(0);refresh_links();ok=ok and nodes[a]["port_stoppers"][pa].visible and nodes[b]["port_stoppers"][pb].visible
+	ok=ok and world.connect_ports(a,pa,b,pb);refresh_links();ok=ok and not nodes[a]["port_stoppers"][pa].visible and not nodes[b]["port_stoppers"][pb].visible
+	var scene=capture_experiment_scene();ok=ok and restore_experiment_scene(scene).is_empty() and not nodes[a]["port_stoppers"][pa].visible
+	choose_vessel(b);remove_selected();ok=ok and nodes[a]["port_stoppers"][pa].visible
+	load_preset(PRESETS.CONNECTED);ok=ok and not nodes[0]["port_stoppers"][1].visible and int(row_for(4)["closure"])==0 and nodes[4]["port_stoppers"][1].visible
 	print("SANDBOX_PORTS ",ok," max_error=",err," all five models, rotation, exact axes, cached sleeves/fittings")
 	get_tree().quit(0 if ok else 1)
 

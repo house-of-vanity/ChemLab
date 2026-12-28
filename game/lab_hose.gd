@@ -122,7 +122,7 @@ static func collar(parent:Node3D,at:Vector3,axis:Vector3,mat:Material,radius:flo
 	# assigning one universal ring which may fail to cover a larger nozzle.
 	var socket=socket_radius if socket_radius>0. else radius
 	mesh.top_radius=radius*1.22;mesh.bottom_radius=socket*1.14
-	mesh.height=maxf(radius,socket)*2.1;mesh.radial_segments=12;mesh.rings=1
+	mesh.height=maxf(radius,socket)*1.55;mesh.radial_segments=12;mesh.rings=1
 	var instance=MeshInstance3D.new()
 	instance.mesh=mesh
 	instance.material_override=mat
@@ -132,7 +132,7 @@ static func collar(parent:Node3D,at:Vector3,axis:Vector3,mat:Material,radius:flo
 static func place_collar(instance:MeshInstance3D,at:Vector3,axis:Vector3)->void:
 	var direction=axis.normalized() if axis.length_squared()>.001 else Vector3.UP
 	var mesh=instance.mesh as CylinderMesh
-	instance.position=at+direction*mesh.height*.25
+	instance.position=at+direction*(mesh.height*.5-minf(.012,mesh.height*.12))
 	instance.basis=Basis(Quaternion(Vector3.UP,direction))
 
 ## Arc-length interpolation on the *actual routed* spine, shared by the two

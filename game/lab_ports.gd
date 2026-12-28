@@ -33,19 +33,24 @@ static func condenser_mounts()->Array[Mount]:
 	# outside the jacket. They are NOT the coolant nozzles at its top.
 	for sign in [-1.,1.]:
 		var base=condenser_point(sign*1.275);var drain=Vector3(sign*.80,-.60,0.).normalized()
-		out.append(Mount.new(base,base+drain*.34,drain,HOSE_RADIUS))
+		# Begin at the outer process-core wall, not inside its chamber.
+		var radial=(drain-axis*drain.dot(axis)).length()
+		var side_exit=(CONDENSER_CORE_RADIUS-.006)/maxf(.01,radial)
+		var end_exit=(CONDENSER_CORE_LENGTH*.5-1.275-.004)/maxf(.01,absf(drain.dot(axis)))
+		var wall=base+drain*minf(side_exit,end_exit)
+		out.append(Mount.new(wall,base+drain*.34,drain,HOSE_RADIUS))
 	return out
-static func vessel_mounts(rim:float,h:float,outer_radius_at_side:float,inner_radius_at_side:float,side_y:float=.70)->Array[Mount]:
+static func vessel_mounts(rim:float,h:float,outer_radius_at_side:float,_inner_radius_at_side:float,side_y:float=.70)->Array[Mount]:
 	var out:Array[Mount]=[]
 	# Cap is 0.09 high. Two gas nozzles flank the central independent vent.
 	# A smaller neck requires smaller nozzle radii, but still fits our hose
-	# through a tapered coupling. Liquid sockets penetrate the wall.
+	# through a tapered coupling. The visible liquid socket starts at the exterior wall.
 	var gas_r=minf(HOSE_RADIUS,rim*.19)
 	for sign in [-1.,1.]:
-		var p=Vector3(sign*rim*.65,h+.04,0.)
-		out.append(Mount.new(p,p+Vector3.UP*.19,Vector3.UP,gas_r))
+		var p=Vector3(sign*rim*.65,h+.084,0.)
+		out.append(Mount.new(p,Vector3(sign*rim*.65,h+.23,0.),Vector3.UP,gas_r))
 	for sign in [-1.,1.]:
-		var axis=Vector3(sign,0.,0.);var p=Vector3(sign*maxf(0.,inner_radius_at_side-.035),side_y,0.)
+		var axis=Vector3(sign,0.,0.);var p=Vector3(sign*maxf(0.,outer_radius_at_side-.006),side_y,0.)
 		var tip=Vector3(sign*(outer_radius_at_side+.19),side_y,0.)
 		out.append(Mount.new(p,tip,axis,HOSE_RADIUS))
 	return out
@@ -64,6 +69,6 @@ static func column_mounts()->Array[Mount]:
 	var out:Array[Mount]=[]
 	out.append(Mount.new(Vector3(-.42,1.30,0),Vector3(-.66,1.30,0),Vector3.LEFT,.085))
 	out.append(Mount.new(Vector3(.42,3.8,0),Vector3(.66,3.8,0),Vector3.RIGHT,.085))
-	out.append(Mount.new(Vector3(.25,1.05,0),Vector3(.46,1.05,0),Vector3.RIGHT,HOSE_RADIUS))
-	out.append(Mount.new(Vector3(-.25,1.05,0),Vector3(-.47,.96,0),Vector3(-.22,-.09,0),HOSE_RADIUS))
+	out.append(Mount.new(Vector3(.3515,1.05,0),Vector3(.46,1.05,0),Vector3.RIGHT,HOSE_RADIUS))
+	out.append(Mount.new(Vector3(-.25,1.05,0)+Vector3(-.22,-.09,0).normalized()*.087,Vector3(-.47,.96,0),Vector3(-.22,-.09,0),HOSE_RADIUS))
 	return out
