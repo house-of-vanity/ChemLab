@@ -4,7 +4,8 @@ extends PanelContainer
 ## Labels are non-interactive sibling controls, so animation never resizes the
 ## rail, steals camera gestures, or changes the selected simulation layer.
 
-const REVEAL_HEIGHT=22.
+const REVEAL_HEIGHT=26.
+const LABEL_SIZE=15
 const FLASH_HOLD=.24
 const FLASH_FADE=.82
 const FLASH_TIME=FLASH_HOLD+FLASH_FADE
@@ -42,13 +43,13 @@ func configure(rows:Array[Button],names:Array,select_cb:Callable):
 		normal_styles.append(b.get_theme_stylebox("normal"))
 		# Accessible name + descriptive tooltip survive the visual icon-only state.
 		b.tooltip_text=str(names[i]);b.accessibility_name=str(names[i])
-		var clip=Control.new();clip.mouse_filter=Control.MOUSE_FILTER_IGNORE;clip.clip_contents=true;overlay.add_child(clip);clip.hide();clips.append(clip)
+		var clip=Control.new();clip.mouse_filter=Control.MOUSE_FILTER_IGNORE;clip.clip_contents=false;overlay.add_child(clip);clip.hide();clips.append(clip)
 		var panel=PanelContainer.new();panel.mouse_filter=Control.MOUSE_FILTER_IGNORE;clip.add_child(panel);panels.append(panel)
-		var style=LabShell.panel_style(4.);style.bg_color=Color(.045,.09,.13,.94);style.border_color=Color(.35,.56,.64,.85);style.set_corner_radius_all(4);style.content_margin_top=1.;style.content_margin_bottom=1.;style.content_margin_left=8.;style.content_margin_right=8.
+		var style=StyleBoxEmpty.new();style.content_margin_top=0.;style.content_margin_bottom=0.;style.content_margin_left=6.;style.content_margin_right=6.
 		panel.add_theme_stylebox_override("panel",style)
-		var label=Label.new();label.text=str(names[i]);label.add_theme_font_size_override("font_size",12);label.add_theme_color_override("font_color",Color("d9edf9"));label.mouse_filter=Control.MOUSE_FILTER_IGNORE;panel.add_child(label)
+		var label=Label.new();label.text=str(names[i]);label.add_theme_font_override("font",preload("res://lab_scientific_display.gd").font());label.add_theme_font_size_override("font_size",LABEL_SIZE);label.add_theme_color_override("font_color",Color("e3eef1"));label.add_theme_color_override("font_outline_color",Color("101b22"));label.add_theme_constant_override("outline_size",5);label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.mouse_filter=Control.MOUSE_FILTER_IGNORE;panel.add_child(label)
 		var font=label.get_theme_font("font")
-		widths[i]=ceilf(font.get_string_size(label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x+18.)
+		widths[i]=ceilf(font.get_string_size(label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,LABEL_SIZE).x+14.)
 	visibility_changed.connect(_visibility_changed)
 
 func _visibility_changed():
@@ -157,7 +158,7 @@ func _process(delta:float):
 		if active>=0:
 			# A press fans out neighboring labels; the released selection stays
 			# visible briefly and fades smoothly over roughly one second.
-			want=(1. if scrub or hover>=0 else flash_strength) if i==active else (maxf(0.,1.-float(distance)*.24) if scrub or hover>=0 else 0.)
+			want=1. if scrub or hover>=0 else (flash_strength if i==active else 0.)
 		var blend=1.-exp(-delta*(32. if want<reveal[i] else 24.))
 		reveal[i]=lerpf(reveal[i],want,blend)
 		if absf(reveal[i]-want)<.012:reveal[i]=want
@@ -169,10 +170,16 @@ func _process(delta:float):
 		var center=buttons[i].get_global_rect().get_center()
 		# When landscape uses two columns, each column has its own half-row
 		# label position; labels stay to the left of the *whole* rail.
-		var label_h=REVEAL_HEIGHT if cols==1 else 18.
+		var label_h=REVEAL_HEIGHT if cols==1 else 20.
 		if cols>1:center.y+=(-1. if ORDER.find(i)%cols==0 else 1.)*10.
 		var w=widths[i]
 		clip.position=Vector2(maxf(2.,get_global_rect().position.x-w-4.),center.y-label_h*.5)
 		clip.size=Vector2(w,label_h);panel.size=Vector2(w,label_h)
-		panel.position=Vector2((1.-amount)*w,0.);panel.modulate.a=amount
+		# Animate by a few pixels only; do not crop neighboring option names.
+		panel.position=Vector2((1.-amount)*6.,0.)
+		var proximity=1./(1.+float(distance)*.55)
+		var tint=Color("cfdee4").lerp(Color("a7f5ff"),proximity) if active>=0 else Color("cfdee4")
+		if i==active:tint=Color("f1ffff")
+		panel.get_child(0).add_theme_color_override("font_color",tint)
+		panel.modulate.a=amount*(.84+.16*proximity)
 	if not still_animating and not scrub and hover<0:set_process(false)
