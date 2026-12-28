@@ -23,10 +23,16 @@ impl VesselKind {
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Closure{Open,Sealed,Vacuum}
 #[derive(Clone,Debug,Default)]
-pub struct Inventory {pub species:BTreeMap<String,[f64;3]>}
+pub struct Inventory {pub species:BTreeMap<String,[f64;3]>,pub generated:BTreeMap<String,[f64;3]>}
 impl Inventory {
  pub fn get(&self,s:&str,p:Phase)->f64{self.species.get(s).map_or(0.,|a|a[p as usize])}
- pub fn add(&mut self,s:&str,p:Phase,n:f64){let v=&mut self.species.entry(s.into()).or_default()[p as usize];*v=(*v+n).max(0.);}
+ pub fn generated_amount(&self,s:&str,p:Phase)->f64{self.generated.get(s).map_or(0.,|a|a[p as usize]).clamp(0.,self.get(s,p))}
+ pub fn generated_fraction(&self,s:&str,p:Phase)->f64{let n=self.get(s,p);if n>0.{self.generated_amount(s,p)/n}else{0.}}
+ pub fn add_with_origin(&mut self,s:&str,p:Phase,n:f64,g:f64){if n<=0.{return;}*self.species.entry(s.into()).or_default().get_mut(p as usize).unwrap()+=n;if g>0.{self.generated.entry(s.into()).or_default()[p as usize]+=g.clamp(0.,n);}}
+ pub fn take_with_origin(&mut self,s:&str,p:Phase,n:f64)->(f64,f64){let old=self.get(s,p);let q=n.max(0.).min(old);let g=q*self.generated_fraction(s,p);if q>0.{self.species.get_mut(s).unwrap()[p as usize]=(old-q).max(0.);if let Some(a)=self.generated.get_mut(s){a[p as usize]=(a[p as usize]-g).max(0.).min(old-q);}}(q,g)}
+ pub fn add(&mut self,s:&str,p:Phase,n:f64){if n>=0.{self.add_with_origin(s,p,n,0.);}else{self.take_with_origin(s,p,-n);}}
+ pub fn reaction_add(&mut self,s:&str,p:Phase,n:f64){if n>0.{self.add_with_origin(s,p,n,n);}else{self.add(s,p,n);}}
+
  pub fn phase_total(&self,p:Phase)->f64{self.species.values().map(|v|v[p as usize]).sum()}
  pub fn total(&self,s:&str)->f64{self.species.get(s).map_or(0.,|v|v.iter().sum())}
  pub fn delta_rates(&self,before:&Inventory,dt:f64)->BTreeMap<String,[f64;3]>{
@@ -36,7 +42,7 @@ impl Inventory {
  if d.iter().any(|q|q.abs()>1e-12){result.insert(s.clone(),d);}}
  result
  }
- fn shift(&mut self,s:&str,from:Phase,to:Phase,n:f64){let n=n.min(self.get(s,from)).max(0.);self.add(s,from,-n);self.add(s,to,n);}
+ fn shift(&mut self,s:&str,from:Phase,to:Phase,n:f64){let (q,g)=self.take_with_origin(s,from,n);self.add_with_origin(s,to,q,g);}
 }
 /// Reference condensed-phase volume in mL/mmol (rounded room-temperature data).
 /// Dissolved solutes are excluded from the reduced solvent-volume model.
@@ -135,14 +141,13 @@ fn charge_ph(get:impl Fn(&str)->f64,ml:f64,temp:f64)->(Option<f64>,bool){
 pub struct Vessel{
  pub id:u32,pub kind:VesselKind,pub closure:Closure,pub inv:Inventory,
  pub acyl_lesson:Option<crate::chemistry::reference_acyl::AcylLesson>,
- pub reaction_products:std::collections::BTreeSet<String>,
  pub temperature:f64,pub thermal:crate::sandbox_thermal::ThermalColumn,pub heat_target:Option<f64>,pub stir:f64,pub motion:LiquidMotion,
  pub salt:CrystalPopulation,pub extra_crystals:BTreeMap<String,CrystalPopulation>,pub field:VesselField,pub ph:Option<f64>,pub ph_outside:bool,
  pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub vapor_phase_rates:[f64;2],pub volatile_rates:BTreeMap<String,f64>,pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub boiling_memory:f64,pub boiling_latent_j:f64,pub nearfield:crate::nearfield::NearField,
 }
 impl Vessel{
  fn new(id:u32,kind:VesselKind)->Self{
- let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,reaction_products:Default::default(),temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,nearfield:Default::default()};
+ let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,nearfield:Default::default()};
  v
  }
  pub fn volume(&self)->f64{
@@ -600,10 +605,7 @@ impl Vessel{
  /// Transferable symbolic reaction graph. No operating parameters or kinetics;
  /// a modest normalized extent only animates the explicitly assembled ledger.
  fn reaction_add(&mut self,name:&str,phase:Phase,delta:f64){
-  let absent=self.inv.total(name)<=1e-10;
-  self.inv.add(name,phase,delta);
-  if absent && delta>1e-10{self.reaction_products.insert(name.into());}
-  if self.inv.total(name)<=1e-10{self.reaction_products.remove(name);}
+  self.inv.reaction_add(name,phase,delta);
  }
  fn grignard(&mut self,dt:f64){
  use crate::chemistry::grignard::{BROMIDES,CARBONYLS,GrignardModel};
@@ -637,7 +639,7 @@ impl Vessel{
  }
 }
 #[derive(Clone,Debug,PartialEq)]
-pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64,pub last_species:BTreeMap<String,[f64;3]>,pub path_length_m:f64,pub drain_head_m:f64,pub drain_route_ok:bool}
+pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64,pub last_species:BTreeMap<String,[f64;3]>,pub last_generated:BTreeMap<String,[f64;3]>,pub path_length_m:f64,pub drain_head_m:f64,pub drain_route_ok:bool}
 impl Link{pub fn gas(&self)->bool{self.port_a<2}}
 #[derive(Clone,Debug,Default)]
 pub struct Sandbox{
@@ -670,6 +672,7 @@ impl Sandbox{
   for saved in state.vessels{
    if saved.id>1_000_000||result.vessels.contains_key(&saved.id){return Err("Invalid or repeated vessel ID");}
    if saved.inv.species.len()>256||saved.inv.species.iter().any(|(s,a)|s.is_empty()||s.len()>128||a.iter().any(|n|!n.is_finite()||*n<0.||*n>1e7)){return Err("Invalid inventory");}
+   if saved.inv.generated.len()>256||saved.inv.generated.iter().any(|(s,a)|!saved.inv.species.contains_key(s)||a.iter().enumerate().any(|(i,n)|!n.is_finite()||*n<0.||*n>saved.inv.species[s][i]+1e-9)){return Err("Invalid provenance");}
    let jet=jet_id==Some(saved.id);
    let compatible=saved.kind==VesselKind::Flask&&saved.closure==Closure::Open&&saved.inv.phase_total(Phase::Liquid)<1e-9&&saved.inv.phase_total(Phase::Solid)<1e-9&&saved.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"));
    if jet {jet_found=true;if saved.kind!=VesselKind::Flask{return Err("Invalid air-jet source");}}
@@ -699,7 +702,7 @@ impl Sandbox{
  }
  pub fn closure(&mut self,id:u32,c:Closure)->bool{
  let Some(v)=self.vessels.get_mut(&id)else{return false;};v.closure=c;
- if c==Closure::Vacuum{for(s,a)in &mut v.inv.species{*self.boundary.entry(s.clone()).or_default()+=a[2];a[2]=0.;}}
+ if c==Closure::Vacuum{for(s,a)in &mut v.inv.species{*self.boundary.entry(s.clone()).or_default()+=a[2];a[2]=0.;}for a in v.inv.generated.values_mut(){a[2]=0.;}}
  true
  }
  pub fn add(&mut self,id:u32,s:&str,p:Phase,n:f64)->f64{
@@ -734,7 +737,7 @@ impl Sandbox{
  if a==b||pa>3||pb>3||(pa<2)!=(pb<2)||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b){return false;}
  if self.vessels[&a].acyl_lesson.is_some()||self.vessels[&b].acyl_lesson.is_some(){return false;}
  if self.links.iter().any(|l|[(l.a,l.port_a),(l.b,l.port_b)].iter().any(|x|*x==(a,pa)||*x==(b,pb))){return false;}
- self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.,last_species:BTreeMap::new(),path_length_m:0.,drain_head_m:0.,drain_route_ok:false});true
+ self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.,last_species:BTreeMap::new(),last_generated:BTreeMap::new(),path_length_m:0.,drain_head_m:0.,drain_route_ok:false});true
  }
  /// Geometry from the actual mounted line. Signed head is in a -> b direction.
  pub fn set_link_geometry(&mut self,i:usize,length_m:f64,head_m:f64,route_ok:bool)->bool{
@@ -745,7 +748,7 @@ impl Sandbox{
  pub fn set_pump(&mut self,i:usize,rate:f64)->bool{let Some(l)=self.links.get_mut(i)else{return false;};if l.gas()||!rate.is_finite(){return false;}l.pump_ml_s=rate.clamp(-20.,20.);true}
  pub fn set_valve(&mut self,i:usize,open:bool)->bool{
  let Some(l)=self.links.get_mut(i)else{return false;};l.open=open;
- if !open{l.last_gas_mmol_s=0.;l.last_liquid_ml_s=0.;l.last_species.clear();}
+ if !open{l.last_gas_mmol_s=0.;l.last_liquid_ml_s=0.;l.last_species.clear();l.last_generated.clear();}
  true
  }
  pub fn liquid_link_open(&self,a:u32,b:u32)->bool{
@@ -779,6 +782,10 @@ impl Sandbox{
  }
  lo
  }
+ fn move_species(&mut self,from:u32,to:u32,s:&str,p:Phase,n:f64)->(f64,f64){
+  let (q,g)=self.vessels.get_mut(&from).unwrap().inv.take_with_origin(s,p,n);
+  self.vessels.get_mut(&to).unwrap().inv.add_with_origin(s,p,q,g);(q,g)
+ }
  fn transfer_liquid_inner(&mut self,a:u32,b:u32,ml:f64,sweep:bool)->f64{
  if a==b||!ml.is_finite()||ml<=0.{return 0.;}
  let Some(src)=self.vessels.get(&a)else{return 0.;};let Some(dst)=self.vessels.get(&b)else{return 0.;};
@@ -790,8 +797,8 @@ impl Sandbox{
  let items:Vec<_>=src.inv.species.iter().map(|(s,p)|(s.clone(),p[0]*f)).collect();
  let source_temp=src.temperature;let dst_volume=dst.volume();let dst_liquid=dst.liquid_ml();
  let gas_moves:Vec<_>=if sweep{let frac=(n/src.headspace()).min(1.);src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*frac)).collect()}else{Vec::new()};
- for (s,q) in gas_moves{self.vessels.get_mut(&a).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&b).unwrap().inv.add(&s,Phase::Gas,q);}
- for(s,q)in items{self.vessels.get_mut(&a).unwrap().inv.add(&s,Phase::Liquid,-q);self.vessels.get_mut(&b).unwrap().inv.add(&s,Phase::Liquid,q);}
+ for (s,q) in gas_moves{self.move_species(a,b,&s,Phase::Gas,q);}
+ for(s,q)in items{self.move_species(a,b,&s,Phase::Liquid,q);}
  let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.resize_thermal(dst_liquid,dst.temperature);dst.resize_thermal(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
  let src=self.vessels.get_mut(&a).unwrap();src.resize_thermal(src.liquid_ml(),src.temperature);src.field.sync(&src.inv,false);src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
  }
@@ -832,7 +839,7 @@ impl Sandbox{
   v.thermal.temperatures=crate::stage_column::advance_temperatures(v.thermal.temperatures,if q>0.{t/q}else{sink},q,sink,dt);
  }v.advance(dt);}
  for (i,l) in self.links.clone().into_iter().enumerate(){
- self.links[i].last_gas_mmol_s=0.;self.links[i].last_liquid_ml_s=0.;self.links[i].last_species.clear();
+ self.links[i].last_gas_mmol_s=0.;self.links[i].last_liquid_ml_s=0.;self.links[i].last_species.clear();self.links[i].last_generated.clear();
  if !l.open{continue;}
  let before_b=self.vessels[&l.b].inv.clone();
  if l.gas(){
@@ -843,14 +850,14 @@ impl Sandbox{
  let src=&self.vessels[&from];let total=src.inv.phase_total(Phase::Gas);
  if total>0.{
  let moves:Vec<_>=src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*(m/total).min(1.))).collect();
- for(s,q)in moves{self.vessels.get_mut(&from).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&to).unwrap().inv.add(&s,Phase::Gas,q);}
+ for(s,q)in moves{self.move_species(from,to,&s,Phase::Gas,q);}
  }
  // Equal-pressure gas exchange also diffuses composition.
  let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];
  let alpha=-(-dt/5.).exp_m1();
  let names:std::collections::BTreeSet<_>=a.inv.species.keys().chain(b.inv.species.keys()).cloned().collect();
  for s in names{let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];let na=a.inv.get(&s,Phase::Gas);let nb=b.inv.get(&s,Phase::Gas);let q=((na+nb)*cb/(ca+cb)-nb)*alpha;
- self.vessels.get_mut(&l.a).unwrap().inv.add(&s,Phase::Gas,-q);self.vessels.get_mut(&l.b).unwrap().inv.add(&s,Phase::Gas,q);}
+ if q>=0.{self.move_species(l.a,l.b,&s,Phase::Gas,q);}else{self.move_species(l.b,l.a,&s,Phase::Gas,-q);}}
  self.links[i].last_gas_mmol_s=(self.vessels[&l.b].inv.phase_total(Phase::Gas)-nb)/dt;
  }else{
  let moved=if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,l.pump_ml_s*dt)}
@@ -860,7 +867,10 @@ impl Sandbox{
  else{0.};
  self.links[i].last_liquid_ml_s=moved/dt;
  }
- self.links[i].last_species=self.vessels[&l.b].inv.delta_rates(&before_b,dt);
+ let after=&self.vessels[&l.b].inv;
+ self.links[i].last_species=after.delta_rates(&before_b,dt);
+ let link=&mut self.links[i];for (name,q) in &link.last_species{let a=before_b.generated.get(name).copied().unwrap_or([0.;3]);let b=after.generated.get(name).copied().unwrap_or([0.;3]);let g=std::array::from_fn(|j|{if q[j].abs()<=1e-12{return 0.;}let f=(b[j]-a[j])/dt/q[j];if (-1e-8..=1.+1e-8).contains(&f){f.clamp(0.,1.)}else{-1.}});link.last_generated.insert(name.clone(),g);}
+
  }
  for v in self.vessels.values_mut(){v.ambient_flow_mmol_s=0.;v.ambient_species.clear();if v.closure==Closure::Open{
  let before_inv=v.inv.clone();let before=v.inv.phase_total(Phase::Gas);let total=v.reference_air_mmol();let vapor=v.inv.get("Water",Phase::Gas);
@@ -962,4 +972,36 @@ mod expanded_phase_tests{
    assert!((v.extra_crystals[name].total_kg()-grown*mm/1000.).abs()<1e-10);
   }
  }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+ use super::*;
+ #[test] fn mixed_origin_survives_phase_and_transfer(){
+  let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();let b=w.add_vessel(VesselKind::Beaker).unwrap();
+  let inv=&mut w.vessels.get_mut(&a).unwrap().inv;inv.add("Water",Phase::Liquid,60.);inv.reaction_add("Water",Phase::Liquid,40.);
+  inv.shift("Water",Phase::Liquid,Phase::Gas,20.);assert!((inv.generated_fraction("Water",Phase::Gas)-0.4).abs()<1e-10);inv.shift("Water",Phase::Gas,Phase::Liquid,20.);
+  w.vessels.get_mut(&b).unwrap().inv.add("Water",Phase::Liquid,50.);
+  assert!(w.pour_open(a,b,50.*liquid_volume("Water").unwrap())>0.);
+  assert!((w.vessels[&a].inv.generated_amount("Water",Phase::Liquid)-20.).abs()<1e-9);
+  assert!((w.vessels[&b].inv.generated_fraction("Water",Phase::Liquid)-0.2).abs()<1e-9);
+  let loaded=Sandbox::from_scenario(w.scenario_state(),None).unwrap();assert!((loaded.vessels[&b].inv.generated_fraction("Water",Phase::Liquid)-0.2).abs()<1e-9);
+ }
+ #[test] fn pipe_reports_mixed_origin(){
+  let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Beaker).unwrap();let b=w.add_vessel(VesselKind::Beaker).unwrap();
+  let inv=&mut w.vessels.get_mut(&a).unwrap().inv;inv.add("Water",Phase::Liquid,60.);inv.reaction_add("Water",Phase::Liquid,40.);
+  assert!(w.connect(a,2,b,2));assert!(w.set_pump(0,0.2));w.step(0.1);
+  assert!((w.links[0].last_generated["Water"][0]-0.4).abs()<1e-8);
+  assert!((w.vessels[&b].inv.generated_fraction("Water",Phase::Liquid)-0.4).abs()<1e-8);
+ }
+ #[test] fn reversible_reaction_regenerates_preexisting_water(){
+  let mut v=Vessel::new(0,VesselKind::Beaker);v.inv.add("Water",Phase::Liquid,100.);v.inv.add("Ethyl acetate",Phase::Liquid,100.);
+  for _ in 0..100{v.advance(0.1);}
+  assert!(v.inv.get("Water",Phase::Liquid)<100.);assert!(v.inv.generated_fraction("Acetic acid",Phase::Liquid)>0.99);
+  assert_eq!(v.inv.generated_amount("Water",Phase::Liquid),0.);
+  v.inv.add("Acetic acid",Phase::Liquid,300.);v.inv.add("Ethanol",Phase::Liquid,300.);
+  for _ in 0..100{v.advance(0.1);}
+  let f=v.inv.generated_fraction("Water",Phase::Liquid);assert!(f>0.1&&f<1.,"fraction {f}");
+ }
+ #[test] fn consumed_and_restored_identity_is_generated(){let mut i=Inventory::default();i.add("Water",Phase::Liquid,3.);i.reaction_add("Water",Phase::Liquid,-3.);i.reaction_add("Water",Phase::Liquid,2.);assert_eq!(i.generated_fraction("Water",Phase::Liquid),1.);}
 }

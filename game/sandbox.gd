@@ -317,8 +317,8 @@ func _ready():
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
 		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
-			load_preset(PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
-			set_layer(0 if "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
+			load_preset(PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
+			set_layer(0 if "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
 			print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 	preset_select.select(active_preset)
 	rebuild_notes()
@@ -327,8 +327,8 @@ func _ready():
 	LabShell.sandbox_initialized=true
 	scenario_ui=SCENARIO_UI.new();scenario_ui.setup(self,preset_select);scenario_ui.mark_clean()
 	if OS.has_feature("web"):LabShell.notify_lab_playable.call_deferred(self)
-	elif "--raytrace-preview" in args:
-		rt_preview=RT_PREVIEW.new();add_child(rt_preview);rt_preview.build(self,rt_environment)
+	elif not OS.has_feature("web") and "--raytrace-preview" in args:
+		rt_preview=load("res://lab_rt_preview.gd").new();add_child(rt_preview);rt_preview.build(self,rt_environment)
 		if "--rt-crystal-check" in args:rt_crystal_check.call_deferred()
 		if "--azeotrope-preview" in args:rt_azeotrope_preview.call_deferred()
 		if "--rt-settings-check" in args:rt_settings_check.call_deferred()
@@ -336,6 +336,7 @@ func _ready():
 		if "--rt-runoff-check" in args:rt_runoff_check.call_deferred()
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
 	if "--reaction-card-smoke" in args:reaction_card_smoke.call_deferred()
+	if "--provenance-smoke" in args:provenance_smoke.call_deferred()
 	if "--sandbox-smoke" in args:smoke.call_deferred()
 	elif "--sandbox-preview" in args:preview.call_deferred()
 	elif "--sandbox-shape-smoke" in args:shape_smoke.call_deferred()
@@ -415,7 +416,6 @@ func ring(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
 func text3(parent:Node3D,t:String,p:Vector3,px=.006)->Label3D:
 	var n=Label3D.new();n.text=t;n.position=p;n.pixel_size=px;n.font_size=24;n.billboard=BaseMaterial3D.BILLBOARD_ENABLED;n.outline_size=8;n.outline_modulate=Color("#101c25");parent.add_child(n);return n
 const RENDER_ROOM=preload("res://lab_render_room.gd")
-const RT_PREVIEW=preload("res://lab_rt_preview.gd")
 var rt_preview:Node
 var rt_environment:WorldEnvironment
 const BENCH_TOY=preload("res://lab_bench_toy.gd")
@@ -1839,7 +1839,7 @@ func refresh_world(rebuild=false):
 		elif mode==5:color=Color(.64,.85,.91,.37)
 		elif mode==6:color=COMPOSITION.LIQUID_COLOR
 		if n["acyl_model"]:
-			color=Color(.35,.68,.84,.65).lerp(Color(.27,.75,.49,.65),float(d.get("model_progress",0.))/100.)
+			color=acid_balance_color(float(d.get("model_acid_balance",0.))) if mode==2 else Color(.35,.68,.84,.65).lerp(Color(.27,.75,.49,.65),float(d.get("model_progress",0.))/100.)
 		var fm:ShaderMaterial=n["fluid_mat"]
 		fm.set_shader_parameter("base_tint",color)
 		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",y)
@@ -1878,7 +1878,7 @@ func refresh_world(rebuild=false):
 			for j in [0,1,2]:
 				if phases.has(j):phase_names.append(["Liquid","Solid","Gas"][j])
 			n["read"].text=" / ".join(phase_names) if not phase_names.is_empty() else "Empty"
-		if n["acyl_model"]:n["read"].text="Model product %.1f%%"%float(d.get("model_progress",0.))
+		if n["acyl_model"]:n["read"].text="Formal acid/base balance" if mode==2 else "Model product %.1f%%"%float(d.get("model_progress",0.))
 		var solid_mesh:MultiMesh=n["solid_mesh"]
 		COMPOSITION.fill_solids(solid_mesh,d,profile,mode==6)
 		if int(n["kind"])==4:solid_mesh.visible_instance_count=0
@@ -2013,6 +2013,7 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 	var slices:Array[Image]=[]
 	for z in 8:slices.append(Image.create(8,8,false,Image.FORMAT_RGBA8))
 	var samples:PackedFloat32Array=world.field(id) if int(n.get("effective_layer",view_layer))!=3 or n.get("acyl_model",false) else PackedFloat32Array()
+	if n.get("acyl_model",false) and int(n.get("effective_layer",view_layer))==2:samples=world.acid_balance_field(id)
 	if int(n.get("effective_layer",view_layer))==3:
 		var temperatures:PackedFloat32Array=n["transport"].get("temperatures",PackedFloat32Array())
 		var total=GEOM.volume_until(profile,top)
@@ -2034,7 +2035,7 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 		var c=COMPOSITION.concentration(float(samples[i+4])) if int(n.get("effective_layer",view_layer))==1 else indicator_color(ph)
 		if int(n.get("effective_layer",view_layer))==2:c=ph_color(ph) if ph>=0. else Color(.45,.5,.53)
 		if n.get("acyl_model",false):
-			c=Color(.91,.59,.22).lerp(Color(.24,.56,.94),clampf(ph,0.,1.)).lerp(Color(.20,.80,.43),clampf(float(samples[i+4]),0.,1.))
+			c=acid_balance_color(ph) if int(n.get("effective_layer",view_layer))==2 else Color(.91,.59,.22).lerp(Color(.24,.56,.94),clampf(ph,0.,1.)).lerp(Color(.20,.80,.43),clampf(float(samples[i+4]),0.,1.))
 		c.a=1.
 		slices[z].set_pixel(x,y,c)
 	var tex:ImageTexture3D=n["field_tex"]
@@ -2047,6 +2048,10 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 	if radius==null:radius=ImageTexture.create_from_image(profile_img);n["radius_tex"]=radius
 	else:radius.update(profile_img)
 	n["fluid_mat"].set_shader_parameter("field_tex",tex);n["fluid_mat"].set_shader_parameter("radius_tex",radius)
+func acid_balance_color(balance:float)->Color:
+	# Diverging diagnostic colors for formal equivalents, not pH units.
+	var neutral=Color(.58,.68,.66,.68)
+	return neutral.lerp(Color(.14,.36,.95,.73),-clampf(balance,-1.,0.)) if balance<0. else neutral.lerp(Color(.90,.26,.18,.73),clampf(balance,0.,1.))
 func temperature_color(t:float)->Color:
 	var q=clampf((t-5.)/90.,0.,1.)
 	if q<.55:return Color(.10,.30,.96).lerp(Color(.95,.83,.16),q/.55)
@@ -3882,7 +3887,11 @@ func reset_view():
 	var vp=get_viewport().get_visible_rect().size
 	if LabShell.compact_layout and vp.x>vp.y:zoom=16.5;
 	camera.keep_aspect=Camera3D.KEEP_HEIGHT
-	if active_preset==PRESETS.CONNECTED and vp.x<vp.y:
+	if active_preset==PRESETS.ACYL_REFERENCE:
+		yaw=0.;pitch=.68;zoom=15.4;pivot=Vector3(0.,-.16,1.65)
+		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=17.4
+		elif LabShell.compact_layout:zoom=18.2
+	elif active_preset==PRESETS.CONNECTED and vp.x<vp.y:
 		pivot=Vector3(-.4,.6,0.);pitch=.74;camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=21.5
 	elif active_preset==PRESETS.CONNECTED and LabShell.compact_layout:
 		pivot=Vector3(-.4,.6,0.);pitch=.74;zoom=19.5
@@ -5158,6 +5167,11 @@ func reaction_card_smoke():
 		sample=molecule_sample_for(target);stats=molecule_dashboard_for(target,sample)
 		card.set_sample(sample,stats)
 		ok=ok and card.row_count==1 and float(sample["reaction_metrics"]["conversion"])==0.
+		var metrics:Dictionary={}
+		for m in stats["slots"]:metrics[m["label"]]=m["value"]
+		ok=ok and str(metrics.get("T","--"))!="--" and str(metrics.get("p","--"))!="--" and str(metrics.get("Fill","--"))!="--"
+		ok=ok and not metrics.has("pH") and metrics.has("A/B")
+		print("SHARED_CARD_FIELDS ",metrics)
 		run_note(order[1])
 		for i in 30:world.step(.1)
 		refresh_world(true)
@@ -5178,4 +5192,31 @@ func reaction_card_smoke():
 	var old=molecule_sample_for(target)
 	ok=ok and old.get("generated_species",[]).has("Acetic acid")
 	print("REACTION_CARD_SMOKE ",ok," orders=",results," old_preset=",old.get("generated_species",[]))
+	get_tree().quit(0 if ok else 2)
+
+func provenance_fraction(sample:Dictionary,key:String,phase:int)->float:
+	for i in sample.get("keys",[]).size():
+		if str(sample["keys"][i])==key and int(sample["phases"][i])==phase:return float(sample["generated_fraction"][i])
+	return -1.
+func provenance_smoke():
+	set_process(false);load_preset(PRESETS.PROVENANCE)
+	var a={"kind":"vessel","id":0};var b={"kind":"vessel","id":1}
+	for i in 100:world.step(.1)
+	refresh_world(true)
+	var first=molecule_sample_for(a);var ok=provenance_fraction(first,"Water",0)==0. and provenance_fraction(first,"Acetic acid",0)>.99
+	run_note(1);run_note(2)
+	for i in 100:
+		advance_flow(.1);world.step(.1)
+	refresh_world(true)
+	var second=molecule_sample_for(a);var fraction=provenance_fraction(second,"Water",0)
+	ok=ok and fraction>0.01 and fraction<1.
+	var card=LabShell.molecule_hover;card.set_sample(second,molecule_dashboard_for(a,second))
+	var badge=""
+	for key in card.entries:
+		if str(key).contains("Water") and card.entries[key]["provenance"].visible:badge=card.entries[key]["provenance"].text
+	ok=ok and not badge.is_empty()
+	var moved=world.pour(0,1,1.,false);refresh_world(true)
+	var mixed=provenance_fraction(molecule_sample_for(b),"Water",0)
+	ok=ok and moved>0. and mixed>0. and mixed<fraction
+	print("PROVENANCE_SMOKE ",ok," source=",fraction," receiver=",mixed," badge=",badge)
 	get_tree().quit(0 if ok else 2)

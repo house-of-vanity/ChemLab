@@ -50,6 +50,25 @@ impl AcylLesson {
         [totals[0],totals[1],totals[2],totals[2]].map(|v|(v/sum) as f32)
     }
     pub fn acid_equivalent(&self)->f64{self.progress()*100.}
+    /// Formal acid-equivalent balance, NOT pH or free HCl activity. The
+    /// product ledger accounts for one formal acidic equivalent and the
+    /// residual amine for one basic equivalent. No equilibrium is inferred.
+    pub fn acid_balance(&self)->f64{
+        let p=self.fields[2].iter().map(|&v|v as f64).sum::<f64>();
+        let b=self.fields[1].iter().map(|&v|v as f64).sum::<f64>();
+        if (p+b)<=1e-12 {0.}else{((p-b)/(p+b)).clamp(-1.,1.)}
+    }
+    pub fn acid_balance_samples(&self)->Vec<f32>{
+        let mut out=Vec::with_capacity(N*5);
+        for i in 0..N{if self.mask[i]==0{continue;}
+            let x=i%FIELD_N;let y=(i/FIELD_N)%FIELD_N;let z=i/(FIELD_N*FIELD_N);
+            let p=self.fields[2][i];let b=self.fields[1][i];
+            let balance=if p+b>1e-12{(p-b)/(p+b)}else{0.};
+            out.extend([(x as f32+0.5)/FIELD_N as f32*2.-1.,(y as f32+0.5)/FIELD_N as f32,(z as f32+0.5)/FIELD_N as f32*2.-1.,balance,0.]);
+        }
+        out
+    }
+
     pub fn progress(&self)->f64{
         if !self.added[0]||self.initial<=0.{return 0.;}
         (self.fields[2].iter().map(|&v|v as f64).sum::<f64>()/self.initial).clamp(0.,1.)

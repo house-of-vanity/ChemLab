@@ -279,6 +279,7 @@ func create_row(key:String,parent:Control)->Dictionary:
 	var style=StyleBoxFlat.new();style.bg_color=Color(.20,.30,.34,.42);style.set_corner_radius_all(3);style.content_margin_left=4.;style.content_margin_right=4.;style.content_margin_top=0.;style.content_margin_bottom=0.;plate.add_theme_stylebox_override("panel",style)
 	parent.add_child(plate)
 	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",1);plate.add_child(row)
+	var provenance=tip_label(row,8,Color("78d7b0"));provenance.custom_minimum_size.x=23.;provenance.hide()
 	var formula=tip_label(row,11,Color("d9edf0"));formula.text=SCI.glyph(formula_for(key),str(CATALOG.info(key).get("formula",key)));formula.size_flags_horizontal=Control.SIZE_EXPAND_FILL;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
 	var plot=SPARK.new();row.add_child(plot);plot.custom_minimum_size.x=23.;plot.held.connect(show_badge_help);plot.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
 	var qty=tip_label(row,10,Color("a9c6d5"));qty.custom_minimum_size.x=55.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
@@ -294,7 +295,7 @@ func create_row(key:String,parent:Control)->Dictionary:
 					var held=Time.get_ticks_msec()-int(badge_press[formula]);badge_press.erase(formula)
 					if held>=400:show_badge_help(formula.tooltip_text))
 	builds+=1
-	return {"row":plate,"formula":formula,"name":formula,"qty":qty,"plot":plot}
+	return {"row":plate,"formula":formula,"name":formula,"qty":qty,"plot":plot,"provenance":provenance}
 
 func show_badge_help(text:String):
 	header_help.text=text;header_help.show();get_tree().create_timer(4.0).timeout.connect(func():header_help.hide())
@@ -445,13 +446,18 @@ func render_badges(section:Dictionary,h:Dictionary,count:int,needed:Dictionary):
 		var e=entries[unique];var caption=SUMMARY.display_name(sample,i,false)
 		var share=percentage(float(amounts[i]),float(section["total"]))
 		set_text(e["qty"],share)
-		var generated:bool=sample.get("generated_species",[]).has(substance) and not rate
+		var origin=sample.get("generated_fraction",[])
+		var fraction=float(origin[i]) if i<origin.size() else (1. if sample.get("generated_species",[]).has(substance) and not rate else 0.)
+		var generated:bool=fraction>0.
+		var badge:Label=e["provenance"];badge.visible=generated;e["plot"].visible=not generated
+		if generated:badge.text="<1%" if fraction<.01 else ("%d%%"%roundi(fraction*100.))
 		var plate_style=e["row"].get_theme_stylebox("panel") as StyleBoxFlat
 		if plate_style!=null:
 			plate_style.set_border_width(SIDE_LEFT,2 if generated else 0)
 			plate_style.border_color=Color("78d7b0")
 		var hint=caption+" ("+str(CATALOG.info(substance).get("formula",formula_for(substance)))+") | "+share+" of this phase"+(" and direction (molar flux)" if rate else " inventory")+" | "+SUMMARY.amount(float(amounts[i]),basis)
-		if generated:hint+=" | Reaction-formed species"
+		if generated:hint+=" | Reaction-formed %.2f%% · original %.2f%%"%[fraction*100.,(1.-fraction)*100.]
+		badge.tooltip_text=hint
 		e["formula"].tooltip_text=hint;e["qty"].tooltip_text=hint;e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24))
 		var phases=sample.get("phases",[]);var phase=int(phases[i]) if i<phases.size() else -1
 		var history_key=HISTORY.key(str(section["direction"]) if rate else "I",phase,substance)

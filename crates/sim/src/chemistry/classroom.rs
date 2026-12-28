@@ -59,7 +59,7 @@ pub fn wet_contact(inv: &mut Inventory, closure: Closure, dt: f64, gas_room_mmol
         }
         if extent <= 0. { continue; }
         for r in rule.reactants { inv.add(r.name, r.phase, -r.coefficient * extent); }
-        for p in rule.products { inv.add(p.name, p.phase, p.coefficient * extent); }
+        for p in rule.products { inv.reaction_add(p.name, p.phase, p.coefficient * extent); }
         gas_room -= gas_yield * extent;
         total_extent += extent;
     }

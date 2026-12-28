@@ -125,16 +125,28 @@ static func build(layer:int,kind:String,sample:Dictionary,row:Dictionary,extra:D
 		if replacement>=0:slots[replacement]=conversion
 		elif slots.size()<12:slots.append(conversion)
 		else:slots[-1]=conversion
+	if reaction.has("acid_balance"):
+		var ab=slot("A/B",num(float(reaction["acid_balance"]), "",2),"Formal acid/base-equivalent balance; not pH")
+		var pos=-1
+		for i in range(slots.size()-1,-1,-1):
+			if slots[i]["value"]=="--" and slots[i]["label"] not in [">","<","pH","X"]:pos=i;break
+		if pos>=0:slots[pos]=ab
 	if sample.get("relative_composition",false):
-		# No physical readings are available in a symbolic composition sample.
-		# The same ordinary two-column metric grid simply omits unavailable data.
-		slots=slots.filter(func(item):return str(item["label"]) in ["X","Swirl","Turnover"])
+		# Render known vessel state normally, and show a visual fill fraction
+		# where a solver supplies relative composition instead of physical inventory.
+		var fill_text=num(clampf(float(sample.get("model_fill",0.)),0.,1.)*100.,"%",0)
+		for idx in slots.size():
+			if slots[idx]["label"]=="V":slots[idx]=slot("Fill",fill_text,"Visual fill fraction")
+			if slots[idx]["label"]=="p" and int(row.get("closure",2))==0:slots[idx]=slot("p",num(101.325,"kPa",2),"Room atmospheric reference")
+		# No empty diagnostic placeholders for a relative-composition sample.
+		slots=slots.filter(func(m):return str(m["value"])!="--" and str(m["label"]) not in ["Cond.","Heat"])
 		data["summary"]=str(sample.get("summary","Model composition"))
 		data["basis"]=str(sample.get("basis","Model fraction"))
 	data["slots"]=slots
 	# Keep one-line summaries readable with semantic icons on each quantity.
 	if sample.get("relative_composition",false):
-		data["summary_items"]=[{"icon":"composition","text":"Model composition","hint":"Relative symbolic composition, not physical quantities"}]
+		var fill_text=num(clampf(float(sample.get("model_fill",0.)),0.,1.)*100.,"%",0)
+		data["summary_items"]=[{"icon":"volume","text":fill_text+" fill","hint":"Visual fill; vessel capacity "+val(row,"capacity","mL",0)},{"icon":"pressure","text":num(101.325,"kPa",2) if int(row.get("closure",2))==0 else val(row,"pressure","kPa",2),"hint":"Room atmospheric reference" if int(row.get("closure",2))==0 else "Gas pressure"}]
 	elif kind in ["vessel","condenser"]:
 		data["summary_items"]=[{"icon":"volume","text":val(row,"liquid_ml","mL",2)+" liquid","hint":"Occupied liquid volume"},{"icon":"pressure","text":val(row,"pressure","kPa",2),"hint":"Gas pressure"}]
 	else:

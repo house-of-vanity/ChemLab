@@ -15,6 +15,7 @@ const SHOWCASE=13
 const CONNECTED=15
 const REACTION_CONTACT=20
 const ACYL_REFERENCE=21
+const PROVENANCE=22
 static func all()->Array:
 	var items:Array=[
 		{"name":"Free lab","vessels":[],"notes":[]},
@@ -44,6 +45,7 @@ static func all()->Array:
 		items.append({"name":candidate[0],"vessels":[vessel(0,-1.7,100.),vessel(0,1.7,100.)],"setup":[dose(0,candidate[1],0,.1),dose(1,candidate[1],0,.1),dose(0,"Acetic acid",0,.1),dose(1,"Sodium hydroxide",0,.1)],"notes":[note(candidate[2],-1.7,2.1),note("Compare the aqueous pH and molecular forms.",1.7,2.1)]})
 	items.append(reaction_contact_demo())
 	items.append(acyl_reference_demo())
+	items.append(provenance_demo())
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -128,10 +130,18 @@ static func reaction_contact_demo()->Dictionary:
 # are not validated. The usual 3D flasks, field texture and controls render
 # normalized model shares, not physical color, pH or lab quantities.
 static func acyl_reference_demo()->Dictionary:
-	return {"name":"Acyl substitution / amine (model)","acyl_reference":true,"vessels":[vessel(1,0.)],
+	return {"name":"Acyl substitution / amine (model)","acyl_reference":true,"vessels":[vessel(1,0.)],"setup":[air(0,0)],
 		"notes":[
-			note("Acetyl chloride | electrophile\nAdd this model component first or second.",-2.2,2.1,"Add acetyl chloride",{"kind":9,"target":0,"component":0}),
-			note("Diethylamine | nucleophile\nAdd this model component first or second.",2.2,2.1,"Add diethylamine",{"kind":9,"target":0,"component":1}),
-			note("X {{1.model_progress:1}}%  ΔX {{1.model_delta_x:1}} pp/s\nAcid equivalent {{1.model_acid_eq:1}}%\npH — (medium unspecified)",0.,3.1),
-			note("N {{1.mayr_n:2}}  sN {{1.mayr_sn:2}} (MeCN ref.)\nE {{1.mayr_e:2}}  k {{1.mayr_k:2}} | k_model {{1.model_rate:2}}\nClick flask for composition.",0.,.9)
+			note("Acetyl chloride | electrophile\nAdd first or second.",-4.8,2.4,"Add acetyl chloride",{"kind":9,"target":0,"component":0}),
+			note("Diethylamine | nucleophile\nAdd first or second.",-1.6,2.4,"Add diethylamine",{"kind":9,"target":0,"component":1}),
+			note("X {{1.model_progress:1}}%  ΔX {{1.model_delta_x:1}} pp/s\nAcid eq. {{1.model_acid_eq:1}}%\nA/B {{1.model_acid_balance:2}}",1.6,2.4),
+			note("N {{1.mayr_n:2}} sN {{1.mayr_sn:2}} (ref.)\nk_model {{1.model_rate:2}}",4.8,2.4)
 		]}
+
+# A reversible reaction already supported by the ordinary solver. No preset-specific kinetics.
+static func provenance_demo()->Dictionary:
+	return {"name":"Reaction origin / water cycle","vessels":[vessel(1,-2.,10.),vessel(0,2.,10.)],"setup":[dose(0,"Ethyl acetate",0,100.)],"notes":[
+		note("1. Observe water and ester. Green % is reaction-formed share.",-4.8,2.4),
+		note("2. Add acid to change equilibrium.",-1.6,2.4,"Add acid",dose(0,"Acetic acid",0,300.)),
+		note("3. Add ethanol. Watch regenerated water.",1.6,2.4,"Add ethanol",dose(0,"Ethanol",0,300.)),
+		note("4. Pour some liquid into the right vessel. Inspect the mixed origin.",4.8,2.4)]}

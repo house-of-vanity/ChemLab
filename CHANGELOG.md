@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.0-rc7
+
+- Track reaction-formed fractions per substance and phase, preserving them across transport and experiment saves. Compact green origin badges in the shared vessel and flow inspector.
+- New reversible Water cycle classroom demonstration, using existing equilibrium and transfer primitives.
+- Restore environmental readouts and non-overlapping notes in the acyl substitution classroom. Use qualitative acid/base balance rather than an undefined numeric pH.
+- Separate native ray-tracing assets from the browser export.
+
 ## v0.1.0-rc6
 
 - Desktop RTX glass and liquid optics, warm adjustable desk lighting, scene materials, condensation and flow visualization.

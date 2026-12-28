@@ -22,29 +22,32 @@ static func tint(d:String)->Color:
 static func heading(d:String)->String:
 	return {"IN":"IN", "OUT":"OUT", "G->L":"CONDENSING (gas to liquid)","L->G":"EVAPORATING (liquid to gas)","UNKNOWN":"Direction unavailable"}.get(d,d)
 static func empty_rate(title:String,label:String,status:String="idle")->Dictionary:
-	return {"title":title,"basis":"mmol/s","names":[],"keys":[],"amounts":[],"phases":[],"directions":[],"flow_label":label,"flow_status":status}
+	return {"title":title,"basis":"mmol/s","names":[],"keys":[],"amounts":[],"phases":[],"directions":[],"generated_fraction":[],"flow_label":label,"flow_status":status}
 static func rows_from(s:Dictionary,reference:int=-1)->Array:
-	var result=[];var names=s.get("names",[]);var keys=s.get("keys",names);var qty=s.get("amounts",[]);var phases=s.get("phases",[]);var dirs=s.get("directions",[])
+	var result=[];var names=s.get("names",[]);var keys=s.get("keys",names);var qty=s.get("amounts",[]);var phases=s.get("phases",[]);var dirs=s.get("directions",[]);var origin=s.get("generated_fraction",[])
 	for i in mini(keys.size(),qty.size()):
 		var q=float(qty[i])
 		if not is_finite(q) or q<=0.:continue
 		var phase=int(phases[i]) if i<phases.size() else -1
 		var d=direction(str(dirs[i]) if i<dirs.size() else "",reference)
-		result.append({"key":str(keys[i]),"phase":phase,"direction":d,"q":q})
+		result.append({"key":str(keys[i]),"phase":phase,"direction":d,"q":q,"origin":float(origin[i]) if i<origin.size() else -1.})
 	return result
 static func aggregate(entries:Array,title:String,label:String,status:String="idle")->Dictionary:
 	# Aggregate only within the SAME species, phase and direction. Inbound and
 	# outbound amounts never cancel, even for the same species on different edges.
-	var result=empty_rate(title,label,status);var sums:Dictionary={}
+	var result=empty_rate(title,label,status);var sums:Dictionary={};var generated:Dictionary={};var unknown:Dictionary={}
 	for e in entries:
 		var q=float(e.get("q",0.))
 		if not is_finite(q) or q<=0.:continue
 		var key=[str(e["key"]),int(e["phase"]),str(e["direction"])]
 		sums[key]=float(sums.get(key,0.))+q
+		var fraction=float(e.get("origin",-1.))
+		if fraction<0.:unknown[key]=true
+		else:generated[key]=float(generated.get(key,0.))+q*clampf(fraction,0.,1.)
 	for key in sums:
 		var species=str(key[0]);var phase=int(key[1]);var dir=str(key[2])
 		result["names"].append("Water vapor" if species=="Water" and phase==2 else species)
-		result["keys"].append(species);result["amounts"].append(sums[key]);result["phases"].append(phase);result["directions"].append(dir)
+		result["keys"].append(species);result["amounts"].append(sums[key]);result["phases"].append(phase);result["directions"].append(dir);result["generated_fraction"].append(-1. if unknown.has(key) else float(generated.get(key,0.))/float(sums[key]))
 	if not sums.is_empty():result["flow_status"]="active"
 	return result
 static func normalized(s:Dictionary,ref:int,label:String,status:String="idle")->Dictionary:
