@@ -17,32 +17,77 @@ static func profile(swirl:float,turnover:float)->PackedFloat32Array:
 ## Both the rotor and liquid arrows use this same convention.
 static func angle_step(relative:float,dt:float,scale:float=3.0)->float:
 	return -clampf(relative,0.,1.)*maxf(0.,dt)*scale
-## Smooth fade to exactly zero; no cutoff while arrows are visibly opaque.
+## Fixed logarithmic scales by measured quantity. Never normalize by
+## the fastest vessel: equal flux and units map to equal animation speeds.
+## Swirl/turnover is a dimensionless estimate, not comparable to mmol/s.
+const GAS_FLOOR=.00001
+const LIQUID_FLOOR=.00003
+const HEAT_FLOOR=.00001
+const SPECIES_FLOOR=.000001
+const SWIRL_FLOOR=.00001
+static func log_strength(amount:float,floor:float,reference:float)->float:
+	var x=absf(amount)
+	if x<=floor:return 0.
+	return clampf(log(x/floor)/log(reference/floor),0.,1.)
+static func line_rate(strength:float)->float:
+	return lerpf(.035,.46,pow(clampf(strength,0.,1.),1.25))
+static func head_rate(strength:float)->float:
+	return lerpf(.06,3.8,pow(clampf(strength,0.,1.),1.65))
 static func opacity(relative:float)->float:
-	var x=clampf(relative,0.,1.);var u=clampf(x/.025,0.,1.)
-	return .95*pow(x,.38)*u*u*(3.-2.*u)
+	return lerpf(.74,1.,clampf(relative,0.,1.))
+## Shared cheap pattern phases and bounded fade. Keep a last direction
+## for a vanishing marker. Only genuinely active transport creates it.
+static func animate(sleeve:MeshInstance3D,amount:float,floor:float,reference:float,wall_dt:float,model_dt:float,axis:float=1.)->bool:
+	var m:ShaderMaterial=sleeve.material_override
+	var active=absf(amount)>floor
+	var alpha=float(sleeve.get_meta("flow_alpha",0.))
+	var strength=float(sleeve.get_meta("flow_strength",0.))
+	var direction=float(sleeve.get_meta("flow_direction",1.))
+	if active:
+		strength=log_strength(amount,floor,reference)
+		direction=signf(amount)*axis
+		alpha=opacity(strength)
+	elif wall_dt>0.:
+		alpha*=exp(-wall_dt*15.)
+	if alpha<.035:alpha=0.
+	if alpha==0.:
+		sleeve.set_meta("flow_alpha",0.)
+		sleeve.hide()
+		return false
+	var line=float(sleeve.get_meta("line_phase",0.))
+	var head=float(sleeve.get_meta("head_phase",0.))
+	if active and model_dt>0.:
+		# A visual rate cap prevents 60x playback from aliasing into a
+		# stationary/reversed pattern; numerical transport is unchanged.
+		var visible_dt=minf(model_dt,maxf(wall_dt*2.,.000001))
+		line=fposmod(line+line_rate(strength)*visible_dt*direction,1.)
+		head=fposmod(head+head_rate(strength)*visible_dt*direction,1.)
+	sleeve.set_meta("line_phase",line);sleeve.set_meta("head_phase",head)
+	sleeve.set_meta("flow_alpha",alpha);sleeve.set_meta("flow_strength",strength);sleeve.set_meta("flow_direction",direction)
+	m.set_shader_parameter("phase",line);m.set_shader_parameter("head_phase",head)
+	m.set_shader_parameter("direction",direction);m.set_shader_parameter("visibility",alpha)
+	sleeve.show()
+	return true
+static func clear(sleeve:MeshInstance3D)->void:
+	sleeve.set_meta("flow_alpha",0.)
+	sleeve.material_override.set_shader_parameter("visibility",0.)
+	sleeve.hide()
+const HOSE=preload("res://lab_hose.gd")
+const FLOW=preload("res://shaders/hose_flow.gdshader")
 static func create_lanes(parent:Node3D)->Node3D:
 	var root=Node3D.new();parent.add_child(root)
 	for i in HEIGHTS.size():
-		var lane=MeshInstance3D.new();lane.mesh=ImmediateMesh.new()
-		var m=StandardMaterial3D.new();m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;m.cull_mode=BaseMaterial3D.CULL_DISABLED
-		m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.albedo_color=Color(1.,.13,.16,0.);m.disable_receive_shadows=true;m.render_priority=2
+		var lane=MeshInstance3D.new();lane.mesh=ArrayMesh.new()
+		var m=ShaderMaterial.new();m.shader=FLOW;m.set_shader_parameter("flow_color",Color("f52238"));m.set_shader_parameter("pattern_count",1.);m.render_priority=4
 		lane.material_override=m;lane.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(lane)
 	return root
 static func build_arc(lane:MeshInstance3D,y:float,radius:float,index:int,outer_limit:float):
-	var mesh:ImmediateMesh=lane.mesh;mesh.clear_surfaces()
-	if radius<.006:return
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	var a0=float(index)*TAU/3.;var span=.95
-	var width=minf(.017,minf(radius*.07,maxf(.001,(outer_limit-radius)*.22)))
-	for j in 18:
-		var a=a0+span*float(j)/18.;var b=a0+span*float(j+1)/18.
-		var inner=radius-width;var outer=radius+width
-		var a1=Vector3(cos(a)*inner,y,sin(a)*inner);var a2=Vector3(cos(a)*outer,y,sin(a)*outer)
-		var b1=Vector3(cos(b)*inner,y,sin(b)*inner);var b2=Vector3(cos(b)*outer,y,sin(b)*outer)
-		for v in [a1,a2,b1,b1,a2,b2]:mesh.surface_add_vertex(v)
-	var at=a0+span;var tip=at+.29
-	mesh.surface_add_vertex(Vector3(cos(at)*(radius-width*3.9),y,sin(at)*(radius-width*3.9)))
-	mesh.surface_add_vertex(Vector3(cos(at)*(radius+width*3.9),y,sin(at)*(radius+width*3.9)))
-	mesh.surface_add_vertex(Vector3(cos(tip)*radius,y,sin(tip)*radius))
-	mesh.surface_end()
+	if radius<.006:lane.mesh=ArrayMesh.new();return
+	var a0=float(index)*TAU/3.;var span=1.55
+	var width=minf(.026,minf(radius*.10,maxf(.001,(outer_limit-radius)*.30)))
+	var points=PackedVector3Array()
+	for j in 17:
+		var a=a0+span*float(j)/16.
+		points.append(Vector3(cos(a)*radius,y,sin(a)*radius))
+	lane.mesh=HOSE.tube(points,width,8)
+	lane.material_override.set_shader_parameter("path_uv_length",radius*span/(width*TAU))

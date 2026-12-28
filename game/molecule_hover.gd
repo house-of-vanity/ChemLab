@@ -15,8 +15,16 @@ var scroll:ScrollContainer
 var close_button:Button
 var pin_button:Button
 var detail_button:Button
-var edit_button:Button
-var action_grid:GridContainer
+var body:VBoxContainer
+var action_grid:HBoxContainer
+var action_scroll:ScrollContainer
+var equipment_rows:VBoxContainer
+var control_rows:Dictionary={}
+var control_specs:Dictionary={}
+var sliders:Dictionary={}
+var control_values:Dictionary={}
+var active_sliders:Dictionary={}
+var touch_mode=false
 var action_buttons:Dictionary={}
 var entries:Dictionary={}
 var phase_headers:Dictionary={}
@@ -37,27 +45,35 @@ func _ready():
 	# Short independent header controls never alter row layout when pinning.
 	pin_button=header_button(top,"","Attach to object",func():LabShell.toggle_world_inspector())
 	var pin_img=Image.new();pin_img.load_svg_from_string('<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M6 2h7v2h-1v4l2 2H8l-1 1-3 3 3-4H3l2-2V4H4V2z" fill="#b8dce8"/></svg>');pin_button.icon=ImageTexture.create_from_image(pin_img)
-	edit_button=header_button(top,"⚙","Object actions",func():LabShell.toggle_inspector_actions());edit_button.hide()
 	detail_button=header_button(top,"...","Full structural details",func():LabShell.open_touch_details())
 	close_button=header_button(top,char(215),"Close",func():LabShell.hide_touch_summary())
-	meta=tip_label(c,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
-	action_grid=GridContainer.new();action_grid.columns=3;action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("h_separation",3);action_grid.add_theme_constant_override("v_separation",3);c.add_child(action_grid);action_grid.hide()
-	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;c.add_child(scroll)
-	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);scroll.add_child(rows)
+	scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;scroll.mouse_filter=Control.MOUSE_FILTER_IGNORE;scroll.mouse_force_pass_scroll_events=false;c.add_child(scroll)
+	body=VBoxContainer.new();body.mouse_filter=Control.MOUSE_FILTER_IGNORE;body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",3);scroll.add_child(body)
+	# Actions always appear between the title and statistics in a locked/pinned card.
+	# Sharing the bounded scroll body keeps even a short phone's close control reachable.
+	action_scroll=ScrollContainer.new();action_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;action_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;action_scroll.mouse_force_pass_scroll_events=false;action_scroll.mouse_filter=Control.MOUSE_FILTER_STOP;body.add_child(action_scroll);action_scroll.hide()
+	action_grid=HBoxContainer.new();action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("separation",3);action_scroll.add_child(action_grid)
+	equipment_rows=VBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",1);body.add_child(equipment_rows);equipment_rows.hide()
+	meta=tip_label(body,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
+	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);body.add_child(rows)
 	set_mode(0)
 	hide()
 func header_button(parent:Control,caption:String,hint:String,action:Callable)->Button:
 	var b=Button.new();b.text=caption;b.tooltip_text=hint;b.flat=true;b.focus_mode=Control.FOCUS_NONE;b.custom_minimum_size=Vector2(24,22);b.add_theme_font_size_override("font_size",14);b.pressed.connect(action);parent.add_child(b);return b
-func set_touch_mode(_on:bool):
-	# Touch uses the same inspector and layout, with an explicit tap to freeze.
-	pass
+func set_touch_mode(on:bool):
+	touch_mode=on
+	for b in [pin_button,detail_button,close_button]:
+		if is_instance_valid(b):b.custom_minimum_size=Vector2(36,36) if on else Vector2(24,22)
+	for b in action_buttons.values():b.custom_minimum_size.y=48. if on else 30.
+	for slider in sliders.values():slider.custom_minimum_size.y=48. if on else 30.
+	last_height=-1.
 func set_mode(value:int):
 	mode=value
 	var active=mode>0
 	mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if scroll==null:return
 	scroll.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
-	for b in [pin_button,edit_button,detail_button,close_button]:
+	for b in [pin_button,detail_button,close_button]:
 		# Retain blank width in hover mode, so freezing never shifts the card.
 		b.modulate.a=1. if active else 0.
 		b.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
@@ -65,26 +81,62 @@ func set_mode(value:int):
 	pin_button.self_modulate=Color("80c5df") if mode==2 else Color.WHITE
 	pin_button.tooltip_text="Detach from object" if mode==2 else "Attach to object"
 	if mode!=2:scale=Vector2.ONE
-	if action_grid!=null:action_grid.visible=active and not action_buttons.is_empty();last_height=-1.
+	if action_grid!=null:
+		action_grid.visible=active and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
+		equipment_rows.visible=active and not control_rows.is_empty();last_height=-1.
 	for e in entries.values():e["formula"].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
-func set_edit_available(available:bool,editing:bool):
-	if edit_button==null:return
-	edit_button.visible=mode>0 and available;edit_button.self_modulate=Color("80c5df") if editing else Color.WHITE
-	edit_button.tooltip_text="Hide object actions" if editing else "Object actions"
+func make_action_button(id:String)->Button:
+	var b=Button.new();b.focus_mode=Control.FOCUS_NONE;b.flat=true;b.custom_minimum_size=Vector2(48,48. if touch_mode else 30.);b.add_theme_font_size_override("font_size",11);b.add_theme_constant_override("icon_max_width",16);b.clip_text=false;b.pressed.connect(LabShell.invoke_inspector_action.bind(id));return b
+func create_equipment_control(id:String):
+	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",4);equipment_rows.add_child(row);control_rows[id]=row
+	var b=make_action_button(id);b.toggle_mode=true;b.custom_minimum_size.x=58.;row.add_child(b);action_buttons[id]=b
+	var slider=HSlider.new();slider.min_value=0.;slider.max_value=1.;slider.step=.001;slider.focus_mode=Control.FOCUS_NONE;slider.custom_minimum_size=Vector2(56.,48. if touch_mode else 30.);slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;slider.mouse_force_pass_scroll_events=false;row.add_child(slider);sliders[id]=slider
+	var value=tip_label(row,11,Color("bdd9e4"));value.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;value.custom_minimum_size.x=48.;control_values[id]=value
+	slider.drag_started.connect(func():active_sliders[id]=true)
+	slider.drag_ended.connect(func(_changed):active_sliders.erase(id))
+	slider.value_changed.connect(func(t):change_equipment_value(id,t))
+func change_equipment_value(id:String,t:float):
+	if not control_specs.has(id):return
+	var spec:Dictionary=control_specs[id];var lo=float(spec["min"]);var hi=float(spec["max"])
+	# Quadratic mapping gives lower physical values more travel and control.
+	var amount=clampf(snappedf(lerpf(lo,hi,t*t),float(spec["step"])),lo,hi)
+	if is_equal_approx(amount,float(spec["value"])):return
+	spec["value"]=amount
+	control_values[id].text=control_caption(id,amount)
+	LabShell.invoke_inspector_value(id,amount)
+func control_caption(id:String,v:float)->String:
+	return "%.0f%sC"%[v,char(176)] if id=="heat" else "%.0f%%"%(v*100.)
 func set_actions(actions:Array):
 	if action_grid==null:return
-	var needed={};var order=0
+	var needed={};var order=0;var control_order=0
 	for action in actions:
 		var id=str(action["id"]);needed[id]=true
+		var is_control=bool(action.get("control",false))
 		if not action_buttons.has(id):
-			var b=Button.new();b.focus_mode=Control.FOCUS_NONE;b.custom_minimum_size=Vector2(0,32);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.add_theme_font_size_override("font_size",11);b.add_theme_constant_override("icon_max_width",16);b.clip_text=true;b.pressed.connect(LabShell.invoke_inspector_action.bind(id));action_grid.add_child(b);action_buttons[id]=b
-		var b:Button=action_buttons[id];b.text=str(action["label"]);b.icon=ICON.icon(str(action["icon"]));b.tooltip_text=str(action.get("hint",action["label"]));b.disabled=bool(action.get("disabled",false))
-		if b.get_index()!=order:action_grid.move_child(b,order)
-		order+=1
+			if is_control:create_equipment_control(id)
+			else:
+				var b=make_action_button(id);action_grid.add_child(b);action_buttons[id]=b
+		var b:Button=action_buttons[id]
+		b.text=str(action["label"]);b.icon=ICON.icon(str(action["icon"]));b.tooltip_text=str(action.get("hint",action["label"]));b.disabled=bool(action.get("disabled",false))
+		if is_control:
+			control_specs[id]=action.duplicate();b.set_pressed_no_signal(bool(action["enabled"]));b.self_modulate=Color("80c5df") if b.button_pressed else Color.WHITE
+			var slider:HSlider=sliders[id];var lo=float(action["min"]);var hi=float(action["max"]);var v=clampf(float(action["value"]),lo,hi)
+			if not active_sliders.has(id):slider.set_value_no_signal(sqrt(clampf((v-lo)/maxf(hi-lo,.001),0.,1.)));control_values[id].text=control_caption(id,v)
+			slider.tooltip_text="Target: %s (%s – %s)"%[control_caption(id,v),control_caption(id,lo),control_caption(id,hi)]
+			var row:HBoxContainer=control_rows[id]
+			if row.get_index()!=control_order:equipment_rows.move_child(row,control_order)
+			control_order+=1
+		else:
+			if b.get_index()!=order:action_grid.move_child(b,order)
+			order+=1
 	for id in action_buttons.keys():
-		if not needed.has(id):action_grid.remove_child(action_buttons[id]);action_buttons[id].queue_free();action_buttons.erase(id)
-	var visible_now=mode>0 and not action_buttons.is_empty()
-	if action_grid.visible!=visible_now:action_grid.visible=visible_now;last_height=-1.
+		if not needed.has(id):
+			if control_rows.has(id):
+				equipment_rows.remove_child(control_rows[id]);control_rows[id].queue_free();control_rows.erase(id);sliders.erase(id);control_values.erase(id);control_specs.erase(id);active_sliders.erase(id)
+			else:action_grid.remove_child(action_buttons[id]);action_buttons[id].queue_free()
+			action_buttons.erase(id)
+	action_grid.visible=mode>0 and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
+	equipment_rows.visible=mode>0 and not control_rows.is_empty()
 	fit_card(get_viewport().get_visible_rect().size)
 func tip_label(parent:Control,font:int,tint:Color)->Label:
 	var l=Label.new();l.add_theme_font_size_override("font_size",font);l.add_theme_color_override("font_color",tint);l.mouse_filter=Control.MOUSE_FILTER_IGNORE;l.clip_text=true;l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;l.autowrap_mode=TextServer.AUTOWRAP_OFF;parent.add_child(l);return l
@@ -174,15 +226,16 @@ func set_sample(s:Dictionary):
 	fit_card(get_viewport().get_visible_rect().size);show()
 func fit_card(dims:Vector2):
 	var width=minf(WIDTH,maxf(220.,dims.x-16.))
-	var action_height=ceilf(float(action_buttons.size())/3.)*35. if action_grid.visible else 0.
+	var action_height=(58. if touch_mode else 40.) if action_scroll.visible else 0.
+	if equipment_rows.visible:action_height+=float(control_rows.size())*(49. if touch_mode else 31.)
 	# Keep the entire card between the toolbar and bottom controls, including
 	# landscape phones. Long inventories/fluxes stay accessible by scrolling.
 	var available=maxf(100.,dims.y-114.-bottom_reserve(dims))
-	var limit=maxf(48.,minf(dims.y*.57,available-68.-action_height))
-	var height=minf(limit,row_count*ROW_HEIGHT+phase_headers.size()*18.+maxi(0,row_count+phase_headers.size()-1))
+	var limit=maxf(24.,minf(dims.y*.65,available-(50. if touch_mode else 40.)))
+	var height=minf(limit,30.+action_height+row_count*ROW_HEIGHT+phase_headers.size()*18.+maxi(0,row_count+phase_headers.size()-1))
 	if width==last_width and height==last_height:return
 	last_width=width;last_height=height
-	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=row_count>0 or not phase_headers.is_empty()
+	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=true
 	size=Vector2(width,0.)
 func bottom_reserve(dims:Vector2)->float:
 	return 62. if dims.x<940. or dims.y<590. else 96.

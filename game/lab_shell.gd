@@ -60,13 +60,23 @@ var solver_measured_rate=0.
 func _ready():
 	layer=20
 	var canvas=full_canvas(self)
-	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.offset_left=9.;bar.offset_top=11.;bar.offset_right=125.;bar.offset_bottom=45.;bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	bar.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
+	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.offset_left=0.;bar.offset_top=0.;bar.offset_right=116.;bar.offset_bottom=51.;bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var brand_bg=StyleBoxFlat.new();brand_bg.bg_color=Color(.08,.095,.105,.77);brand_bg.corner_radius_bottom_right=9
+	brand_bg.content_margin_left=7.;brand_bg.content_margin_top=4.;brand_bg.content_margin_right=6.;brand_bg.content_margin_bottom=4.
+	bar.add_theme_stylebox_override("panel",brand_bg)
 	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",5);bar.add_child(row)
 	# A small structural-formula mark: one six-membered carbon ring, alternating bonds.
 	var ring=TextureRect.new();ring.mouse_filter=Control.MOUSE_FILTER_IGNORE;ring.custom_minimum_size=Vector2(26.,26.);ring.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;ring.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	var ring_svg=Image.new();ring_svg.load_svg_from_string('<svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><g fill="none" stroke="#9bdad4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3 27 9.5V22.5L16 29 5 22.5V9.5Z M8.7 11.6l7.3-4.3m7.4 4.3v8.7m-14.7 0 7.3 4.3"/></g></svg>');ring.texture=ImageTexture.create_from_image(ring_svg);row.add_child(ring)
-	var brand=heading("ChemLab",16,Color("eaf4ff"));row.add_child(brand)
+	var titles=VBoxContainer.new();titles.mouse_filter=Control.MOUSE_FILTER_IGNORE;titles.add_theme_constant_override("separation",0);row.add_child(titles)
+	var brand=heading("ChemLab",16,Color("f4f8fb"));brand.mouse_filter=Control.MOUSE_FILTER_IGNORE;titles.add_child(brand)
+	# Version is baked into the Rust bridge by Cargo for both native and Web.
+	var version="unknown"
+	if ClassDB.class_exists("SandboxWorld"):
+		var bridge=ClassDB.instantiate("SandboxWorld")
+		version=str(bridge.app_version())
+	var version_label=heading("v"+version,10,Color("bacbd1"));version_label.mouse_filter=Control.MOUSE_FILTER_IGNORE;titles.add_child(version_label)
+	print("LAB_VERSION ",version)
 	build_compute_overlay(canvas)
 	update_layout_for_device()
 	get_tree().scene_changed.connect(func():
@@ -89,7 +99,12 @@ func build_compute_overlay(canvas:Control):
 	compute_toggle.tooltip_text="GPU solver preference (F9), not graphics renderer. Actual backend is shown below.";compute_toggle.add_theme_font_size_override("font_size",10)
 	compute_toggle.toggled.connect(user_compute_choice);row.add_child(compute_toggle)
 	var inspect=Button.new();inspect.text="Molecules";inspect.add_theme_font_size_override("font_size",10);inspect.tooltip_text="Open the shared structural composition inspector (M).";inspect.pressed.connect(toggle_molecules);row.add_child(inspect)
-	molecule_inspector=MOLECULE_INSPECTOR.new();canvas.add_child(molecule_inspector)
+	# The scenario/save toolbar is on canvas layer 21; a modal must sit above it.
+	var modal_layer=CanvasLayer.new();modal_layer.layer=30;add_child(modal_layer)
+	var modal_canvas=full_canvas(modal_layer)
+	var backdrop=ColorRect.new();backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);backdrop.color=Color(0.,0.,0.,.42);backdrop.mouse_filter=Control.MOUSE_FILTER_STOP;modal_canvas.add_child(backdrop);backdrop.hide()
+	molecule_inspector=MOLECULE_INSPECTOR.new();modal_canvas.add_child(molecule_inspector)
+	molecule_inspector.visibility_changed.connect(func():backdrop.visible=molecule_inspector.visible)
 	molecule_inspector.anchor_left=.5;molecule_inspector.anchor_right=.5;molecule_inspector.anchor_top=.5;molecule_inspector.anchor_bottom=.5
 	molecule_inspector.offset_left=-260.;molecule_inspector.offset_right=260.;molecule_inspector.offset_top=-215.;molecule_inspector.offset_bottom=215.
 	molecule_inspector.hide()
@@ -108,7 +123,8 @@ func user_compute_choice(want_gpu:bool):
 func toggle_molecules():
 	if molecule_inspector==null:return
 	molecule_inspector.visible=not molecule_inspector.visible
-	if molecule_inspector.visible:update_molecule_inspector()
+	if molecule_inspector.visible:
+		molecule_inspector.set_compact(compact_layout);update_molecule_inspector()
 
 func update_molecule_inspector():
 	if molecule_inspector==null or not molecule_inspector.visible:return
@@ -231,13 +247,12 @@ func refresh_card(scene:Node,target:Dictionary):
 		return
 	molecule_hover.set_sample(s)
 	var actions:Array=scene.call("molecule_actions_for",target) if inspector_mode>0 and scene.has_method("molecule_actions_for") else []
-	molecule_hover.set_edit_available(not actions.is_empty(),inspector_actions_open)
-	molecule_hover.set_actions(actions if inspector_actions_open else [])
+	molecule_hover.set_actions(actions)
 func toggle_inspector_actions():
 	if inspector_mode==0 or touch_owner==null:return
 	var scene=touch_owner.get_ref()
 	if scene==null:return
-	inspector_actions_open=not inspector_actions_open;refresh_card(scene,inspector_target);avoid_scene_overlay(scene)
+	inspector_actions_open=true;refresh_card(scene,inspector_target);avoid_scene_overlay(scene)
 func context_at(owner:Node,point:Vector2):
 	if not is_instance_valid(owner) or owner!=get_tree().current_scene:return
 	var target=pick_target(owner,point)
@@ -249,6 +264,11 @@ func invoke_inspector_action(action:String):
 	if scene==null or scene!=get_tree().current_scene or not scene.has_method("molecule_action"):return
 	scene.call("molecule_action",inspector_target.duplicate(),action)
 	if inspector_mode>0 and touch_owner!=null:refresh_card(scene,inspector_target)
+func invoke_inspector_value(action:String,value:float):
+	if inspector_mode==0 or touch_owner==null:return
+	var scene=touch_owner.get_ref()
+	if scene==null or scene!=get_tree().current_scene or not scene.has_method("molecule_control"):return
+	scene.call("molecule_control",inspector_target.duplicate(),action,value)
 func hover_pick(scene:Node,cursor:Vector2)->Dictionary:
 	if inspector_mode>0 or compact_layout or molecule_inspector.visible:return {}
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):return {}
@@ -307,7 +327,7 @@ func inspect_target(owner:Node,target:Dictionary,point:Vector2,editing=false):
 		hide_touch_summary();return
 	dismissed_target.clear()
 	var preserve=molecule_hover.visible and hover_target==target
-	inspector_mode=1;inspector_actions_open=editing;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(1)
+	inspector_mode=1;inspector_actions_open=true;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(1)
 	sample_tick=0.;refresh_card(owner,inspector_target)
 	if not preserve:
 		if compact_layout:molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
@@ -360,6 +380,7 @@ func update_layout_for_device():
 	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
 	compact_layout_changed.emit(on)
 func pointer_over_shell(p:Vector2)->bool:
+	if molecule_inspector!=null and molecule_inspector.visible:return true
 	for c in [nav_bar,compute_panel,molecule_inspector,molecule_hover if inspector_mode>0 else null]:
 		if c!=null and c.visible and c.get_global_rect().has_point(p):return true
 	return false
@@ -378,6 +399,7 @@ func open_touch_details():
 		slot=int(touch_owner.get_ref().call("molecule_slot_for_target",inspector_target))
 	hide_touch_summary()
 	molecule_inspector.show()
+	molecule_inspector.set_compact(compact_layout)
 	update_molecule_inspector()
 	if slot>=0 and slot<molecule_inspector.records.size():
 		molecule_inspector.selected=slot;molecule_inspector.scope.select(slot);molecule_inspector.refresh_cards()

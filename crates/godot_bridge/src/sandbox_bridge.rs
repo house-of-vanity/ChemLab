@@ -49,6 +49,7 @@ fn decode_scenario(data:&VarDictionary)->Option<ScenarioState>{
 #[godot_api]
 impl SandboxWorld{
  fn edited(&mut self,changed:bool)->bool{if changed{self.scenario_revision=self.scenario_revision.wrapping_add(1);}changed}
+ #[func]fn app_version(&self)->GString{GString::from(env!("CARGO_PKG_VERSION"))}
  #[func]fn scenario_revision(&self)->i64{self.scenario_revision}
  #[func]fn scenario_snapshot(&self)->VarDictionary{
   let state=self.world.scenario_state();let mut result=VarDictionary::new();let mut vessels=VarArray::new();let mut links=VarArray::new();

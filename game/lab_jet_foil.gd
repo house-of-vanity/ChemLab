@@ -3,6 +3,7 @@ extends Node3D
 ## electrically driven reversible ambient pump and movable thin steel foil.
 const HOSE=preload("res://lab_hose.gd")
 const PICKING=preload("res://lab_picking.gd")
+const MOTION=preload("res://lab_motion.gd")
 const GAS_SHADER=preload("res://shaders/jet_heat.gdshader")
 const SCALE=.045
 const HEIGHT=.07/SCALE
@@ -34,6 +35,7 @@ var outlet:Vector3
 var animation=0.
 var drag_offset=Vector3.ZERO
 var snapshot:Dictionary={}
+var flow_layer=false
 var pump_dir=1.
 var pump_power=1.
 var pump_on=false
@@ -72,7 +74,7 @@ func setup(world,id:int,vessel:Dictionary):
 	label_at(source,Vector3(.08,.72,-.50),"FLOW",22)
 	source_read=label_at(source,Vector3(0,1.15,-.50),"Air pump OFF",30)
 	hose=MeshInstance3D.new();var rubber=metal(Color(.60,.73,.77,.48),.42);rubber.metallic=0.;rubber.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;hose.material_override=rubber;add_child(hose)
-	sleeve=MeshInstance3D.new();var sm=ShaderMaterial.new();sm.shader=preload("res://shaders/hose_flow.gdshader");sleeve.material_override=sm;sleeve.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(sleeve)
+	sleeve=MeshInstance3D.new();var sm=ShaderMaterial.new();sm.shader=preload("res://shaders/hose_flow.gdshader");sm.render_priority=4;sleeve.material_override=sm;sleeve.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(sleeve)
 	plate=Node3D.new();plate.position=outlet+Vector3.UP*HEIGHT;add_child(plate)
 	normal_mat=metal(Color("a8b7c2"),.25);normal_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 	thermal_mat=StandardMaterial3D.new();thermal_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;thermal_mat.cull_mode=BaseMaterial3D.CULL_DISABLED;thermal_mat.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR
@@ -180,17 +182,17 @@ func refresh(world,layer:int):
 		if gas_tex==null:gas_tex=ImageTexture3D.new();gas_tex.create(Image.FORMAT_RGBA8,5,5,5,false,slices)
 		else:gas_tex.update(slices)
 		plume.material_override.set_shader_parameter("heat",gas_tex)
-	var active=layer in [4,5] and absf(float(snapshot["actual_flow"]))>.00000001
+	flow_layer=layer in [4,5]
+	var active=flow_layer and absf(float(snapshot["actual_flow"]))>.00000001
 	for a in arrows:a.visible=active
 	for a in internal:a.visible=active
-	sleeve.visible=active
-	sleeve.material_override.set_shader_parameter("direction",pump_dir)
-	sleeve.material_override.set_shader_parameter("strength",absf(float(snapshot["actual_flow"]))/.000020)
+	if not flow_layer:MOTION.clear(sleeve)
+	else:MOTION.animate(sleeve,float(snapshot["actual_flow"]),.00000001,.000020,0.,0.)
 	var p=plate.global_position-outlet
 	for a in radial:a.visible=active and pump_dir>0. and absf(p.x)<SIZE*.5 and absf(p.z)<SIZE*.5 and p.y>0. and p.y<CUBE
 func tick(delta:float,paused:bool,rate:float):
 	if not paused:animation=fposmod(animation+delta*rate*.8*absf(float(snapshot.get("actual_flow",0.)))/.000020,1.)
-	sleeve.material_override.set_shader_parameter("phase",animation*pump_dir)
+	if flow_layer:MOTION.animate(sleeve,float(snapshot.get("actual_flow",0.)),.00000001,.000020,delta,0. if paused else delta*rate)
 	var stop=plate.global_position.y-outlet.y if radial[0].visible else CUBE
 	for i in arrows.size():
 		var a=arrows[i];var f=fposmod(animation+float(i)/arrows.size(),1.)

@@ -5,7 +5,9 @@ extends PanelContainer
 ## rail, steals camera gestures, or changes the selected simulation layer.
 
 const REVEAL_HEIGHT=22.
-const FLASH_TIME=.15
+const FLASH_HOLD=.24
+const FLASH_FADE=.82
+const FLASH_TIME=FLASH_HOLD+FLASH_FADE
 const MAX_REACH=34.
 const ORDER=[0,1,2,3,7,4,5,6]
 var buttons:Array[Button]=[]
@@ -71,6 +73,8 @@ func begin_scrub(index:int,point:Vector2)->bool:
 	if next<0:return false
 	touch_index=index;candidate=next;hover_candidate=-1;hover_suppressed=-1
 	flash_candidate=-1;flash_left=0.;set_process(true)
+	# Materialize the first fan-out frame even if release arrives this frame.
+	_process(.025)
 	return true
 
 func drag_scrub(index:int,point:Vector2)->bool:
@@ -93,8 +97,10 @@ func cancel_scrub():
 
 func flash(i:int):
 	flash_candidate=i;flash_left=FLASH_TIME
-	# A click/tap gets a short label flash rather than a persistent hover state.
-	hover_suppressed=hover_candidate;set_process(true)
+	# A fast tap can press and release before the next rendered frame.
+	# Seed the selected label immediately, then let it ease in, hold, and fade.
+	if i>=0 and i<reveal.size():reveal[i]=maxf(.42,reveal[i])
+	hover_suppressed=hover_candidate;set_process(true);_process(0.)
 
 func hover_at(point:Vector2):
 	if touch_index>=0:return
@@ -134,8 +140,9 @@ func paint_candidate(next:int):
 
 func _process(delta:float):
 	if buttons.is_empty() or not is_visible_in_tree():set_process(false);return
-	var flashing=flash_left>0.
 	flash_left=maxf(0.,flash_left-delta)
+	var flashing=flash_left>0.
+	var flash_strength=smoothstep(0.,FLASH_FADE,flash_left)
 	var scrub=touch_index>=0
 	var hover=hover_candidate if hover_candidate!=hover_suppressed else -1
 	var active=candidate if scrub else (hover if hover>=0 else (flash_candidate if flashing else -1))
@@ -148,9 +155,9 @@ func _process(delta:float):
 		var distance=absi(ORDER.find(i)-mode_order)
 		var want=0.
 		if active>=0:
-			# While scrubbing or hovering the nearest four labels fan out; a
-			# committed click briefly reveals only the chosen label.
-			want=1. if i==active else (maxf(0.,1.-float(distance)*.24) if scrub or hover>=0 else 0.)
+			# A press fans out neighboring labels; the released selection stays
+			# visible briefly and fades smoothly over roughly one second.
+			want=(1. if scrub or hover>=0 else flash_strength) if i==active else (maxf(0.,1.-float(distance)*.24) if scrub or hover>=0 else 0.)
 		var blend=1.-exp(-delta*(32. if want<reveal[i] else 24.))
 		reveal[i]=lerpf(reveal[i],want,blend)
 		if absf(reveal[i]-want)<.012:reveal[i]=want

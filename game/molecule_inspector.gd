@@ -7,6 +7,7 @@ var title:Label
 var scope:OptionButton
 var basis:Label
 var grid:VBoxContainer
+var scroll:ScrollContainer
 var compact_mode=false
 var current_key=""
 var labels:Dictionary={}
@@ -14,14 +15,14 @@ var records:Array=[]
 var selected=0
 var close_button:Button
 func _ready():
-	add_theme_stylebox_override("panel",LabShell.panel_style(10.))
+	var style=LabShell.panel_style(10.);style.bg_color.a=1.;add_theme_stylebox_override("panel",style)
 	var outer=VBoxContainer.new();outer.add_theme_constant_override("separation",7);add_child(outer)
 	var head=HBoxContainer.new();outer.add_child(head)
-	title=Label.new();title.text="MOLECULAR INSPECTOR";title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;title.add_theme_font_size_override("font_size",16);head.add_child(title)
-	close_button=Button.new();close_button.text="Close";close_button.pressed.connect(hide);head.add_child(close_button)
+	title=Label.new();title.text="Molecular inspector";title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;title.add_theme_font_size_override("font_size",15);title.clip_text=true;title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;head.add_child(title)
+	close_button=Button.new();close_button.text="Close";close_button.custom_minimum_size=Vector2(64,34);close_button.pressed.connect(hide);head.add_child(close_button)
 	scope=OptionButton.new();scope.fit_to_longest_item=false;scope.item_selected.connect(func(i):selected=i;refresh_cards());outer.add_child(scope)
-	basis=Label.new();basis.custom_minimum_size.x=470.;basis.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;basis.add_theme_font_size_override("font_size",12);outer.add_child(basis)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(470.,240.);scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;outer.add_child(scroll)
+	basis=Label.new();basis.custom_minimum_size.x=0.;basis.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;basis.add_theme_font_size_override("font_size",12);outer.add_child(basis)
+	scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(0.,0.);scroll.mouse_force_pass_scroll_events=false;scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;outer.add_child(scroll)
 	grid=VBoxContainer.new();grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;grid.add_theme_constant_override("separation",5);scroll.add_child(grid)
 func update_snapshots(items:Array):
 	if items.is_empty():
@@ -48,9 +49,9 @@ func refresh_cards():
 		for c in grid.get_children():grid.remove_child(c);c.queue_free()
 		for g in groups:
 			var heading=Label.new();heading.text=SUMMARY.phase_name(g["phase"]);heading.add_theme_color_override("font_color",Color("8dc9db"));grid.add_child(heading)
-			var cards=GridContainer.new();cards.columns=2 if compact_mode else 3;cards.add_theme_constant_override("h_separation",5);cards.add_theme_constant_override("v_separation",5);grid.add_child(cards)
+			var cards=GridContainer.new();var dims=get_viewport().get_visible_rect().size;cards.columns=mini(4,maxi(2,int((dims.x-56.)/126.))) if compact_mode else 3;cards.add_theme_constant_override("h_separation",5);cards.add_theme_constant_override("v_separation",5);grid.add_child(cards)
 			for i in g["ids"]:
-				var c=CATALOG.card(cards,str(keys[i]),"",124.,54.)
+				var c=CATALOG.card(cards,str(keys[i]),"",minf(150.,maxf(90.,(dims.x-52.)/float(cards.columns)-5.)) if compact_mode else 124.,54.)
 				var l=c.get_child(c.get_child_count()-1) as Label;labels[i]=l
 	for g in groups:
 		for i in g["ids"]:
@@ -65,13 +66,14 @@ func _unhandled_key_input(event):
 func set_compact(on:bool):
 	if basis==null:return
 	var vp=get_viewport().get_visible_rect().size
-	basis.custom_minimum_size.x=280. if on else 470.
-	var scroll=grid.get_parent()
-	scroll.custom_minimum_size=Vector2(280.,minf(140.,maxf(54.,vp.y*.22))) if on else Vector2(470.,240.)
+	basis.custom_minimum_size.x=0.
+	scroll.custom_minimum_size=Vector2.ZERO
 	compact_mode=on
+	# Full safe-area modal on phones, fixed header + scrollable contents.
+	# The CanvasLayer is above the bench's dock; no close button is hidden.
 	if on:
-		anchor_left=0.;anchor_right=1.;anchor_top=.43 if vp.x<650. else 0.;anchor_bottom=1.
-		offset_left=8. if vp.x<650. else maxf(8.,vp.x-360.);offset_right=-8.;offset_top=0. if vp.x<650. else 68.;offset_bottom=-60.
+		anchor_left=0.;anchor_right=1.;anchor_top=0.;anchor_bottom=1.
+		offset_left=8.;offset_right=-8.;offset_top=8.;offset_bottom=-8.
 	else:
 		anchor_left=.5;anchor_right=.5;anchor_top=.5;anchor_bottom=.5
 		offset_left=-260.;offset_right=260.;offset_top=-215.;offset_bottom=215.
