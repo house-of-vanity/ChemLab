@@ -10,6 +10,8 @@ const NUMBER_FIELD=preload("res://lab_number_field.gd")
 const GESTURES=preload("res://lab_gestures.gd")
 const CAT=preload("res://molecule_catalog.gd")
 const FLOW_INSPECT=preload("res://molecule_flow.gd")
+const THROUGHPUT=preload("res://lab_throughput.gd")
+var throughput_overlay
 const PRESETS=preload("res://sandbox_presets.gd")
 const SCENARIO_UI=preload("res://lab_scenario_ui.gd")
 const SCENARIO_STORE=preload("res://lab_scenario_store.gd")
@@ -293,6 +295,7 @@ func _ready():
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
+	elif "--sandbox-throughput-smoke" in args:throughput_smoke.call_deferred()
 	elif "--sandbox-startup-smoke" in args:startup_smoke.call_deferred()
 	elif "--sandbox-source-setting-smoke" in args:source_setting_smoke.call_deferred()
 	elif "--sandbox-solid-smoke" in args:solid_smoke.call_deferred()
@@ -814,7 +817,7 @@ func toggle_valve(idx:int):
 	if idx<0 or idx>=values.size():return
 	var opened=values[idx]==0
 	if world.set_valve(idx,opened):
-		refresh_links(true);update_hose_motion(0.);update_transfer_preview()
+		refresh_links(true);refresh_throughput();update_hose_motion(0.);update_transfer_preview()
 		message("Valve opened" if opened else "Valve closed - link retained")
 func liquid_tube_exists(a:int,b:int)->bool:
 	var links:PackedFloat32Array=world.links()
@@ -935,6 +938,7 @@ func panel(parent:Control,rect:Vector4,anchor_right=false)->PanelContainer:
 func build_ui():
 	var ui=CanvasLayer.new();add_child(ui);var canvas=LabShell.full_canvas(ui)
 	sticky_layer=Control.new();sticky_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);sticky_layer.mouse_filter=Control.MOUSE_FILTER_IGNORE;canvas.add_child(sticky_layer)
+	throughput_overlay=THROUGHPUT.new();canvas.add_child(throughput_overlay)
 	var left=panel(canvas,Vector4(10,66,266,-12));left_panel=left
 	catalog_shell=VBoxContainer.new();catalog_shell.add_theme_constant_override("separation",3);left.add_child(catalog_shell)
 	var workbench_header=HBoxContainer.new();catalog_shell.add_child(workbench_header)
@@ -1516,6 +1520,7 @@ func refresh_world(rebuild=false):
 			n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
 	refresh_selection(rebuild)
 	if rebuild:refresh_links()
+	refresh_throughput()
 	for key in hose_nodes:
 		var hose=hose_nodes[key];SURFACE.apply_hose(hose,world,int(hose["idx"]),link_layer(key)==SURFACE.LAYER)
 	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | %.2f s physics step | requested %.2f×%s"%[nodes.size(),MODEL_STEP,rate," | CPU budget limited" if budget_limited else ""],last_tick,0. if paused else rate,world.time())
@@ -1743,6 +1748,7 @@ func _process(delta:float):
 	animation_rate=visual_delta/maxf(delta,1e-9)
 	if is_instance_valid(jet_foil):jet_foil.tick(delta,paused,animation_rate)
 	position_notes()
+	if is_instance_valid(throughput_overlay):throughput_overlay.layout(camera)
 	update_hose_motion(delta)
 	if placement>=0:
 		var p=snap(plane_point(get_viewport().get_mouse_position()));ghost.position=p+Vector3.UP*.025
@@ -1827,6 +1833,9 @@ func transit_views()->Array:
 			if valves[idx]==0 or links[i+1]<2.:continue
 			if (a==int(j["source"]) and b==int(j["target"])) or (b==int(j["source"]) and a==int(j["target"])):merge_manual_flux(result[idx],j,a,b);break
 	return result
+func refresh_throughput()->void:
+	if is_instance_valid(throughput_overlay) and world!=null:
+		throughput_overlay.sync(camera,nodes,hose_nodes,world.links(),world.link_valves(),transit_views(),paused,selected,LabShell.compact_layout)
 func molecule_snapshots()->Array:
 	var result=rows.duplicate();result.append_array(transit_views())
 	if is_instance_valid(jet_foil):result.append(jet_foil.foil_sample())
@@ -3913,4 +3922,40 @@ func view_pin_smoke():
 	set_layer(0);ok=ok and bool(nodes[0].get("surface_active",false)) and vessel_layer(1)==0
 	toggle_view_pin(target);ok=ok and not bool(nodes[0].get("surface_active",true))
 	print("VIEW_PIN_SMOKE ",ok)
+	get_tree().quit(0 if ok else 2)
+
+func throughput_smoke():
+	set_process(false);LabShell.set_process(false)
+	LabShell.compact_layout="--throughput-portrait" in OS.get_cmdline_user_args()
+	get_tree().root.content_scale_size=Vector2i(430,850) if "--throughput-portrait" in OS.get_cmdline_user_args() else Vector2i(1280,720)
+	await get_tree().process_frame
+	load_preset(0)
+	var a=place_vessel(1,Vector3(-2,0,0));var b=place_vessel(1,Vector3(2,0,0))
+	world.dose(a,"Nitrogen",2,3.);world.dose(a,"Oxygen",2,1.);world.connect_ports(a,1,b,0);refresh_world(true)
+	var key="h:%d:1-%d:0"%[a,b];var idle=throughput_overlay.cards[key].get_child(0).text
+	world.step(.1);refresh_world(false)
+	var p=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
+	var text_before=throughput_overlay.cards[key].get_child(0).text
+	var ok=idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
+	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("75") and text_before.contains("25") and text_before.contains("mol%")
+	set_rate(60.);refresh_world(false);ok=ok and throughput_overlay.cards[key].get_child(0).text==text_before
+	paused=true;refresh_world(false);ok=ok and throughput_overlay.cards[key].get_child(0).text=="Paused"
+	paused=false;world.set_valve(0,false);refresh_world(false);ok=ok and throughput_overlay.cards[key].get_child(0).text.contains("Closed")
+	world.set_valve(0,true);world.dose(b,"Oxygen",2,5.);world.step(.1);refresh_world(false)
+	var rev=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
+	ok=ok and THROUGHPUT.total(rev["reverse"])>0.
+	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
+	ok=ok and restore_experiment_scene(payload).is_empty();refresh_world(true)
+	ok=ok and throughput_overlay.cards[key].get_child(0).text.contains("Idle")
+	load_preset(PRESETS.SHOWCASE);refresh_world(true)
+	await get_tree().process_frame
+	throughput_overlay.layout(camera)
+	var visible_rects:Array[Rect2]=[]
+	for panel in throughput_overlay.cards.values():
+		if not panel.visible:continue
+		var rect=panel.get_global_rect()
+		for other in visible_rects:ok=ok and not rect.intersects(other)
+		visible_rects.append(rect)
+	ok=ok and throughput_overlay.cards.size()>=9 and visible_rects.size()>=5
+	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," labels=",visible_rects.size()," viewport=",get_viewport().get_visible_rect().size)
 	get_tree().quit(0 if ok else 2)
