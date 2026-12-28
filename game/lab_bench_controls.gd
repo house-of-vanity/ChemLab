@@ -104,9 +104,10 @@ func build(r:float):
 	display=SubViewport.new();display.size=Vector2i(int(W),int(H));display.transparent_bg=false;display.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(display)
 	artwork=FaceArtwork.new();artwork.size=Vector2(W,H);display.add_child(artwork)
 	face=Sprite3D.new();face.texture=display.get_texture();face.billboard=BaseMaterial3D.BILLBOARD_DISABLED;face.pixel_size=face_width/W;face.scale.y=face_depth/(H*face.pixel_size);face.rotation.x=-PI*.5;face.position=Vector3(0,FACE_Y,face_z);face.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(face)
-	heat_light=material(Color("a65742"),.34);heat_light.emission_enabled=true;heat_light.emission=Color("ef633d");heat_light.emission_energy_multiplier=0.
+	heat_light=material(Color("26080e"),.24);heat_light.emission_enabled=true;heat_light.emission=Color("ff241a");heat_light.emission_energy_multiplier=0.
 	stir_light=material(Color("7bab83"),.34);stir_light.emission_enabled=true;stir_light.emission=Color("80efa9");stir_light.emission_energy_multiplier=0.
-	heat_button=mesh(ASSETS.cylinder(.12,.06,18),pixel_to_local(Vector2(42,65),.044),heat_light)
+	mesh(ASSETS.cylinder(.145,.030,24),pixel_to_local(Vector2(42,65),.013),rubber)
+	heat_button=mesh(ASSETS.cylinder(.12,.06,24),pixel_to_local(Vector2(42,65),.044),heat_light)
 	stir_button=mesh(ASSETS.cylinder(.12,.06,18),pixel_to_local(Vector2(222,65),.044),stir_light)
 	for left in [88.,264.]:
 		box(Vector3(82.*face_width/W,.020,.034),pixel_to_local(Vector2(left+41.,103.),.014),rubber)
@@ -169,7 +170,8 @@ func update_visuals():
 	if not built:return
 	heat_button.position.y=FACE_Y+(.027 if heat_on else .044)
 	stir_button.position.y=FACE_Y+(.027 if stir_on else .044)
-	heat_light.emission_energy_multiplier=.7 if heat_on else 0.
+	heat_light.albedo_color=Color("ee2526") if heat_on else Color("26080e")
+	heat_light.emission_energy_multiplier=1.65 if heat_on else 0.
 	stir_light.emission_energy_multiplier=.7 if stir_on else 0.
 	heat_knob.position=pixel_to_local(Vector2(88.+82.*setpoint/temp_max,103.),.042)
 	stir_knob.position=pixel_to_local(Vector2(264.+82.*stir_setting,103.),.042)

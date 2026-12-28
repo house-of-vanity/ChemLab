@@ -15,6 +15,8 @@ const HISTORY=preload("res://lab_history.gd")
 var lab_history=HISTORY.new()
 const THROUGHPUT=preload("res://lab_throughput.gd")
 var throughput_overlay
+# Keep passive world labels available for future experiments, but off by default.
+const WORLD_LABELS_ENABLED=false
 const PRESETS=preload("res://sandbox_presets.gd")
 const SCENARIO_UI=preload("res://lab_scenario_ui.gd")
 const SCENARIO_STORE=preload("res://lab_scenario_store.gd")
@@ -395,7 +397,9 @@ var render_room:Node3D
 func build_world():
 	var env=WorldEnvironment.new();var e=Environment.new();env.environment=e;add_child(env)
 	render_room=RENDER_ROOM.new();render_room.name="Laboratory room";add_child(render_room);render_room.build(e)
-	bench_toy=BENCH_TOY.new();add_child(bench_toy);bench_toy.position=Vector3(6.75,0.,3.7);bench_toy.build()
+	bench_toy=BENCH_TOY.new();render_room.rear.add_child(bench_toy)
+	# The right lower shelf has a free end beyond the reagent bottles.
+	bench_toy.position=Vector3(6.43,2.093,-5.04);bench_toy.scale=Vector3.ONE*.72;bench_toy.build()
 	camera=Camera3D.new();camera.projection=Camera3D.PROJECTION_PERSPECTIVE;camera.fov=44.;camera.current=true;add_child(camera);update_camera()
 	object_outline=OUTLINE.new();add_child(object_outline)
 	equipment_outline=OUTLINE.new();add_child(equipment_outline)
@@ -410,7 +414,7 @@ func build_world():
 func update_camera():
 	camera.position=pivot+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*zoom+Vector3.UP*.85;camera.look_at(pivot+Vector3.UP*.85,Vector3.UP)
 	if render_room!=null:render_room.update_view(camera.global_position)
-	if is_instance_valid(throughput_overlay):throughput_overlay.orient(camera)
+	if WORLD_LABELS_ENABLED and is_instance_valid(throughput_overlay):throughput_overlay.orient(camera)
 func dimensions(kind:int)->Vector2:
 	return [Vector2(.92,2.15),Vector2(1.02,2.55),Vector2(.40,2.35),Vector2(.75,2.15),Vector2(1.42,2.38),Vector2(.42,4.0)][kind]
 func build_vessel(id:int,kind:int,pos:Vector3):
@@ -554,8 +558,8 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 			set_flow_path(flow,PackedVector3Array([Vector3(.20,sy+.35,.12),Vector3(.20,sy,.12)]),.024)
 			flow.hide();stage_down.append(flow)
 		stage_up.hide()
-	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.72,0),.0062);name.no_depth_test=true
-	var read=text3(root,"",Vector3(0,h+.48,0),.0052);read.modulate=Color("b8d6e0");read.no_depth_test=true
+	var name=text3(root,TYPES[kind]+" "+str(id+1),Vector3(0,h+.72,0),.0062);name.no_depth_test=true;name.visible=WORLD_LABELS_ENABLED
+	var read=text3(root,"",Vector3(0,h+.48,0),.0052);read.modulate=Color("b8d6e0");read.no_depth_test=true;read.visible=WORLD_LABELS_ENABLED
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
@@ -568,7 +572,6 @@ func place_vessel(kind:int,pos:Vector3)->int:
 func valid_position(p:Vector3,kind:int,ignore=-1)->bool:
 	var r=dimensions(kind).x
 	if absf(p.x)>8.-r or absf(p.z)>5.-r:return false
-	if is_instance_valid(bench_toy) and p.distance_to(bench_toy.position)<r+.55:return false
 	for id in nodes:
 		if id==ignore:continue
 		if p.distance_to(nodes[id]["root"].position)<r+float(nodes[id]["radius"])+.30:return false
@@ -972,7 +975,7 @@ func make_valve(parent:Node3D)->Dictionary:
 	for sign in [-1.,1.]:
 		var fitting=add_mesh(root,ASSETS.cylinder(.088,.17,12),Vector3(0,sign*.19,0),collar)
 		spigots.append(fitting)
-	var label3=text3(root,"OPEN",Vector3.ZERO,.0052);label3.no_depth_test=true
+	var label3=text3(root,"OPEN",Vector3.ZERO,.0052);label3.no_depth_test=true;label3.visible=WORLD_LABELS_ENABLED
 	var badge=Node3D.new();badge.position=Vector3(0,0,.26);root.add_child(badge)
 	return {"root":root,"pivot":pivot,"handle":handle,"label":label3,"meshes":[body_mesh,stem,hub,handle]+spigots,"spigots":spigots,"badge_anchor":badge}
 func place_valve(valve:Dictionary,points:PackedVector3Array)->void:
@@ -1068,12 +1071,6 @@ func sync_port_stoppers()->void:
 		for p in n["port_stoppers"].size():
 			var free=not occupied.has(Vector2i(id,p));n["port_stoppers"][p].visible=free;n["ports"][p].visible=free and tool==1
 func refresh_links(update_ui=true):
-	if is_instance_valid(bench_toy):
-		for corner in [Vector3(6.75,0.,3.7),Vector3(-6.75,0.,3.7),Vector3(6.75,0.,-3.7),Vector3(-6.75,0.,-3.7)]:
-			var clear=true
-			for id in nodes:
-				if corner.distance_to(nodes[id]["root"].position)<float(nodes[id]["radius"])+.62:clear=false;break
-			if clear:bench_toy.position=corner;break
 	sync_port_stoppers()
 	var obstacles=physical_hose_obstacles()
 	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
@@ -1135,7 +1132,7 @@ func refresh_links(update_ui=true):
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
 	if update_ui:update_link_controls()
 	sync_surface_geometry()
-	if is_instance_valid(throughput_overlay):throughput_overlay.sync_geometry(camera,nodes,hose_nodes)
+	if WORLD_LABELS_ENABLED and is_instance_valid(throughput_overlay):throughput_overlay.sync_geometry(camera,nodes,hose_nodes)
 func sync_surface_geometry():
 	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
 	for i in range(0,links.size(),5):
@@ -1164,7 +1161,7 @@ func panel(parent:Control,rect:Vector4,anchor_right=false)->PanelContainer:
 func build_ui():
 	var ui=CanvasLayer.new();add_child(ui);var canvas=LabShell.full_canvas(ui)
 	sticky_layer=Control.new();sticky_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);sticky_layer.mouse_filter=Control.MOUSE_FILTER_IGNORE;canvas.add_child(sticky_layer)
-	throughput_overlay=THROUGHPUT.new();add_child(throughput_overlay)
+	throughput_overlay=THROUGHPUT.new();add_child(throughput_overlay);throughput_overlay.visible=WORLD_LABELS_ENABLED
 	var left=panel(canvas,Vector4(10,66,266,-12));left_panel=left
 	catalog_shell=VBoxContainer.new();catalog_shell.add_theme_constant_override("separation",3);left.add_child(catalog_shell)
 	var workbench_header=HBoxContainer.new();catalog_shell.add_child(workbench_header)
@@ -1685,7 +1682,7 @@ func refresh_world(rebuild=false):
 		n["cap"].visible=int(n["kind"]) not in [4,5]
 		n["vent_base"].visible=int(n["kind"]) not in [4,5]
 		n["vent"].visible=int(n["kind"]) not in [4,5]
-		n["ambient_hint"].visible=int(n["kind"]) in [4,5] and int(d["closure"])==0
+		n["ambient_hint"].visible=WORLD_LABELS_ENABLED and int(n["kind"]) in [4,5] and int(d["closure"])==0
 		refresh_nearfield(n,d)
 		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
 		if mode==5 and visible_fill and active_motion>0. and int(n["kind"]) not in [4,5] and absf(float(n["motion_height"])-y)>.006:
@@ -1856,7 +1853,7 @@ func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
 	if forms.has("Glycine"):
 		var g:Dictionary=forms["Glycine"]
 		n["forms_label"].text="Glycine + %.0f%% | +/- %.0f%% | - %.0f%%"%[100.*g.get("Cation",0.),100.*g.get("Zwitterion",0.),100.*g.get("Anion",0.)]
-		n["forms_label"].show()
+		n["forms_label"].visible=WORLD_LABELS_ENABLED
 func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
 	var slices:Array[Image]=[]
 	for z in 8:slices.append(Image.create(8,8,false,Image.FORMAT_RGBA8))
@@ -2134,7 +2131,7 @@ func sample_lab_history(force:bool=false):
 	lab_history.prune(active)
 
 func refresh_throughput(force:bool=false)->void:
-	if is_instance_valid(throughput_overlay) and world!=null and throughput_overlay.should_sync(paused,selected,force):
+	if WORLD_LABELS_ENABLED and is_instance_valid(throughput_overlay) and world!=null and throughput_overlay.should_sync(paused,selected,force):
 		throughput_overlay.sync(camera,nodes,hose_nodes,world.links(),world.link_valves(),[],paused,selected,LabShell.compact_layout)
 func molecule_snapshots()->Array:
 	var result=rows.duplicate();result.append_array(transit_views())
@@ -2195,7 +2192,7 @@ func find_probe_slot(kind:String,id:int)->int:
 func can_inspect()->bool:
 	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag and jet_control==0
 func flow_tag_target(point:Vector2,touch=false)->Dictionary:
-	if not is_instance_valid(throughput_overlay):return {}
+	if not WORLD_LABELS_ENABLED or not is_instance_valid(throughput_overlay):return {}
 	var key:String=throughput_overlay.pick_mini(camera,point,touch)
 	if key.begins_with("h:"):
 		var link=key.substr(2)
@@ -4482,12 +4479,12 @@ func throughput_smoke():
 	var key="%d:1-%d:0"%[a,b];var target={"kind":"link","id":0,"link":key}
 	var full=molecule_sample_for(target);var parts=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
 	var ok=full.get("amounts",[]).size()==2 and absf(float(parts["all"]["Nitrogen"])/THROUGHPUT.total(parts["all"])-.75)<.00001
-	ok=ok and not throughput_overlay.cards.has("h:"+key) and throughput_overlay.cards.has("q:"+key)
+	ok=ok and not throughput_overlay.cards.has("h:"+key) and (throughput_overlay.cards.has("q:"+key) if WORLD_LABELS_ENABLED else throughput_overlay.cards.is_empty())
 	toggle_valve(0);refresh_world(false);refresh_throughput(true)
-	ok=ok and molecule_sample_for(target).get("amounts",[]).is_empty() and throughput_overlay.card_text("q:"+key).contains("CLOSED")
+	ok=ok and molecule_sample_for(target).get("amounts",[]).is_empty() and (throughput_overlay.card_text("q:"+key).contains("CLOSED") if WORLD_LABELS_ENABLED else not throughput_overlay.visible)
 	load_preset(PRESETS.CONNECTED);refresh_world(true)
 	for badge in throughput_overlay.cards.keys():ok=ok and not str(badge).begins_with("h:") and not str(badge).begins_with("p:")
-	ok=ok and throughput_overlay.cards.size()>=9
+	ok=ok and (throughput_overlay.cards.size()>=9 if WORLD_LABELS_ENABLED else throughput_overlay.cards.is_empty())
 	print("SANDBOX_THROUGHPUT ",ok," unobstructed scene, inventory in inspector, equipment/valve labels=",throughput_overlay.cards.size())
 	get_tree().quit(0 if ok else 2)
 

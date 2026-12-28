@@ -136,7 +136,7 @@ void fragment(){ ALBEDO=vec3(.44,.49,.50);METALLIC=.63;ROUGHNESS=.50; }"""
 	set_process(false)
 
 func hit(camera:Camera3D,screen:Vector2)->float:
-	if not visible or camera==null:return INF
+	if not is_visible_in_tree() or camera==null:return INF
 	var inv=global_transform.affine_inverse();var ray_origin=inv*camera.project_ray_origin(screen);var ray=inv.basis*camera.project_ray_normal(screen)
 	var intersection=AABB(Vector3(-.47,0.,-.34),Vector3(.94,1.02,.68)).intersects_ray(ray_origin,ray)
 	return INF if intersection==null else camera.project_ray_origin(screen).distance_to(global_transform*Vector3(intersection))
