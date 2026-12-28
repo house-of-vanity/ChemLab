@@ -1,1 +1,1303 @@
-{"schema_version":1,"substances":[],"interactions":[]}
+{
+  "schema_version": 1,
+  "substances": [
+    {
+      "id": "phenol",
+      "name": "Phenol",
+      "formula": "C6H6O",
+      "molar_mass_g_mol": 94.113,
+      "phase": "solid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "phenolate",
+      "name": "Phenolate",
+      "formula": "C6H5O-",
+      "molar_mass_g_mol": 93.105,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "edta",
+      "name": "EDTA",
+      "formula": "C10H16N2O8",
+      "molar_mass_g_mol": 292.244,
+      "phase": "solid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "acetone",
+      "name": "Acetone",
+      "formula": "C3H6O",
+      "molar_mass_g_mol": 58.08,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 790.2,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
+          "evidence": "approximate",
+          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 2131.543,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641&Mask=2",
+          "evidence": "validated",
+          "notes": "Selected measured 123.8 J/(mol K), Costas and Patterson (1985); mass conversion; not a mixture heat capacity."
+        }
+      }
+    },
+    {
+      "id": "acetone-enol",
+      "name": "Acetone enol",
+      "formula": "C3H6O",
+      "molar_mass_g_mol": 58.08,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "acetone-enolate",
+      "name": "Acetone enolate",
+      "formula": "C3H5O-",
+      "molar_mass_g_mol": 57.072,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "ethyl-acetoacetate",
+      "name": "Ethyl acetoacetate",
+      "formula": "C6H10O3",
+      "molar_mass_g_mol": 130.143,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "ethyl-acetoacetate-enol",
+      "name": "Ethyl acetoacetate enol",
+      "formula": "C6H10O3",
+      "molar_mass_g_mol": 130.143,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "ethyl-acetoacetate-enolate",
+      "name": "Ethyl acetoacetate enolate",
+      "formula": "C6H9O3-",
+      "molar_mass_g_mol": 129.135,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "benzaldehyde",
+      "name": "Benzaldehyde",
+      "formula": "C7H6O",
+      "molar_mass_g_mol": 106.124,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "glycine",
+      "name": "Glycine",
+      "formula": "C2H5NO2",
+      "molar_mass_g_mol": 75.067,
+      "phase": "solid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56406&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "heat_capacity_j_kg_k": {
+          "value": 1321.486,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56406&Mask=2",
+          "evidence": "validated",
+          "notes": "Hutchens, Cole et al. (1960): 99.2 J/(mol K); mass conversion; pure material only."
+        },
+        "water_solubility_g_l": {
+          "value": 250,
+          "unit": "g/L",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.merckmillipore.com/CL/en/product/mm/103669",
+          "evidence": "approximate",
+          "notes": "Manufacturer solubility at 25 C; volume basis not specified, informational only."
+        }
+      }
+    },
+    {
+      "id": "glycine-cation",
+      "name": "Glycine cation",
+      "formula": "C2H6NO2+",
+      "molar_mass_g_mol": 76.075,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "glycine-zwitterion",
+      "name": "Glycine zwitterion",
+      "formula": "C2H5NO2",
+      "molar_mass_g_mol": 75.067,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "glycine-anion",
+      "name": "Glycine anion",
+      "formula": "C2H4NO2-",
+      "molar_mass_g_mol": 74.059,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "water",
+      "name": "Water",
+      "formula": "H2O",
+      "molar_mass_g_mol": 18.015,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7732185&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 997.05,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": 100000,
+          "source": "https://iapws.org/public/documents/fKF3T/LiquidWater.pdf",
+          "evidence": "validated"
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 4181.3,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://iapws.org/public/documents/fKF3T/LiquidWater.pdf",
+          "evidence": "validated"
+        },
+        "boiling_point_k": {
+          "value": 373.124,
+          "unit": "K",
+          "temperature_k": null,
+          "pressure_pa": 101325,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7732185&Mask=4&Units=SI",
+          "evidence": "validated"
+        }
+      }
+    },
+    {
+      "id": "acetic-acid",
+      "name": "Acetic acid",
+      "formula": "C2H4O2",
+      "molar_mass_g_mol": 60.052,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 1048.03,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
+          "evidence": "approximate",
+          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 2049.89,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Mask=2",
+          "evidence": "validated",
+          "notes": "Martin and Andon (1982): 123.1 J/(mol K); mass conversion; pure material only."
+        }
+      }
+    },
+    {
+      "id": "ethanol",
+      "name": "Ethanol",
+      "formula": "C2H6O",
+      "molar_mass_g_mol": 46.069,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64175&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 788.85,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
+          "evidence": "approximate",
+          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 2438.299,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64175&Mask=2",
+          "evidence": "validated",
+          "notes": "Selected measured 112.33 J/(mol K), Fortier, Benson et al. (1976); mass conversion; not a mixture heat capacity."
+        }
+      }
+    },
+    {
+      "id": "ethyl-acetate",
+      "name": "Ethyl acetate",
+      "formula": "C4H8O2",
+      "molar_mass_g_mol": 88.106,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141786&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 900.88,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
+          "evidence": "approximate",
+          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 1924.954,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141786&Mask=2",
+          "evidence": "validated",
+          "notes": "Selected measured 169.6 J/(mol K), Costas and Patterson (1985); mass conversion; not a mixture heat capacity."
+        }
+      }
+    },
+    {
+      "id": "ammonia",
+      "name": "Ammonia",
+      "formula": "H3N",
+      "molar_mass_g_mol": 17.031,
+      "phase": "gas",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "ammonium",
+      "name": "Ammonium",
+      "formula": "H4N+",
+      "molar_mass_g_mol": 18.039,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "carbon-dioxide",
+      "name": "Carbon dioxide",
+      "formula": "CO2",
+      "molar_mass_g_mol": 44.009,
+      "phase": "gas",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C124389&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "heat_capacity_j_kg_k": {
+          "value": 845.736,
+          "unit": "J/(kg K)",
+          "temperature_k": 300,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C124389&Mask=1&Table=on&Type=JANAFG",
+          "evidence": "validated",
+          "notes": "NIST JANAF ideal gas table at 300 K: 37.22 J/(mol K), mass conversion."
+        },
+        "henry_mol_kg_bar": {
+          "value": 0.034,
+          "unit": "mol/(kg bar)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C124389&Mask=10",
+          "evidence": "validated",
+          "notes": "Reference coefficient used in existing docs/gas_exchange.md model; not arbitrary solution activity."
+        }
+      }
+    },
+    {
+      "id": "hydrochloric-acid",
+      "name": "Hydrochloric acid",
+      "formula": "HCl",
+      "molar_mass_g_mol": 36.461,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "chloride",
+      "name": "Chloride",
+      "formula": "Cl-",
+      "molar_mass_g_mol": 35.453,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "sodium-hydroxide",
+      "name": "Sodium hydroxide",
+      "formula": "HNaO",
+      "molar_mass_g_mol": 39.997,
+      "phase": "solid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "sulfate",
+      "name": "Sulfate",
+      "formula": "O4S-2",
+      "molar_mass_g_mol": 96.063,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "sodium-chloride",
+      "name": "Sodium chloride",
+      "formula": "ClNa",
+      "molar_mass_g_mol": 58.443,
+      "phase": "solid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7647145&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 2165,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
+          "evidence": "approximate",
+          "notes": "Legacy reference density; temperature and pressure unspecified. Metadata only."
+        },
+        "water_solubility_g_l": {
+          "value": 360,
+          "unit": "g/L",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://srdata.nist.gov/solubility/IUPAC/SDS-47/SDS-47.pdf",
+          "evidence": "approximate",
+          "notes": "Rounded g per L of water solvent, not per L final solution."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 864.09,
+          "unit": "J/(kg K)",
+          "temperature_k": 298,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7647145&Mask=2&Table=on&Type=JANAFS",
+          "evidence": "validated",
+          "notes": "NIST JANAF solid reference table: 50.5 J/(mol K); mass conversion; pure material only."
+        }
+      }
+    },
+    {
+      "id": "sodium",
+      "name": "Sodium",
+      "formula": "Na+",
+      "molar_mass_g_mol": 22.99,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; original formula represents Na+ ion, not elemental sodium",
+      "properties": {}
+    },
+    {
+      "id": "hydroxide",
+      "name": "Hydroxide",
+      "formula": "HO-",
+      "molar_mass_g_mol": 17.007,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "oxygen",
+      "name": "Oxygen",
+      "formula": "O2",
+      "molar_mass_g_mol": 31.998,
+      "phase": "gas",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "heat_capacity_j_kg_k": {
+          "value": 918.495,
+          "unit": "J/(kg K)",
+          "temperature_k": 300,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1&Table=on&Type=JANAFG",
+          "evidence": "validated",
+          "notes": "NIST JANAF ideal gas table at 300 K: 29.39 J/(mol K), mass conversion."
+        }
+      }
+    },
+    {
+      "id": "nitrogen",
+      "name": "Nitrogen",
+      "formula": "N2",
+      "molar_mass_g_mol": 28.014,
+      "phase": "gas",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7727379&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "heat_capacity_j_kg_k": {
+          "value": 1039.48,
+          "unit": "J/(kg K)",
+          "temperature_k": 300,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7727379&Mask=1&Table=on&Type=JANAFG",
+          "evidence": "validated",
+          "notes": "NIST JANAF ideal gas table at 300 K: 29.12 J/(mol K), mass conversion."
+        }
+      }
+    },
+    {
+      "id": "iron",
+      "name": "Iron",
+      "formula": "Fe",
+      "molar_mass_g_mol": 55.845,
+      "phase": "solid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439896&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 7850,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
+          "evidence": "approximate",
+          "notes": "Legacy reference density; temperature and pressure unspecified. Metadata only."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 449.279,
+          "unit": "J/(kg K)",
+          "temperature_k": 298,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439896&Mask=2&Table=on&Type=JANAFS",
+          "evidence": "validated",
+          "notes": "NIST JANAF alpha iron: 25.09 J/(mol K); mass conversion; pure material only."
+        }
+      }
+    },
+    {
+      "id": "magnesium",
+      "name": "Magnesium",
+      "formula": "Mg",
+      "molar_mass_g_mol": 24.305,
+      "phase": "solid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439954&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 1740,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
+          "evidence": "approximate",
+          "notes": "Legacy reference density; temperature and pressure unspecified. Metadata only."
+        }
+      }
+    },
+    {
+      "id": "iodine",
+      "name": "Iodine",
+      "formula": "I2",
+      "molar_mass_g_mol": 253.808,
+      "phase": "solid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "glycerol",
+      "name": "Glycerol",
+      "formula": "C3H8O3",
+      "molar_mass_g_mol": 92.094,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 1261,
+          "unit": "kg/m3",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://www.cleaninginstitute.org/sites/default/files/research-pdfs/Physical_properties_of_glycerine_and_its_solutions.pdf",
+          "evidence": "approximate",
+          "notes": "GPA pure glycerine density table at 20 C, rounded; project docs/materials.md already verifies density model against this source."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 2376.919,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Mask=A&Units=SI",
+          "evidence": "validated",
+          "notes": "NIST measured 218.9 J/(mol K); mass conversion."
+        }
+      }
+    },
+    {
+      "id": "benzene",
+      "name": "Benzene",
+      "formula": "C6H6",
+      "molar_mass_g_mol": 78.114,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "toluene",
+      "name": "Toluene",
+      "formula": "C7H8",
+      "molar_mass_g_mol": 92.141,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "methyl-chloride",
+      "name": "Methyl chloride",
+      "formula": "CH3Cl",
+      "molar_mass_g_mol": 50.488,
+      "phase": "gas",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "aluminium-chloride",
+      "name": "Aluminium chloride",
+      "formula": "AlCl3",
+      "molar_mass_g_mol": 133.341,
+      "phase": "solid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "bromobenzene",
+      "name": "Bromobenzene",
+      "formula": "C6H5Br",
+      "molar_mass_g_mol": 157.01,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "bromoethane",
+      "name": "Bromoethane",
+      "formula": "C2H5Br",
+      "molar_mass_g_mol": 108.966,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "allyl-bromide",
+      "name": "Allyl bromide",
+      "formula": "C3H5Br",
+      "molar_mass_g_mol": 120.977,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "acetaldehyde",
+      "name": "Acetaldehyde",
+      "formula": "C2H4O",
+      "molar_mass_g_mol": 44.053,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "thf",
+      "name": "THF",
+      "formula": "C4H8O",
+      "molar_mass_g_mol": 72.107,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "diethyl-ether",
+      "name": "Diethyl ether",
+      "formula": "C4H10O",
+      "molar_mass_g_mol": 74.123,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "benzalacetone",
+      "name": "Benzalacetone",
+      "formula": "C10H10O",
+      "molar_mass_g_mol": 146.189,
+      "phase": "solid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "dibenzalacetone",
+      "name": "Dibenzalacetone",
+      "formula": "C17H14O",
+      "molar_mass_g_mol": 234.298,
+      "phase": "solid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "lactic-acid-stereo-a",
+      "name": "Lactic acid (stereo A)",
+      "formula": "C3H6O3",
+      "molar_mass_g_mol": 90.078,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "lactic-acid-stereo-b",
+      "name": "Lactic acid (stereo B)",
+      "formula": "C3H6O3",
+      "molar_mass_g_mol": 90.078,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "lactic-acid-unassigned",
+      "name": "Lactic acid (unassigned)",
+      "formula": "C3H6O3",
+      "molar_mass_g_mol": 90.078,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "citric-acid",
+      "name": "Citric acid",
+      "formula": "C6H8O7",
+      "molar_mass_g_mol": 192.123,
+      "phase": "solid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C77929&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "density_kg_m3": {
+          "value": 1665,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "https://www.merckmillipore.com/Web-INTL-Site/en_US/-/USD/ShowDocument-File?Country=AU&Display=inline&DocumentId=D04804_SDS_AU_EN.PDF&DocumentType=MSD&DocumentUID=50642096&Language=EN&Origin=null&ProductSKU=EMD_BIO-3200-OP#page=9",
+          "evidence": "approximate",
+          "notes": "Anhydrous crystal product density; temperature not independently verified. Not bulk density."
+        }
+      }
+    },
+    {
+      "id": "bicarbonate",
+      "name": "Bicarbonate",
+      "formula": "CHO3-",
+      "molar_mass_g_mol": 61.016,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "carbonate",
+      "name": "Carbonate",
+      "formula": "CO3-2",
+      "molar_mass_g_mol": 60.008,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "argon",
+      "name": "Argon",
+      "formula": "Ar",
+      "molar_mass_g_mol": 39.948,
+      "phase": "gas",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440371&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "properties": {
+        "heat_capacity_j_kg_k": {
+          "value": 520.427,
+          "unit": "J/(kg K)",
+          "temperature_k": 300,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440371&Mask=1&Table=on&Type=JANAFG",
+          "evidence": "validated",
+          "notes": "NIST JANAF ideal gas table at 300 K: 20.79 J/(mol K), mass conversion."
+        }
+      }
+    },
+    {
+      "id": "sulfuric-acid",
+      "name": "Sulfuric acid",
+      "formula": "H2O4S",
+      "molar_mass_g_mol": 98.079,
+      "phase": "liquid",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "bisulfate",
+      "name": "Bisulfate",
+      "formula": "HO4S-",
+      "molar_mass_g_mol": 97.071,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "ethane",
+      "name": "Ethane",
+      "formula": "C2H6",
+      "molar_mass_g_mol": 30.07,
+      "phase": "gas",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "propene",
+      "name": "Propene",
+      "formula": "C3H6",
+      "molar_mass_g_mol": 42.081,
+      "phase": "gas",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram",
+      "properties": {}
+    },
+    {
+      "id": "2-phenylpropan-2-ol",
+      "name": "2-Phenylpropan-2-ol",
+      "formula": "C9H12O",
+      "molar_mass_g_mol": 136.194,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "1-phenylethanol",
+      "name": "1-Phenylethanol",
+      "formula": "C8H10O",
+      "molar_mass_g_mol": 122.167,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "diphenylmethanol",
+      "name": "Diphenylmethanol",
+      "formula": "C13H12O",
+      "molar_mass_g_mol": 184.238,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "2-methylbutan-2-ol",
+      "name": "2-Methylbutan-2-ol",
+      "formula": "C5H12O",
+      "molar_mass_g_mol": 88.15,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "butan-2-ol",
+      "name": "Butan-2-ol",
+      "formula": "C4H10O",
+      "molar_mass_g_mol": 74.123,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "1-phenylpropan-1-ol",
+      "name": "1-Phenylpropan-1-ol",
+      "formula": "C9H12O",
+      "molar_mass_g_mol": 136.194,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "2-methylpent-4-en-2-ol",
+      "name": "2-Methylpent-4-en-2-ol",
+      "formula": "C6H12O",
+      "molar_mass_g_mol": 100.161,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "pent-4-en-2-ol",
+      "name": "Pent-4-en-2-ol",
+      "formula": "C5H10O",
+      "molar_mass_g_mol": 86.134,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "1-phenylbut-3-en-1-ol",
+      "name": "1-Phenylbut-3-en-1-ol",
+      "formula": "C10H12O",
+      "molar_mass_g_mol": 148.205,
+      "phase": "unknown",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties",
+      "properties": {}
+    },
+    {
+      "id": "silicone-oil",
+      "name": "Silicone oil",
+      "formula": "PDMS (variable)",
+      "molar_mass_g_mol": null,
+      "phase": "liquid",
+      "source": "Repository game/sandbox.gd solvent palette; grade/molecular distribution unspecified; molecular mass, density and viscosity deliberately not assigned without grade",
+      "properties": {}
+    },
+    {
+      "id": "bromothymol-blue",
+      "name": "Bromothymol blue",
+      "formula": "C27H28Br2O5S",
+      "molar_mass_g_mol": 624.4,
+      "phase": "solid",
+      "source": "https://www.scharlabchina.com/documents/TDS/AZ0130_TDS_EN.pdf",
+      "properties": {}
+    },
+    {
+      "id": "propylene-glycol",
+      "name": "Propylene glycol",
+      "formula": "C3H8O2",
+      "molar_mass_g_mol": 76.0944,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C57556&Mask=2&Units=SI",
+      "properties": {
+        "density_kg_m3": {
+          "value": 1038,
+          "unit": "kg/m3",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://www.ema.europa.eu/en/documents/report/background-review-excipient-propylene-glycol-context-revision-guideline-excipients-label-and-package-leaflet-medicinal-products-human-use-draft-report_en.pdf#page=5",
+          "evidence": "validated"
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 2495.584,
+          "unit": "J/(kg K)",
+          "temperature_k": 298,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C57556&Mask=2&Units=SI",
+          "evidence": "validated",
+          "notes": "Zaripov (1982), 189.9 J/(mol K); mass conversion."
+        },
+        "boiling_point_k": {
+          "value": 460.15,
+          "unit": "K",
+          "temperature_k": null,
+          "pressure_pa": 101325,
+          "source": "https://doccenter.dow.com/content/dam/internal/documents/117/117-20803-pg-usp-ep-german-technical-data-sheet.pdf#page=1",
+          "evidence": "validated"
+        }
+      },
+      "model_volume": true
+    },
+    {
+      "id": "triacetin",
+      "name": "Triacetin",
+      "formula": "C9H14O6",
+      "molar_mass_g_mol": 218.2039,
+      "phase": "liquid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=2&Units=SI",
+      "properties": {
+        "density_kg_m3": {
+          "value": 1160,
+          "unit": "kg/m3",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162",
+          "evidence": "validated"
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 1782.736,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=2&Units=SI",
+          "evidence": "validated",
+          "notes": "Nilsson and Wadso (1986), selected 389 J/(mol K); mass conversion."
+        },
+        "water_solubility_g_l": {
+          "value": 71.7,
+          "unit": "g/L",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162",
+          "evidence": "approximate",
+          "notes": "Reported water solubility; volume basis not specified by datasheet. Informational only."
+        }
+      },
+      "model_volume": true
+    },
+    {
+      "id": "sucrose",
+      "name": "Sucrose",
+      "formula": "C12H22O11",
+      "molar_mass_g_mol": 342.2992,
+      "phase": "solid",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C57501&Mask=2&Units=SI",
+      "properties": {
+        "density_kg_m3": {
+          "value": 1590,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.merckmillipore.com/INTL/en/product/Sucrose%2CMDA_CHEM-107653",
+          "evidence": "validated",
+          "notes": "Crystal material density; not bulk powder density."
+        },
+        "heat_capacity_j_kg_k": {
+          "value": 1243.065,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C57501&Mask=2&Units=SI",
+          "evidence": "validated",
+          "notes": "Anderson et al. (1950), 425.5 J/(mol K); mass conversion."
+        },
+        "water_solubility_g_l": {
+          "value": 2000,
+          "unit": "g/L",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://www.ahornsirup-kanada.de/uploads/2024/04/Cursus-Erable-201-ANG.pdf#page=13",
+          "evidence": "approximate",
+          "notes": "Rounded g per L of water solvent, not final solution. ICUMSA SPS-2 is the more precise table; not digitized here."
+        }
+      },
+      "model_volume": true
+    },
+    {
+      "id": "calcium-carbonate",
+      "name": "Calcium carbonate",
+      "formula": "CaCO3",
+      "molar_mass_g_mol": 100.09,
+      "phase": "solid",
+      "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-075.pdf",
+      "properties": {
+        "density_kg_m3": {
+          "value": 2710,
+          "unit": "kg/m3",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://preview.sist.si/sist-preview/69894/8db3e4c4024e4ac58b02caadf1589b38/SIST-EN-1018-2021.pdf#page=8",
+          "evidence": "validated",
+          "notes": "EN 1018:2021 calcium carbonate for treatment of water, crystal material density not bulk powder; agrees with USGS calcite reference."
+        }
+      },
+      "model_volume": true
+    },
+    {
+      "id": "helium",
+      "name": "Helium",
+      "formula": "He",
+      "molar_mass_g_mol": 4.002602,
+      "phase": "gas",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=1&Units=SI",
+      "properties": {
+        "heat_capacity_j_kg_k": {
+          "value": 5193.129,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=1&Units=SI",
+          "evidence": "validated",
+          "notes": "NIST ideal-gas molar Cp; mass conversion."
+        },
+        "henry_mol_kg_bar": {
+          "value": 0.00038,
+          "unit": "mol/(kg bar)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=10&Units=SI",
+          "evidence": "validated",
+          "notes": "Dilute water Henry coefficient at reference temperature; not a fixed g/L saturation. No extrapolation."
+        }
+      }
+    },
+    {
+      "id": "neon",
+      "name": "Neon",
+      "formula": "Ne",
+      "molar_mass_g_mol": 20.1797,
+      "phase": "gas",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI",
+      "properties": {
+        "heat_capacity_j_kg_k": {
+          "value": 1030.047,
+          "unit": "J/(kg K)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI",
+          "evidence": "validated",
+          "notes": "NIST ideal-gas molar Cp; mass conversion."
+        },
+        "henry_mol_kg_bar": {
+          "value": 0.00045,
+          "unit": "mol/(kg bar)",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=10&Units=SI",
+          "evidence": "validated",
+          "notes": "Dilute water Henry coefficient at reference temperature; not a fixed g/L saturation. No extrapolation."
+        }
+      }
+    }
+  ],
+  "interactions": [
+    {
+      "id": "glycerol-water-miscibility",
+      "participants": [
+        "glycerol",
+        "water"
+      ],
+      "kind": "miscibility",
+      "status": "approximate",
+      "source": "https://doi.org/10.1007/s00348-018-2527-y",
+      "notes": "Existing binary models for density and viscosity under restricted temperature domains; mixture heat capacity approximate."
+    },
+    {
+      "id": "sodium-chloride-water-solubility",
+      "participants": [
+        "sodium-chloride",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "approximate",
+      "source": "https://srdata.nist.gov/solubility/IUPAC/SDS-47/SDS-47.pdf",
+      "notes": "Existing reduced dissolution/crystallization model; not arbitrary electrolyte activity."
+    },
+    {
+      "id": "carbon-dioxide-water-equilibrium",
+      "participants": [
+        "carbon-dioxide",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C124389&Mask=10&Units=SI",
+      "notes": "Existing dilute pure-water exchange model; see docs/gas_exchange.md; not arbitrary aqueous electrolyte environment."
+    },
+    {
+      "id": "bromothymol-blue-water-equilibrium",
+      "participants": [
+        "bromothymol-blue",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://doi.org/10.1016/j.saa.2017.05.040",
+      "notes": "Existing dilute ideal two-form indicator readout, not complete optical spectrum."
+    },
+    {
+      "id": "propylene-glycol-water-miscibility",
+      "participants": [
+        "propylene-glycol",
+        "water"
+      ],
+      "kind": "miscibility",
+      "status": "not_modeled",
+      "source": "https://www.ema.europa.eu/en/documents/report/background-review-excipient-propylene-glycol-context-revision-guideline-excipients-label-and-package-leaflet-medicinal-products-human-use-draft-report_en.pdf#page=5",
+      "notes": "Miscible with water; no new general binary phase-equilibrium model claimed."
+    },
+    {
+      "id": "triacetin-water-solubility",
+      "participants": [
+        "triacetin",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162",
+      "notes": "Limited water solubility; basis unspecified; no arbitrary partition model claimed."
+    },
+    {
+      "id": "sucrose-water-solubility",
+      "participants": [
+        "sucrose",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.icumsa.org/methods/icumsa-specification-and-standard-sps-2-1998/",
+      "notes": "Readily soluble; evaluated sucrose solubility table; no general temperature curve digitized."
+    },
+    {
+      "id": "calcium-carbonate-water-solubility",
+      "participants": [
+        "calcium-carbonate",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-075.pdf",
+      "notes": "Sparingly soluble; actual dissolution depends on pH and dissolved carbon dioxide. No fixed scalar asserted."
+    },
+    {
+      "id": "helium-water-solubility",
+      "participants": [
+        "helium",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=10&Units=SI",
+      "notes": "Dilute water partitioning at reference temperature; no arbitrary mixture or elevated pressure extrapolation."
+    },
+    {
+      "id": "argon-helium-inert_gas",
+      "participants": [
+        "argon",
+        "helium"
+      ],
+      "kind": "inert_gas",
+      "status": "not_modeled",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=1&Units=SI",
+      "notes": "Monatomic gases; ordinary ideal-mixture behavior, not a reactive transformation."
+    },
+    {
+      "id": "neon-water-solubility",
+      "participants": [
+        "neon",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=10&Units=SI",
+      "notes": "Dilute water partitioning at reference temperature; no arbitrary mixture or elevated pressure extrapolation."
+    },
+    {
+      "id": "argon-neon-inert_gas",
+      "participants": [
+        "argon",
+        "neon"
+      ],
+      "kind": "inert_gas",
+      "status": "not_modeled",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI",
+      "notes": "Monatomic gases; ordinary ideal-mixture behavior, not a reactive transformation."
+    },
+    {
+      "id": "helium-neon-inert_gas",
+      "participants": [
+        "helium",
+        "neon"
+      ],
+      "kind": "inert_gas",
+      "status": "not_modeled",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI",
+      "notes": "Neutral monatomic gases at ordinary conditions; no reactive transformation represented."
+    },
+    {
+      "id": "ethanol-glycerol-miscibility",
+      "participants": [
+        "ethanol",
+        "glycerol"
+      ],
+      "kind": "miscibility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-211.pdf#page=1",
+      "notes": "JECFA describes miscibility; temperature-specific quantitative activity not supplied."
+    },
+    {
+      "id": "ethyl-acetate-water-solubility",
+      "participants": [
+        "ethyl-acetate",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/312/",
+      "notes": "Limited solubility in water; not a fixed multicomponent partition."
+    },
+    {
+      "id": "ethyl-acetoacetate-water-solubility",
+      "participants": [
+        "ethyl-acetoacetate",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/472/",
+      "notes": "JECFA reports finite water solubility; conditions and basis not sufficient for general model."
+    },
+    {
+      "id": "citric-acid-water-solubility",
+      "participants": [
+        "citric-acid",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph16/additive-135-m16.pdf#page=1",
+      "notes": "JECFA very soluble in water; qualitative only."
+    },
+    {
+      "id": "citric-acid-ethanol-solubility",
+      "participants": [
+        "citric-acid",
+        "ethanol"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph16/additive-135-m16.pdf#page=1",
+      "notes": "JECFA freely soluble in ethanol; qualitative only."
+    },
+    {
+      "id": "ethanol-propylene-glycol-miscibility",
+      "participants": [
+        "ethanol",
+        "propylene-glycol"
+      ],
+      "kind": "miscibility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/4/w6355e/w6355e0t.htm",
+      "notes": "JECFA describes miscibility or solubility in alcohol; not quantitative activity or solvent-specific kinetics."
+    },
+    {
+      "id": "glycine-water-solubility",
+      "participants": [
+        "glycine",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.merckmillipore.com/CL/en/product/mm/103669",
+      "notes": "Manufacturer reports water solubility; speciation depends on pH; no general solubility model asserted."
+    },
+    {
+      "id": "benzaldehyde-water-solubility",
+      "participants": [
+        "benzaldehyde",
+        "water"
+      ],
+      "kind": "solubility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/321/",
+      "notes": "Very slightly soluble, according to JECFA specification; not quantitative partition."
+    },
+    {
+      "id": "ethanol-water-miscibility",
+      "participants": [
+        "ethanol",
+        "water"
+      ],
+      "kind": "miscibility",
+      "status": "not_modeled",
+      "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-177.pdf#page=1",
+      "notes": "Ethanol-water solutions are miscible; no general activity or volume contraction model asserted."
+    }
+  ]
+}
