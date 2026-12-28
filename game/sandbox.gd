@@ -305,6 +305,7 @@ func _ready():
 	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
 	elif "--sandbox-flow-inspector-smoke" in args:flow_inspector_smoke.call_deferred()
 	elif "--sandbox-layer-smoke" in args:layer_smoke.call_deferred()
+	elif "--sandbox-registry-smoke" in args:registry_smoke.call_deferred()
 	elif "--sandbox-catalog-smoke" in args:catalog_smoke.call_deferred()
 	elif "--sandbox-mobile-catalog-smoke" in args:mobile_catalog_smoke.call_deferred()
 	elif "--sandbox-layer-scrub-smoke" in args:layer_scrub_smoke.call_deferred()
@@ -1037,12 +1038,26 @@ func build_ui():
 		b.toggle_mode=true;drawer_buttons.append(b)
 	mobile_dock.hide()
 	set_tool(0);set_layer(0);update_link_controls();build_note_dialog()
+## Existing material categories and dosing behavior remain backward compatible.
+## New registry entries automatically enter the appropriate nominal-phase filter.
+func category_names(category:String)->Array:
+	var result:Array=CATEGORY.get(category,[]).duplicate()
+	for name in CAT.names():
+		if CAT.has_structure_entry(name):continue
+		var nominal=str(CAT.registry_info(name).get("phase","unknown"))
+		if (category=="Solvents" and nominal=="liquid") or (category=="Solids" and nominal=="solid") or (category=="Gases" and nominal=="gas"):
+			if not result.has(name):result.append(name)
+	return result
 func catalog_phases(name:String)->Array:
 	if name=="Water":return [0,2]
 	if name in ["Sodium chloride","Sodium hydroxide"]:return [1,0]
 	if name in ["Carbon dioxide","Oxygen","Nitrogen","Argon"]:return [2,0]
 	if CATEGORY["Gases"].has(name):return [2]
 	if CATEGORY["Solids"].has(name):return [1]
+	if not CAT.has_structure_entry(name):
+		var nominal=str(CAT.registry_info(name).get("phase","unknown"))
+		if nominal=="solid":return [1]
+		if nominal=="gas":return [2]
 	return [0]
 func update_catalog_phase_display():
 	if not is_instance_valid(phase):return
@@ -1071,7 +1086,7 @@ func filter_materials():
 	for group in CATEGORY.values():
 		for name in group:
 			if not list.has(name):list.append(name)
-	if categories.selected>0:list=CATEGORY[CATEGORY.keys()[categories.selected-1]].duplicate()
+	if categories.selected>0:list=category_names(CATEGORY.keys()[categories.selected-1])
 	list.sort()
 	var query=search.text.strip_edges().to_lower();var shown=0
 	for tile in material_tiles.values():tile.hide()
@@ -1088,7 +1103,7 @@ func filter_materials():
 func select_material(name:String,from_tile=false):
 	selected_material=name;material_name.text=name+"  "+str(CAT.info(name).get("formula",""));material_icon.texture=CAT.texture(name)
 	for key in material_tiles:material_tiles[key].set_pressed_no_signal(key==name)
-	var p=2 if CATEGORY["Gases"].has(name) else (1 if CATEGORY["Solids"].has(name) or name=="Sodium hydroxide" else 0)
+	var p=int(catalog_phases(name)[0])
 	phase.select(p);update_catalog_phase_display()
 	var v:float=world.molar_volume(name)
 	unit.select(1 if p==0 and v>0. else 0)
@@ -3701,4 +3716,26 @@ func source_setting_smoke():
 	world.closure(5,1);world.step(.1);refresh_world(true)
 	ok=ok and float(row_for(5)["target"])<=95. and float(row_for(5)["source_target"])==200. and not bool(world.jet_snapshot()["valid"])
 	print("SOURCE_SETTING_SMOKE ",ok," requested=200 medium=95 zero=off dry_air_gate=checked")
+	get_tree().quit(0 if ok else 2)
+
+func registry_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(1)
+	var ok=true
+	var fresh=["Propylene glycol","Triacetin","Sucrose","Calcium carbonate","Helium","Neon"]
+	var phase_expected=[0,0,1,1,2,2]
+	for i in fresh.size():
+		var name=str(fresh[i]);var p:int=phase_expected[i]
+		var record=CAT.registry_info(name)
+		ok=ok and not record.is_empty() and CAT.names().has(name) and catalog_phases(name)[0]==p
+		ok=ok and category_names(["Solvents","Solids","Gases"][p]).has(name)
+		categories.select(0);search.text=name;filter_materials()
+		ok=ok and material_tiles.has(name) and material_tiles[name].visible
+		if not record.is_empty():
+			var card=CHEM_INFO.card(name,catalog_phases(name),float(world.molar_volume(name)));add_child(card);card.queue_free()
+		if p==0:ok=ok and float(world.molar_volume(name))>0.
+		# Virtual single-material dose, then restore the prepared starting state.
+		load_preset(1)
+		var accepted=float(world.dose(0,name,p,0.01))
+		ok=ok and accepted>0.
+	print("REGISTRY_SMOKE ",ok," entries=",CAT.names().size()," new=",fresh.size())
 	get_tree().quit(0 if ok else 2)

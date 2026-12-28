@@ -2,15 +2,58 @@ extends RefCounted
 ## Runtime-independent registry of validated isomeric SMILES and cached drawings.
 static var _entries:Dictionary={}
 static var _textures:Dictionary={}
+static var _registry:Dictionary={}
+static var _registry_links:Dictionary={}
+static var _registry_loaded=false
+
+static func prepare_registry():
+	if _registry_loaded:return
+	_registry_loaded=true
+	if not ClassDB.class_exists("SandboxWorld"):return
+	# Physics bridge validates and exposes the same embedded data on native/Web.
+	var provider=ClassDB.instantiate("SandboxWorld")
+	if not provider.has_method("substance_registry_json"):return
+	var raw=str(provider.substance_registry_json())
+	if raw.is_empty():return
+	var parsed=JSON.parse_string(raw)
+	if not parsed is Dictionary:return
+	var by_id:Dictionary={}
+	for record in parsed.get("substances",[]):
+		var name=str(record.get("name",""));_registry[name]=record;by_id[str(record.get("id",""))]=name
+	for link in parsed.get("interactions",[]):
+		for id in link.get("participants",[]):
+			if by_id.has(id):
+				var name=str(by_id[id])
+				if not _registry_links.has(name):_registry_links[name]=[]
+				_registry_links[name].append(link)
+
+static func registry_info(name:String)->Dictionary:
+	prepare_registry()
+	return _registry.get(name,{})
+
+static func registry_interactions(name:String)->Array:
+	prepare_registry()
+	return _registry_links.get(name,[])
+
+static func has_structure_entry(name:String)->bool:
+	info("")
+	return _entries.has(name)
+
 static func info(name:String)->Dictionary:
 	if _entries.is_empty():
 		var parsed=JSON.parse_string(FileAccess.get_file_as_string("res://molecules/catalog.json"))
 		if parsed is Dictionary:_entries=parsed.get("molecules",{})
-	return _entries.get(name,{})
+	var base:Dictionary=_entries.get(name,{})
+	var record=registry_info(name)
+	if record.is_empty():return base
+	var merged=base.duplicate()
+	for key in ["formula","molar_mass_g_mol"]:
+		if record.get(key)!=null and str(record[key])!="":merged[key]=record[key]
+	return merged
 static func texture(name:String)->Texture2D:
 	if _textures.has(name):return _textures[name]
 	var e=info(name)
-	if e.is_empty():return null
+	if e.is_empty() or str(e.get("image","")).is_empty():return null
 	var pic=load("res://molecules/"+str(e["image"])) as Texture2D
 	if pic!=null:_textures[name]=pic
 	return pic
@@ -28,4 +71,7 @@ static func card(parent:Control,name:String,caption:String="",width:float=120.,h
 
 static func names()->Array:
 	info("")
-	return _entries.keys()
+	var result=_entries.keys()
+	for name in _registry.keys():
+		if not result.has(name):result.append(name)
+	return result

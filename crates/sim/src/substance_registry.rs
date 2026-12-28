@@ -1,0 +1,336 @@
+//! Versioned, static educational evidence registry. Loading and indexing happen
+//! once. Coverage declarations do not execute reactions or imply inertness.
+//! No runtime network access; the inventory's legacy names remain save keys.
+use crate::sandbox::Phase;
+use nanoserde::DeJson;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+pub const REGISTRY_JSON: &str = include_str!("../data/substance_properties.json");
+
+#[derive(Clone, Debug, DeJson)]
+pub struct Property {
+    pub value: f64,
+    pub unit: String,
+    pub temperature_k: Option<f64>,
+    pub pressure_pa: Option<f64>,
+    pub temperature_min_k: Option<f64>,
+    pub temperature_max_k: Option<f64>,
+    pub pressure_min_pa: Option<f64>,
+    pub pressure_max_pa: Option<f64>,
+    pub source: String,
+    pub evidence: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Clone, Debug, DeJson)]
+pub struct Substance {
+    pub id: String,
+    pub name: String,
+    pub formula: Option<String>,
+    pub molar_mass_g_mol: Option<f64>,
+    pub phase: String,
+    pub source: String,
+    pub model_volume: Option<bool>,
+    pub properties: BTreeMap<String, Property>,
+}
+
+#[derive(Clone, Debug, DeJson)]
+pub struct Interaction {
+    pub id: String,
+    pub participants: Vec<String>,
+    pub kind: String,
+    pub status: String,
+    pub source: String,
+    pub notes: Option<String>,
+    pub phases: Option<BTreeMap<String, String>>,
+    pub temperature_min_k: Option<f64>,
+    pub temperature_max_k: Option<f64>,
+    pub pressure_min_pa: Option<f64>,
+    pub pressure_max_pa: Option<f64>,
+}
+
+#[derive(DeJson)]
+struct RegistryFile {
+    schema_version: u32,
+    substances: Vec<Substance>,
+    interactions: Vec<Interaction>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DomainStatus {
+    /// All explicitly declared bounds checked; this is not evidence that
+    /// unknown factors (other species, concentrations) are accounted for.
+    WithinDeclaredBounds,
+    Unspecified,
+    OutsideDeclaredBounds,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Candidate<'a> {
+    pub interaction: &'a Interaction,
+    pub domain: DomainStatus,
+}
+#[derive(Debug)]
+pub struct SubstanceRegistry {
+    pub schema_version: u32,
+    substances: Vec<Substance>,
+    interactions: Vec<Interaction>,
+    names: BTreeMap<String, usize>,
+    ids: BTreeMap<String, usize>,
+    by_participant: BTreeMap<usize, Vec<usize>>,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 100 && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn valid_phase(s: &str) -> bool {
+    matches!(s, "solid" | "liquid" | "gas" | "unknown")
+}
+fn phase_name(p: Phase) -> &'static str {
+    match p { Phase::Liquid => "liquid", Phase::Solid => "solid", Phase::Gas => "gas" }
+}
+fn positive(v: f64) -> bool { v.is_finite() && v > 0. }
+fn optional_positive(v: Option<f64>) -> bool { v.is_none_or(positive) }
+fn valid_bounds(lo: Option<f64>, hi: Option<f64>) -> bool {
+    optional_positive(lo) && optional_positive(hi) &&
+        !matches!((lo, hi), (Some(a), Some(b)) if a > b)
+}
+fn in_bounds(t: f64, lo: Option<f64>, hi: Option<f64>) -> bool {
+    lo.is_none_or(|x| t >= x) && hi.is_none_or(|x| t <= x)
+}
+fn units_ok(key: &str, unit: &str) -> bool {
+    match key {
+        "density_kg_m3" => matches!(unit, "kg/m3" | "kg/m^3"),
+        "heat_capacity_j_kg_k" => matches!(unit, "J/(kg K)" | "J/(kg*K)" | "J/kg/K"),
+        "vapor_pressure_pa" => unit == "Pa",
+        "water_solubility_g_l" => matches!(unit, "g/L" | "g/l"),
+        "melting_point_k" | "boiling_point_k" => unit == "K",
+        "henry_mol_kg_bar" => matches!(unit, "mol/(kg bar)" | "mol/(kg*bar)" | "mol/kg/bar"),
+        "diffusivity_m2_s" => matches!(unit, "m2/s" | "m^2/s"),
+        _ => false,
+    }
+}
+impl Property {
+    fn valid(&self, key: &str) -> bool {
+        self.value.is_finite() && (self.value > 0. || (key == "water_solubility_g_l" && self.value == 0.))
+            && units_ok(key, &self.unit) && !self.source.trim().is_empty()
+            && matches!(self.evidence.as_str(), "validated" | "approximate")
+            && optional_positive(self.temperature_k) && optional_positive(self.pressure_pa)
+            && valid_bounds(self.temperature_min_k, self.temperature_max_k)
+            && valid_bounds(self.pressure_min_pa, self.pressure_max_pa)
+            && self.temperature_k.is_none_or(|x| in_bounds(x, self.temperature_min_k, self.temperature_max_k))
+            && self.pressure_pa.is_none_or(|x| in_bounds(x, self.pressure_min_pa, self.pressure_max_pa))
+    }
+    /// A reference value alone does not establish a temperature/pressure range.
+    /// Exact-reference comparisons allow tiny floating-point roundoff.
+    pub fn applies_at(&self, temperature_k: f64, pressure_pa: f64) -> bool {
+        if !positive(temperature_k) || !positive(pressure_pa) { return false; }
+        let t_ok = if self.temperature_min_k.is_some() && self.temperature_max_k.is_some() {
+            in_bounds(temperature_k, self.temperature_min_k, self.temperature_max_k)
+        } else {
+            self.temperature_k.is_some_and(|t| (temperature_k-t).abs() <= 1e-6*t)
+                && in_bounds(temperature_k, self.temperature_min_k, self.temperature_max_k)
+        };
+        let p_ok = if self.pressure_min_pa.is_some() && self.pressure_max_pa.is_some() {
+            in_bounds(pressure_pa, self.pressure_min_pa, self.pressure_max_pa)
+        } else if let Some(p) = self.pressure_pa {
+            (pressure_pa-p).abs() <= 1e-6*p && in_bounds(pressure_pa, self.pressure_min_pa, self.pressure_max_pa)
+        } else {
+            // Pressure applicability was not stated; only metadata, not extrapolation.
+            false
+        };
+        t_ok && p_ok
+    }
+}
+impl Substance {
+    /// Explicit opt-in room-temperature pure condensed-phase reference volume,
+    /// not a partial molar volume or a solution equation of state. Legacy
+    /// solvents still use the established reduced volume model for compatibility.
+    pub fn reference_molar_volume_ml_mmol(&self, phase: Phase) -> Option<f64> {
+        if self.model_volume != Some(true) || phase == Phase::Gas || self.phase != phase_name(phase) {
+            return None;
+        }
+        let density = self.properties.get("density_kg_m3")?;
+        if !density.temperature_k.is_some_and(|t| (273.15..=323.15).contains(&t))
+            || density.pressure_pa.is_some_and(|p| !(50_000. ..=200_000.).contains(&p)) {
+            return None;
+        }
+        let result = self.molar_mass_g_mol? / density.value;
+        positive(result).then_some(result)
+    }
+}
+impl Interaction {
+    pub fn domain_at(&self, temperature_k: f64, pressure_pa: f64) -> DomainStatus {
+        if !positive(temperature_k) || !positive(pressure_pa)
+            || !in_bounds(temperature_k, self.temperature_min_k, self.temperature_max_k)
+            || !in_bounds(pressure_pa, self.pressure_min_pa, self.pressure_max_pa) {
+            DomainStatus::OutsideDeclaredBounds
+        } else if self.temperature_min_k.is_some() && self.temperature_max_k.is_some()
+            && self.pressure_min_pa.is_some() && self.pressure_max_pa.is_some() {
+            DomainStatus::WithinDeclaredBounds
+        } else {
+            DomainStatus::Unspecified
+        }
+    }
+}
+
+impl SubstanceRegistry {
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        if json.len() > 5_000_000 { return Err("registry too large".into()); }
+        let parsed = RegistryFile::deserialize_json(json).map_err(|e| format!("invalid registry JSON: {e:?}"))?;
+        if parsed.schema_version != 1 { return Err("unsupported registry schema".into()); }
+        if parsed.substances.len() > 50_000 || parsed.interactions.len() > 100_000 {
+            return Err("registry entry count outside bounds".into());
+        }
+        let mut names = BTreeMap::new();
+        let mut ids = BTreeMap::new();
+        for (i, s) in parsed.substances.iter().enumerate() {
+            if !valid_id(&s.id) || s.name.trim() != s.name || s.name.is_empty() || s.name.len() > 100
+                || !valid_phase(&s.phase) || !optional_positive(s.molar_mass_g_mol)
+                || ((s.formula.as_ref().is_some_and(|f| !f.trim().is_empty()) || s.molar_mass_g_mol.is_some() || s.phase != "unknown")
+                    && s.source.trim().is_empty()) {
+                return Err(format!("invalid substance: {}", s.id));
+            }
+            if ids.insert(s.id.clone(), i).is_some() || names.insert(s.name.clone(), i).is_some() {
+                return Err(format!("duplicate substance id/name: {}", s.id));
+            }
+            for (key, p) in &s.properties {
+                if !p.valid(key) { return Err(format!("invalid property {} for {}", key, s.id)); }
+            }
+            if s.model_volume == Some(true) && ![Phase::Liquid, Phase::Solid]
+                    .iter().any(|&p| s.reference_molar_volume_ml_mmol(p).is_some()) {
+                return Err(format!("opt-in reference molar volume lacks applicable data: {}", s.id));
+            }
+        }
+        let mut interaction_ids = BTreeSet::new();
+        let mut by_participant: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (i, link) in parsed.interactions.iter().enumerate() {
+            if !valid_id(&link.id) || !interaction_ids.insert(link.id.clone())
+                || link.participants.is_empty() || link.participants.len() > 16
+                || !matches!(link.kind.as_str(), "miscibility" | "solubility" | "inert_gas" | "equilibrium" | "other")
+                || !matches!(link.status.as_str(), "validated" | "approximate" | "not_modeled" | "unknown")
+                || (link.status != "unknown" && link.source.trim().is_empty())
+                || !valid_bounds(link.temperature_min_k, link.temperature_max_k)
+                || !valid_bounds(link.pressure_min_pa, link.pressure_max_pa) {
+                return Err(format!("invalid or duplicate interaction: {}", link.id));
+            }
+            let mut seen = BTreeSet::new();
+            for id in &link.participants {
+                let Some(&j) = ids.get(id) else { return Err(format!("unknown participant {id}")); };
+                if !seen.insert(j) { return Err(format!("duplicate participant {id}")); }
+                by_participant.entry(j).or_default().push(i);
+            }
+            if let Some(phases) = &link.phases {
+                if phases.iter().any(|(id, p)| !link.participants.contains(id) || !valid_phase(p) || p == "unknown") {
+                    return Err(format!("invalid interaction phase: {}", link.id));
+                }
+            }
+        }
+        Ok(Self {
+            schema_version: parsed.schema_version,
+            substances: parsed.substances,
+            interactions: parsed.interactions,
+            names, ids, by_participant,
+        })
+    }
+
+    pub fn substances(&self) -> &[Substance] { &self.substances }
+    pub fn interactions(&self) -> &[Interaction] { &self.interactions }
+    pub fn by_name(&self, name: &str) -> Option<&Substance> {
+        self.names.get(name).map(|&i| &self.substances[i])
+    }
+    pub fn by_id(&self, id: &str) -> Option<&Substance> {
+        self.ids.get(id).map(|&i| &self.substances[i])
+    }
+    pub fn property(&self, name: &str, key: &str) -> Option<&Property> {
+        self.by_name(name)?.properties.get(key)
+    }
+    /// O(present + incident links), aside from ordered-set lookups and bounded
+    /// participant counts. Only links whose *all* species are present are
+    /// returned. Missing links mean unknown coverage, never proof of inertness.
+    pub fn candidates<'a>(&'a self, names: &[&str]) -> Vec<&'a Interaction> {
+        let present: BTreeSet<_> = names.iter().filter_map(|name| self.names.get(*name).copied()).collect();
+        let incident: BTreeSet<_> = present.iter().filter_map(|i| self.by_participant.get(i))
+            .flat_map(|indices| indices.iter().copied()).collect();
+        incident.into_iter().map(|i| &self.interactions[i]).filter(|link| {
+            link.participants.iter().all(|id| self.ids.get(id).is_some_and(|i| present.contains(i)))
+        }).collect()
+    }
+    /// Coverage query for present species/phase and declared conditions. Unknown
+    /// domains remain visible. Explicitly incompatible phase/domain entries are
+    /// omitted; callers can still use candidates() to show coverage gaps.
+    pub fn applicable_candidates<'a>(&'a self, present: &[(&str, Phase)], temperature_k: f64, pressure_pa: f64) -> Vec<Candidate<'a>> {
+        let names: Vec<_> = present.iter().map(|(name, _)| *name).collect();
+        self.candidates(&names).into_iter().filter_map(|link| {
+            if let Some(required) = &link.phases {
+                if !required.iter().all(|(id, p)| self.by_id(id).is_some_and(|s| {
+                    present.iter().any(|(name, phase)| *name == s.name && phase_name(*phase) == p)
+                })) { return None; }
+            }
+            let domain = link.domain_at(temperature_k, pressure_pa);
+            (domain != DomainStatus::OutsideDeclaredBounds).then_some(Candidate { interaction: link, domain })
+        }).collect()
+    }
+    pub fn reference_molar_volume(&self, name: &str, phase: Phase) -> Option<f64> {
+        self.by_name(name)?.reference_molar_volume_ml_mmol(phase)
+    }
+}
+/// Parse once; invalid bundled data is never applied to a simulation. The
+/// detailed parser error remains available to tests via from_json().
+pub fn registry() -> Result<&'static SubstanceRegistry, &'static str> {
+    static REGISTRY: OnceLock<Result<SubstanceRegistry, String>> = OnceLock::new();
+    REGISTRY.get_or_init(|| SubstanceRegistry::from_json(REGISTRY_JSON)).as_ref().map_err(|_| "invalid bundled substance registry")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SAMPLE: &str = r#"{"schema_version":1,
+    "substances":[
+      {"id":"water","name":"Water","formula":"H2O","molar_mass_g_mol":18.01528,"phase":"liquid","source":"existing reference","properties":{}},
+      {"id":"sample","name":"Reference solid","formula":null,"molar_mass_g_mol":100,"phase":"solid","source":"synthetic unit test only","model_volume":true,"properties":{"density_kg_m3":{"value":1000,"unit":"kg/m3","temperature_k":298.15,"pressure_pa":101325,"source":"synthetic unit test only","evidence":"approximate"}}},
+      {"id":"tracer","name":"Tracer","formula":null,"molar_mass_g_mol":null,"phase":"unknown","source":"","properties":{}}
+    ],
+    "interactions":[
+      {"id":"test-contact","participants":["water","sample"],"kind":"solubility","status":"not_modeled","source":"synthetic unit test only","phases":{"sample":"solid"},"temperature_min_k":290,"temperature_max_k":310,"pressure_min_pa":90000,"pressure_max_pa":110000},
+      {"id":"test-other","participants":["water","tracer"],"kind":"other","status":"unknown","source":""}
+    ]}"#;
+
+    #[test] fn bundled_registry_parses() { assert!(registry().is_ok()); }
+    #[test] fn typed_properties_and_phase_volume() {
+        let r = SubstanceRegistry::from_json(SAMPLE).unwrap();
+        assert_eq!(r.by_name("Reference solid").unwrap().id, "sample");
+        assert!(r.by_name("missing").is_none());
+        assert_eq!(r.reference_molar_volume("Reference solid", Phase::Solid), Some(0.1));
+        assert_eq!(r.reference_molar_volume("Reference solid", Phase::Liquid), None);
+        let d = r.property("Reference solid", "density_kg_m3").unwrap();
+        assert!(d.applies_at(298.15,101325.));
+        assert!(!d.applies_at(305.,101325.));
+        assert!(r.property("Water","density_kg_m3").is_none());
+    }
+    #[test] fn sparse_candidates_require_all_species_and_domains() {
+        let r = SubstanceRegistry::from_json(SAMPLE).unwrap();
+        assert!(r.candidates(&["Water"]).is_empty());
+        assert_eq!(r.candidates(&["Water","Reference solid","not registered","Water"]).len(),1);
+        assert!(r.applicable_candidates(&[("Water",Phase::Liquid),("Reference solid",Phase::Liquid)],298.15,101325.).is_empty());
+        assert!(r.applicable_candidates(&[("Water",Phase::Liquid),("Reference solid",Phase::Solid)],350.,101325.).is_empty());
+        let a = r.applicable_candidates(&[("Water",Phase::Liquid),("Reference solid",Phase::Solid),("Tracer",Phase::Liquid)],298.15,101325.);
+        assert_eq!(a.len(),2);
+        assert_eq!(a[0].domain,DomainStatus::WithinDeclaredBounds);
+        assert_eq!(a[0].interaction.status,"not_modeled");
+        assert_eq!(a[1].domain,DomainStatus::Unspecified);
+    }
+    #[test] fn invalid_schema_duplicate_ids_and_units_rejected() {
+        for bad in [
+            SAMPLE.replace("\"schema_version\":1","\"schema_version\":2"),
+            SAMPLE.replace("\"id\":\"sample\"","\"id\":\"water\""),
+            SAMPLE.replace("\"name\":\"Reference solid\"","\"name\":\"Water\""),
+            SAMPLE.replace("\"unit\":\"kg/m3\"","\"unit\":\"g/mL\""),
+            SAMPLE.replace("\"value\":1000","\"value\":-1"),
+            SAMPLE.replace("\"participants\":[\"water\",\"sample\"]","\"participants\":[\"water\",\"missing\"]"),
+            SAMPLE.replace("\"participants\":[\"water\",\"sample\"]","\"participants\":[\"water\",\"water\"]"),
+            SAMPLE.replace("\"temperature_max_k\":310","\"temperature_max_k\":270"),
+        ] { assert!(SubstanceRegistry::from_json(&bad).is_err()); }
+    }
+}

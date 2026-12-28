@@ -44,8 +44,8 @@ pub fn liquid_volume(s:&str)->Option<f64>{Some(match s{
  "Acetone"=>0.0735,"Glycerol"=>0.0730,"Silicone oil"=>0.100,
  "Benzene"=>0.089,"Toluene"=>0.106,"Benzaldehyde"=>0.102,"THF"=>0.0812,"Diethyl ether"=>0.104,
  "Ethyl acetoacetate"=>0.127,"Bromobenzene"=>0.105,"Bromoethane"=>0.075,"Allyl bromide"=>0.087,
- "Acetaldehyde"=>0.056,_=>return None})}
-fn solid_volume(s:&str)->Option<f64>{Some(match s{"Sodium chloride"=>0.05844277/2.165,"Sodium hydroxide"=>0.040/2.1,"Iron"=>0.055845/7.85,"Magnesium"=>0.024305/1.74,"Iodine"=>0.25381/4.93,_=>return None})}
+ "Acetaldehyde"=>0.056,_=>return crate::substance_registry::registry().ok()?.reference_molar_volume(s,Phase::Liquid)})}
+fn solid_volume(s:&str)->Option<f64>{Some(match s{"Sodium chloride"=>0.05844277/2.165,"Sodium hydroxide"=>0.040/2.1,"Iron"=>0.055845/7.85,"Magnesium"=>0.024305/1.74,"Iodine"=>0.25381/4.93,_=>return crate::substance_registry::registry().ok()?.reference_molar_volume(s,Phase::Solid)})}
 
 /// Coarse conservative diagnostic field in the occupied liquid. The same
 /// finite-volume scalar stencil is used by the spatial gas/diffusion demos.
