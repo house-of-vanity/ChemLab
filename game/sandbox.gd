@@ -19,6 +19,7 @@ const COMPOSITION=preload("res://lab_composition.gd")
 const SURFACE=preload("res://lab_surface_temperature.gd")
 const SOLID_STORYBOARD=preload("res://lab_solid_storyboard.gd")
 const JET_FOIL=preload("res://lab_jet_foil.gd")
+const LAYER_RAIL=preload("res://lab_layer_rail.gd")
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser"]
 const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases","Surface Temperature"]
@@ -250,6 +251,7 @@ func _ready():
 	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
 	elif "--sandbox-flow-inspector-smoke" in args:flow_inspector_smoke.call_deferred()
 	elif "--sandbox-layer-smoke" in args:layer_smoke.call_deferred()
+	elif "--sandbox-layer-scrub-smoke" in args:layer_scrub_smoke.call_deferred()
 	elif "--sandbox-card-actions-smoke" in args:card_actions_smoke.call_deferred()
 	elif "--sandbox-workspace-smoke" in args:workspace_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
@@ -1103,16 +1105,17 @@ func build_layer_rail(_canvas:Control):
 	preset_select.get_popup().add_theme_font_size_override("font_size",14)
 	preset_select.get_popup().add_theme_stylebox_override("panel",LabShell.panel_style(4.))
 	preset_select.get_popup().add_theme_stylebox_override("hover",LabShell.tab_style(Color("214758"),Color("80c5df")))
-	layer_rail=PanelContainer.new();hud.add_child(layer_rail)
-	var style=LabShell.panel_style(3.);style.bg_color=Color(.035,.06,.095,.69);style.border_color=Color(.40,.56,.64,.65);style.set_corner_radius_all(8);layer_rail.add_theme_stylebox_override("panel",style)
+	layer_rail=LAYER_RAIL.new();hud.add_child(layer_rail)
+	var style=LabShell.panel_style(3.);style.bg_color=Color(.035,.06,.095,.46);style.border_color=Color(.40,.56,.64,.48);style.set_corner_radius_all(8);layer_rail.add_theme_stylebox_override("panel",style)
 	layer_grid=GridContainer.new();layer_grid.columns=1;layer_grid.add_theme_constant_override("h_separation",2);layer_grid.add_theme_constant_override("v_separation",2);layer_rail.add_child(layer_grid)
 	var group=ButtonGroup.new();layer_rows.resize(LAYERS.size())
 	for i in [0,1,2,3,7,4,5,6]:
-		var b=button(layer_grid,LAYERS[i],choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.toggle_mode=true;b.button_group=group;b.focus_mode=Control.FOCUS_NONE;b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",12);b.tooltip_text=LAYERS[i];b.clip_text=true
+		var b=button(layer_grid,"",choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.toggle_mode=true;b.button_group=group;b.focus_mode=Control.FOCUS_NONE;b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",12);b.tooltip_text=LAYERS[i];b.clip_text=true;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		b.add_theme_stylebox_override("normal",LabShell.tab_style(Color(.08,.14,.18,.62),Color(.32,.43,.50,.5)))
 		b.add_theme_stylebox_override("hover",LabShell.tab_style(Color(.12,.25,.32,.88),Color("80c5df")))
 		b.add_theme_stylebox_override("pressed",LabShell.tab_style(Color(.15,.43,.53,.92),Color("80c5df")))
 		layer_rows[i]=b
+	layer_rail.configure(layer_rows,LAYERS,choose_layer)
 	get_viewport().size_changed.connect(position_mode_rail);toolbar_panel.item_rect_changed.connect(position_mode_rail)
 	position_mode_rail.call_deferred()
 func position_mode_rail():
@@ -1126,11 +1129,11 @@ func position_mode_rail():
 	preset_select.get_popup().max_size=Vector2i(320,roundi(maxf(120.,dims.y-72.)))
 	var top=maxf(108. if compact else 60.,toolbar_panel.get_global_rect().end.y+6.);var bottom=dims.y-108. if compact else dims.y-150.
 	if compact and dims.x<650. and mobile_drawer>=0:bottom=minf(bottom,dims.y*.52-5.)
-	var columns=2 if compact and bottom-top<8.*38. else 1
+	var hit=38. if compact else 40.;var item_width=hit
+	var columns=2 if bottom-top<8.*(hit+2.)+6. else 1
 	layer_grid.columns=columns
-	var hit=38. if compact else 36.;var item_width=hit if compact else 116.
 	for i in layer_rows.size():
-		var b=layer_rows[i];b.text="" if compact else LAYER_SHORT[i];b.alignment=HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT;b.custom_minimum_size=Vector2(item_width,hit)
+		var b=layer_rows[i];b.text="";b.alignment=HORIZONTAL_ALIGNMENT_CENTER;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.custom_minimum_size=Vector2(item_width,hit)
 	var rail_width=item_width*columns+2.*(columns-1)+6.;var rail_height=ceilf(float(layer_rows.size())/float(columns))*(hit+2.)+4.
 	var right=dims.x-12. if not compact else toolbar_panel.get_global_rect().end.x-5.
 	if dims.x>=650. and mobile_drawer==2:right=right_panel.get_global_rect().position.x-8.
@@ -1138,7 +1141,7 @@ func position_mode_rail():
 func inspector_exclusion_rect()->Rect2:
 	return layer_rail.get_global_rect() if is_instance_valid(layer_rail) and layer_rail.visible else Rect2()
 func choose_layer(i:int):
-	set_layer(i);print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
+	set_layer(i);layer_rail.flash(i);print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
 	for j in layer_rows.size():layer_rows[j].set_pressed_no_signal(j==view_layer)
@@ -2994,4 +2997,34 @@ func workspace_smoke():
 	load_preset(1);LabShell.compact_layout=true;apply_compact(true);await get_tree().process_frame
 	ok=ok and drawer_buttons[2].visible and mobile_dock.visible and not workbench_toggle.visible and not left_panel.visible and not right_panel.visible
 	print("SANDBOX_WORKSPACE ",ok)
+	get_tree().quit(0 if ok else 2)
+
+func layer_scrub_smoke():
+	set_process(false);LabShell.set_process(false);await get_tree().process_frame
+	var initial=view_layer;var rail=layer_rail
+	var a=layer_rows[1].get_global_rect().get_center();var b=layer_rows[5].get_global_rect().get_center()
+	var ok=not world_area(a) and not world_area(b) and layer_rows[1].text.is_empty() and layer_rows[5].text.is_empty()
+	rail.hover_at(a);rail._process(.12);ok=ok and view_layer==initial and rail.shown_candidate==1 and rail.reveal[1]>.8 and rail.reveal[0]>rail.reveal[4]
+	rail.hover_at(Vector2.ZERO);rail._process(.3);ok=ok and view_layer==initial
+	ok=ok and rail.begin_scrub(11,a) and rail.candidate==1
+	ok=ok and rail.drag_scrub(11,b) and rail.candidate==5 and view_layer==initial
+	rail._process(.12);ok=ok and rail.shown_candidate==5 and rail.reveal[5]>.8
+	ok=ok and rail.end_scrub(11,b) and view_layer==5 and rail.selection_count==1 and rail.touch_index==-1
+	var selected=view_layer
+	ok=ok and rail.begin_scrub(12,a) and rail.end_scrub(12,a,true) and view_layer==selected and rail.selection_count==1
+	ok=ok and rail.begin_scrub(13,a) and rail.end_scrub(13,a) and view_layer==1 and rail.selection_count==2
+	rail._process(.2);rail._process(.2);ok=ok and rail.reveal[1]==0. and not rail.clips[1].visible
+	var touch=InputEventScreenTouch.new();touch.index=14;touch.position=a;touch.pressed=true;rail._input(touch);_input(touch)
+	var drag=InputEventScreenDrag.new();drag.index=14;drag.position=b;rail._input(drag);_input(drag)
+	ok=ok and rail.candidate==5 and gestures.touches.is_empty() and view_layer==1
+	touch.pressed=false;touch.position=b;rail._input(touch);_input(touch)
+	ok=ok and view_layer==5 and rail.selection_count==3 and gestures.touches.is_empty()
+	var emulated=InputEventMouseButton.new();emulated.device=InputEvent.DEVICE_ID_EMULATION;emulated.button_index=MOUSE_BUTTON_LEFT;emulated.position=a;emulated.pressed=true;rail._input(emulated)
+	ok=ok and rail.selection_count==3 and gestures.touches.is_empty()
+	ok=ok and rail.begin_scrub(15,a);rail.cancel_scrub();ok=ok and rail.touch_index==-1 and rail.selection_count==3 and view_layer==5
+	layer_grid.columns=2;await get_tree().process_frame
+	for i in LAYERS.size():
+		var point=layer_rows[i].get_global_rect().get_center()
+		ok=ok and rail.nearest(point)==i and layer_rows[i].get_global_rect().size.x>=36.
+	print("LAYER_SCRUB_SMOKE ",ok," selections=",rail.selection_count," modes=",layer_rows.size())
 	get_tree().quit(0 if ok else 2)
