@@ -3053,7 +3053,7 @@ func reset_view():
 	camera.keep_aspect=Camera3D.KEEP_HEIGHT
 	if nodes.size()>=6:
 		pivot=Vector3(0.,.6,0.);pitch=.74;zoom=21.5
-		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=27.4;pivot.x=1.3
+		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=27.4;pivot.x=1.3 if active_preset!=PRESETS.CONNECTED else -.4
 		elif LabShell.compact_layout:zoom=24.
 	elif is_instance_valid(jet_foil):
 		pivot=Vector3(-.5,1.27,.85);zoom=18.0 if LabShell.compact_layout else 15.8
