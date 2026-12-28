@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.0-rc5
+
+- Clearer motion ribbons with compact direction markers, short fades through connector ends, and spreading ambient gas plumes. Passive equipment and pipe labels are disabled by default except pH; full live measurements remain in the inspector.
+- Closer touch zoom, sideways stopper parking behind the opening, and illuminated red hotplate heat buttons.
+- Live note digits briefly flash green or red when displayed values rise or fall; column note moved forward. Mode selector reveals every option, with distinct amber selection feedback.
+- Small, lightweight interactive spring-bench figurine among the reagent bottles.
+
 ## v0.1.0-rc4
 
 - Source-traceable substance registry and explicit model coverage, with six additional classroom substances and conservative mixture models.

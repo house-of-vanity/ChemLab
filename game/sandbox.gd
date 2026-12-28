@@ -4158,7 +4158,7 @@ func layer_scrub_smoke():
 	var initial=view_layer;var rail=layer_rail
 	var a=layer_rows[1].get_global_rect().get_center();var b=layer_rows[5].get_global_rect().get_center()
 	var ok=not world_area(a) and not world_area(b) and layer_rows[1].text.is_empty() and layer_rows[5].text.is_empty()
-	rail.hover_at(a);rail._process(.12);ok=ok and view_layer==initial and rail.shown_candidate==1 and rail.reveal[1]>.8 and rail.reveal[0]>rail.reveal[4]
+	rail.hover_at(a);rail._process(.12);ok=ok and view_layer==initial and rail.shown_candidate==1 and rail.reveal[1]>.8 and rail.reveal[0]>.8 and rail.reveal[4]>.8 and rail.panels[1].get_child(0).get_theme_color("font_color")==Color("ffd065")
 	rail.hover_at(Vector2.ZERO);rail._process(.3);ok=ok and view_layer==initial
 	ok=ok and rail.begin_scrub(11,a) and rail.candidate==1
 	ok=ok and rail.drag_scrub(11,b) and rail.candidate==5 and view_layer==initial
