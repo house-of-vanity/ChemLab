@@ -71,3 +71,16 @@ static func write_save(id:String,name:String,scene:Dictionary,existing:bool)->St
 	if result!=OK:return "Unable to write the experiment"
 	if DirAccess.rename_absolute(temp,path)!=OK:return "Unable to replace the experiment file"
 	return ""
+
+## Imported IDs are never accepted from an external code. A case-insensitive
+## suffix produces a fresh local copy while keeping the original name readable.
+static func unique_import_name(name:String)->String:
+	var used:Dictionary={}
+	for item in list_saves():used[str(item["name"]).to_lower()]=true
+	var base=name.strip_edges().left(64)
+	if not used.has(base.to_lower()):return base
+	for i in range(2,MAX_SAVES+2):
+		var suffix=" (%d)"%i
+		var candidate=base.left(64-suffix.length())+suffix
+		if not used.has(candidate.to_lower()):return candidate
+	return ""

@@ -2,6 +2,7 @@ extends RefCounted
 ## Common save/create/rename flow shared by desktop and Web. Owns only the
 ## selector and small save control; graph and rendering belong to Sandbox.
 const STORE=preload("res://lab_scenario_store.gd")
+const SHARE=preload("res://lab_scenario_share.gd")
 const ICON=preload("res://sandbox_icons.gd")
 var lab:Node
 var selector:OptionButton
@@ -19,6 +20,13 @@ var dirty=false
 var last_check=0.
 var operation=""
 var external_button=false
+var share_dialog:AcceptDialog
+var share_source:OptionButton
+var share_field:LineEdit
+var share_hint:Label
+var share_clipboard:Button
+var share_sources:Array=[]
+var importing=false
 
 func setup(owner:Node,select:OptionButton):
 	lab=owner;selector=select
@@ -38,6 +46,7 @@ func setup(owner:Node,select:OptionButton):
 	switch_dialog.custom_action.connect(func(action):
 		if action=="save":switch_dialog.hide();save())
 	switch_dialog.canceled.connect(func():pending=Callable();rebuild())
+	build_share_dialog()
 	rebuild()
 	position_button()
 func if_valid(cb:Callable):
@@ -73,6 +82,8 @@ func choose(index:int):
 		"new":request_switch(func():ask_name("new","New experiment"))
 		"copy":ask_name("copy",active_name+" copy" if not active_name.is_empty() else str(lab.presets[lab.active_preset]["name"])+" copy")
 		"rename":ask_name("rename",active_name)
+		"share":show_share(false)
+		"import":show_share(true)
 		"preset":request_switch(func():lab.load_preset(int(entry["index"])))
 		"saved":
 			if str(entry["id"])!=active_id:request_switch(func():open_saved(str(entry["id"])))
@@ -137,3 +148,101 @@ func tick(delta:float):
 func reset():
 	if active_id.is_empty():lab.load_preset(lab.active_preset)
 	else:open_saved(active_id)
+
+func build_share_dialog():
+	share_dialog=AcceptDialog.new();share_dialog.title="Share experiment";share_dialog.dialog_hide_on_ok=false;lab.add_child(share_dialog)
+	var content=VBoxContainer.new();content.custom_minimum_size.x=270.;content.add_theme_constant_override("separation",6);share_dialog.add_child(content)
+	share_source=OptionButton.new();share_source.clip_text=true;share_source.custom_minimum_size.y=36;content.add_child(share_source);share_source.item_selected.connect(refresh_share_code)
+	share_field=LineEdit.new();share_field.placeholder_text="CL1: experiment code";share_field.max_length=SHARE.MAX_CODE_CHARS+1;share_field.custom_minimum_size.y=38;share_field.context_menu_enabled=true;share_field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_URL;content.add_child(share_field)
+	share_clipboard=Button.new();share_clipboard.custom_minimum_size.y=38;content.add_child(share_clipboard);share_clipboard.pressed.connect(share_clipboard_pressed)
+	share_hint=Label.new();share_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;share_hint.custom_minimum_size.x=270;share_hint.custom_minimum_size.y=52;content.add_child(share_hint)
+	share_dialog.confirmed.connect(share_confirm)
+	share_field.text_submitted.connect(func(_value):
+		if importing:share_confirm())
+
+func current_name()->String:
+	if not active_name.is_empty():return active_name
+	return str(lab.presets[lab.active_preset]["name"])
+func show_share(as_import:bool):
+	importing=as_import
+	share_dialog.title="Import experiment" if importing else "Share experiment"
+	share_dialog.ok_button_text="Import as copy" if importing else "Close"
+	share_source.visible=not importing
+	share_field.text=""
+	share_clipboard.disabled=false
+	share_clipboard.text="Paste code" if importing else "Copy code"
+	share_field.editable=true
+	share_source.clear();share_sources.clear()
+	if importing:
+		share_hint.text="Paste a code to save a new local copy. Existing experiments are never replaced."
+	else:
+		share_source.add_item("Current: "+current_name());share_sources.append("")
+		for item in STORE.list_saves():
+			share_source.add_item(str(item["name"]));share_sources.append(str(item["id"]))
+		share_source.select(0);refresh_share_code(0)
+	share_dialog.reset_size();share_dialog.popup_centered()
+
+func share_result_for(source_id:String)->Dictionary:
+	var name:String;var scene:Dictionary
+	if source_id.is_empty():
+		if not lab.flow_jobs.is_empty():return {"error":"Wait for the current transfer before sharing"}
+		name=current_name();scene=lab.capture_experiment_scene()
+	else:
+		var result=STORE.read_save(source_id)
+		if result.has("error"):return result
+		name=str(result["data"]["name"]);scene=result["data"]["scene"]
+	var error:String=lab.validate_experiment_scene(scene)
+	if not error.is_empty():return {"error":error}
+	return SHARE.encode(name,scene)
+
+func refresh_share_code(index:int):
+	if importing or index<0 or index>=share_sources.size():return
+	var result=share_result_for(str(share_sources[index]))
+	share_field.text=str(result.get("code",""));share_clipboard.disabled=not result.has("code")
+	share_hint.text=str(result.get("error","Code includes the saved snapshot and layout. If copying is blocked, select the code and use your device's Copy command."))
+
+func share_clipboard_pressed():
+	if importing:
+		# Browser clipboard access is gesture/permission dependent. Keep manual
+		# paste into the editable field available even when permission is denied.
+		var pasted=DisplayServer.clipboard_get()
+		if not pasted.is_empty():share_field.text=pasted.left(SHARE.MAX_CODE_CHARS+1)
+		share_field.grab_focus();share_field.select_all()
+		share_hint.text="If the code was not pasted, use your device's Paste command in the field."
+	else:
+		if share_field.text.is_empty():return
+		DisplayServer.clipboard_set(share_field.text)
+		share_field.grab_focus();share_field.select_all()
+		share_hint.text="Copy requested. If your browser blocked clipboard access, use Copy on the selected text."
+
+func validate_share_code(code:String)->Dictionary:
+	var result=SHARE.decode(code)
+	if result.has("error"):return result
+	var error:String=lab.validate_experiment_scene(result["data"]["scene"])
+	if not error.is_empty():return {"error":error}
+	return result
+
+func share_confirm():
+	if not importing:share_dialog.hide();return
+	var result=validate_share_code(share_field.text)
+	if result.has("error"):
+		share_hint.text=str(result["error"]);return
+	var data:Dictionary=result["data"]
+	share_dialog.hide()
+	request_switch(func():
+		var error=import_share_copy(data)
+		if not error.is_empty():lab.message(error))
+
+# Validate again at the actual transaction (after the optional Save first
+# dialog). The imported name is never used as a path or an existing ID.
+func import_share_copy(data:Dictionary)->String:
+	if not data.get("scene") is Dictionary or not data.get("name") is String or not STORE.valid_name(data["name"]):return "Invalid experiment metadata"
+	var error:String=lab.validate_experiment_scene(data["scene"])
+	if not error.is_empty():return error
+	var name=STORE.unique_import_name(data["name"])
+	if name.is_empty():return "Local experiment limit reached"
+	var id=STORE.new_id()
+	error=STORE.write_save(id,name,data["scene"],false)
+	if not error.is_empty():return error
+	open_saved(id)
+	return ""

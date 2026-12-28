@@ -2264,43 +2264,56 @@ func experiment_note_valid(n:Variant)->bool:
 		3:return experiment_integer(a.get("mode",0),0,2)
 		8:return a.get("enabled",true) is bool and experiment_number(a.get("temperature",110.),0.,200.)
 	return false
-func restore_experiment_scene(scene:Dictionary)->String:
-	if not scene.get("graph") is Dictionary or not scene.get("poses") is Array or not scene.get("notes") is Array or not scene.get("jet") is Dictionary or not scene.get("story") is bool or not experiment_integer(scene.get("layer"),0,LAYERS.size()-1):return "Invalid experiment layout"
+func prepare_experiment_scene(scene:Dictionary)->Dictionary:
+	if not scene.get("graph") is Dictionary or not scene.get("poses") is Array or not scene.get("notes") is Array or not scene.get("jet") is Dictionary or not scene.get("story") is bool or not experiment_integer(scene.get("layer"),0,LAYERS.size()-1):return {"error":"Invalid experiment layout"}
 	var poses:Array=scene["poses"];var saved_notes:Array=scene["notes"];var jet:Dictionary=scene["jet"]
-	if poses.size()>12 or saved_notes.size()>64:return "Experiment is too large"
+	if poses.size()>12 or saved_notes.size()>64:return {"error":"Experiment is too large"}
 	var pose_by_id:Dictionary={}
 	for p in poses:
-		if not p is Dictionary or not experiment_integer(p.get("id"),0,1000000) or not experiment_vector(p.get("pos"),10.) or not experiment_vector(p.get("rot"),10000.):return "Invalid vessel transform"
-		if p.has("heat_setpoint") and not experiment_number(p["heat_setpoint"],0.,200.):return "Invalid heater setpoint"
-		if p.has("stir_setting") and not experiment_number(p["stir_setting"],.05,1.):return "Invalid stir setting"
+		if not p is Dictionary or not experiment_integer(p.get("id"),0,1000000) or not experiment_vector(p.get("pos"),10.) or not experiment_vector(p.get("rot"),10000.):return {"error":"Invalid vessel transform"}
+		if p.has("heat_setpoint") and not experiment_number(p["heat_setpoint"],0.,200.):return {"error":"Invalid heater setpoint"}
+		if p.has("stir_setting") and not experiment_number(p["stir_setting"],.05,1.):return {"error":"Invalid stir setting"}
 		var id=int(p["id"])
-		if pose_by_id.has(id):return "Repeated vessel transform"
+		if pose_by_id.has(id):return {"error":"Repeated vessel transform"}
 		pose_by_id[id]=p
 	for n in saved_notes:
-		if not experiment_note_valid(n):return "Invalid saved note"
+		if not experiment_note_valid(n):return {"error":"Invalid saved note"}
 	var jet_id=-1
 	if not jet.is_empty():
-		if not experiment_integer(jet.get("id"),0,1000000) or not experiment_vector(jet.get("plate"),10.) or not jet.get("on") is bool or not experiment_number(jet.get("power"),0.,1.) or jet.get("direction") not in [-1.,1.]:return "Invalid air-jet apparatus"
-		if jet.has("station") and not experiment_vector(jet["station"],10.):return "Invalid warm-air station"
+		if not experiment_integer(jet.get("id"),0,1000000) or not experiment_vector(jet.get("plate"),10.) or not jet.get("on") is bool or not experiment_number(jet.get("power"),0.,1.) or jet.get("direction") not in [-1.,1.]:return {"error":"Invalid air-jet apparatus"}
+		if jet.has("station") and not experiment_vector(jet["station"],10.):return {"error":"Invalid warm-air station"}
 		jet_id=int(jet["id"])
 	var candidate=ClassDB.instantiate("SandboxWorld")
 	var error:String=candidate.restore_scenario(scene["graph"],jet_id)
-	if not error.is_empty():return error
+	if not error.is_empty():return {"error":error}
 	var saved_rows:Array=candidate.snapshots()
-	if pose_by_id.size()!=saved_rows.size():return "Vessel layout does not match the inventory"
+	if pose_by_id.size()!=saved_rows.size():return {"error":"Vessel layout does not match the inventory"}
 	for d in saved_rows:
-		if not pose_by_id.has(int(d["id"])):return "Missing vessel transform"
+		if not pose_by_id.has(int(d["id"])):return {"error":"Missing vessel transform"}
 	# Validate optional pins before replacing the live graph. Older scenes omit them.
 	var pins:Variant=scene.get("view_pins",{"vessels":{},"links":{}})
-	if not pins is Dictionary or not pins.get("vessels") is Dictionary or not pins.get("links") is Dictionary:return "Invalid view pins"
+	if not pins is Dictionary or not pins.get("vessels") is Dictionary or not pins.get("links") is Dictionary:return {"error":"Invalid view pins"}
 	var valid_links:Dictionary={}
 	var candidate_links:PackedFloat32Array=candidate.links()
 	for i in range(0,candidate_links.size(),5):
 		valid_links["%d:%d-%d:%d"%[int(candidate_links[i]),int(candidate_links[i+1]),int(candidate_links[i+2]),int(candidate_links[i+3])]]=true
 	for key in pins["vessels"]:
-		if not key is String or not key.is_valid_int() or str(int(key))!=key or not pose_by_id.has(int(key)) or not experiment_integer(pins["vessels"][key],0,LAYERS.size()-1):return "Invalid vessel view pin"
+		if not key is String or not key.is_valid_int() or str(int(key))!=key or not pose_by_id.has(int(key)) or not experiment_integer(pins["vessels"][key],0,LAYERS.size()-1):return {"error":"Invalid vessel view pin"}
 	for key in pins["links"]:
-		if not key is String or not valid_links.has(key) or not experiment_integer(pins["links"][key],0,LAYERS.size()-1):return "Invalid hose view pin"
+		if not key is String or not valid_links.has(key) or not experiment_integer(pins["links"][key],0,LAYERS.size()-1):return {"error":"Invalid hose view pin"}
+	return {"candidate":candidate,"rows":saved_rows,"poses":pose_by_id,"notes":saved_notes,"jet":jet,"jet_id":jet_id,"pins":pins}
+func validate_experiment_scene(scene:Dictionary)->String:
+	return str(prepare_experiment_scene(scene).get("error",""))
+func restore_experiment_scene(scene:Dictionary)->String:
+	var prepared=prepare_experiment_scene(scene)
+	if prepared.has("error"):return str(prepared["error"])
+	var candidate=prepared["candidate"]
+	var saved_rows:Array=prepared["rows"]
+	var pose_by_id:Dictionary=prepared["poses"]
+	var saved_notes:Array=prepared["notes"]
+	var jet:Dictionary=prepared["jet"]
+	var jet_id:int=prepared["jet_id"]
+	var pins:Dictionary=prepared["pins"]
 	# Only now replace the live graph. No replay of user actions or dose caps.
 	batch_preset=true;clear_lab();world=candidate;LabShell.sandbox_world=world
 	vessel_view_pins.merge(pins["vessels"]);link_view_pins.merge(pins["links"])
