@@ -57,6 +57,17 @@ var solver_refresh=0.
 var solver_rate_clock:int=0
 var solver_rate_model=0.
 var solver_measured_rate=0.
+var solver_step_s=.1
+var solver_debt_s=0.
+var solver_cap=false
+var solver_paused=false
+var debug_focused=false
+var debug_hovered=false
+var debug_style:StyleBoxFlat
+var debug_controls:HBoxContainer
+var debug_suspended=false
+var debug_refresh_clock:int=0
+var debug_touch_until:int=0
 
 
 func _ready():
@@ -92,14 +103,16 @@ func build_compute_overlay(canvas:Control):
 	var config=ConfigFile.new();config.load(COMPUTE_CONFIG)
 	compute_requested_gpu=compute_device_available and bool(config.get_value("compute","prefer_gpu",true))
 	var panel=PanelContainer.new();compute_panel=panel;canvas.add_child(panel)
-	panel.anchor_left=1.;panel.anchor_right=1.;panel.anchor_top=1.;panel.anchor_bottom=1.
-	panel.offset_left=-265.;panel.offset_right=-8.;panel.offset_top=-80.;panel.offset_bottom=-8.
-	style_technical_hud(panel)
+	panel.anchor_left=0.;panel.anchor_right=0.;panel.anchor_top=1.;panel.anchor_bottom=1.
+	panel.offset_left=8.;panel.offset_right=242.;panel.offset_top=-94.;panel.offset_bottom=-8.
+	panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	debug_style=panel_style(5.);debug_style.set_corner_radius_all(5)
+	panel.add_theme_stylebox_override("panel",debug_style)
 	var column=VBoxContainer.new();column.add_theme_constant_override("separation",1);panel.add_child(column)
-	var row=HBoxContainer.new();row.add_theme_constant_override("separation",4);column.add_child(row)
+	var row=HBoxContainer.new();debug_controls=row;row.add_theme_constant_override("separation",4);column.add_child(row)
 	compute_toggle=CheckButton.new();compute_toggle.text="GPU";compute_toggle.button_pressed=compute_requested_gpu;compute_toggle.disabled=not compute_device_available
 	compute_toggle.tooltip_text="GPU solver preference (F9), not graphics renderer. Actual backend is shown below.";compute_toggle.add_theme_font_size_override("font_size",10)
-	compute_toggle.toggled.connect(user_compute_choice);row.add_child(compute_toggle)
+	compute_toggle.toggled.connect(user_compute_choice);row.add_child(compute_toggle);compute_toggle.visible=compute_device_available
 	var inspect=Button.new();inspect.text="Molecules";inspect.add_theme_font_size_override("font_size",10);inspect.tooltip_text="Open the shared structural composition inspector (M).";inspect.pressed.connect(toggle_molecules);row.add_child(inspect)
 	# The scenario/save toolbar is on canvas layer 21; a modal must sit above it.
 	var modal_layer=CanvasLayer.new();modal_layer.layer=30;add_child(modal_layer)
@@ -112,11 +125,48 @@ func build_compute_overlay(canvas:Control):
 	molecule_inspector.hide()
 	molecule_hover=MOLECULE_HOVER.new();canvas.add_child(molecule_hover)
 	solver_title=heading("",10,Color("d9edf9"));column.add_child(solver_title)
-	solver_details=heading("",10,Color("a7cbd4"));solver_details.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;column.add_child(solver_details);solver_details.hide()
+	solver_details=heading("",10,Color("a7cbd4"));solver_details.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;column.add_child(solver_details)
 	solver_metrics=heading("",10,Color("a7cbd4"));solver_metrics.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;column.add_child(solver_metrics)
-	panel.mouse_entered.connect(func():solver_details.show())
-	panel.mouse_exited.connect(func():solver_details.hide())
-	refresh_solver_overlay()
+	panel.mouse_entered.connect(func():debug_hovered=true;style_debug_focus())
+	panel.mouse_exited.connect(func():debug_hovered=false;style_debug_focus())
+	panel.gui_input.connect(debug_gui_input)
+	style_debug_focus();refresh_solver_overlay()
+
+func style_debug_focus():
+	if debug_style==null:return
+	var active=debug_focused or (debug_hovered and not compact_layout)
+	debug_style.bg_color=Color(.035,.06,.095,.94 if active else .34)
+	debug_style.border_color=Color(.35,.52,.62,.7 if active else .22)
+	debug_controls.visible=active
+	for l in [solver_title,solver_metrics,solver_details]:l.modulate.a=1. if active else .90
+	position_debug_hud()
+
+func position_debug_hud():
+	if not is_instance_valid(compute_panel):return
+	var dims=get_viewport().get_visible_rect().size
+	var bottom=64. if compact_layout else 8.
+	var height=106. if debug_controls.visible else 80.
+	compute_panel.offset_left=8.;compute_panel.offset_right=minf(242.,dims.x-8.)
+	compute_panel.offset_top=-bottom-height;compute_panel.offset_bottom=-bottom
+	compute_panel.visible=not debug_suspended
+
+func set_debug_suspended(on:bool):
+	debug_suspended=on
+	if on:debug_focused=false;debug_hovered=false
+	style_debug_focus()
+
+func debug_gui_input(event:InputEvent):
+	if event is InputEventScreenTouch and event.pressed:
+		debug_touch_until=Time.get_ticks_msec()+400;debug_focused=true;style_debug_focus();compute_panel.accept_event()
+	elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		if Time.get_ticks_msec()>=debug_touch_until:debug_focused=true;style_debug_focus()
+		compute_panel.accept_event()
+
+func debug_input(event):
+	if not is_instance_valid(compute_panel) or not compute_panel.visible:return
+	if (event is InputEventScreenTouch and event.pressed) or (event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT):
+		if not compute_panel.get_global_rect().has_point(event.position) and debug_focused:
+			debug_focused=false;style_debug_focus()
 
 func user_compute_choice(want_gpu:bool):
 	set_compute_backend(want_gpu)
@@ -152,7 +202,7 @@ func set_compute_backend(want_gpu:bool):
 	compute_backend_changed.emit(actual)
 	refresh_solver_overlay()
 
-func report_solver(owner:Node,actual:String,settings:String,tick_ms:float,rate:float,model_s:float):
+func report_solver(owner:Node,actual:String,settings:String,tick_ms:float,rate:float,model_s:float,step_s:float=.1,debt_s:float=0.,cap:bool=false,is_paused:bool=false):
 	if owner==null or (solver_owner!=null and solver_owner.get_ref()!=owner):return
 	solver_owner=weakref(owner);solver_actual=actual;solver_settings=settings
 	var now:int=Time.get_ticks_usec()
@@ -162,28 +212,34 @@ func report_solver(owner:Node,actual:String,settings:String,tick_ms:float,rate:f
 		solver_measured_rate=maxf(0.,model_s-solver_rate_model)*1000000./float(now-solver_rate_clock)
 		solver_rate_clock=now;solver_rate_model=model_s
 	solver_tick_ms=maxf(0.,tick_ms);solver_rate=maxf(0.,rate);solver_time=maxf(0.,model_s)
-	refresh_solver_overlay()
+	solver_step_s=maxf(.000001,step_s);solver_debt_s=maxf(0.,debt_s);solver_cap=cap;solver_paused=is_paused
 
 func reset_solver_report(owner:Node):
 	if solver_owner!=null and solver_owner.get_ref()==owner:return
 	solver_owner=weakref(owner)
 	solver_actual="CPU | unregistered"
 	solver_settings="GPU implementation not registered" if compute_device_available else "Compatibility renderer (CPU)"
-	solver_tick_ms=0.;solver_rate=0.;solver_time=0.;solver_rate_clock=0;solver_rate_model=0.;solver_measured_rate=0.
+	solver_tick_ms=0.;solver_rate=0.;solver_time=0.;solver_rate_clock=0;solver_rate_model=0.;solver_measured_rate=0.;solver_debt_s=0.;solver_cap=false;solver_paused=false
 	refresh_solver_overlay()
 
 func refresh_solver_overlay():
 	if solver_title==null:return
-	solver_title.text="Active: "+solver_actual
-	solver_details.text=solver_settings
-	solver_metrics.text="%.2f ms/tick  |  %.2fx measured  |  t=%.1f  |  %d FPS"%[solver_tick_ms,solver_measured_rate,solver_time,Engine.get_frames_per_second()]
-	solver_title.add_theme_color_override("font_color",Color("72dbad") if solver_actual.begins_with("GPU") and not solver_actual.contains("hybrid") else Color("f1d7a4"))
+	var fps=Engine.get_frames_per_second()
+	var frame_ms=1000./float(fps) if fps>0 else 0.
+	var platform="Web" if OS.has_feature("web") else "Native"
+	var rendering=RenderingServer.get_current_rendering_method()
+	var backend="CPU" if solver_actual.begins_with("CPU") else solver_actual
+	solver_title.text="%s / %s / %s"%[platform,rendering,backend]
+	solver_details.text="%d FPS  |  %.1f ms/frame\nt %.1f s  |  %.2f / %.2fx%s"%[fps,frame_ms,solver_time,solver_measured_rate,solver_rate," paused" if solver_paused else ""]
+	var ticks=solver_measured_rate/solver_step_s
+	solver_metrics.text="%.2f ms/tick  |  %.1f ticks/s\nQueue %.2f s%s"%[solver_tick_ms,ticks,solver_debt_s," capped" if solver_cap else ""]
+	solver_title.add_theme_color_override("font_color",Color("f1d7a4") if solver_cap else Color("b8dce8"))
 
 func _process(delta):
 	update_inspector(delta)
-	solver_refresh+=delta
-	if solver_refresh>.25:
-		solver_refresh=0.
+	var now=Time.get_ticks_msec()
+	if now-debug_refresh_clock>=300:
+		debug_refresh_clock=now
 		update_layout_for_device()
 		update_molecule_inspector()
 		if Time.get_ticks_usec()-solver_rate_clock>1200000:solver_measured_rate=0.
@@ -378,6 +434,7 @@ func update_layout_for_device():
 	var target=Vector2i(maxi(320,roundi(logical.x)),maxi(260,roundi(logical.y))) if on else Vector2i(1280,800)
 	var resized=window.content_scale_size!=target
 	if resized:window.content_scale_size=target
+	if resized:position_debug_hud()
 	if compact_layout==on:
 		if resized and on:
 			compact_layout_changed.emit(on)
@@ -386,7 +443,7 @@ func update_layout_for_device():
 	compact_layout=on
 	hide_touch_summary()
 	if molecule_hover!=null:molecule_hover.set_touch_mode(on)
-	compute_panel.visible=not on
+	debug_hovered=false;position_debug_hud()
 	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
 	compact_layout_changed.emit(on)
 func pointer_over_shell(p:Vector2)->bool:
@@ -414,6 +471,7 @@ func open_touch_details():
 	if slot>=0 and slot<molecule_inspector.records.size():
 		molecule_inspector.selected=slot;molecule_inspector.scope.select(slot);molecule_inspector.refresh_cards()
 func _input(event):
+	debug_input(event)
 	var scene=get_tree().current_scene
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.pressed:

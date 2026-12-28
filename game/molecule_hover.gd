@@ -279,7 +279,7 @@ func fit_card(dims:Vector2):
 	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=true
 	size=Vector2(width,0.)
 func bottom_reserve(dims:Vector2)->float:
-	return 62. if dims.x<940. or dims.y<590. else 96.
+	return 178. if dims.x<650. else (62. if dims.x<940. or dims.y<590. else 96.)
 func keep_screen_visible(dims:Vector2):
 	var extent=size*scale;var lower=114.;var high=maxf(lower,dims.y-extent.y-bottom_reserve(dims))
 	position=Vector2(clampf(position.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(position.y,lower,high))

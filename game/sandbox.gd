@@ -1546,7 +1546,7 @@ func refresh_world(rebuild=false):
 	refresh_throughput(rebuild)
 	for key in hose_nodes:
 		var hose=hose_nodes[key];SURFACE.apply_hose(hose,world,int(hose["idx"]),link_layer(key)==SURFACE.LAYER)
-	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | %.2f s physics step | requested %.2f×%s"%[nodes.size(),MODEL_STEP,rate," | CPU budget limited" if budget_limited else ""],last_tick,0. if paused else rate,world.time())
+	LabShell.report_solver(self,"CPU graph | shared kernels","Sandbox | %d vessels | %.2f s physics step | requested %.2f×%s"%[nodes.size(),MODEL_STEP,rate," | CPU budget limited" if budget_limited else ""],last_tick,rate,world.time(),MODEL_STEP,accumulator,budget_limited,paused)
 	if is_instance_valid(rate_box):
 		rate_box.tooltip_text="Requested %.2f× | Measured %.2f×%s\nClick to type; drag horizontally."%[rate,LabShell.solver_measured_rate," (CPU budget limited)" if budget_limited else ""]
 		rate_box.modulate=Color("ffd69f") if budget_limited and not paused else Color.WHITE
@@ -3236,6 +3236,7 @@ func show_drawer(which:int):
 	right_panel.visible=which==2
 	if which==2:refresh_selection(true)
 	footer_panel.visible=which<0 or not compact
+	LabShell.set_debug_suspended(compact and opening)
 	for i in drawer_buttons.size():drawer_buttons[i].set_pressed_no_signal(i==which)
 	position_mode_rail.call_deferred()
 func apply_compact(on:bool):
@@ -3254,7 +3255,7 @@ func apply_compact(on:bool):
 		if get_viewport().get_visible_rect().size.x>=650.:
 			right_panel.anchor_left=1.;right_panel.offset_left=-304.;right_panel.anchor_top=0.;right_panel.offset_top=115.
 		toolbar_panel.anchor_left=0.;toolbar_panel.anchor_right=1.;toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=55.;toolbar_panel.offset_bottom=98.
-		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-250.;footer_panel.offset_right=-8.;footer_panel.offset_top=-118.;footer_panel.offset_bottom=-60.
+		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-minf(250.,maxf(88.,get_viewport().get_visible_rect().size.x-254.));footer_panel.offset_right=-8.;footer_panel.offset_top=-118.;footer_panel.offset_bottom=-64.
 		legend.visible=view_layer in [1,2,3,4,6,SURFACE.LAYER]
 		show_drawer(mobile_drawer)
 	else:
@@ -3263,7 +3264,7 @@ func apply_compact(on:bool):
 		workbench_toggle.position=Vector2(0.,66.);workbench_toggle.text=">"
 		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.anchor_top=0.;right_panel.anchor_bottom=0.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=118.;right_panel.offset_bottom=540.
 		toolbar_panel.anchor_left=.5;toolbar_panel.anchor_right=.5;toolbar_panel.offset_left=-114.;toolbar_panel.offset_right=114.;toolbar_panel.offset_top=9.;toolbar_panel.offset_bottom=51.
-		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-265.;footer_panel.offset_right=-8.;footer_panel.offset_top=-148.;footer_panel.offset_bottom=-82.
+		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-265.;footer_panel.offset_right=-8.;footer_panel.offset_top=-74.;footer_panel.offset_bottom=-8.
 		legend.show();show_drawer(-1)
 
 
