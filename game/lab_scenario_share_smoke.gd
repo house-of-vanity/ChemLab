@@ -15,10 +15,11 @@ func run():
 	for i in 12:lab.world.step(.1)
 	lab.refresh_world(false)
 	var scene:Dictionary=lab.capture_experiment_scene()
+	var menu_ok=lab.scenario_ui.entries.any(func(e):return e["type"]=="share") and lab.scenario_ui.entries.any(func(e):return e["type"]=="import")
 	var wire:Dictionary=JSON.parse_string(JSON.stringify(scene,"",true,true))
 	var name="Share fixture "+STORE.new_id()
 	var encoded=SHARE.encode(name,scene);var code:String=encoded.get("code","")
-	var parsed=SHARE.decode(code);var ok=check("decode",parsed.has("data") and lab.validate_experiment_scene(parsed["data"]["scene"]).is_empty())
+	var parsed=SHARE.decode(code);var ok=check("menu",menu_ok) and check("decode",parsed.has("data") and lab.validate_experiment_scene(parsed["data"]["scene"]).is_empty())
 	ok=check("1",parsed["data"]["name"]==name and parsed["data"]["scene"]["graph"]["time"]==scene["graph"]["time"] and parsed["data"]["scene"]["view_pins"]==wire["view_pins"] and parsed["data"]["scene"]["notes"]==wire["notes"]) and ok
 	var before:Dictionary=lab.capture_experiment_scene()
 	var invalid:Dictionary=scene.duplicate(true);invalid["poses"].pop_back()
