@@ -637,17 +637,17 @@ func vent_parking_clear(id:int,point:Vector3)->bool:
 	return true
 func vent_parking(id:int)->Vector3:
 	var n:Dictionary=nodes[id];var root:Node3D=n["root"]
-	var dirs=[Vector3(0,0,1),Vector3(-.707,0,.707),Vector3(.707,0,.707),Vector3.LEFT,Vector3.RIGHT,Vector3(0,0,-1),Vector3(-.707,0,-.707),Vector3(.707,0,-.707)]
-	# Prefer a genuine place on the workbench, beyond the vessel/hotplate.
-	# If crowded, try a raised parking point to preserve nearby access.
-	for radius in [float(n["radius"])+.48,float(n["radius"])+.83]:
-		for direction in dirs:
-			var at:Vector3=direction*radius+Vector3.UP*.19
-			if vent_parking_clear(id,root.to_global(at)):return at
-	for direction in dirs:
-		var at:Vector3=vent_seat(n)+direction*.70+Vector3.UP*.30
-		if vent_parking_clear(id,root.to_global(at)):return at
-	return vent_seat(n)+Vector3(0.,.80,.72)
+	var dirs=[Vector3(.707,0,.707),Vector3(-.707,0,.707),Vector3.RIGHT,Vector3.LEFT,Vector3(0,0,1),Vector3(.707,0,-.707),Vector3(-.707,0,-.707),Vector3(0,0,-1)]
+	# Park beside this mouth in its local frame, never down on the bench.
+	# Try the nearest visible side first, then slightly wider/higher offsets
+	# only when the actual fittings, adjacent glass or hoses obstruct it.
+	var seat=vent_seat(n)
+	for rise in [.10,.25,.42]:
+		for radius in [.56,.76,.96]:
+			for direction in dirs:
+				var at:Vector3=seat+direction*radius+Vector3.UP*rise
+				if vent_parking_clear(id,root.to_global(at)):return at
+	return seat+Vector3(.68,.48,.30)
 func begin_vent(id:int,point:Vector2):
 	if not nodes.has(id) or int(nodes[id]["kind"]) in [4,5]:return
 	vent_drag=id;vent_anchor=point;vent_dragged=false;vent_began_open=int(row_for(id).get("closure",1))==0
@@ -4729,6 +4729,7 @@ func stopper_smoke():
 	move_vent(origin+Vector2(18.,0.));ok=ok and int(row_for(a)["closure"])==0 and world.links().size()==5
 	ok=ok and camera.unproject_position(plug.global_position).distance_to(origin+Vector2(18.,0.))<1.
 	finish_vent();var park:Vector3=n["vent_park"]
+	var offset=park-vent_seat(n);ok=ok and offset.y>=0. and offset.y<=.5 and Vector2(offset.x,offset.z).length()>=.5 and Vector2(offset.x,offset.z).length()<=1.1
 	ok=ok and plug.position.distance_to(park)>.01
 	for i in 20:tick_vent_pose(a,0,.03)
 	ok=ok and plug.position.is_equal_approx(park) and vent_parking_clear(a,plug.global_position)
