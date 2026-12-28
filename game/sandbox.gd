@@ -327,6 +327,8 @@ func _ready():
 	LabShell.sandbox_initialized=true
 	scenario_ui=SCENARIO_UI.new();scenario_ui.setup(self,preset_select);scenario_ui.mark_clean()
 	if OS.has_feature("web"):LabShell.notify_lab_playable.call_deferred(self)
+	elif "--raytrace-preview" in args:
+		rt_preview=RT_PREVIEW.new();add_child(rt_preview);rt_preview.build(self,rt_environment)
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
 	if "--sandbox-smoke" in args:smoke.call_deferred()
 	elif "--sandbox-preview" in args:preview.call_deferred()
@@ -395,11 +397,14 @@ func ring(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
 func text3(parent:Node3D,t:String,p:Vector3,px=.006)->Label3D:
 	var n=Label3D.new();n.text=t;n.position=p;n.pixel_size=px;n.font_size=24;n.billboard=BaseMaterial3D.BILLBOARD_ENABLED;n.outline_size=8;n.outline_modulate=Color("#101c25");parent.add_child(n);return n
 const RENDER_ROOM=preload("res://lab_render_room.gd")
+const RT_PREVIEW=preload("res://lab_rt_preview.gd")
+var rt_preview:Node
+var rt_environment:WorldEnvironment
 const BENCH_TOY=preload("res://lab_bench_toy.gd")
 var bench_toy:Node3D
 var render_room:Node3D
 func build_world():
-	var env=WorldEnvironment.new();var e=Environment.new();env.environment=e;add_child(env)
+	var env=WorldEnvironment.new();var e=Environment.new();env.environment=e;add_child(env);rt_environment=env
 	render_room=RENDER_ROOM.new();render_room.name="Laboratory room";add_child(render_room);render_room.build(e)
 	bench_toy=BENCH_TOY.new();render_room.rear.add_child(bench_toy)
 	# The right lower shelf has a free end beyond the reagent bottles.
@@ -1798,7 +1803,9 @@ func refresh_world(rebuild=false):
 			var surface:PackedFloat32Array=world.surface_wall(id)
 			n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
 	refresh_selection(rebuild)
-	if rebuild:refresh_links()
+	if rebuild:
+		refresh_links()
+		if is_instance_valid(rt_preview):rt_preview.sync_meshes()
 	sample_lab_history(rebuild)
 	refresh_throughput(rebuild)
 	for key in hose_nodes:
