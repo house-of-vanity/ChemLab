@@ -13,8 +13,8 @@ The registry at `crates/sim/data/substance_properties.json` is a sparse, sourced
 | Original identities with numerical references | 15 / 68 |
 | Numerical property records | 41 |
 | Sourced / approximate property records | 28 / 13 |
-| Explicit interaction references | 22 |
-| Existing approximate model links / not modeled links | 4 / 18 |
+| Explicit interaction references | 23 |
+| Approximate model links / not modeled links | 8 / 15 |
 | Unknown ordinary phase | 30 |
 | New condensed-phase pure-volume opt-ins | 4 |
 
@@ -26,7 +26,7 @@ Per-property links and units are in the JSON. Principal references: IAPWS liquid
 
 Molar heat capacities from NIST are divided by kg/mol to obtain J/(kg K); ideal gas reference points do not imply a constant over all temperatures. Legacy volume arithmetic is separately marked approximate with unknown temperature or pressure. Source evidence ("validated") means an observed or evaluated reference datum, *not* that the game reproduces the underlying physical process with laboratory accuracy. Manufacturer solubility values without a declared solvent/solution volume basis are informational only. Sucrose and rounded NaCl solubility use water-solvent volume; calcite solubility is not reduced to a universal concentration because pH and dissolved carbon dioxide matter. Noble gas Henry coefficients are at the specified reference temperature, with no inferred pressure/temperature range.
 
-The four new condensed substances opt into reference molar volume only, using sourced ambient material density. Crystal density is not loose powder bulk density, and pure-phase volumes are not a general mixture contraction model. New interaction references are deliberately non-executable unless a separate, checked generic model defines its applicability. The previous binary water/glycerol, NaCl, CO2-water and dilute indicator models are links to specialized approximate model coverage, not assertions about arbitrary mixtures.
+The four new condensed substances opt into reference molar volume only, using sourced ambient material density. Crystal density is not loose powder bulk density, and pure-phase volumes are not a general mixture contraction model. New interaction references are deliberately non-executable unless a separate, checked generic model defines its applicability. Integrated models cover bounded dilute water partition of helium and neon, sucrose binary saturation, and a symbolic vent-open carbonate/acid wet-contact classroom ledger. These are approximate, not measured kinetics or universal solution chemistry. The previous binary water/glycerol, NaCl, CO2-water and dilute indicator models are links to specialized approximate model coverage, not assertions about arbitrary mixtures.
 
 ## Extending the audit
 

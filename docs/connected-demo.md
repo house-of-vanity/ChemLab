@@ -19,6 +19,6 @@ Sources for qualitative chemistry and product identity:
 
 - `cargo test -p chemlab-sim chemistry::classroom`: reaction disabled when dry or closed; bounded accepted extent and C/H/O/Ca conservation.
 - `cargo test -p chemlab-sim --test sandbox connected_classroom`: checks actual condensation, liquid drainage, carbon dioxide gas transport and absorption, water/product balance including ambient boundary, and open vessel pressure bounds.
-- `Godot --headless --path game res://sandbox.tscn -- --sandbox-connected-smoke`: checks the real preset graph, valid geometry, drainage, gas and product inventory, and indicator pH response. Four-vessel baseline passed with minimum modeled pH about 5.83. The column-inserted five-vessel graph additionally requires actual reflux and its own end-to-end rerun against the column implementation.
+- `Godot --headless --path game res://sandbox.tscn -- --sandbox-connected-smoke`: checks the real preset graph, valid geometry, drainage, gas and product inventory, and indicator pH response. The final five-vessel graph passed native Godot with actual reflux, drainage, gas and product inventory, and minimum modeled pH about 5.82. Chrome desktop and a portrait mobile emulation also loaded the live scene and displayed measured throughputs.
 
 Full multi-volatile rectification requires separate equilibrium data and a coupled staged model. A water-only condenser is not claimed to rectify multiple volatile components.

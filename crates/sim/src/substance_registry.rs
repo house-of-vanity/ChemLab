@@ -208,7 +208,7 @@ impl SubstanceRegistry {
         for (i, link) in parsed.interactions.iter().enumerate() {
             if !valid_id(&link.id) || !interaction_ids.insert(link.id.clone())
                 || link.participants.is_empty() || link.participants.len() > 16
-                || !matches!(link.kind.as_str(), "miscibility" | "solubility" | "inert_gas" | "equilibrium" | "other")
+                || !matches!(link.kind.as_str(), "miscibility" | "solubility" | "inert_gas" | "equilibrium" | "reaction" | "other")
                 || !matches!(link.status.as_str(), "validated" | "approximate" | "not_modeled" | "unknown")
                 || (link.status != "unknown" && link.source.trim().is_empty())
                 || !valid_bounds(link.temperature_min_k, link.temperature_max_k)

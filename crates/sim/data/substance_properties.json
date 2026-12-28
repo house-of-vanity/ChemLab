@@ -1298,6 +1298,23 @@
       "status": "not_modeled",
       "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-177.pdf#page=1",
       "notes": "Ethanol-water solutions are miscible; no general activity or volume contraction model asserted."
+    },
+    {
+      "id": "classroom-carbonate-citrate-wet-contact",
+      "participants": [
+        "calcium-carbonate",
+        "citric-acid",
+        "water"
+      ],
+      "kind": "reaction",
+      "status": "approximate",
+      "source": "https://www.exploratorium.edu/snacks/shell-shifts (qualitative carbonate/acid behavior); docs/connected-demo.md (virtual balanced ledger; not measured kinetics)",
+      "notes": "Vent-open symbolic educational model only. Water supplies wet contact; no measured chemistry rate, citrate speciation, reaction energy or closed-vessel model.",
+      "phases": {
+        "calcium-carbonate": "solid",
+        "citric-acid": "solid",
+        "water": "liquid"
+      }
     }
   ]
 }
