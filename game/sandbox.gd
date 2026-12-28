@@ -75,6 +75,7 @@ var pour_source=-1
 var atmosphere_badge:Label
 var gestures=GESTURES.new()
 var touch_move_id=-1
+var touch_valve=-1
 var left_panel:PanelContainer
 var right_panel:PanelContainer
 var toolbar_panel:PanelContainer
@@ -775,7 +776,6 @@ func world_tap(pos:Vector2,from_mouse=false):
 		var valve=pick_valve(pos,not from_mouse)
 		if valve>=0:
 			toggle_valve(valve)
-			if not from_mouse:show_probe_touch(pos)
 			return
 		if begin_equipment(pos,not from_mouse):finish_equipment(pos);return
 		var nh=note_hit(pos)
@@ -820,19 +820,59 @@ func set_flow_path(sleeve:MeshInstance3D,pts:PackedVector3Array,radius:float):
 	sleeve.material_override.set_shader_parameter("path_uv_length",length/maxf(.0001,radius*TAU))
 func make_valve(parent:Node3D)->Dictionary:
 	var root=Node3D.new();parent.add_child(root)
-	var body=mat(Color("38505b"),.35);var body_mesh=cyl(root,.10,.26,Vector3.ZERO,body)
-	var pivot=Node3D.new();pivot.position=Vector3(0,0,.13);root.add_child(pivot)
-	var handle=box(pivot,Vector3(.10,.36,.065),Vector3.ZERO,mat(Color("73d6a7"),.3));handle.material_override.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Small opaque borosilicate/PTFE-style stopcock. The central hose is
+	# concealed by the body; the two spigots sleeve its real curved path.
+	var body=mat(Color("b7cbd0"),.27);var collar=mat(Color("788c94"),.35)
+	var body_mesh=add_mesh(root,ASSETS.cylinder(.118,.31,16),Vector3.ZERO,body)
+	var stem=add_mesh(root,ASSETS.cylinder(.084,.19,12),Vector3(0,0,.115),collar);stem.rotation.x=PI*.5
+	var pivot=Node3D.new();pivot.position=Vector3(0,0,.22);root.add_child(pivot)
+	var grip_mat=mat(Color("528ea9"),.32)
+	var hub=add_mesh(pivot,ASSETS.cylinder(.083,.065,12),Vector3.ZERO,grip_mat);hub.rotation.x=PI*.5
+	# Rounded wing lever, parallel to the line when open, across it when shut.
+	var handle=add_mesh(pivot,ASSETS.sphere(.12,12,6),Vector3.ZERO,grip_mat);handle.scale=Vector3(.53,1.62,.34)
+	var spigots:Array=[]
+	for sign in [-1.,1.]:
+		var fitting=add_mesh(root,ASSETS.cylinder(.088,.17,12),Vector3(0,sign*.19,0),collar)
+		spigots.append(fitting)
 	var label3=text3(root,"OPEN",Vector3.ZERO,.0052);label3.no_depth_test=true
-	return {"root":root,"pivot":pivot,"handle":handle,"label":label3,"meshes":[body_mesh,handle]}
+	var badge=Node3D.new();badge.position=Vector3(0,0,.26);root.add_child(badge)
+	return {"root":root,"pivot":pivot,"handle":handle,"label":label3,"meshes":[body_mesh,stem,hub,handle]+spigots,"spigots":spigots,"badge_anchor":badge}
+func place_valve(valve:Dictionary,points:PackedVector3Array)->void:
+	var seat=HOSE.valve_seat(points)
+	if seat.is_empty():return
+	var root:Node3D=valve["root"];var y:Vector3=seat["axis"]
+	# Keep the stem facing the normal front of the workbench, avoiding
+	# arbitrary Quaternion roll on sloped/vertical hose routes.
+	var reference=Vector3.BACK if absf(y.dot(Vector3.BACK))<.92 else Vector3.UP
+	var z=(reference-y*y.dot(reference)).normalized();var x=y.cross(z).normalized();z=x.cross(y).normalized()
+	root.position=seat["center"];root.basis=Basis(x,y,z).scaled(Vector3.ONE*float(seat["scale"]))
+	for i in 2:
+		var spigot:MeshInstance3D=valve["spigots"][i]
+		var p:Vector3=seat["first"] if i==0 else seat["last"]
+		var t:Vector3=seat["first_tangent"] if i==0 else seat["last_tangent"]
+		# Existing hose points are in shared pipes-local coordinates.
+		spigot.position=root.transform.affine_inverse()*p
+		spigot.basis=Basis(Quaternion(Vector3.UP,(root.basis.inverse()*t).normalized()))
 func update_valve(n:Dictionary,opened:bool):
 	var data:Dictionary=n["valve"];data["pivot"].rotation.z=0. if opened else PI*.5
-	data["handle"].material_override.albedo_color=Color("6dd99a") if opened else Color("ef6471")
+	data["handle"].material_override.albedo_color=Color("528ea9") if opened else Color("bf7959")
 	data["label"].text="OPEN" if opened else "CLOSED";data["label"].modulate=Color("9cebc2") if opened else Color("ffc0c4")
-	data["label"].global_position=data["root"].global_position+Vector3.UP*.27
+	data["label"].global_position=data["root"].global_position+Vector3.UP*.29
 func pick_valve(screen:Vector2,touch=false)->int:
 	var hit=physical_pick(screen,touch)
-	return int(hit["id"]) if hit.get("kind","")=="valve" else -1
+	if hit.get("kind","")=="valve":return int(hit["id"])
+	if not touch or not hit.is_empty() and hit.get("kind","")!="link":return -1
+	# Small touch halo only if the actual ray missed or touched the same hose.
+	# Never capture through a vessel or another physical component.
+	var best=-1
+	for n in hose_nodes.values():
+		if not hit.is_empty() and int(hit["id"])!=int(n["idx"]):continue
+		var root:Node3D=n["valve"]["root"]
+		if not root.is_visible_in_tree() or camera.is_position_behind(root.global_position):continue
+		if camera.unproject_position(root.global_position).distance_to(screen)>10.:continue
+		if best>=0:return -1
+		best=int(n["idx"])
+	return best
 func toggle_valve(idx:int):
 	var values:PackedInt32Array=world.link_valves()
 	if idx<0 or idx>=values.size():return
@@ -918,9 +958,7 @@ func refresh_links(update_ui=true):
 			set_flow_path(n["sleeve"],pts,.037)
 			if blocked:n["sleeve"].hide()
 			if blocked and not was_blocked:message("Hose route blocked: move equipment apart. Connection retained in simulation.")
-			if pts.size()>2:
-				var k=int(pts.size()/2);var axis=(pts[k+1]-pts[k-1]).normalized()
-				n["valve"]["root"].position=pts[k];n["valve"]["root"].basis=Basis(Quaternion(Vector3.UP,axis))
+			if pts.size()>2:place_valve(n["valve"],pts)
 		var opened=valves[int(i/5)]!=0;update_valve(n,opened)
 		if update_ui and link_select!=null:
 			var status="Open" if opened else "Closed"
@@ -2827,6 +2865,18 @@ func valve_smoke():
 	for _i in 10:world.step(.1)
 	update_hose_motion(.1);ok=ok and not n["sleeve"].visible and world.link_flows()[0]==0.
 	world_tap(click,false);vals=world.link_valves();ok=ok and vals[0]==1 and absf(n["valve"]["pivot"].rotation.z)<.00001
+	var seat=HOSE.valve_seat(n["tube"].get_meta("hose_spine"))
+	var valve:Dictionary=n["valve"]
+	for i in 2:
+		var spigot:MeshInstance3D=valve["spigots"][i]
+		var target:Vector3=seat["first"] if i==0 else seat["last"]
+		var tangent:Vector3=seat["first_tangent"] if i==0 else seat["last_tangent"]
+		ok=ok and (valve["root"].transform*spigot.position).distance_to(target)<.0001 and (valve["root"].basis*spigot.basis.y).normalized().dot(tangent)>.999
+	var old_pivot=pivot
+	handle_gesture({"kind":"begin","position":click});handle_gesture({"kind":"drag","position":click+Vector2(15,0),"delta":Vector2(15,0)});handle_gesture({"kind":"end"})
+	ok=ok and pivot==old_pivot and world.link_valves()[0]==1
+	handle_gesture({"kind":"begin","position":click});handle_gesture({"kind":"tap","position":click})
+	ok=ok and world.link_valves()[0]==0;toggle_valve(0)
 	# Sleeves use the identical spine and a strictly smaller radius.
 	ok=ok and n["sleeve"].mesh.get_surface_count()==1
 	for kind in [0,1,2,3,4]:
@@ -3098,7 +3148,8 @@ func handle_gesture(action:Dictionary):
 			if tool==0 and placement<0 and note_placement<0:
 				if jet_begin(point,true):jet_touch=true;touch_move_id=-1;return
 				if begin_equipment(point,true):touch_move_id=-1;return
-				if pick_valve(point,true)>=0:touch_move_id=-1;return
+				touch_valve=pick_valve(point,true)
+				if touch_valve>=0:touch_move_id=-1;return
 				var v=pick_vent(point,true)
 				if v>=0:begin_vent(v,point);return
 				var nh=note_hit(point)
@@ -3111,8 +3162,9 @@ func handle_gesture(action:Dictionary):
 			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
 		"multi_begin","multi_end","cancel":
 			jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0
-			touch_move_id=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
+			touch_move_id=-1;touch_valve=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
 		"drag":
+			if touch_valve>=0:return
 			if jet_touch:
 				if jet_drag:jet_foil.move_to(world,camera,action["position"])
 				elif jet_power_drag:jet_foil.change_power(world,camera,action["position"])
@@ -3137,6 +3189,8 @@ func handle_gesture(action:Dictionary):
 			if absf(twist)>.0001:yaw-=twist;update_camera()
 			if action.get("changed",false):print("LAB_TOUCH_MODE twist")
 		"tap":
+			if touch_valve>=0:
+				var valve=touch_valve;touch_valve=-1;touch_move_id=-1;toggle_valve(valve);return
 			if jet_touch:
 				var foil_tap=jet_drag;jet_finish(action["position"]);jet_touch=false
 				if foil_tap:LabShell.inspect_at(self,action["position"])
@@ -3150,6 +3204,7 @@ func handle_gesture(action:Dictionary):
 			world_tap(action["position"],false);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap its card for controls")
 		"end":
+			if touch_valve>=0:touch_valve=-1;touch_move_id=-1;return
 			if jet_touch:jet_finish(action["position"]);jet_touch=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
 			if vent_drag>=0:finish_vent()

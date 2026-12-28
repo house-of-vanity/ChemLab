@@ -134,3 +134,28 @@ static func place_collar(instance:MeshInstance3D,at:Vector3,axis:Vector3)->void:
 	var mesh=instance.mesh as CylinderMesh
 	instance.position=at+direction*mesh.height*.25
 	instance.basis=Basis(Quaternion(Vector3.UP,direction))
+
+## Arc-length interpolation on the *actual routed* spine, shared by the two
+## stopcock spigots. Tangents use a small centered neighborhood, not an
+## unrelated straight line from one vessel to the other.
+static func point_at(points:PackedVector3Array,distance:float)->Vector3:
+	if points.is_empty():return Vector3.ZERO
+	var remaining=maxf(0.,distance)
+	for i in range(1,points.size()):
+		var length=points[i].distance_to(points[i-1])
+		if remaining<=length and length>1e-7:return points[i-1].lerp(points[i],remaining/length)
+		remaining-=length
+	return points[-1]
+
+static func valve_seat(points:PackedVector3Array)->Dictionary:
+	if points.size()<2:return {}
+	var length=ROUTER.length(points)
+	if length<.0001:return {}
+	var middle=length*.5;var half=minf(.19,length*.28);var step=minf(.035,half*.4)
+	var first=point_at(points,middle-half);var last=point_at(points,middle+half)
+	var axis=(last-first).normalized()
+	if axis.length_squared()<.001:axis=(point_at(points,middle+step)-point_at(points,middle-step)).normalized()
+	if axis.length_squared()<.001:return {}
+	var first_tangent=(point_at(points,middle-half+step)-point_at(points,middle-half-step)).normalized()
+	var last_tangent=(point_at(points,middle+half+step)-point_at(points,middle+half-step)).normalized()
+	return {"center":point_at(points,middle),"axis":axis,"first":first,"last":last,"first_tangent":first_tangent,"last_tangent":last_tangent,"scale":half/.19}
