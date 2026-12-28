@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<title>$GODOT_PROJECT_NAME</title>
+$GODOT_HEAD_INCLUDE
+<style>
+* { box-sizing: border-box; }
+html, body, #canvas { margin:0; padding:0; border:0; width:100%; height:100%; }
+body { background:#101c21; color:#e4eff0; overflow:hidden; touch-action:none; font:15px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+#canvas { display:block; }
+#canvas:focus { outline:none; }
+#status { position:fixed; inset:0; z-index:10; display:grid; place-items:center; background:radial-gradient(ellipse at 50% 30%, #203c42 0%, #14272c 45%, #101c21 100%); padding:24px; transition:opacity .22s ease; }
+#status.ready { opacity:0; }
+#loader { width:min(100%,360px); }
+.brand { display:flex; align-items:center; gap:13px; margin-bottom:32px; }
+.brand svg { width:44px; height:44px; flex:none; }
+h1 { font-size:26px; font-weight:650; letter-spacing:-.025em; line-height:1.1; margin:0; }
+.tagline { font-size:12px; color:#9eb4ba; margin:4px 0 0; }
+#phase { font-size:15px; font-weight:600; margin:0 0 12px; color:#e5eff0; }
+#status-progress { width:100%; height:5px; border:0; border-radius:8px; appearance:none; background:#31454b; display:block; overflow:hidden; accent-color:#9bdad4; }
+#status-progress::-webkit-progress-bar { background:#31454b; border-radius:8px; }
+#status-progress::-webkit-progress-value { background:#9bdad4; border-radius:8px; transition:width .12s linear; }
+#status-progress::-moz-progress-bar { background:#9bdad4; border-radius:8px; }
+#status-progress:indeterminate { background:linear-gradient(90deg,#31454b 0%,#31454b 28%,#9bdad4 48%,#31454b 68%,#31454b 100%); background-size:220% 100%; animation:sweep 1.6s linear infinite; }
+#status-progress:indeterminate::-webkit-progress-bar { background:transparent; }
+@keyframes sweep { from{background-position:100% 0} to{background-position:-100% 0} }
+#detail { min-height:40px; margin:11px 0 0; font-size:12px; color:#b5c9cd; line-height:1.55; overflow-wrap:anywhere; }
+#retry { display:inline-block; border:1px solid #638f91; border-radius:7px; color:#eafafa; background:#27444a; font:inherit; padding:10px 17px; min-height:44px; cursor:pointer; }
+#retry:focus-visible { outline:2px solid #9bdad4; outline-offset:3px; }
+#retry[hidden] { display:none; }
+#version { margin-top:20px; color:#829da2; font-size:11px; min-height:1em; }
+@media(max-height:330px) { .brand{margin-bottom:15px} #status{padding:14px} #version{margin-top:8px} }
+@media(prefers-reduced-motion:reduce) { #status,#status-progress::-webkit-progress-value{transition:none} #status-progress:indeterminate{animation:none;background-position:50% 0} }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0">Your browser does not support the canvas tag.</canvas>
+<div id="status" aria-labelledby="phase">
+  <main id="loader">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="#9bdad4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3 27 9.5V22.5L16 29 5 22.5V9.5Z M8.7 11.6l7.3-4.3m7.4 4.3v8.7m-14.7 0 7.3 4.3"/></g></svg>
+      <div><h1>ChemLab</h1><p class="tagline">An interactive chemistry sandbox</p></div>
+    </div>
+    <p id="phase" role="status" aria-live="polite">Connecting to ChemLab…</p>
+    <progress id="status-progress" aria-label="Lab loading"></progress>
+    <p id="detail">Getting the lab ready.</p>
+    <button id="retry" type="button" hidden>Retry loading</button>
+    <p id="version"></p>
+    <noscript><p>JavaScript is required to run the simulation. Enable it and reload this page.</p><style>#status-progress,#phase,#detail{display:none}</style></noscript>
+  </main>
+</div>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+(function () {
+  const overlay = document.getElementById("status");
+  const phase = document.getElementById("phase");
+  const detail = document.getElementById("detail");
+  const progress = document.getElementById("status-progress");
+  const retry = document.getElementById("retry");
+  const version = document.getElementById("version");
+  let started = false, labReady = false, finished = false, failed = false;
+  let lastActivity = Date.now(), lastBytes = -1, stage = "Connecting to ChemLab…";
+  let normalDetail = detail.textContent;
+  function activity() { lastActivity = Date.now(); retry.hidden = true; detail.textContent = normalDetail; }
+  function setPhase(name, message) {
+    if (finished || failed) return;
+    stage = name; phase.textContent = name; normalDetail = message;
+    progress.removeAttribute("value"); progress.removeAttribute("max"); activity();
+  }
+  function failure(message) {
+    if (finished || failed) return;
+    failed = true; clearInterval(watchdog); phase.textContent = "Couldn't open the lab";
+    progress.hidden = true; detail.textContent = message; retry.hidden = false;
+  }
+  function complete() {
+    if (!started || !labReady || finished || failed) return;
+    finished = true; clearInterval(watchdog); phase.textContent = "Lab ready";
+    overlay.classList.add("ready");
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setTimeout(() => {
+      overlay.remove();
+      document.getElementById("canvas").focus({preventScroll:true});
+    }, reduced ? 0 : 230);
+  }
+  // Called from the actual Godot lab scene; the promise alone is not enough.
+  window.chemlabPreparing = function (v) {
+    if (v) version.textContent = "v" + v;
+    setPhase("Preparing the lab…", "Setting up equipment and the first interactive scene.");
+  };
+  window.chemlabReady = function () { labReady = true; complete(); };
+  retry.addEventListener("click", () => window.location.reload());
+  window.addEventListener("offline", () => { if (!finished) failure("The connection was interrupted. Reconnect to the internet or local server, then retry."); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) activity(); });
+  const watchdog = setInterval(() => {
+    if (document.hidden || finished || failed) return;
+    const age = Date.now() - lastActivity;
+    if (age > 120000) failure("The lab stopped responding while loading. Reload to try again.");
+    else if (age > 30000) { detail.textContent = normalDetail + " Still working…"; retry.hidden = false; }
+  }, 5000);
+  function mib(n) { return (n / 1048576).toFixed(1) + " MiB"; }
+  function onProgress(current, total) {
+    if (finished || failed || stage === "Preparing the lab…") return;
+    if (current > 0 && total > 0 && current >= total) {
+      if (stage !== "Starting the engine…") setPhase("Starting the engine…", "Initializing WebAssembly and the renderer.");
+      return;
+    }
+    if (stage !== "Downloading the lab…") setPhase("Downloading the lab…", "Downloading game files.");
+    if (current !== lastBytes) { lastBytes = current; activity(); }
+    if (current > 0 && total > 0) {
+      progress.max = total; progress.value = current;
+      normalDetail = mib(current) + " / " + mib(total) + " · " + Math.floor(100 * current / total) + "%";
+    } else {
+      progress.removeAttribute("value"); progress.removeAttribute("max");
+      normalDetail = current > 0 ? mib(current) + " received" : "Waiting for game files.";
+    }
+    detail.textContent = normalDetail;
+  }
+  window.chemlabStart = function () {
+    try {
+      const missing = Engine.getMissingFeatures({threads:GODOT_THREADS_ENABLED});
+      if (missing.length) { failure("This browser is missing required Web features: " + missing.join("; ") + ". Try an updated browser or secure connection."); return; }
+      const engine = new Engine(GODOT_CONFIG);
+      setPhase("Downloading the lab…", "Downloading game files.");
+      engine.startGame({onProgress}).then(() => {
+        started = true;
+        if (!labReady && stage !== "Preparing the lab…") setPhase("Preparing the lab…", "Setting up equipment and the first interactive scene.");
+        complete();
+      }, err => { console.error(err); failure("A game file or the graphics engine could not start. Check your connection and retry."); });
+    } catch (err) { console.error(err); failure("ChemLab could not start. Try reloading or using an updated browser."); }
+  };
+  window.chemlabScriptFailed = () => failure("The game script could not be downloaded. Check your connection and retry.");
+  document.getElementById("canvas").addEventListener("webglcontextlost", () => failure("The graphics context was lost. Close other heavy tabs and retry."));
+}());
+</script>
+<script src="$GODOT_URL" onload="chemlabStart()" onerror="chemlabScriptFailed()"></script>
+</body>
+</html>

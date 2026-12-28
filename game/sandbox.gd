@@ -300,6 +300,7 @@ func _ready():
 	LabShell.visual_mode_changed.connect(func(on):set_layer(0 if on else 1))
 	LabShell.sandbox_initialized=true
 	scenario_ui=SCENARIO_UI.new();scenario_ui.setup(self,preset_select);scenario_ui.mark_clean()
+	if OS.has_feature("web"):LabShell.notify_lab_playable.call_deferred(self)
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
 	if "--sandbox-smoke" in args:smoke.call_deferred()
 	elif "--sandbox-preview" in args:preview.call_deferred()

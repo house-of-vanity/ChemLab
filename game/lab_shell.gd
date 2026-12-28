@@ -93,6 +93,8 @@ func _ready():
 		version=str(bridge.app_version())
 	var version_label=heading("v"+version,10,Color("bacbd1"));version_label.mouse_filter=Control.MOUSE_FILTER_IGNORE;titles.add_child(version_label)
 	print("LAB_VERSION ",version)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.chemlabPreparing && window.chemlabPreparing("+JSON.stringify(version)+")")
 	build_compute_overlay(canvas)
 	update_layout_for_device()
 	get_tree().scene_changed.connect(func():
@@ -100,6 +102,16 @@ func _ready():
 		if scene!=null:reset_solver_report(scene))
 	prewarm_assets.call_deferred()
 	if "--molecule-inspector-smoke" in OS.get_cmdline_user_args():molecule_inspector_smoke.call_deferred()
+
+# The main sandbox explicitly signals completion of its synchronous setup.
+# Wait for the next rendered frame before giving the HTML shell control.
+func notify_lab_playable(owner:Node):
+	if not OS.has_feature("web"):return
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	if not is_instance_valid(owner) or get_tree().current_scene!=owner:return
+	JavaScriptBridge.eval("window.chemlabReady && window.chemlabReady()")
+	print("LAB_WEB_READY")
 
 func build_compute_overlay(canvas:Control):
 	compute_device_available=not OS.has_feature("web") and RenderingServer.get_current_rendering_method()!="gl_compatibility"
