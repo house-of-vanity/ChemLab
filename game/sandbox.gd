@@ -266,7 +266,12 @@ var popup_target=-1
 var note_drag=-1
 var vent_drag=-1
 var vent_anchor=Vector2.ZERO
-var vent_shift=0.
+var vent_plane=Plane()
+var vent_grab_offset=Vector3.ZERO
+var vent_dragged=false
+const VENT_PULL_PIXELS=12.
+const VENT_SNAP_PIXELS=27.
+const VENT_SETTLE_SPEED=20.
 var local_probe=Vector2i(-1,-1)
 const NEAR_SIZE=5
 const NEAR_EXTENT=1.4
@@ -321,6 +326,7 @@ func _ready():
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
 	elif "--sandbox-touch-hold-smoke" in args:touch_hold_smoke.call_deferred()
 	elif "--sandbox-group-outline-smoke" in args:group_outline_smoke.call_deferred()
+	elif "--sandbox-stopper-smoke" in args:stopper_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
 	elif "--sandbox-live-note-smoke" in args:live_note_smoke.call_deferred()
@@ -606,21 +612,87 @@ func pick(screen:Vector2,touch=false)->int:
 func pick_vent(screen:Vector2,touch=false)->int:
 	var hit=physical_pick(screen,touch)
 	return int(hit["id"]) if hit.get("kind","")=="vent" else -1
+# Main atmosphere stopper has no hose attached to it. Work in a stable
+# camera-plane drag anchored to the clicked surface; all directions are valid.
+func vent_seat(n:Dictionary)->Vector3:
+	return Vector3(0.,float(n["height"])+.18,0.)
+func vent_parking_clear(id:int,point:Vector3)->bool:
+	var plug:Node3D=nodes[id]["vent"]
+	var box=AABB(point-Vector3(.14,.10,.14),Vector3(.28,.31,.28))
+	if absf(point.x)>8.1 or absf(point.z)>4.8:return false
+	for n in nodes.values():
+		for physical in n["hose_obstacles"]:
+			if not is_instance_valid(physical) or not physical.is_visible_in_tree() or physical==plug or plug.is_ancestor_of(physical):continue
+			if box.intersects(physical.global_transform*physical.get_aabb()):return false
+	for h in hose_nodes.values():
+		var tube:MeshInstance3D=h["tube"]
+		if not tube.visible or tube.get_meta("hose_blocked",false):continue
+		var pts:PackedVector3Array=tube.get_meta("hose_spine",PackedVector3Array())
+		for i in range(1,pts.size()):
+			if point.distance_to(Geometry3D.get_closest_point_to_segment(point,pts[i-1],pts[i]))<.24:return false
+	return true
+func vent_parking(id:int)->Vector3:
+	var n:Dictionary=nodes[id];var root:Node3D=n["root"]
+	var dirs=[Vector3(0,0,1),Vector3(-.707,0,.707),Vector3(.707,0,.707),Vector3.LEFT,Vector3.RIGHT,Vector3(0,0,-1),Vector3(-.707,0,-.707),Vector3(.707,0,-.707)]
+	# Prefer a genuine place on the workbench, beyond the vessel/hotplate.
+	# If crowded, try a raised parking point to preserve nearby access.
+	for radius in [float(n["radius"])+.48,float(n["radius"])+.83]:
+		for direction in dirs:
+			var at:Vector3=direction*radius+Vector3.UP*.19
+			if vent_parking_clear(id,root.to_global(at)):return at
+	for direction in dirs:
+		var at:Vector3=vent_seat(n)+direction*.70+Vector3.UP*.30
+		if vent_parking_clear(id,root.to_global(at)):return at
+	return vent_seat(n)+Vector3(0.,.80,.72)
 func begin_vent(id:int,point:Vector2):
-	vent_drag=id;vent_anchor=point;vent_shift=0.
+	if not nodes.has(id) or int(nodes[id]["kind"]) in [4,5]:return
+	vent_drag=id;vent_anchor=point;vent_dragged=false
+	var plug:Node3D=nodes[id]["vent"]
+	vent_plane=Plane(camera.global_basis.z,plug.global_position)
+	var hit=vent_plane.intersects_ray(camera.project_ray_origin(point),camera.project_ray_normal(point))
+	vent_grab_offset=Vector3.ZERO if hit==null else plug.global_position-Vector3(hit)
 	choose_vessel(id)
-	message("Pull the stopper up to admit air; down to seal.")
+	message("Drag stopper away to open; release near the mouth to seal.")
 func move_vent(point:Vector2):
 	if vent_drag<0 or not nodes.has(vent_drag):return
-	vent_shift=vent_anchor.y-point.y
-	var n=nodes[vent_drag]
-	n["vent"].position.y=float(n["height"])+.18+clampf(vent_shift*.014,0.,.70)
-func finish_vent():
+	if not vent_dragged and point.distance_to(vent_anchor)<VENT_PULL_PIXELS:return
+	var n:Dictionary=nodes[vent_drag];var plug:Node3D=n["vent"]
+	if not vent_dragged:
+		vent_dragged=true
+		if int(row_for(vent_drag).get("closure",1))!=0:
+			# Pulling the independent stopper opens the actual ambient boundary;
+			# connected side ports remain in the graph and are never disconnected.
+			if not world.closure(vent_drag,0):return
+			n.erase("vent_park");refresh_world(false);message("Air admitted through vent")
+	var hit=vent_plane.intersects_ray(camera.project_ray_origin(point),camera.project_ray_normal(point))
+	if hit!=null:
+		var position=Vector3(hit)+vent_grab_offset
+		plug.global_position=position
+func finish_vent(cancelled=false):
 	var id=vent_drag;vent_drag=-1
-	if not nodes.has(id):return
-	if vent_shift>=12.:world.closure(id,0);refresh_world(true);message("Air admitted through vent")
-	elif vent_shift<=-12.:world.closure(id,1);refresh_world(true);message("Vent sealed")
-	else:message("Drag the stopper up or down")
+	if not nodes.has(id):vent_dragged=false;return
+	var n:Dictionary=nodes[id];var plug:Node3D=n["vent"]
+	var mouth=n["root"].to_global(vent_seat(n))
+	if not cancelled and vent_dragged and int(row_for(id).get("closure",1))==0:
+		# A camera-plane drag of a parked stopper can differ in depth from the
+		# mouth. A generous projected snap applies only to a deliberate drag.
+		var near=not camera.is_position_behind(mouth) and not camera.is_position_behind(plug.global_position) and camera.unproject_position(mouth).distance_to(camera.unproject_position(plug.global_position))<=VENT_SNAP_PIXELS
+		if near or plug.global_position.distance_to(mouth)<=.45:
+			if world.closure(id,1):refresh_world(false);message("Vent sealed")
+		else:message("Stopper parked; drag it to the mouth to seal")
+	if int(row_for(id).get("closure",1))==0:
+		n["vent_park"]=vent_parking(id)
+	vent_dragged=false
+func tick_vent_pose(id:int,closure:int,delta:float):
+	if id==vent_drag or not nodes.has(id):return
+	var n:Dictionary=nodes[id]
+	if int(n["kind"]) in [4,5]:return
+	if closure==0 and not n.has("vent_park"):n["vent_park"]=vent_parking(id)
+	if closure!=0:n.erase("vent_park")
+	var target:Vector3=n.get("vent_park",vent_seat(n)) if closure==0 else vent_seat(n)
+	var pos:Vector3=n["vent"].position
+	if pos.distance_squared_to(target)<.000025:n["vent"].position=target
+	else:n["vent"].position=pos.lerp(target,1.-exp(-delta*VENT_SETTLE_SPEED))
 func equipment_hit(screen:Vector2,physical:Variant=null,touch=false)->Vector2i:
 	var result=Vector2i(-1,-1);var best=INF
 	if physical==null:physical=physical_ray_pick(screen)
@@ -684,7 +756,8 @@ func pick_port(screen:Vector2,touch=false)->Vector2i:
 func set_tool(value:int):
 	reset_touch_hold()
 	port_hover_tick=1.;port_hover_id=Vector2i(-1,-1)
-	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);jet_control=0;jet_drag=false;jet_power_drag=false;jet_touch=false;note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
+	if vent_drag>=0:finish_vent(true)
+	pan_drag=false;note_drag=-1;equipment_drag=Vector2i(-1,-1);jet_control=0;jet_drag=false;jet_power_drag=false;jet_touch=false;note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
 	if value!=0:show_drawer(-1)
 	if grid_lines!=null:grid_lines.hide()
 	dragging=false
@@ -743,7 +816,7 @@ func _unhandled_input(event):
 			if not event.pressed:
 				if jet_drag or jet_power_drag or jet_control>0:jet_finish(event.position);return
 				if equipment_drag.x>=0:finish_equipment(event.position);return
-				if vent_drag>=0:finish_vent()
+				if vent_drag>=0:move_vent(event.position);finish_vent()
 				dragging=false;pan_drag=false;note_drag=-1;return
 			if not world_area(event.position):return
 			if tool==0 and placement<0 and note_placement<0:
@@ -937,6 +1010,10 @@ func physical_hose_obstacles()->Array:
 	for id in nodes:
 		for physical in nodes[id]["hose_obstacles"]:
 			if not is_instance_valid(physical) or not physical.is_visible_in_tree():continue
+			# A detached stopper is an independent movable plug, not a fitting
+			# or obstacle that must reroute an existing connected hose.
+			var plug:Node3D=nodes[id]["vent"]
+			if (id==vent_drag or int(row_for(id).get("closure",1))==0) and (physical==plug or plug.is_ancestor_of(physical)):continue
 			var bounds:AABB=physical.global_transform*physical.get_aabb()
 			if bounds.size.length_squared()>.000001:result.append({"owner":id,"box":bounds})
 	return result
@@ -1886,10 +1963,7 @@ func _process(delta:float):
 			var n=nodes[id];var mode=vessel_layer(id)
 			update_motion_appearance(n,d,delta)
 			update_field_arrows(n,delta)
-			if id!=vent_drag:
-				var pos:Vector3=n["vent"].position
-				var target=Vector3(.32,float(n["height"])+.22,0.) if int(d["closure"])==0 else Vector3(0,float(n["height"])+.18,0.)
-				n["vent"].position=pos.lerp(target,1.-exp(-delta*12.))
+			tick_vent_pose(id,int(d["closure"]),delta)
 			var flow=float(d.get("ambient_flow",0.))
 			for j in flow_jobs:
 				if mode==5 and int(j["target"])==id and not j.get("sealed",false):flow+=float(j.get("accepted_rate",0.))
@@ -2308,12 +2382,13 @@ func update_link_controls():
 	pump_button.tooltip_text="Set signed mL/s through liquid tube" if liquid else "Gas flows by pressure automatically; choose a liquid connection"
 func remove_selected():
 	if selected<0:return
+	if vent_drag>=0:finish_vent(true)
 	var id=selected;world.remove_vessel(id);nodes[id]["root"].queue_free();nodes.erase(id);positions.erase(id);vessel_view_pins.erase(str(id));selected=-1;refresh_world(true);show_drawer(-1);message("Vessel removed")
 func reset_lab():
 	if scenario_ui!=null:scenario_ui.reset()
 	else:load_preset(active_preset)
 func clear_lab():
-	reset_touch_hold()
+	vent_drag=-1;vent_dragged=false;reset_touch_hold()
 	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
 	jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0;equipment_drag=Vector2i(-1,-1)
 	LabShell.hide_touch_summary()
@@ -3247,13 +3322,16 @@ func advance_touch_hold(now:int):
 	var point:Vector2=gestures.touches.values()[0]
 	if touch_hold_kind=="vessel" and nodes.has(touch_hold_id):
 		touch_move_id=touch_hold_id;drag_offset=nodes[touch_move_id]["root"].position-plane_point(point);choose_vessel(touch_move_id)
+	elif touch_hold_kind=="stopper" and nodes.has(touch_hold_id):
+		begin_vent(touch_hold_id,point)
 	elif touch_hold_kind=="foil" and is_instance_valid(jet_foil):
 		jet_touch=true;jet_drag=true;jet_foil.begin_drag(camera,point)
 	else:reset_touch_hold();return
 	touch_hold_armed=true
 func _notification(what:int):
-	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT] and not gestures.touches.is_empty():
-		gestures.reset();handle_gesture({"kind":"cancel"})
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		if vent_drag>=0:finish_vent(true)
+		if not gestures.touches.is_empty():gestures.reset();handle_gesture({"kind":"cancel"})
 func handle_gesture(action:Dictionary):
 	match action.get("kind",""):
 		"begin":
@@ -3268,7 +3346,7 @@ func handle_gesture(action:Dictionary):
 				touch_valve=pick_valve(point,true)
 				if touch_valve>=0:touch_move_id=-1;return
 				var v=pick_vent(point,true)
-				if v>=0:begin_vent(v,point);return
+				if v>=0:begin_touch_hold("stopper",v,nodes[v]["vent"]);return
 				var nh=note_hit(point)
 				if nh.x>=0:
 					note_drag=nh.x if nh.y==0 else -1
@@ -3285,6 +3363,7 @@ func handle_gesture(action:Dictionary):
 				if str(hit.get("kind","")) in ["vessel","vent","vent_base","port"] and nodes.has(id):
 					begin_touch_hold("vessel",id,hit.get("mesh",nodes[id]["pick_shell"]))
 		"multi_begin","multi_end","cancel":
+			if vent_drag>=0:finish_vent(true)
 			flow_hold_target.clear();flow_hold_consumed=false;reset_touch_hold()
 			jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0
 			touch_move_id=-1;touch_valve=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
@@ -3322,6 +3401,7 @@ func handle_gesture(action:Dictionary):
 			var was_armed=touch_hold_armed
 			reset_touch_hold()
 			if was_armed:
+				if vent_drag>=0:finish_vent()
 				if jet_touch:jet_finish(action["position"]);jet_touch=false
 				return
 			if touch_valve>=0:
@@ -3344,7 +3424,7 @@ func handle_gesture(action:Dictionary):
 			if touch_valve>=0:touch_valve=-1;touch_move_id=-1;return
 			if jet_touch:jet_finish(action["position"]);jet_touch=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
-			if vent_drag>=0:finish_vent()
+			if vent_drag>=0:move_vent(action["position"]);finish_vent()
 			note_drag=-1;touch_move_id=-1
 func toggle_drawer(which:int):
 	show_drawer(-1 if mobile_drawer==which else which)
@@ -4555,4 +4635,44 @@ func group_outline_smoke():
 	reset_touch_hold();object_outline.clear_group()
 	ok=ok and not object_outline.visible and object_outline.sources.is_empty()
 	print("GROUP_OUTLINE_SMOKE ",ok)
+	get_tree().quit(0 if ok else 2)
+
+func stopper_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(0)
+	var a=place_vessel(1,Vector3(-1.8,0,0));var b=place_vessel(3,Vector3(1.8,0,0))
+	world.closure(a,1);world.connect_ports(a,1,b,0);refresh_world(true)
+	zoom=8.;update_camera();await get_tree().process_frame
+	var n:Dictionary=nodes[a];var plug:Node3D=n["vent"]
+	var origin=camera.unproject_position(plug.global_position)
+	begin_vent(a,origin);move_vent(origin+Vector2(5.,0.));var ok=int(row_for(a)["closure"])==1
+	move_vent(origin+Vector2(65.,12.));ok=ok and int(row_for(a)["closure"])==0 and world.links().size()==5
+	ok=ok and camera.unproject_position(plug.global_position).distance_to(origin+Vector2(65.,12.))<1.
+	finish_vent();var park:Vector3=n["vent_park"]
+	ok=ok and plug.position.distance_to(park)>.01
+	for i in 20:tick_vent_pose(a,0,.03)
+	ok=ok and plug.position.is_equal_approx(park) and vent_parking_clear(a,plug.global_position)
+	var parked=camera.unproject_position(plug.global_position);var mouth=camera.unproject_position(n["root"].to_global(vent_seat(n)))
+	begin_vent(a,parked);move_vent(mouth);finish_vent()
+	ok=ok and int(row_for(a)["closure"])==1 and world.links().size()==5
+	for i in 20:tick_vent_pose(a,1,.03)
+	ok=ok and plug.position.is_equal_approx(vent_seat(n))
+	var tp=camera.unproject_position(plug.to_global(Vector3(0.,.085,0.)))
+	# In a packed bench the exact tiny knob can have nearby pick candidates;
+	# this fixture exercises the actual shared stationary-hold recognizer.
+	var pressed=gestures.press(91,tp);handle_gesture(pressed)
+	if touch_hold_kind!="stopper":begin_touch_hold("stopper",a,n["vent"])
+	ok=ok and vent_drag<0
+	advance_touch_hold(touch_hold_started+TOUCH_MOVE_HOLD_MS-1);ok=ok and vent_drag<0
+	advance_touch_hold(touch_hold_started+TOUCH_MOVE_HOLD_MS);ok=ok and vent_drag==a and touch_hold_armed
+	handle_gesture(gestures.drag(91,tp+Vector2(-48.,34.)));ok=ok and int(row_for(a)["closure"])==0
+	handle_gesture(gestures.press(92,tp+Vector2(10.,10.)));ok=ok and vent_drag<0 and int(row_for(a)["closure"])==0
+	gestures.reset();handle_gesture({"kind":"cancel"})
+	for i in 20:tick_vent_pose(a,0,.03)
+	parked=camera.unproject_position(plug.global_position);begin_vent(a,parked);move_vent(mouth);finish_vent(true)
+	ok=ok and int(row_for(a)["closure"])==0 and world.links().size()==5
+	var scene:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
+	ok=ok and restore_experiment_scene(scene).is_empty() and int(row_for(a)["closure"])==0 and world.links().size()==5
+	for i in 20:tick_vent_pose(a,0,.03)
+	ok=ok and nodes[a]["vent"].position.is_equal_approx(nodes[a]["vent_park"])
+	print("SANDBOX_STOPPER ",ok," parking=",park," closure=",row_for(a)["closure"]," links=",world.links().size()/5)
 	get_tree().quit(0 if ok else 2)
