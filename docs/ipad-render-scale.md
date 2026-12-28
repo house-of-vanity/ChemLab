@@ -1,0 +1,7 @@
+# iPad Web rendering A/B
+
+Safari, Firefox and other WebKit-based browsers on iPadOS use a 65% linear 3D render scale by default, resulting in approximately 42% of the previous 3D color-buffer pixel count. Detection accepts the legacy iPad user agent and iPadOS desktop-site Macintosh identity with multiple touch points. Ordinary desktop and Android Web remain at full scale. Physics, geometry, shadows, flow, input coordinates and the high-DPI UI are unchanged.
+
+Use the same demo address with `?render_scale=100`, `?render_scale=65` or `?render_scale=50` on iPad to compare; this is an explicit session-only override. The debug HUD shows the configured scale and approximate internal 3D dimensions versus the actual canvas backing dimensions. The output backing is kept at the full device resolution, and the 3D image alone is bilinearly upscaled.
+
+Godot 4.8-stable source: [GLES3 render buffers](https://github.com/godotengine/godot/blob/4.8-stable/drivers/gles3/storage/render_scene_buffers_gles3.cpp#L1831-L1986) explicitly supports bilinear/nearest internal scaling and allocates independent internal 3D color/depth textures; [renderer viewport](https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/renderer_viewport.cpp#L2638-L2672) supplies the scaled internal and unscaled target size. This is not a substitute for real-device profiling. No solver adjustments are included.

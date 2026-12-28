@@ -4,6 +4,7 @@ const SCI=preload("res://lab_scientific_display.gd")
 const ASSETS=preload("res://lab_assets.gd")
 const VIS=preload("res://lab_visuals.gd")
 const LABWARE=preload("res://labware_models.gd")
+const RENDER_SCALE=preload("res://lab_render_scale.gd")
 var touch_owner:WeakRef
 var touch_slot=-1
 # Frozen and world-attached cards use an immutable probe identity, not an array
@@ -72,6 +73,7 @@ var debug_touch_until:int=0
 
 
 func _ready():
+	RENDER_SCALE.apply(get_window())
 	layer=20
 	var canvas=full_canvas(self)
 	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.offset_left=0.;bar.offset_top=0.;bar.offset_right=116.;bar.offset_bottom=51.;bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -147,6 +149,7 @@ func position_debug_hud():
 	var dims=get_viewport().get_visible_rect().size
 	var bottom=64. if compact_layout else 8.
 	var height=106. if debug_controls.visible else 80.
+	if OS.has_feature("web"):height+=14.
 	compute_panel.offset_left=8.;compute_panel.offset_right=minf(242.,dims.x-8.)
 	compute_panel.offset_top=-bottom-height;compute_panel.offset_bottom=-bottom
 	compute_panel.visible=not debug_suspended
@@ -234,6 +237,7 @@ func refresh_solver_overlay():
 	solver_details.text="%d FPS  |  %.1f ms/frame\nt %.1f s  |  %.2f / %.2fx%s"%[fps,frame_ms,solver_time,solver_measured_rate,solver_rate," paused" if solver_paused else ""]
 	var ticks=solver_measured_rate/solver_step_s
 	solver_metrics.text="%.2f ms/tick  |  %.1f ticks/s\nQueue %.2f s%s"%[solver_tick_ms,ticks,solver_debt_s," capped" if solver_cap else ""]
+	if OS.has_feature("web"):solver_metrics.text+="\n"+RENDER_SCALE.hud_line(get_window())
 	solver_title.add_theme_color_override("font_color",Color("f1d7a4") if solver_cap else Color("b8dce8"))
 
 func _process(delta):
