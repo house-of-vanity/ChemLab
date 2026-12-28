@@ -156,6 +156,12 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 func layout(camera:Camera3D)->void:
 	if camera==null:return
 	var size_px=get_viewport_rect().size;var occupied:Array[Rect2]=[]
+	# Reserve actual HUD bands. Try only nearby offsets; suppress labels that
+	# cannot fit without obscuring controls rather than detaching them.
+	var top=104. if compact else 56.
+	occupied.append(Rect2(Vector2.ZERO,Vector2(size_px.x,top)))
+	occupied.append(Rect2(Vector2(size_px.x-64.,top),Vector2(64.,minf(348.,size_px.y-top))))
+	if compact:occupied.append(Rect2(Vector2(0,size_px.y-65.),Vector2(size_px.x,65.)))
 	var ordered=anchors.keys();ordered.sort_custom(func(a,b):return int(priorities[a])<int(priorities[b]) if priorities[a]!=priorities[b] else str(a)<str(b))
 	for key in ordered:
 		var row:HBoxContainer=cards[key];var point:Vector3=anchors[key]
