@@ -369,6 +369,7 @@ vec3 eval_direct_lighting(
 	int light_count,
 	float soft_radius,
 	float diffuse_scale,
+	bool trace_shadows,
 	inout uint rng,
 	out vec3 out_F,
 	out float out_lit_ratio
@@ -438,7 +439,9 @@ vec3 eval_direct_lighting(
 			shadow_dir = L;
 		}
 
-		vec3 shadow_trans = trace_shadow_transmittance(hit_pos + hit_normal * 0.002, shadow_dir, max_shadow_dist);
+		// Full frame: only the key light needs an expensive multi-interface shadow
+		// march. Fill lights and secondary-specular shading use direct intensity.
+		vec3 shadow_trans = trace_shadows && l_type == 0 ? trace_shadow_transmittance(hit_pos + hit_normal * 0.002, shadow_dir, max_shadow_dist) : vec3(1.0);
 		if (any(greaterThan(shadow_trans, vec3(0.001)))) {
 			float trans_lum = dot(shadow_trans, vec3(0.299, 0.587, 0.114));
 			lit_weight += w * trans_lum;
@@ -786,11 +789,10 @@ void main() {
 			uint(pixel.x) * 1973u
 			+ uint(pixel.y) * 9277u
 			+ uint(max(sample_count, 1) * 8 + s) * 26699u
-			+ uint(params.env_params.w) * 7919u  // changes every frame: without it the noise pattern
-			+ 911u                                 // froze while accumulation kept restarting (camera moving)
+			+ 911u // deterministic first sample when a live scene invalidates accumulation
 		);
 
-		vec2 jitter = use_accum && debug_mode < 5 ? vec2(rand01(rng) - 0.5, rand01(rng) - 0.5) : vec2(0.0);
+		vec2 jitter = use_accum && sample_count > 1 && debug_mode < 5 ? vec2(rand01(rng) - 0.5, rand01(rng) - 0.5) * 0.7 : vec2(0.0);
 		vec2 in_uv = (vec2(pixel) + vec2(0.5) + jitter) / vec2(img_size);
 		vec2 ndc = in_uv * 2.0 - 1.0;
 
@@ -901,7 +903,7 @@ void main() {
 					float glass_rough = use_frosted ? hit_roughness : 0.04;
 					sample_col += throughput * (hit_emission + eval_direct_lighting(
 						hit_pos, hit_normal, hit_albedo, glass_rough, 0.0,
-						V, ambient * 0.35, light_count, soft_radius, hit_alpha * 0.5, rng, g_F, g_lit
+						V, ambient * 0.25, light_count, 0.0, hit_alpha * 0.25, false, rng, g_F, g_lit
 					));
 				}
 
@@ -937,7 +939,7 @@ void main() {
 						vec3 r_emi = payload.emission;
 						float r_rough = clamp(payload.roughness, 0.02, 1.0);
 						float r_met = clamp(payload.metallic, 0.0, 1.0);
-						refl_col = r_emi + eval_direct_lighting(r_pos, r_norm, r_alb, r_rough, r_met, -refl_dir, ambient, light_count, soft_radius, 1.0, rng, r_F, r_lit);
+						refl_col = r_emi + eval_direct_lighting(r_pos, r_norm, r_alb, r_rough, r_met, -refl_dir, ambient, light_count, 0.0, 1.0, false, rng, r_F, r_lit);
 					}
 					sample_col += throughput * fresnel * refl_col;
 				}
@@ -969,7 +971,7 @@ void main() {
 			float local_ambient = use_gi ? (i == 0 ? ambient * 0.25 : 0.0) : ambient;
 			if (debug_mode != 4 || i > 0) {
 				sample_col += throughput * hit_emission;
-				vec3 direct = eval_direct_lighting(hit_pos, hit_normal, hit_albedo, hit_roughness, hit_metallic, V, local_ambient, light_count, soft_radius, 1.0, rng, F, lit_ratio);
+				vec3 direct = eval_direct_lighting(hit_pos, hit_normal, hit_albedo, hit_roughness, hit_metallic, V, local_ambient, light_count, soft_radius, 1.0, true, rng, F, lit_ratio);
 				sample_col += throughput * direct;
 			}
 
@@ -980,6 +982,7 @@ void main() {
 			float reflectivity = pow(max(0.0, 1.0 - hit_roughness), 2.5);
 			float shadow_damp = mix(1.0 - shadow_refl_damp * (1.0 - hit_metallic), 1.0, lit_ratio);
 			vec3 spec_weight = F_refl * reflectivity * shadow_damp;
+			if (!use_gi && hit_metallic < 0.16 && hit_roughness > 0.32) spec_weight = vec3(0.0);
 
 			vec3 kd_gi = (1.0 - F_refl) * (1.0 - hit_metallic);
 			vec3 diff_weight = use_gi ? (kd_gi * hit_albedo * gi_intensity) : vec3(0.0);
@@ -2624,6 +2627,8 @@ func _render_callback(p_effect_callback_type: int, p_render_data: RenderData) ->
 			if filter_blend > 0.005:
 				_run_hybrid_filter(state, color_image, filter_blend, wg_x, wg_y)
 
+		stats["accumulated_frames"] = curr_sample
+		stats["internal_pixels"] = size.x * size.y
 		var should_denoise := (
 			denoiser_enabled
 			and denoiser_strength > 0.001
