@@ -1473,7 +1473,7 @@ func refresh_world(rebuild=false):
 			overlay.visible=view_layer==3 and float(d["pressure"])>.001
 			if overlay.visible:SURFACE.configure(overlay.material_override,bands,n["root"].to_global(Vector3(0,1.12,0)),n["root"].global_basis.y,2.72)
 			n["gas"].visible=view_layer in [4,6] and float(d["pressure"])>.001
-			if view_layer==3:n["read"].text="Stages %.1f–%.1f C"%[Array(bands).min(),Array(bands).max()]
+			if view_layer==3:n["read"].text="Stages %.1fï¿½%.1f C"%[Array(bands).min(),Array(bands).max()]
 			if view_layer==1:n["read"].text="Water vapor / condensate (reduced)"
 		SURFACE.apply_vessel(n,world,id,view_layer==SURFACE.LAYER)
 		if view_layer==SURFACE.LAYER:
@@ -3584,7 +3584,7 @@ func scenario_save_smoke(write:bool):
 		var graph:Dictionary=world.scenario_snapshot();var v:Dictionary=graph["vessels"][0]
 		ok=ok and absf(float(v["inventory"]["Acetic acid"][0])-.000000123456789)<1e-16 and float(v["heat"])==74. and is_equal_approx(float(v["stir"]),.33) and not bool(v["react"])
 		ok=ok and not graph["links"][1]["open"] and float(graph["links"][1]["pump"])==-2.25
-		ok=ok and scenario_ui.entries.filter(func(e):return e["type"]=="preset").size()==15
+		ok=ok and scenario_ui.entries.filter(func(e):return e["type"]=="preset").size()==presets.size()
 	print("SANDBOX_SCENARIO ",ok," write=",write," id=",scenario_ui.active_id," saved=",SCENARIO_STORE.list_saves().size())
 	get_tree().quit(0 if ok else 1)
 
