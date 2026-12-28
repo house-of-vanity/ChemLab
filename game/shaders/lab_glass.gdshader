@@ -6,8 +6,11 @@ uniform float edge_alpha : hint_range(0.,1.)=.46;
 void fragment(){
  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
  // Approximate dielectric Fresnel for borosilicate (IOR ~1.47, normal R~.036).
- float f=.036+.964*pow(1.-nv,5.);
- ALBEDO=mix(glass_tint,vec3(.91,.97,1.),f*.45);
+ float grazing=1.-nv;
+ float rim=grazing*grazing;
+ float f=.036+.964*rim*rim*grazing;
+ ALBEDO=mix(glass_tint,vec3(.39,.59,.66),rim*.60);
+ EMISSION=vec3(.07,.10,.12)*rim;
  ROUGHNESS=.10;METALLIC=0.;SPECULAR=.5;
- ALPHA=mix(face_alpha*.35,edge_alpha*.68,f);
+ ALPHA=clamp(.025+face_alpha*.55+edge_alpha*(f*.48+rim*.62),0.,.65);
 }

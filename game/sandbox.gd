@@ -392,7 +392,7 @@ func dimensions(kind:int)->Vector2:
 func build_vessel(id:int,kind:int,pos:Vector3):
 	var root=Node3D.new();add_child(root);root.position=pos
 	var d=dimensions(kind);var r=d.x;var h=d.y
-	var glass=RENDER_ROOM.glass(Color(.91,.97,1.,.030),.33);root.set_meta("render_glass_material",glass);var metal=RENDER_ROOM.metal(Color("a9bdc8"),.28)
+	var glass=RENDER_ROOM.glass(Color(.91,.97,1.,.040),.54 if kind==5 else .48);root.set_meta("render_glass_material",glass);var metal=RENDER_ROOM.metal(Color("a9bdc8"),.28)
 	var profile=GEOM.shape(kind,r,h,true)
 	var outer=GEOM.shape(kind,r,h,false)
 	var rim_radius=float(outer[outer.size()-1].y);var imported=false
@@ -407,7 +407,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		for y in [1.25,3.5]:box(root,Vector3(.60,.065,.09),Vector3(.40,y,.29),metal)
 	elif kind==4:
 		var direction=PORT_GEOMETRY.condenser_axis()
-		var jacket=RENDER_ROOM.glass(Color(.42,.76,.88,.12),.33)
+		var jacket=RENDER_ROOM.glass(Color(.54,.81,.89,.10),.48)
 		vessel=cyl(root,.30,2.35,PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
 		var core=cyl(root,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CENTER,glass,true);core.basis=Basis(Quaternion(Vector3.UP,direction))
 		for x in [-1.,1.]:
