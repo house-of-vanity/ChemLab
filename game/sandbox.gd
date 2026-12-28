@@ -76,6 +76,10 @@ var atmosphere_badge:Label
 var gestures=GESTURES.new()
 var touch_move_id=-1
 var touch_valve=-1
+var flow_hold_target:Dictionary={}
+var flow_hold_point=Vector2.ZERO
+var flow_hold_since=0
+var flow_hold_consumed=false
 var left_panel:PanelContainer
 var right_panel:PanelContainer
 var toolbar_panel:PanelContainer
@@ -1808,9 +1812,18 @@ func advance_model(delta:float,budget_us:int=STEP_BUDGET_US)->float:
 	last_tick=float(Time.get_ticks_usec()-start)/1000./maxf(1.,float(steps))
 	return float(steps)*MODEL_STEP
 
+func tick_flow_hold():
+	if flow_hold_target.is_empty() or flow_hold_consumed:return
+	if gestures.touches.size()!=1 or gestures.moved or gestures.was_multi:
+		flow_hold_target.clear();return
+	if Time.get_ticks_msec()-flow_hold_since<420:return
+	# The target is captured once, no extra picking on stationary frames.
+	LabShell.inspect_target(self,flow_hold_target,flow_hold_point,true)
+	flow_hold_consumed=true;touch_move_id=-1;flow_hold_target.clear()
 func _process(delta:float):
 	if is_instance_valid(footer_panel) and footer_panel.visible and Time.get_ticks_msec()>feedback_until_ms:footer_panel.hide()
 	if world==null:return
+	tick_flow_hold()
 	if gestures.touches.size()>=2:handle_gesture(gestures.flush_multi())
 	if scenario_ui!=null:scenario_ui.tick(delta)
 	equipment_outline_tick+=delta
@@ -1970,9 +1983,21 @@ func find_probe_slot(kind:String,id:int)->int:
 	return -1
 func can_inspect()->bool:
 	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag and jet_control==0
+func flow_tag_target(point:Vector2,touch=false)->Dictionary:
+	if not is_instance_valid(throughput_overlay):return {}
+	var key:String=throughput_overlay.pick_mini(camera,point,touch)
+	if key.begins_with("h:"):
+		var link=key.substr(2)
+		if hose_nodes.has(link):return {"kind":"link","link":link,"ref":link_endpoints(link).x,"valve":false}
+	elif key.begins_with("p:"):
+		var id=int(key.substr(2))
+		if nodes.has(id):return {"kind":"condenser","id":id}
+	return {}
 func molecule_target_at(point:Vector2)->Dictionary:
 	outline_hit.clear()
 	if not can_inspect():return {}
+	var mini=flow_tag_target(point,LabShell.compact_layout)
+	if not mini.is_empty():return mini
 	var hit=physical_pick(point,LabShell.compact_layout)
 	outline_hit=hit.duplicate()
 	var kind=str(hit.get("kind",""))
@@ -3157,6 +3182,7 @@ func _input(event):
 func handle_gesture(action:Dictionary):
 	match action.get("kind",""):
 		"begin":
+			flow_hold_target.clear();flow_hold_consumed=false
 			var point:Vector2=action["position"]
 			if tool==0 and placement<0 and note_placement<0:
 				if jet_begin(point,true):jet_touch=true;touch_move_id=-1;return
@@ -3170,13 +3196,21 @@ func handle_gesture(action:Dictionary):
 					note_drag=nh.x if nh.y==0 else -1
 					if note_drag>=0:drag_offset=notes[note_drag]["pos"]-plane_point(point)
 					touch_move_id=-1;return
+			if tool==0 and placement<0 and note_placement<0:
+				var pending=flow_tag_target(point,true)
+				if pending.is_empty():
+					var probe=molecule_target_at(point)
+					if str(probe.get("kind",""))=="link":pending=probe
+				if not pending.is_empty():flow_hold_target=pending;flow_hold_point=point;flow_hold_since=Time.get_ticks_msec()
 			touch_move_id=pick(point,true)
 			if tool!=0 or placement>=0:touch_move_id=-1
 			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
 		"multi_begin","multi_end","cancel":
+			flow_hold_target.clear();flow_hold_consumed=false
 			jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0
 			touch_move_id=-1;touch_valve=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
 		"drag":
+			flow_hold_target.clear()
 			if touch_valve>=0:return
 			if jet_touch:
 				if jet_drag:jet_foil.move_to(world,camera,action["position"])
@@ -3202,6 +3236,8 @@ func handle_gesture(action:Dictionary):
 			if absf(twist)>.0001:yaw-=twist;update_camera()
 			if action.get("changed",false):print("LAB_TOUCH_MODE twist")
 		"tap":
+			flow_hold_target.clear()
+			if flow_hold_consumed:flow_hold_consumed=false;touch_move_id=-1;return
 			if touch_valve>=0:
 				var valve=touch_valve;touch_valve=-1;touch_move_id=-1;toggle_valve(valve);return
 			if jet_touch:
@@ -3217,6 +3253,7 @@ func handle_gesture(action:Dictionary):
 			world_tap(action["position"],false);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap its card for controls")
 		"end":
+			flow_hold_target.clear();flow_hold_consumed=false
 			if touch_valve>=0:touch_valve=-1;touch_move_id=-1;return
 			if jet_touch:jet_finish(action["position"]);jet_touch=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
@@ -4145,15 +4182,22 @@ func throughput_smoke():
 	zoom*=.55;update_camera()
 	var near_size=camera.unproject_position(anchor).distance_to(camera.unproject_position(anchor+camera.global_basis.y*.1))
 	var ok=near_size>far_size and label.pixel_size==world_size and label_group.global_position.is_equal_approx(anchor) and label_group.scale.x<=1.0001 and label_group.global_basis.x.normalized().is_normalized()
+	ok=ok and label_group.visible and throughput_overlay.pick_mini(camera,camera.unproject_position(anchor),true)==key
+	var full=molecule_sample_for(flow_tag_target(camera.unproject_position(anchor),true));ok=ok and full.get("amounts",[]).size()==2
+	var touch_point=camera.unproject_position(anchor);handle_gesture(gestures.press(41,touch_point))
+	flow_hold_since=Time.get_ticks_msec()-450;tick_flow_hold()
+	ok=ok and flow_hold_consumed and str(LabShell.inspector_target.get("kind",""))=="link"
+	handle_gesture(gestures.release(41,touch_point));ok=ok and not flow_hold_consumed
+	LabShell.hide_touch_summary()
 	zoom=old_zoom;update_camera()
-	ok=ok and text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
+	ok=ok and not text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
 	var updates:int=throughput_overlay.formatting_updates;var cached_geometry:int=throughput_overlay.geometry_updates
 	for i in 12:refresh_throughput(true)
 	ok=ok and updates==throughput_overlay.formatting_updates and cached_geometry==throughput_overlay.geometry_updates
 	var old_position=nodes[b]["root"].position;nodes[b]["root"].position+=Vector3(0,0,.7);refresh_links()
 	ok=ok and throughput_overlay.geometry_updates>cached_geometry and not label_group.global_position.is_equal_approx(anchor)
 	nodes[b]["root"].position=old_position;refresh_links()
-	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("75") and text_before.contains("+1") and text_before.contains("mol%")
+	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("N2") and text_before.contains("2.7m") and not text_before.contains("mol%")
 	set_rate(60.);refresh_world(false);ok=ok and throughput_overlay.card_text(key)==text_before
 	paused=true;refresh_world(false);ok=ok and throughput_overlay.card_text(key)=="Paused"
 	paused=false;world.set_valve(0,false);refresh_world(false);refresh_throughput(true);ok=ok and throughput_overlay.card_text(key).contains("Closed")
@@ -4162,7 +4206,7 @@ func throughput_smoke():
 	ok=ok and THROUGHPUT.total(rev["reverse"])>0.
 	var counter=THROUGHPUT.breakdown({"keys":["Nitrogen","Oxygen"],"amounts":[2.,1.],"directions":["1->2","2->1"]},"1->2","2->1")
 	var segments=THROUGHPUT.pipe_segments(counter,"1->2","2->1",true,false)
-	ok=ok and segments.size()==2 and segments[0]["tint"]!=segments[1]["tint"] and str(segments[0]["text"]).contains("2.000 mmol/s") and str(segments[1]["text"]).contains("1.000 mmol/s")
+	ok=ok and segments.size()==2 and segments[0]["tint"]!=segments[1]["tint"] and str(segments[0]["text"]).contains("N2 2.0m") and str(segments[1]["text"]).contains("O2 1.0m")
 	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
 	ok=ok and restore_experiment_scene(payload).is_empty();refresh_world(true)
 	ok=ok and throughput_overlay.card_text(key).contains("Idle")
@@ -4172,11 +4216,12 @@ func throughput_smoke():
 	for row in throughput_overlay.cards.values():
 		if not row.visible:continue
 		visible+=1
-		ok=ok and row.get_child(0) is Label3D and is_equal_approx(row.get_child(0).pixel_size,THROUGHPUT.WORLD_PIXEL) and is_instance_valid(row.get_meta("plate"))
+		if row.get_meta("mini",false):ok=ok and is_equal_approx(row.get_child(0).pixel_size,THROUGHPUT.MINI_PIXEL) and not row.has_meta("plate")
+		else:ok=ok and row.get_child(0) is Label3D and is_equal_approx(row.get_child(0).pixel_size,THROUGHPUT.WORLD_PIXEL) and is_instance_valid(row.get_meta("plate"))
 	ok=ok and throughput_overlay.cards.size()>=9 and visible>=9
 	# Short geometry deliberately cannot reduce glyphs: the label may overhang.
-	var short_row:Node3D=throughput_overlay.cards.values()[0];short_row.set_meta("available",.12);throughput_overlay.fit_group(short_row)
-	ok=ok and is_equal_approx(short_row.get_child(0).pixel_size,THROUGHPUT.WORLD_PIXEL) and float(short_row.get_meta("world_width"))>.12
+	var short_row:Node3D=throughput_overlay.cards["h:"+str(hose_nodes.keys()[0])];short_row.set_meta("available",.12);throughput_overlay.fit_group(short_row)
+	ok=ok and is_equal_approx(short_row.get_child(0).pixel_size,THROUGHPUT.MINI_PIXEL) and float(short_row.get_meta("world_width"))>.12
 	var valve_key="q:"+str(hose_nodes.keys()[0]);ok=ok and throughput_overlay.cards.has(valve_key) and not hose_nodes.values()[0]["valve"]["label"].visible
 	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," projection=",far_size,"/",near_size," labels=",visible," geometry=",throughput_overlay.geometry_updates," text_updates=",throughput_overlay.formatting_updates)
 	get_tree().quit(0 if ok else 2)

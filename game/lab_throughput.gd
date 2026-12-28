@@ -9,6 +9,10 @@ var cards:Dictionary={}
 const FONT_SIZE=BADGE.FONT_SIZE
 const WORLD_PIXEL=BADGE.WORLD_PIXEL
 const GAP=.09
+const MINI_PIXEL=.0052
+const MINI_MAX_PX=14.
+const MINI_MIN_PX=5.5
+const MINI_GAP=.025
 const REFRESH_MS=250
 var last_refresh_ms=-1000
 var last_paused=false
@@ -68,8 +72,27 @@ static func breakdown(sample:Dictionary,forward:String,reverse:String)->Dictiona
 static func segment(text:String,tint:Color)->Dictionary:
 	return {"text":text,"tint":tint}
 
+# Compact SI-prefix rate marker: the full mol/s units, per-species rates and
+# shares remain in the standard flow hover/press inspector. The mini tag
+# never implies a different physical magnitude or cancels opposite directions.
+static func tiny_rate(mmol_s:float)->String:
+	var q=mmol_s;var prefix="m"
+	if q<1e-9:q*=1e9;prefix="p"
+	elif q<1e-6:q*=1e6;prefix="n"
+	elif q<.001:q*=1000.;prefix=SCI.glyph("µ","u")
+	elif q>=1000.:q/=1000.;prefix="mol"
+	var digits=0 if q>=100. else (1 if q>=1. else (2 if q>=.01 else 3))
+	return SCI.fixed(q,digits)+prefix
+static func top_formula(sums:Dictionary)->String:
+	var best="";var value=-1.
+	for key in sums:
+		var q=float(sums[key])
+		if q>value or (q==value and str(key)<best):best=str(key);value=q
+	var formula=str(CAT.info(best).get("formula",best))
+	if formula.is_empty():formula=best
+	return formula if formula.length()<=8 else formula.left(7)+"."
 static func flow_segment(arrow:String,sums:Dictionary,tint:Color,_limit:int=1)->Dictionary:
-	return segment(arrow+" "+rate(total(sums))+"\n"+composition(sums,1),tint)
+	return {"text":arrow+" "+top_formula(sums)+" "+tiny_rate(total(sums)),"tint":tint,"active":true}
 
 static func pipe_segments(parts:Dictionary,forward:String,reverse:String,opened:bool,paused:bool)->Array:
 	if not opened:return [segment("Closed",MUTED)]
@@ -100,9 +123,12 @@ func should_sync(paused:bool,selected:int,force:bool=false)->bool:
 
 func make_group(key:String)->Node3D:
 	var row=Node3D.new();row.name="Flow label "+key.replace(":","_");add_child(row)
+	var mini=key.begins_with("h:") or key.begins_with("p:");row.set_meta("mini",mini);row.set_meta("anchor_valid",false);row.set_meta("mini_active",false)
 	for i in 2:
 		var label=Label3D.new();BADGE.style_label(label);label.hide();row.add_child(label)
-	row.set_meta("plate",BADGE.make_plate(row));row.set_meta("count",0);row.set_meta("extents",[Vector2.ZERO,Vector2.ZERO]);row.set_meta("available",2.5)
+		if mini:label.pixel_size=MINI_PIXEL;label.outline_size=3
+	if not mini:row.set_meta("plate",BADGE.make_plate(row))
+	row.set_meta("count",0);row.set_meta("extents",[Vector2.ZERO,Vector2.ZERO]);row.set_meta("available",2.5)
 	cards[key]=row;return row
 
 func card(key:String,segments:Array)->void:
@@ -117,12 +143,23 @@ func card(key:String,segments:Array)->void:
 		if label.text!=text:
 			label.text=text;formatting_updates+=1;changed=true
 			extents[i]=BADGE.text_extent(text,label.font)
+			if row.get_meta("mini",false):extents[i]*=MINI_PIXEL/WORLD_PIXEL
 		if label.modulate!=part["tint"]:label.modulate=part["tint"]
 	row.set_meta("count",count)
+	if row.get_meta("mini",false):
+		row.set_meta("mini_active",count>0 and segments[0].get("active",false));update_mini_visibility(row)
 	if changed:row.set_meta("extents",extents);fit_group(row)
 
 func fit_group(row:Node3D):
 	var count=int(row.get_meta("count",0));var extents:Array=row.get_meta("extents")
+	if row.get_meta("mini",false):
+		# Opposing species get separate, stacked one-line color tags; no plate.
+		var width=0.;var height=MINI_GAP*maxi(0,count-1)
+		for i in count:width=maxf(width,extents[i].x);height+=extents[i].y
+		var y=height*.5
+		for i in count:
+			row.get_child(i).position=Vector3(0.,y-extents[i].y*.5,0.);y-=extents[i].y+MINI_GAP
+		row.set_meta("world_width",width);row.set_meta("world_height",height);return
 	var width=GAP*maxi(0,count-1);var height=0.
 	for i in count:width+=extents[i].x;height=maxf(height,extents[i].y)
 	if width<=0.:return
@@ -159,7 +196,7 @@ static func route_anchor(pts:PackedVector3Array)->Dictionary:
 	if best<.05:return {}
 	var axis=(pts[hi]-pts[lo]).normalized();var side=Vector3.UP-axis*axis.dot(Vector3.UP)
 	if side.length_squared()<.04:side=Vector3.RIGHT-axis*axis.dot(Vector3.RIGHT)
-	var point=pts[clampi(int(lerpf(float(lo),float(hi),.38)),1,pts.size()-2)]+side.normalized()*(.57 if best<1.1 else .46)
+	var point=pts[clampi(int(lerpf(float(lo),float(hi),.28)),1,pts.size()-2)]+side.normalized()*.28
 	return {"point":point,"axis":axis,"available":clampf(best*.92,.55,3.8)}
 
 # Axis-facing label: baseline follows the physical span in world coordinates,
@@ -178,7 +215,31 @@ func face(row:Node3D,camera:Camera3D):
 			if axis.dot(camera.global_basis.x)<0.:axis=-axis
 			var front=(toward-axis*toward.dot(axis)).normalized()
 			row.global_basis=Basis(axis,front.cross(axis).normalized(),front)
-	BADGE.scale_to_camera(row,camera)
+	if not row.get_meta("mini",false):BADGE.scale_to_camera(row,camera);return
+	var depth=-(camera.global_transform.affine_inverse()*row.global_position).z
+	var projected=FONT_SIZE*MINI_PIXEL*camera.get_viewport().get_visible_rect().size.y/maxf(.001,depth*2.*tan(deg_to_rad(camera.fov)*.5)) if depth>.05 else 0.
+	row.set_meta("projected",projected)
+	row.scale=Vector3.ONE*minf(1.,MINI_MAX_PX/maxf(.001,projected))
+	update_mini_visibility(row)
+
+func update_mini_visibility(row:Node3D):
+	row.visible=bool(row.get_meta("anchor_valid",false)) and bool(row.get_meta("mini_active",false)) and float(row.get_meta("projected",0.))>=MINI_MIN_PX
+
+# Only the existing inspector's throttled hover/press path calls this. No
+# screen card placement, collision sorting or per-frame projected rectangles.
+func pick_mini(camera:Camera3D,point:Vector2,touch=false)->String:
+	var best="";var distance=INF
+	for key in cards:
+		var row:Node3D=cards[key]
+		if not row.get_meta("mini",false) or not row.visible or camera.is_position_behind(row.global_position):continue
+		var center=camera.unproject_position(row.global_position)
+		var rx=camera.unproject_position(row.global_position+row.global_basis.x*float(row.get_meta("world_width",0.))*.5)-center
+		var ry=camera.unproject_position(row.global_position+row.global_basis.y*float(row.get_meta("world_height",0.))*.5)-center
+		var ext=rx.abs()+ry.abs()+Vector2.ONE*(7. if touch else 3.)
+		if not Rect2(center-ext,ext*2.).has_point(point):continue
+		var d=point.distance_squared_to(center)
+		if d<distance:best=str(key);distance=d
+	return best
 
 func orient(camera:Camera3D):
 	if camera==null:return
@@ -188,11 +249,13 @@ func orient(camera:Camera3D):
 	for row in cards.values():face(row,camera)
 
 func apply_anchor(row:Node3D,data:Dictionary,camera:Camera3D):
-	if data.is_empty():row.hide();return
-	row.global_position=data["point"];row.set_meta("available",data["available"])
+	if data.is_empty():row.set_meta("anchor_valid",false);row.hide();return
+	row.global_position=data["point"];row.set_meta("available",data["available"]);row.set_meta("anchor_valid",true)
 	if data.has("axis"):row.set_meta("axis",data["axis"])
 	face(row,camera)
-	fit_group(row);row.show();geometry_updates+=1
+	fit_group(row)
+	if not row.get_meta("mini",false):row.show()
+	geometry_updates+=1
 
 # Called after actual hose transforms or the throttled data refresh. Comparing
 # mesh IDs avoids traversing baked points on unchanged geometry.
@@ -203,9 +266,9 @@ func sync_geometry(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary):
 			var hose_key=str(key).substr(2)
 			if not hoses.has(hose_key):row.hide();continue
 			var tube:MeshInstance3D=hoses[hose_key]["tube"]
-			if tube.mesh==null or bool(tube.get_meta("hose_blocked",false)):row.hide();continue
+			if tube.mesh==null or bool(tube.get_meta("hose_blocked",false)):row.set_meta("anchor_valid",false);row.hide();continue
 			var mesh_id=tube.mesh.get_instance_id()
-			if int(row.get_meta("mesh_id",0))!=mesh_id:
+			if int(row.get_meta("mesh_id",0))!=mesh_id or not row.get_meta("anchor_valid",false):
 				row.set_meta("mesh_id",mesh_id);apply_anchor(row,route_anchor(tube.get_meta("hose_spine",PackedVector3Array())),camera)
 			continue
 		if str(key).begins_with("q:"):
