@@ -3785,6 +3785,9 @@ func startup_smoke():
 	var entry:Dictionary=scenario_ui.entries[preset_select.selected]
 	ok=ok and entry.get("type")=="preset" and int(entry.get("index",-1))==PRESETS.CONNECTED
 	for id in nodes:ok=ok and valid_position(nodes[id]["root"].position,int(row_for(id)["kind"]),id)
+	print("STARTUP_INITIAL ",ok," boiler=",row_for(0)["target"]," column=",row_for(1)["target"]," column_heat=",row_for(1)["heat"]," pressure=",row_for(1)["pressure"]," pin=",vessel_layer(1))
+	for i in 200:world.step(.25)
+	refresh_world(true)
 	ok=ok and vessel_layer(1)==3 and nodes[1]["stage_overlay"].visible
 	set_layer(0);ok=ok and nodes[1]["stage_overlay"].visible and vessel_layer(1)==3
 	toggle_view_pin({"kind":"vessel","id":1});ok=ok and vessel_layer(1)==0 and not nodes[1]["stage_overlay"].visible
