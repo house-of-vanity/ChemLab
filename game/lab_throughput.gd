@@ -81,8 +81,8 @@ static func endpoint_segments(parts:Dictionary,paused:bool)->Array:
 	var result:Array=[]
 	# Toward the equipment / away from the equipment (not spatial up/down).
 	var limit=1 if total(parts["in"])>EPS and total(parts["out"])>EPS else 2
-	if total(parts["in"])>EPS:result.append(flow_segment("IN>",parts["in"],FLOW_IN,limit))
-	if total(parts["out"])>EPS:result.append(flow_segment("OUT>",parts["out"],FLOW_OUT,limit))
+	if total(parts["in"])>EPS:result.append(flow_segment(">",parts["in"],FLOW_IN,limit))
+	if total(parts["out"])>EPS:result.append(flow_segment("<",parts["out"],FLOW_OUT,limit))
 	if result.is_empty():result.append(segment("Idle",MUTED))
 	return result
 
