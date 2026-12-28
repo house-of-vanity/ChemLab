@@ -46,4 +46,10 @@ fn binary_column_selectively_returns_pg_and_delivers_water_rich_top(){
  assert!(inlet[1]>0.&&top[1]>0.&&reflux[1]>0.&&receiver[1]>0.&&max_pg_deposition>0.);
  assert!(fraction(top)<fraction(inlet)&&fraction(reflux)>fraction(inlet));
  assert!(fraction(receiver)<fraction(initial)&&fraction(residue)>fraction(initial));
+ // Opening the collection boundary admits room water and can remove PG
+ // vapor. Both component ledgers must still close including the environment.
+ let pg_before=w.boundary["Propylene glycol"];
+ assert!(w.closure(r,Closure::Open));for _ in 0..400{w.step(0.1);}
+ assert!(w.boundary["Propylene glycol"]>pg_before);
+ for name in names{let inside=w.vessels.values().map(|v|v.inv.total(name)).sum::<f64>();assert!((inside+w.boundary[name]).abs()<1e-6);}
 }
