@@ -275,7 +275,8 @@ impl Vessel{
  }
  // Classroom wet-contact chemistry uses only actual inventory and open vent.
  if self.chemistry{
- let gas_room=(MAX_INPUT_PRESSURE_KPA*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))-self.inv.phase_total(Phase::Gas)).max(0.);
+ // This illustrative classroom rule throttles its own gas release at the room-air reference; it does not model pressure-generating chemistry.
+ let gas_room=(self.reference_air_mmol()-self.inv.phase_total(Phase::Gas)).max(0.);
  if crate::chemistry::classroom::wet_contact(&mut self.inv,self.closure,dt,gas_room)>0.{
  self.notice="Virtual wet-contact carbonate ledger; kinetics/speciation illustrative".into();
  }

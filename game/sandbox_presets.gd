@@ -73,4 +73,15 @@ static func showcase(distill:Dictionary,vacuum:Dictionary,jet:Dictionary)->Dicti
 # One actual transport graph. The vent-open contact and indicator are
 # educational approximations, not a practical chemical procedure.
 static func connected_demo()->Dictionary:
-	return {"name":"Water to carbon dioxide (model)","connected_demo":true,"vessels":[vessel(1,-4.5,100.),vessel(4,-1.5),vessel(3,1.5),vessel(0,4.5,100.)],"setup":[air(2,0),air(3,0),dose(0,"Sodium chloride",1,20.),dose(0,"Sucrose",1,10.),dose(3,"Helium",2,.04),dose(2,"Calcium carbonate",1,.12),dose(2,"Citric acid",1,.08),dose(3,"Bromothymol blue",0,.001),dose(3,"Sodium hydroxide",0,.0002),equipment(3,false,25.,.45)],"links":[[0,1,1,0],[1,3,2,2],[2,1,3,0]],"notes":[note("1 / Follow water vapor and the cool tube in Motion.",-4.5,1.7,"Warm water",equipment(0,true,80.,.3)),note("2 / Condensate moves downhill; wet contact consumes the dry solids (illustrative).",0.,1.7),note("3 / Gas passes through the connected headspaces. Both vessels vent to the room.",4.5,1.7),note("Switch between Motion, pH, Temperature and Contents. This is a virtual model, not an experiment recipe.",0.,-3.1)]}
+	var spec:Dictionary={
+		"name":"Water to carbon dioxide (model)","connected_demo":true,
+		"vessels":[vessel(1,-6.,100.),vessel(5,-3.6),vessel(4,-.6),vessel(3,2.6),vessel(0,5.1,100.)],
+		"setup":[air(3,0),air(4,0),dose(0,"Sodium chloride",1,20.),dose(0,"Sucrose",1,10.),dose(4,"Helium",2,.04),dose(3,"Calcium carbonate",1,.12),dose(3,"Citric acid",1,.08),dose(4,"Bromothymol blue",0,.001),dose(4,"Sodium hydroxide",0,.0002),equipment(4,false,25.,.45),equipment(1,true,40.,0.)],
+		"links":[[0,1,1,0],[1,1,2,0],[2,3,3,2,5],[3,1,4,0],[1,3,0,3,5]],
+		"notes":[note("1 / Follow water vapor through the staged column. Condensate can return to the boiler.",-4.8,1.7,"Warm water",equipment(0,true,80.,.3)),note("2 / The final cooler collects water. Wet contact consumes solids (illustrative).",0.,1.7),note("3 / Gas passes through the connected headspaces. Both vessels vent to the room.",4.4,1.7),note("Try Motion, pH, Temperature and Contents. Water-only staged condensation; not multi-volatile rectification.",0.,-3.1)]}
+	# Distinct local diagnostics while the remaining glass and links inherit global mode.
+	spec["vessels"][0]["view_pin"]=3
+	spec["vessels"][1]["view_pin"]=3
+	spec["vessels"][3]["view_pin"]=1
+	spec["vessels"][4]["view_pin"]=2
+	return spec
