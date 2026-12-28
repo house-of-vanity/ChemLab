@@ -9,6 +9,7 @@ const HEAT_BUTTON=0
 const TEMP_SLIDER=1
 const STIR_BUTTON=2
 const STIR_SLIDER=3
+const FACE_BLANK=4
 const FACE_Y=.184
 const W=360.
 const H=126.
@@ -22,6 +23,8 @@ var setpoint=25.
 var temp_max=200.
 var stir_setting=.60
 var surface_plate:MeshInstance3D
+var control_face:MeshInstance3D
+var base_mesh:MeshInstance3D
 var heat_button:MeshInstance3D
 var stir_button:MeshInstance3D
 var heat_knob:MeshInstance3D
@@ -89,9 +92,9 @@ func build(r:float):
 	var steel=material(Color("a7a5a0"),.40);steel.metallic=.65
 	var rubber=material(Color("172027"),.66)
 	var knob=material(Color("bfc8c9"),.39);knob.metallic=.3
-	box(Vector3(face_width,.18,r*2.+face_depth+.16),Vector3(0,.04,.5*(face_z+face_depth*.5-r)),body)
+	base_mesh=box(Vector3(face_width,.18,r*2.+face_depth+.16),Vector3(0,.04,.5*(face_z+face_depth*.5-r)),body)
 	surface_plate=mesh(ASSETS.cylinder(r*.96,.07,32),Vector3(0,.15,0),steel)
-	box(Vector3(face_width,.052,face_depth),Vector3(0,FACE_Y-.028,face_z),body)
+	control_face=box(Vector3(face_width,.052,face_depth),Vector3(0,FACE_Y-.028,face_z),body)
 	# Top surface front ledge, with a genuine panel face oriented along the bench.
 	display=SubViewport.new();display.size=Vector2i(int(W),int(H));display.transparent_bg=false;display.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(display)
 	artwork=FaceArtwork.new();artwork.size=Vector2(W,H);display.add_child(artwork)
@@ -122,16 +125,30 @@ func ray_point(camera:Camera3D,screen:Vector2)->Vector3:
 	if dist<=0.:return Vector3(INF,INF,INF)
 	var p=o+d*dist
 	return Vector3((p.x/face_width+.5)*W,(p.z-face_z)/face_depth*H+H*.5,dist)
-func hit(camera:Camera3D,screen:Vector2)->Vector2:
-	if not visible:return Vector2(-1,INF)
+# Exact hit regions are disjoint, including the labels for buttons and
+# the whole slider tracks. Touch gets additional projected padding only
+# within the top face, so the lower body is still a movable grab surface.
+func hit(camera:Camera3D,screen:Vector2,touch=false)->Vector2:
+	if not is_visible_in_tree() or not built:return Vector2(-1,INF)
 	var p=ray_point(camera,screen)
 	if not is_finite(p.z):return Vector2(-1,INF)
 	var pt=Vector2(p.x,p.y)
-	# Wide physical touch targets encompass the raised controls as well as tracks.
-	var regions=[Rect2(5,28,72,96),Rect2(79,78,101,47),Rect2(188,28,70,96),Rect2(259,78,96,47)]
+	if not Rect2(0,0,W,H).has_point(pt):return Vector2(-1,INF)
+	if pt.y<20.:return Vector2(FACE_BLANK,p.z)
+	var regions=[Rect2(0,20,78,106),Rect2(78,72,108,54),Rect2(186,20,74,106),Rect2(260,72,100,54)]
 	for i in regions.size():
 		if regions[i].has_point(pt):return Vector2(i,p.z)
-	return Vector2(-1,INF)
+	# Only accept the nearest region, with a small ambiguity dead zone.
+	var best=INF;var second=INF;var candidate=-1
+	for i in regions.size():
+		var r:Rect2=regions[i]
+		var nearest=pt.clamp(r.position,r.end)
+		var projected=camera.unproject_position(to_global(pixel_to_local(nearest)))
+		var distance=screen.distance_to(projected)
+		if distance<best:second=best;best=distance;candidate=i
+		elif distance<second:second=distance
+	if best<=(10. if touch else 3.) and second-best>2.:return Vector2(candidate,p.z)
+	return Vector2(FACE_BLANK,p.z)
 func slider_value(kind:int,camera:Camera3D,screen:Vector2)->float:
 	var p=ray_point(camera,screen)
 	if not is_finite(p.x):return setpoint if kind==TEMP_SLIDER else stir_setting

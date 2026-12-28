@@ -10,6 +10,8 @@ const HEIGHT=.07/SCALE
 const SIZE=.072/SCALE
 const CUBE=.10/SCALE
 var source:Node3D
+var control_face:MeshInstance3D
+var base_mesh:MeshInstance3D
 var switch:MeshInstance3D
 var mode_switch:MeshInstance3D
 var knob:MeshInstance3D
@@ -64,8 +66,8 @@ func setup(world,id:int,vessel:Dictionary):
 	station_origin=vessel["root"].position
 	source=Node3D.new();source.position=station_origin+Vector3(-3.1,0.,0.);add_child(source)
 	var dark=metal(Color("344454"));var steel=metal(Color("8e9ba1"));var paper=metal(Color("e3d4a9"),.9);paper.metallic=0.
-	box(source,Vector3(1.65,.45,1.35),Vector3(0,.25,0),dark)
-	box(source,Vector3(1.5,.018,.8),Vector3(0,.486,.25),paper)
+	base_mesh=box(source,Vector3(1.65,.45,1.35),Vector3(0,.25,0),dark)
+	control_face=box(source,Vector3(1.5,.018,.8),Vector3(0,.486,.25),paper)
 	cylinder(source,.26,.12,Vector3(.52,.54,-.2),steel)
 	cylinder(source,.065,.13,Vector3(.52,.66,-.2),steel)
 	switch_mat=metal(Color("944643"),.65);switch=box(source,Vector3(.30,.14,.25),Vector3(-.48,.57,.53),switch_mat)
@@ -101,22 +103,35 @@ func point_on_height(camera:Camera3D,screen:Vector2,y:float)->Vector3:
 	if absf(ray.y)<.00001:return Vector3(INF,INF,INF)
 	var t=(y-o.y)/ray.y
 	return o+ray*t if t>0. else Vector3(INF,INF,INF)
-func hit(camera:Camera3D,screen:Vector2)->int:
-	if switch==null:return 0
+# A physical upper pump face never becomes a camera drag. The two
+# buttons have mutually exclusive virtual targets; the slider owns its
+# entire track plus an invisible padded area.
+func hit_info(camera:Camera3D,screen:Vector2,touch=false)->Vector2:
+	if switch==null:return Vector2(0,INF)
 	var o=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen)
 	var a=PICKING.distance(switch,o,ray);var b=PICKING.distance(mode_switch,o,ray)
-	var f=PICKING.distance(foil,o,ray)
-	var k=PICKING.distance(knob,o,ray)
+	var f=PICKING.distance(foil,o,ray);var k=PICKING.distance(knob,o,ray)
 	var closest=minf(minf(a,b),minf(f,k))
 	if is_finite(closest):
-		if closest==a:return 1
-		if closest==b:return 3
-		if closest==f:return 2
-		return 4
-	# The slider track is a genuine physical surface rather than a fixed
-	# screen-space radius; keep the track clickable anywhere within it.
-	var p=source.to_local(point_on_height(camera,screen,.57))
-	return 4 if p.x>=-.35 and p.x<=.55 and absf(p.z+.22)<=.10 else 0
+		if closest==a:return Vector2(1,a)
+		if closest==b:return Vector2(3,b)
+		if closest==f:return Vector2(2,f)
+		return Vector2(4,k)
+	var plane=point_on_height(camera,screen,source.global_position.y+.57)
+	if not plane.is_finite():return Vector2(0,INF)
+	var p=source.to_local(plane);var pt=Vector2(p.x,p.z);var distance=o.distance_to(plane)
+	var pad=.12 if touch else .06
+	# Split the gap between the ON and REV keys; they never overlap.
+	if pt.x>=-.70-pad and pt.x<-.25 and absf(pt.y-.53)<=.125+pad:return Vector2(1,distance)
+	if pt.x>=-.25 and pt.x<=.20+pad and absf(pt.y-.53)<=.125+pad:return Vector2(3,distance)
+	if pt.x>=-.35-pad and pt.x<=.55+pad and absf(pt.y+.22)<=.10+pad:return Vector2(4,distance)
+	var face_point=point_on_height(camera,screen,source.global_position.y+.475)
+	if face_point.is_finite():
+		var q=source.to_local(face_point)
+		if absf(q.x)<=.825 and absf(q.z)<=.675:return Vector2(5,o.distance_to(face_point))
+	return Vector2(0,INF)
+func hit(camera:Camera3D,screen:Vector2,touch=false)->int:
+	return int(hit_info(camera,screen,touch).x)
 func begin_drag(camera:Camera3D,point:Vector2):
 	drag_offset=plate.global_position-point_on_height(camera,point,plate.global_position.y)
 func move_to(world,camera:Camera3D,point:Vector2):

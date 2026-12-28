@@ -47,9 +47,13 @@ var world
 var jet_foil:Node3D
 var jet_drag=false
 var jet_power_drag=false
+var jet_control=0
+var jet_control_anchor=Vector2.ZERO
 var jet_touch=false
 var camera:Camera3D
 var object_outline:MeshInstance3D
+var equipment_outline:MeshInstance3D
+var equipment_outline_tick=1.
 var outline_hit:Dictionary={}
 var nodes:Dictionary={}
 var rows:Array=[]
@@ -162,6 +166,7 @@ var heater:CheckButton
 var heat_row:HBoxContainer
 var equipment_drag=Vector2i(-1,-1)
 var equipment_anchor=Vector2.ZERO
+var equipment_touch=false
 var temperature
 var stirrer:CheckButton
 var stir_power:HSlider
@@ -322,6 +327,7 @@ func _ready():
 	elif "--sandbox-speed-smoke" in args:speed_smoke.call_deferred()
 	elif "--sandbox-transit-preview" in args:transit_preview.call_deferred()
 	elif "--sandbox-bench-smoke" in args:bench_smoke.call_deferred()
+	elif "--sandbox-equipment-hit-smoke" in args:equipment_hit_smoke.call_deferred()
 	elif "--sandbox-field-smoke" in args:field_smoke.call_deferred()
 	elif "--sandbox-surface-smoke" in args:surface_smoke.call_deferred()
 	elif "--sandbox-port-smoke" in args:port_smoke.call_deferred()
@@ -351,6 +357,7 @@ func build_world():
 	render_room=RENDER_ROOM.new();render_room.name="Laboratory room";add_child(render_room);render_room.build(e)
 	camera=Camera3D.new();camera.projection=Camera3D.PROJECTION_PERSPECTIVE;camera.fov=44.;camera.current=true;add_child(camera);update_camera()
 	object_outline=OUTLINE.new();add_child(object_outline)
+	equipment_outline=OUTLINE.new();add_child(equipment_outline)
 	# Fine placement guide only when constructing; normal view is a lab bench.
 	grid_lines=Node3D.new();add_child(grid_lines)
 	var line=mat(Color("5b6b70"))
@@ -578,22 +585,25 @@ func finish_vent():
 	if vent_shift>=12.:world.closure(id,0);refresh_world(true);message("Air admitted through vent")
 	elif vent_shift<=-12.:world.closure(id,1);refresh_world(true);message("Vent sealed")
 	else:message("Drag the stopper up or down")
-func equipment_hit(screen:Vector2,physical:Variant=null)->Vector2i:
+func equipment_hit(screen:Vector2,physical:Variant=null,touch=false)->Vector2i:
 	var result=Vector2i(-1,-1);var best=INF
 	if physical==null:physical=physical_ray_pick(screen)
 	for id in nodes:
 		var board=nodes[id]["heater"]
 		if not board.built or not board.visible:continue
-		var candidate:Vector2=board.hit(camera,screen)
+		var candidate:Vector2=board.hit(camera,screen,touch)
+		# The upper steel plate and ledge are controls, not grab handles.
+		if not physical.is_empty() and physical.get("mesh") in [board.surface_plate,board.control_face] and candidate.x<0:
+			candidate=Vector2(BENCH_CONTROLS.FACE_BLANK,float(physical["distance"]))
 		if candidate.x>=0 and candidate.y<best:
 			if not physical.is_empty() and float(physical["distance"])+.12<candidate.y and not board.is_ancestor_of(physical["mesh"]):continue
 			result=Vector2i(id,int(candidate.x));best=candidate.y
 	return result
-func begin_equipment(screen:Vector2)->bool:
-	var hit=equipment_hit(screen)
+func begin_equipment(screen:Vector2,touch=false)->bool:
+	var hit=equipment_hit(screen,null,touch)
 	if hit.x<0:return false
-	equipment_drag=hit;equipment_anchor=screen
-	choose_vessel(hit.x)
+	equipment_drag=hit;equipment_anchor=screen;equipment_touch=touch
+	if hit.y!=BENCH_CONTROLS.FACE_BLANK:choose_vessel(hit.x)
 	if hit.y in [BENCH_CONTROLS.TEMP_SLIDER,BENCH_CONTROLS.STIR_SLIDER]:move_equipment(screen)
 	return true
 func move_equipment(screen:Vector2):
@@ -613,7 +623,7 @@ func finish_equipment(screen:Vector2):
 	var hit=equipment_drag
 	if hit.x<0:return
 	if hit.y in [BENCH_CONTROLS.TEMP_SLIDER,BENCH_CONTROLS.STIR_SLIDER]:move_equipment(screen)
-	elif screen.distance_to(equipment_anchor)<12. and equipment_hit(screen)==hit and nodes.has(hit.x):
+	elif hit.y in [BENCH_CONTROLS.HEAT_BUTTON,BENCH_CONTROLS.STIR_BUTTON] and screen.distance_to(equipment_anchor)<12. and equipment_hit(screen,null,equipment_touch)==hit and nodes.has(hit.x):
 		var board=nodes[hit.x]["heater"]
 		if hit.y==BENCH_CONTROLS.HEAT_BUTTON:board.heat_on=not board.heat_on and board.setpoint>0.
 		else:board.stir_on=not board.stir_on
@@ -637,7 +647,7 @@ func pick_port(screen:Vector2,touch=false)->Vector2i:
 	return Vector2i(hit["id"],hit["port"]) if hit.get("kind","")=="port" else Vector2i(-1,-1)
 func set_tool(value:int):
 	port_hover_tick=1.;port_hover_id=Vector2i(-1,-1)
-	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
+	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);jet_control=0;jet_drag=false;jet_power_drag=false;jet_touch=false;note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
 	if value!=0:show_drawer(-1)
 	if grid_lines!=null:grid_lines.hide()
 	dragging=false
@@ -695,20 +705,20 @@ func _unhandled_input(event):
 			return
 		if event.button_index==MOUSE_BUTTON_LEFT:
 			if not event.pressed:
-				if jet_drag or jet_power_drag:jet_drag=false;jet_power_drag=false;return
+				if jet_drag or jet_power_drag or jet_control>0:jet_finish(event.position);return
 				if equipment_drag.x>=0:finish_equipment(event.position);return
 				if vent_drag>=0:finish_vent()
 				dragging=false;pan_drag=false;note_drag=-1;return
 			if not world_area(event.position):return
 			if tool==0 and placement<0 and note_placement<0:
 				if jet_begin(event.position):return
+				if begin_equipment(event.position):return
 				var valve=pick_valve(event.position)
 				if valve>=0:
 					toggle_valve(valve)
 					return
 				var v=pick_vent(event.position)
 				if v>=0:begin_vent(v,event.position);return
-				if begin_equipment(event.position):return
 			world_tap(event.position,true);return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_RIGHT and tool==0:
 		if right_armed and (right_dragged or event.position.distance_to(right_press)>5.):
@@ -717,9 +727,9 @@ func _unhandled_input(event):
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_MIDDLE:
 		pivot-=camera.global_transform.basis.x*event.relative.x*.014*zoom/12.
 		var forward=camera.global_transform.basis.z;forward.y=0.;pivot+=forward.normalized()*event.relative.y*.014*zoom/12.;update_camera();return
-	if event is InputEventMouseMotion and (jet_drag or jet_power_drag) and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+	if event is InputEventMouseMotion and (jet_drag or jet_power_drag or jet_control>0) and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 		if jet_drag:jet_foil.move_to(world,camera,event.position)
-		else:jet_foil.change_power(world,camera,event.position)
+		elif jet_power_drag:jet_foil.change_power(world,camera,event.position)
 		return
 	if event is InputEventMouseMotion and vent_drag>=0 and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 		move_vent(event.position);return
@@ -756,7 +766,7 @@ func world_tap(pos:Vector2,from_mouse=false):
 			toggle_valve(valve)
 			if not from_mouse:show_probe_touch(pos)
 			return
-		if begin_equipment(pos):finish_equipment(pos);return
+		if begin_equipment(pos,not from_mouse):finish_equipment(pos);return
 		var nh=note_hit(pos)
 		if nh.x>=0:
 			if nh.y==1:edit_note(nh.x)
@@ -1739,6 +1749,9 @@ func _process(delta:float):
 	if world==null:return
 	if gestures.touches.size()>=2:handle_gesture(gestures.flush_multi())
 	if scenario_ui!=null:scenario_ui.tick(delta)
+	equipment_outline_tick+=delta
+	if equipment_outline_tick>=.06 or equipment_drag.x>=0 or jet_control>0 or jet_power_drag:
+		equipment_outline_tick=0.;update_equipment_outline(get_viewport().get_mouse_position(),LabShell.compact_layout)
 	update_object_outline()
 	if is_instance_valid(jet_foil):jet_foil.sync_geometry(world)
 	var advanced=advance_model(delta) if not paused else 0.
@@ -1893,7 +1906,7 @@ func find_probe_slot(kind:String,id:int)->int:
 		if str(items[i].get("probe_kind",""))==kind and int(items[i].get("probe_id",-2))==id:return i
 	return -1
 func can_inspect()->bool:
-	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag
+	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag and jet_control==0
 func molecule_target_at(point:Vector2)->Dictionary:
 	outline_hit.clear()
 	if not can_inspect():return {}
@@ -1912,9 +1925,9 @@ func molecule_target_at(point:Vector2)->Dictionary:
 	if not hit.is_empty():
 		var id=int(hit["id"])
 		if kind in ["vent","vent_base","vent_flow"] and int(row_for(id).get("closure",1))==0:return {"kind":"vent","id":id,"cell":-1}
-		if equipment_hit(point,hit).x>=0:return {}
+		if equipment_hit(point,hit,LabShell.compact_layout).x>=0:return {}
 		return {"kind":"condenser" if int(nodes[id]["kind"]) in [4,5] else "vessel","id":id}
-	if equipment_hit(point,hit).x>=0 or note_hit(point).x>=0:return {}
+	if equipment_hit(point,hit,LabShell.compact_layout).x>=0 or note_hit(point).x>=0:return {}
 	var gas=pick_atmosphere(point)
 	if gas.x>=0:return {"kind":"vent" if gas.y<0 else "nearfield","id":gas.x,"cell":gas.y}
 	return {}
@@ -1936,6 +1949,23 @@ func outline_for_target(target:Dictionary)->MeshInstance3D:
 		return n["valve"]["handle"] if target.get("valve",false) else n["tube"]
 	if nodes.has(id):return nodes[id]["vent"] if kind=="vent" else nodes[id]["pick_shell"]
 	return null
+func update_equipment_outline(point:Vector2,touch=false):
+	if not is_instance_valid(equipment_outline):return
+	var source:MeshInstance3D=null
+	var active=equipment_drag.x>=0 or jet_control>0 or jet_power_drag
+	if equipment_drag.x>=0 and nodes.has(equipment_drag.x):
+		source=nodes[equipment_drag.x]["heater"].control_face
+	elif is_instance_valid(jet_foil) and (jet_control>0 or jet_power_drag):
+		source=jet_foil.control_face
+	elif not touch and tool==0 and placement<0 and note_placement<0 and world_area(point) and not dragging and not pan_drag:
+		var physical=physical_ray_pick(point)
+		var hit=equipment_hit(point,physical,false)
+		if hit.x>=0:
+			var board=nodes[hit.x]["heater"]
+			source=board.surface_plate if physical.get("mesh")==board.surface_plate else board.control_face
+		elif is_instance_valid(jet_foil) and jet_hit(point,false,physical) in [1,3,4,5]:
+			source=jet_foil.control_face
+	equipment_outline.show_target(source,camera,active)
 func update_object_outline():
 	if not is_instance_valid(object_outline):return
 	var source:MeshInstance3D=null
@@ -1947,7 +1977,7 @@ func update_object_outline():
 		if port_hover_id.y>=0 and port_hover_id.y<p.size():source=p[port_hover_id.y]
 	elif not LabShell.compact_layout and can_inspect() and world_area(get_viewport().get_mouse_position()) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
 		var h:Variant=outline_hit.get("mesh")
-		if is_instance_valid(h) and str(outline_hit.get("kind",""))!="vent_flow":source=h
+		if is_instance_valid(h) and str(outline_hit.get("kind",""))!="vent_flow" and not equipment_outline.visible:source=h
 	object_outline.show_target(source,camera,active)
 func link_endpoints(key:String)->Vector4i:
 	var ends=key.split("-");var a=ends[0].split(":");var b=ends[1].split(":")
@@ -2120,7 +2150,7 @@ func reset_lab():
 	else:load_preset(active_preset)
 func clear_lab():
 	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
-	jet_drag=false;jet_touch=false;jet_power_drag=false
+	jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0;equipment_drag=Vector2i(-1,-1)
 	LabShell.hide_touch_summary()
 	for job in flow_jobs:
 		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
@@ -2950,7 +2980,12 @@ func catalog_touch(event)->bool:
 		catalog_touch_last=event.position;return true
 	return false
 func _input(event):
-	if catalog_scroll(event) or catalog_touch(event):get_viewport().set_input_as_handled();return
+	if event is InputEventMouse and event.device!=InputEvent.DEVICE_ID_EMULATION and (equipment_drag.x>=0 or jet_drag or jet_power_drag or jet_control>0):
+		if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+			_unhandled_input(event);get_viewport().set_input_as_handled();return
+		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
+			_unhandled_input(event);get_viewport().set_input_as_handled();return
+	if not ((event is InputEventScreenTouch or event is InputEventScreenDrag) and gestures.touches.has(event.index)) and (catalog_scroll(event) or catalog_touch(event)):get_viewport().set_input_as_handled();return
 	if camera==null or world==null or event.device==InputEvent.DEVICE_ID_EMULATION:return
 	var action:Dictionary={}
 	if event is InputEventScreenTouch:
@@ -2972,11 +3007,11 @@ func handle_gesture(action:Dictionary):
 		"begin":
 			var point:Vector2=action["position"]
 			if tool==0 and placement<0 and note_placement<0:
-				if jet_begin(point):jet_touch=true;touch_move_id=-1;return
+				if jet_begin(point,true):jet_touch=true;touch_move_id=-1;return
+				if begin_equipment(point,true):touch_move_id=-1;return
 				if pick_valve(point,true)>=0:touch_move_id=-1;return
 				var v=pick_vent(point,true)
 				if v>=0:begin_vent(v,point);return
-				if begin_equipment(point):touch_move_id=-1;return
 				var nh=note_hit(point)
 				if nh.x>=0:
 					note_drag=nh.x if nh.y==0 else -1
@@ -2985,8 +3020,8 @@ func handle_gesture(action:Dictionary):
 			touch_move_id=pick(point,true)
 			if tool!=0 or placement>=0:touch_move_id=-1
 			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
-		"multi_begin","multi_end":
-			jet_drag=false;jet_touch=false;jet_power_drag=false
+		"multi_begin","multi_end","cancel":
+			jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0
 			touch_move_id=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
 		"drag":
 			if jet_touch:
@@ -3014,7 +3049,7 @@ func handle_gesture(action:Dictionary):
 			if action.get("changed",false):print("LAB_TOUCH_MODE twist")
 		"tap":
 			if jet_touch:
-				var foil_tap=jet_drag;jet_touch=false;jet_drag=false;jet_power_drag=false
+				var foil_tap=jet_drag;jet_finish(action["position"]);jet_touch=false
 				if foil_tap:LabShell.inspect_at(self,action["position"])
 				return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
@@ -3026,7 +3061,7 @@ func handle_gesture(action:Dictionary):
 			world_tap(action["position"],false);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap its card for controls")
 		"end":
-			if jet_touch:jet_touch=false;jet_drag=false;jet_power_drag=false;return
+			if jet_touch:jet_finish(action["position"]);jet_touch=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
 			if vent_drag>=0:finish_vent()
 			note_drag=-1;touch_move_id=-1
@@ -3254,7 +3289,7 @@ func bench_smoke():
 	handle_gesture({"kind":"begin","position":slider_a})
 	handle_gesture({"kind":"drag","position":slider_b,"delta":slider_b-slider_a})
 	handle_gesture({"kind":"end","position":slider_b})
-	ok=ok and absf(float(row_for(0)["target"])-75.)<=1.
+	ok=ok and absf(float(row_for(0)["source_target"])-156.)<=1. and absf(float(row_for(0)["target"])-float(row_for(0)["temp_limit"]))<=1.
 	var stir_pt=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(222,65))))
 	handle_gesture({"kind":"begin","position":stir_pt});handle_gesture({"kind":"tap","position":stir_pt})
 	ok=ok and float(row_for(0)["stir"])>.0
@@ -3499,16 +3534,27 @@ func card_actions_smoke():
 	print("SANDBOX_CARD_ACTIONS ",ok," presets=",preset_select.item_count," modes=",layer_rows.size())
 	get_tree().quit(0 if ok else 2)
 
-func jet_begin(point:Vector2)->bool:
-	if not is_instance_valid(jet_foil):return false
-	var surface=physical_ray_pick(point)
-	if not surface.is_empty() and str(surface.get("kind","")) not in ["jetfoil","jetpump"]:return false
-	var hit:int=jet_foil.hit(camera,point)
-	if hit==1:jet_foil.toggle(world);jet_foil.refresh(world,view_layer);return true
+func jet_hit(point:Vector2,touch=false,surface:Variant=null)->int:
+	if not is_instance_valid(jet_foil):return 0
+	if surface==null:surface=physical_ray_pick(point)
+	var hit=jet_foil.hit_info(camera,point,touch)
+	if hit.x==0.:return 0
+	if not surface.is_empty() and str(surface.get("kind","")) not in ["jetfoil","jetpump"] and float(surface["distance"])+.05<hit.y:return 0
+	return int(hit.x)
+func jet_begin(point:Vector2,touch=false)->bool:
+	var hit=jet_hit(point,touch)
+	if hit in [1,3,5]:jet_control=hit;jet_control_anchor=point;return true
 	if hit==2:jet_drag=true;jet_foil.begin_drag(camera,point);return true
-	if hit==3:jet_foil.reverse(world);jet_foil.refresh(world,view_layer);return true
 	if hit==4:jet_power_drag=true;jet_foil.change_power(world,camera,point);return true
 	return false
+func jet_finish(point:Vector2):
+	if is_instance_valid(jet_foil):
+		if jet_power_drag:jet_foil.change_power(world,camera,point)
+		elif jet_control in [1,3] and point.distance_to(jet_control_anchor)<12. and jet_hit(point,jet_touch)==jet_control:
+			if jet_control==1:jet_foil.toggle(world)
+			else:jet_foil.reverse(world)
+			jet_foil.refresh(world,view_layer)
+	jet_drag=false;jet_power_drag=false;jet_control=0
 func jet_smoke():
 	set_process(false)
 	var idx=-1
@@ -3958,4 +4004,62 @@ func throughput_smoke():
 		visible_rects.append(rect)
 	ok=ok and throughput_overlay.cards.size()>=9 and visible_rects.size()>=5
 	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," labels=",visible_rects.size()," viewport=",get_viewport().get_visible_rect().size)
+	get_tree().quit(0 if ok else 2)
+
+func equipment_hit_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(12)
+	await get_tree().process_frame
+	var board=nodes[0]["heater"];var ok=true
+	var heat_edge=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(8,28))))
+	var stir_edge=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(250,28))))
+	var blank=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(180,2))))
+	var moved=blank+Vector2(45,0);var start:Vector3=nodes[0]["root"].position;var center=pivot
+	ok=ok and equipment_hit(heat_edge,null,true)==Vector2i(0,BENCH_CONTROLS.HEAT_BUTTON)
+	ok=ok and equipment_hit(stir_edge,null,true)==Vector2i(0,BENCH_CONTROLS.STIR_BUTTON)
+	update_equipment_outline(blank,false)
+	ok=ok and equipment_outline.visible and equipment_outline.source==board.control_face
+	handle_gesture({"kind":"begin","position":blank})
+	ok=ok and equipment_drag==Vector2i(0,BENCH_CONTROLS.FACE_BLANK)
+	handle_gesture({"kind":"drag","position":moved,"delta":moved-blank});handle_gesture({"kind":"end","position":moved})
+	ok=ok and nodes[0]["root"].position==start and pivot==center
+	# Lower front side still grabs the vessel assembly. Use surface depth,
+	# not an artificial bounding box around all of the equipment.
+	var base=camera.unproject_position(board.base_mesh.to_global(Vector3(0,0,board.base_mesh.get_aabb().size.z*.5-.001)))
+	ok=ok and pick(base,true)==0 and equipment_hit(base,null,true).x<0
+	handle_gesture({"kind":"begin","position":base})
+	ok=ok and touch_move_id==0
+	handle_gesture({"kind":"cancel","position":base})
+	handle_gesture({"kind":"begin","position":heat_edge});handle_gesture({"kind":"cancel","position":heat_edge})
+	ok=ok and not board.heat_on
+	handle_gesture({"kind":"begin","position":heat_edge});handle_gesture({"kind":"tap","position":heat_edge})
+	ok=ok and board.heat_on
+	handle_gesture({"kind":"begin","position":stir_edge});handle_gesture({"kind":"tap","position":stir_edge})
+	ok=ok and board.stir_on
+	var slider_a=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(265,78))))
+	var slider_b=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(345,103))))
+	handle_gesture({"kind":"begin","position":slider_a});handle_gesture({"kind":"drag","position":slider_b,"delta":slider_b-slider_a});handle_gesture({"kind":"end","position":slider_b})
+	ok=ok and board.stir_setting>.9 and nodes[0]["root"].position==start and pivot==center
+	var jet_index=-1
+	for i in presets.size():
+		if presets[i].get("jet_foil",false) and not presets[i].get("showcase",false):jet_index=i;break
+	ok=ok and jet_index>=0
+	load_preset(jet_index);await get_tree().process_frame
+	var pump=jet_foil
+	var pump_on=bool(world.jet_snapshot()["on"])
+	var pump_edge=camera.unproject_position(pump.source.to_global(Vector3(-.72,.57,.53)))
+	ok=ok and jet_hit(pump_edge,true)==1
+	handle_gesture({"kind":"begin","position":pump_edge});handle_gesture({"kind":"cancel","position":pump_edge})
+	ok=ok and bool(world.jet_snapshot()["on"])==pump_on
+	handle_gesture({"kind":"begin","position":pump_edge});handle_gesture({"kind":"tap","position":pump_edge})
+	ok=ok and bool(world.jet_snapshot()["on"])!=pump_on
+	var reverse=camera.unproject_position(pump.source.to_global(Vector3(.23,.57,.53)))
+	var direction=float(world.jet_snapshot()["direction"])
+	handle_gesture({"kind":"begin","position":reverse});handle_gesture({"kind":"tap","position":reverse})
+	ok=ok and float(world.jet_snapshot()["direction"])==-direction
+	var power_a=camera.unproject_position(pump.source.to_global(Vector3(-.34,.57,-.09)))
+	var power_b=camera.unproject_position(pump.source.to_global(Vector3(.55,.57,-.22)))
+	center=pivot
+	handle_gesture({"kind":"begin","position":power_a});handle_gesture({"kind":"drag","position":power_b,"delta":power_b-power_a});handle_gesture({"kind":"end","position":power_b})
+	ok=ok and float(world.jet_snapshot()["power"])>.95 and pivot==center
+	print("EQUIPMENT_HIT_SMOKE ",ok)
 	get_tree().quit(0 if ok else 2)

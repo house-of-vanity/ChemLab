@@ -112,7 +112,7 @@ func release(index:int,pos:Vector2,canceled=false)->Dictionary:
 	touches.erase(index)
 	if touches.is_empty():
 		reset()
-		return {"kind":"tap" if tap else "end","position":pos}
+		return {"kind":"cancel" if canceled else ("tap" if tap else "end"),"position":pos}
 	if touches.size()==1:
 		primary=touches.keys()[0];single_previous=touches[primary];origin=single_previous;moved=true;was_multi=true;reset_arbitration()
 	else:
