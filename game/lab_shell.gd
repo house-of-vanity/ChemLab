@@ -247,7 +247,8 @@ func refresh_card(scene:Node,target:Dictionary):
 		if inspector_mode>0:hide_touch_summary()
 		else:molecule_hover.hide()
 		return
-	molecule_hover.set_sample(s)
+	var dashboard:Dictionary=scene.call("molecule_dashboard_for",target,s) if scene.has_method("molecule_dashboard_for") else {}
+	molecule_hover.set_sample(s,dashboard)
 	var actions:Array=scene.call("molecule_actions_for",target) if inspector_mode>0 and scene.has_method("molecule_actions_for") else []
 	molecule_hover.set_actions(actions)
 	molecule_hover.set_view_pin(scene.call("view_pin_state",target) if scene.has_method("view_pin_state") else {})

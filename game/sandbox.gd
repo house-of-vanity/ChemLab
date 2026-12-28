@@ -318,6 +318,7 @@ func _ready():
 	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
 	elif "--sandbox-flow-inspector-smoke" in args:flow_inspector_smoke.call_deferred()
 	elif "--sandbox-layer-smoke" in args:layer_smoke.call_deferred()
+	elif "--sandbox-layer-dashboard-smoke" in args:layer_dashboard_smoke.call_deferred()
 	elif "--sandbox-registry-smoke" in args:registry_smoke.call_deferred()
 	elif "--sandbox-view-pin-smoke" in args:view_pin_smoke.call_deferred()
 	elif "--sandbox-catalog-smoke" in args:catalog_smoke.call_deferred()
@@ -2028,6 +2029,33 @@ func vessel_boundary_flow(views:Array,id:int,condenser:bool=false)->Dictionary:
 	if condenser:
 		var original=find_transit(views,"condenser",id);sample["summary"]=str(original.get("summary","Actual measured port flow"));sample["probe_kind"]="condenser";sample["probe_id"]=id
 	return sample
+# The inspector requests only small existing summaries, at its own bounded
+# refresh cadence. It never samples a full nearfield or liquid grid for UI.
+func molecule_dashboard_for(target:Dictionary,sample:Dictionary)->Dictionary:
+	var kind=str(target.get("kind",""));var id=int(target.get("id",-1));var layer=view_layer
+	var row:Dictionary=row_for(id);var extra:Dictionary={}
+	if kind=="link":
+		var key=str(target.get("link",""))
+		if not hose_nodes.has(key):return {}
+		layer=link_layer(key);var idx=int(hose_nodes[key]["idx"]);var ends=link_endpoints(key);var a=row_for(ends.x);var b=row_for(ends.z)
+		extra={"pinned":link_view_pins.has(key),"connection":reference_name(ends.x)+" → "+reference_name(ends.z),"medium":"Gas tube" if ends.y<2 else "Liquid tube","valve":"Open" if world.link_valves()[idx]!=0 else "Closed","start_pressure":a.get("pressure"),"end_pressure":b.get("pressure")}
+		var rates:PackedFloat32Array=world.link_flows()
+		if rates.size()>idx*2+1:extra["gas_flow"]=rates[idx*2];extra["liquid_flow"]=rates[idx*2+1]
+		if layer in [3,7]:
+			var wall=world.surface_hose(idx);extra["wall"]=wall
+			if not wall.is_empty():extra["start_temp"]=wall[0];extra["end_temp"]=wall[-1]
+	elif kind=="jetfoil":
+		if is_instance_valid(jet_foil):extra["jet"]=jet_foil.snapshot
+	elif not row.is_empty():
+		layer=vessel_layer(id);extra["pinned"]=vessel_view_pins.has(str(id))
+		if kind=="vent":
+			extra["connection"]=reference_name(id)+" / ambient";extra["medium"]="Gas";extra["valve"]="Open" if int(row.get("closure",1))==0 else "Closed";extra["start_pressure"]=row.get("pressure")
+		elif kind=="nearfield":
+			extra["connection"]=reference_name(id)+" / local cell";extra["medium"]="Gas diagnostic"
+		else:
+			if layer in [2,3]:extra["transport"]=nodes[id].get("transport",{})
+			if layer in [3,7]:extra["wall"]=world.surface_wall(id)
+	return preload("res://lab_layer_dashboard.gd").build(layer,kind,sample,row,extra)
 func molecule_sample_for(target:Dictionary)->Dictionary:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
 	if kind=="jetfoil":return jet_foil.foil_sample() if is_instance_valid(jet_foil) else {}
@@ -4097,3 +4125,42 @@ func throughput_preview():
 	var path=ProjectSettings.globalize_path("res://../throughput-portrait.png" if portrait else "res://../throughput-desktop.png")
 	print("THROUGHPUT_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path))
 	get_tree().quit(0)
+
+func layer_dashboard_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(5)
+	get_window().content_scale_size=Vector2i(1280,800)
+	await get_tree().process_frame
+	var card=LabShell.molecule_hover
+	var target={"kind":"vessel","id":0};var link={"kind":"link","link":"0:1-1:0"}
+	var ok=true;var stable=Vector2.ZERO
+	# Both hover and selected use the real shared builder, not a mock widget.
+	for layer in LAYERS.size():
+		set_layer(layer);card.set_mode(0);LabShell.refresh_card(self,target)
+		await get_tree().process_frame
+		ok=ok and card.dashboard.visible and not card.rows.visible and card.metric_cells.size()==6 and int(card.current_dashboard.get("layer",-1))==layer
+		if layer==0:stable=card.size
+		else:ok=ok and card.size.is_equal_approx(stable)
+		ok=ok and card.current_dashboard["metrics"].size()==6 and card.action_buttons.is_empty()
+	# Effective pinned mode must override the global mode in the same card.
+	set_layer(3);toggle_view_pin(target);set_layer(5)
+	LabShell.inspect_target(self,target,Vector2(350,160),true)
+	await get_tree().process_frame
+	ok=ok and int(card.current_dashboard["layer"])==3 and card.dashboard_mode.text.contains("Locked") and card.action_buttons.has("heat") and card.action_buttons.has("stir")
+	var chosen_size=card.size
+	set_layer(0);LabShell.refresh_card(self,target);await get_tree().process_frame
+	ok=ok and card.size.is_equal_approx(chosen_size) and int(card.current_dashboard["layer"])==3
+	toggle_view_pin(target)
+	for layer in LAYERS.size():
+		set_layer(layer);LabShell.refresh_card(self,target);await get_tree().process_frame
+		ok=ok and int(card.current_dashboard["layer"])==layer and card.size.is_equal_approx(chosen_size)
+	# Phone-sized viewport constraints: same metric cells, same editing controls.
+	card.set_touch_mode(true)
+	get_window().content_scale_size=Vector2i(390,700);await get_tree().process_frame
+	card.fit_card(Vector2(390,700));card.position_pinned(Vector2(390,700));await get_tree().process_frame
+	ok=ok and card.metric_cells.size()==6 and card.action_buttons.has("heat") and card.position.x>=8. and card.position.y>=114. and card.position.x+card.size.x<=390.
+	# Links are transit ledgers, not imaginary inventories, and honor their pin.
+	set_layer(5);toggle_view_pin(link);set_layer(2)
+	LabShell.inspect_target(self,link,Vector2(350,160),true);await get_tree().process_frame
+	ok=ok and int(card.current_dashboard["layer"])==5 and card.current_dashboard["basis"].contains("mmol/s") and card.action_buttons.has("valve")
+	print("LAYER_DASHBOARD_SMOKE ",ok," hover_size=",stable," selected_size=",chosen_size," touch_size=",card.size," viewport=",get_viewport().get_visible_rect().size)
+	get_tree().quit(0 if ok else 2)

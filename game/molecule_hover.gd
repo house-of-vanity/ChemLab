@@ -10,6 +10,12 @@ const WIDTH=284.
 const ROW_HEIGHT=32.
 var heading:Label
 var meta:Label
+var dashboard:VBoxContainer
+var dashboard_summary:Label
+var dashboard_basis:Label
+var dashboard_mode:Label
+var metric_cells:Array=[]
+var current_dashboard:Dictionary={}
 var rows:VBoxContainer
 var scroll:ScrollContainer
 var close_button:Button
@@ -58,6 +64,17 @@ func _ready():
 	equipment_rows=VBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",1);body.add_child(equipment_rows);equipment_rows.hide()
 	meta=tip_label(body,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
 	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);body.add_child(rows)
+	dashboard=VBoxContainer.new();dashboard.mouse_filter=Control.MOUSE_FILTER_IGNORE;dashboard.add_theme_constant_override("separation",3);body.add_child(dashboard);body.move_child(dashboard,0)
+	dashboard_summary=tip_label(dashboard,12,Color("dce9ec"))
+	dashboard_basis=tip_label(dashboard,10,Color("a9c6d5"))
+	dashboard_mode=tip_label(dashboard,11,Color("80c5df"))
+	var grid=GridContainer.new();grid.columns=2;grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;grid.add_theme_constant_override("h_separation",4);grid.add_theme_constant_override("v_separation",4);dashboard.add_child(grid)
+	for i in 6:
+		var panel=PanelContainer.new();panel.mouse_filter=Control.MOUSE_FILTER_IGNORE;panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL;panel.custom_minimum_size=Vector2(0,37)
+		var style=StyleBoxFlat.new();style.bg_color=Color(.13,.22,.28,.8);style.corner_radius_top_left=4;style.corner_radius_top_right=4;style.corner_radius_bottom_left=4;style.corner_radius_bottom_right=4;style.content_margin_left=6;style.content_margin_right=6;style.content_margin_top=3;style.content_margin_bottom=3;panel.add_theme_stylebox_override("panel",style);grid.add_child(panel)
+		var cell=VBoxContainer.new();cell.mouse_filter=Control.MOUSE_FILTER_IGNORE;cell.add_theme_constant_override("separation",0);panel.add_child(cell)
+		metric_cells.append([tip_label(cell,10,Color("9fb5bd")),tip_label(cell,12,Color("eef8f9"))])
+	dashboard.hide()
 	set_mode(0)
 	hide()
 func header_button(parent:Control,caption:String,hint:String,action:Callable)->Button:
@@ -198,8 +215,18 @@ func make_section_header(d:String)->Dictionary:
 	if icon.visible:icon.texture=direction_icon(d)
 	var text=tip_label(root,11,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	return {"root":root,"text":text,"icon":icon}
-func set_sample(s:Dictionary):
-	updates+=1;current_sample=s
+func set_sample(s:Dictionary,stats:Dictionary={}):
+	updates+=1;current_sample=s;current_dashboard=stats
+	dashboard.visible=not stats.is_empty();meta.visible=stats.is_empty();rows.visible=stats.is_empty()
+	if not stats.is_empty():
+		set_text(heading,str(s.get("title","Sample")));heading.tooltip_text=heading.text
+		set_text(dashboard_summary,str(stats.get("summary","")));set_text(dashboard_basis,str(stats.get("basis","")));set_text(dashboard_mode,str(stats.get("mode","")))
+		dashboard_summary.tooltip_text=dashboard_summary.text;dashboard_basis.tooltip_text=dashboard_basis.text
+		var metrics:Array=stats.get("metrics",[])
+		for i in metric_cells.size():
+			var pair:Array=metrics[i] if i<metrics.size() else ["—","—"]
+			set_text(metric_cells[i][0],str(pair[0]));set_text(metric_cells[i][1],str(pair[1]));metric_cells[i][1].tooltip_text=str(pair[1])
+		row_count=0;fit_card(get_viewport().get_visible_rect().size);show();return
 	var sections=SUMMARY.sections(s);var needed={};var needed_phases={};var order=0;row_count=0
 	for section in sections:
 		var section_key=str(section["key"]);needed_phases[section_key]=true;var direction=str(section["direction"]);var tint:Color=section["tint"]
@@ -245,7 +272,8 @@ func fit_card(dims:Vector2):
 	# landscape phones. Long inventories/fluxes stay accessible by scrolling.
 	var available=maxf(100.,dims.y-114.-bottom_reserve(dims))
 	var limit=maxf(24.,minf(dims.y*.65,available-(50. if touch_mode else 40.)))
-	var height=minf(limit,30.+action_height+row_count*ROW_HEIGHT+phase_headers.size()*18.+maxi(0,row_count+phase_headers.size()-1))
+	var content_height=180. if dashboard.visible else (30.+row_count*ROW_HEIGHT+phase_headers.size()*18.+maxi(0,row_count+phase_headers.size()-1))
+	var height=minf(limit,content_height+action_height)
 	if width==last_width and height==last_height:return
 	last_width=width;last_height=height
 	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=true
