@@ -11,7 +11,12 @@ static func metric(label:String,value:String)->Array:return [label,value]
 static func num(value:Variant,unit:String="",digits:int=2)->String:
 	if not (value is float or value is int) or not is_finite(float(value)):return NA
 	var q=float(value)
-	if absf(q)>0. and absf(q)<pow(10.,-digits):return ("%.2e"%q)+(" "+unit if not unit.is_empty() else "")
+	if absf(q)>0. and absf(q)<pow(10.,-digits):
+		# GDScript's format operator does not support C-style %e in Web.
+		var exponent=floori(log(absf(q))/log(10.))
+		var mantissa=q/pow(10.,exponent) if exponent>=-300 else 0.
+		var small="%.2fe%d"%[mantissa,exponent] if exponent>=-300 else str(q)
+		return small+(" "+unit if not unit.is_empty() else "")
 	return (("%."+str(digits)+"f")%q)+(" "+unit if not unit.is_empty() else "")
 static func val(row:Dictionary,key:String,unit:String="",digits:int=2)->String:return num(row.get(key),unit,digits)
 static func percent(row:Dictionary,key:String)->String:
