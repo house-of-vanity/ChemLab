@@ -276,7 +276,7 @@ func _ready():
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
 		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
-			load_preset(PRESETS.SHOWCASE) # Fresh session: three independent experiments.
+			load_preset(PRESETS.CONNECTED) # Fresh session: connected water and indicator demonstration.
 			set_layer(5) # Motion is the initial diagnostic view only.
 			print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 	preset_select.select(active_preset)
@@ -3780,22 +3780,20 @@ func mobile_catalog_smoke():
 
 func startup_smoke():
 	set_process(false)
-	var ok=active_preset==PRESETS.SHOWCASE and view_layer==5 and layer_rows[5].button_pressed and nodes.size()==6 and world.scenario_snapshot()["links"].size()==3
-	ok=ok and bool(row_for(0).get("heat",false)) and is_equal_approx(float(row_for(0)["target"]),70.) and is_instance_valid(jet_foil) and jet_foil.source_id==5 and bool(world.jet_snapshot()["on"]) and float(row_for(5)["source_target"])==200. and int(row_for(3)["closure"])==2 and not paused
+	var ok=active_preset==PRESETS.CONNECTED and view_layer==5 and layer_rows[5].button_pressed and nodes.size()==5 and world.scenario_snapshot()["links"].size()==5
+	ok=ok and not paused and rate==1. and bool(row_for(0).get("heat",false)) and is_equal_approx(float(row_for(0)["target"]),80.) and bool(row_for(1).get("heat",false)) and is_equal_approx(float(row_for(1)["target"]),40.)
 	var entry:Dictionary=scenario_ui.entries[preset_select.selected]
-	ok=ok and entry.get("type")=="preset" and int(entry.get("index",-1))==PRESETS.SHOWCASE
+	ok=ok and entry.get("type")=="preset" and int(entry.get("index",-1))==PRESETS.CONNECTED
 	for id in nodes:ok=ok and valid_position(nodes[id]["root"].position,int(row_for(id)["kind"]),id)
-	# Three graph components remain independent and atmospheric exchange is real.
-	for l in world.scenario_snapshot()["links"]:
-		ok=ok and ((int(l["a"])<3 and int(l["b"])<3) or (int(l["a"]) in [3,4] and int(l["b"]) in [3,4]))
-	run_note(2)
-	for i in 100:world.step(.25)
-	refresh_world(true);update_hose_motion(.2)
-	var transit:Array=world.transit_snapshots();var j:Dictionary=world.jet_snapshot()
-	ok=ok and int(row_for(3)["closure"])==0 and bool(row_for(0)["heat"]) and not transit[0].get("amounts",[]).is_empty() and bool(j["on"]) and float(j["actual_flow"])>0. and float(j["foil"][40])>25.
+	ok=ok and vessel_layer(1)==3 and nodes[1]["stage_overlay"].visible
+	set_layer(0);ok=ok and nodes[1]["stage_overlay"].visible and vessel_layer(1)==3
+	toggle_view_pin({"kind":"vessel","id":1});ok=ok and vessel_layer(1)==0 and not nodes[1]["stage_overlay"].visible
+	set_layer(3);toggle_view_pin({"kind":"vessel","id":1});set_layer(5)
 	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
-	ok=ok and restore_experiment_scene(payload).is_empty() and nodes.size()==6 and jet_foil.source_id==5 and bool(world.jet_snapshot()["on"]) and int(row_for(3)["closure"])==0
-	print("SANDBOX_STARTUP ",ok," preset=Showcase vessels=",nodes.size()," links=",world.scenario_snapshot()["links"].size()," foil=",j["foil"][40])
+	ok=ok and restore_experiment_scene(payload).is_empty() and nodes.size()==5 and vessel_layer(1)==3 and view_layer==5
+	load_preset(PRESETS.SHOWCASE)
+	ok=ok and nodes.size()==6 and bool(row_for(0).get("heat",false)) and is_instance_valid(jet_foil) and jet_foil.source_id==5
+	print("SANDBOX_STARTUP ",ok," connected 1x and old showcase selectable; column pin and save checked")
 	get_tree().quit(0 if ok else 2)
 
 func source_setting_smoke():
