@@ -123,10 +123,10 @@ func should_sync(paused:bool,selected:int,force:bool=false)->bool:
 
 func make_group(key:String)->Node3D:
 	var row=Node3D.new();row.name="Flow label "+key.replace(":","_");add_child(row)
-	var mini=key.begins_with("h:") or key.begins_with("p:");row.set_meta("mini",mini);row.set_meta("anchor_valid",false);row.set_meta("mini_active",false)
+	var mini=key.begins_with("h:") or key.begins_with("p:");row.set_meta("mini",mini);row.set_meta("valve_badge",key.begins_with("q:"));row.set_meta("anchor_valid",false);row.set_meta("mini_active",false)
 	for i in 2:
 		var label=Label3D.new();BADGE.style_label(label);label.hide();row.add_child(label)
-		if mini:label.pixel_size=MINI_PIXEL;label.outline_size=3
+		if mini or row.get_meta("valve_badge",false):label.pixel_size=MINI_PIXEL;label.outline_size=3
 	if not mini:row.set_meta("plate",BADGE.make_plate(row))
 	row.set_meta("count",0);row.set_meta("extents",[Vector2.ZERO,Vector2.ZERO]);row.set_meta("available",2.5)
 	cards[key]=row;return row
@@ -143,9 +143,11 @@ func card(key:String,segments:Array)->void:
 		if label.text!=text:
 			label.text=text;formatting_updates+=1;changed=true
 			extents[i]=BADGE.text_extent(text,label.font)
-			if row.get_meta("mini",false):extents[i]*=MINI_PIXEL/WORLD_PIXEL
+			if row.get_meta("mini",false) or row.get_meta("valve_badge",false):extents[i]*=MINI_PIXEL/WORLD_PIXEL
 		if label.modulate!=part["tint"]:label.modulate=part["tint"]
 	row.set_meta("count",count)
+	if row.get_meta("valve_badge",false) and count>0:
+		var plate:MeshInstance3D=row.get_meta("plate");plate.material_override=BADGE.valve_material(str(segments[0]["text"]))
 	if row.get_meta("mini",false):
 		row.set_meta("mini_active",count>0 and segments[0].get("active",false));update_mini_visibility(row)
 	if changed:row.set_meta("extents",extents);fit_group(row)
@@ -169,7 +171,9 @@ func fit_group(row:Node3D):
 	for i in count:
 		var label:Label3D=row.get_child(i);var w:float=extents[i].x
 		label.position=Vector3(x+w*.5,0.,0.);x+=w+GAP
-	BADGE.fit_plate(row.get_meta("plate"),width,height)
+	if row.get_meta("valve_badge",false):
+		var plate:MeshInstance3D=row.get_meta("plate");plate.scale=Vector3(width+.06,height+.04,1.)
+	else:BADGE.fit_plate(row.get_meta("plate"),width,height)
 	row.set_meta("world_width",width)
 
 func card_text(key:String)->String:
@@ -215,12 +219,12 @@ func face(row:Node3D,camera:Camera3D):
 			if axis.dot(camera.global_basis.x)<0.:axis=-axis
 			var front=(toward-axis*toward.dot(axis)).normalized()
 			row.global_basis=Basis(axis,front.cross(axis).normalized(),front)
-	if not row.get_meta("mini",false):BADGE.scale_to_camera(row,camera);return
+	if not row.get_meta("mini",false) and not row.get_meta("valve_badge",false):BADGE.scale_to_camera(row,camera);return
 	var depth=-(camera.global_transform.affine_inverse()*row.global_position).z
 	var projected=FONT_SIZE*MINI_PIXEL*camera.get_viewport().get_visible_rect().size.y/maxf(.001,depth*2.*tan(deg_to_rad(camera.fov)*.5)) if depth>.05 else 0.
 	row.set_meta("projected",projected)
 	row.scale=Vector3.ONE*minf(1.,MINI_MAX_PX/maxf(.001,projected))
-	update_mini_visibility(row)
+	if row.get_meta("mini",false):update_mini_visibility(row)
 
 func update_mini_visibility(row:Node3D):
 	row.visible=bool(row.get_meta("anchor_valid",false)) and bool(row.get_meta("mini_active",false)) and float(row.get_meta("projected",0.))>=MINI_MIN_PX
@@ -277,7 +281,7 @@ func sync_geometry(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary):
 			var h:Dictionary=hoses[hose_key];var valve:Dictionary=h["valve"];var root:Node3D=valve["root"]
 			if bool(h["tube"].get_meta("hose_blocked",false)) or not root.visible:row.hide();continue
 			var anchor:Node3D=valve.get("badge_anchor")
-			var point=anchor.global_position+Vector3.UP*.16 if is_instance_valid(anchor) else root.global_position+Vector3.UP*.30
+			var point=anchor.global_position+Vector3.UP*.30+root.global_basis.x*.14 if is_instance_valid(anchor) else root.global_position+Vector3.UP*.40
 			valve["label"].hide()
 			if not row.visible or not row.global_position.is_equal_approx(point):apply_anchor(row,{"point":point,"available":.70},camera)
 			continue
@@ -317,6 +321,7 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 		var valve:Dictionary=hoses[key]["valve"];var state_label:Label3D=valve["label"]
 		state_label.hide();var status=state_label.text
 		if status.is_empty():status="OPEN" if opened else "CLOSED"
+		if status=="DRAIN HELD":status="HELD"
 		keep["q:"+key]=true;card("q:"+key,[segment(status,state_label.modulate)])
 		if opened and not paused:
 			for id in [a,b]:

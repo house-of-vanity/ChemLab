@@ -11,6 +11,7 @@ const PAD_Y=.045
 static var quad:QuadMesh
 static var flat:StandardMaterial3D
 static var billboard_flat:StandardMaterial3D
+static var valve_plates:Dictionary={}
 
 static func style_label(label:Label3D,billboard=false):
 	label.font=SCI.font();label.font_size=FONT_SIZE;label.pixel_size=WORLD_PIXEL;label.shaded=false
@@ -47,3 +48,12 @@ static func scale_to_camera(group:Node3D,camera:Camera3D):
 	var projected=FONT_SIZE*WORLD_PIXEL*height/maxf(.001,depth*2.*tan(deg_to_rad(camera.fov)*.5))
 	var factor=minf(1.,MAX_CLOSE_PX/maxf(.001,projected))
 	group.scale=Vector3.ONE*factor
+
+static func valve_material(status:String)->StandardMaterial3D:
+	var state="open" if status=="OPEN" else ("held" if status.contains("HELD") else "closed")
+	if not valve_plates.has(state):
+		var m=StandardMaterial3D.new();m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color=Color(.15,.31,.23,.78) if state=="open" else (Color(.35,.25,.12,.78) if state=="held" else Color(.36,.15,.17,.78))
+		m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED;m.cull_mode=BaseMaterial3D.CULL_DISABLED;m.render_priority=-2
+		valve_plates[state]=m
+	return valve_plates[state]
