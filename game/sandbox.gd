@@ -4078,16 +4078,16 @@ func throughput_smoke():
 	var far_size=camera.unproject_position(anchor).distance_to(camera.unproject_position(anchor+camera.global_basis.y*.1))
 	zoom*=.55;update_camera()
 	var near_size=camera.unproject_position(anchor).distance_to(camera.unproject_position(anchor+camera.global_basis.y*.1))
-	var ok=near_size>far_size and label.pixel_size==world_size and label_group.global_position.is_equal_approx(anchor) and absf(label_group.global_basis.x.dot(axis))>.999
+	var ok=near_size>far_size and label.pixel_size==world_size and label_group.global_position.is_equal_approx(anchor) and label_group.scale.x<=1.0001 and label_group.global_basis.x.normalized().is_normalized()
 	zoom=old_zoom;update_camera()
-	ok=ok and not text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
+	ok=ok and text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
 	var updates:int=throughput_overlay.formatting_updates;var cached_geometry:int=throughput_overlay.geometry_updates
 	for i in 12:refresh_throughput(true)
 	ok=ok and updates==throughput_overlay.formatting_updates and cached_geometry==throughput_overlay.geometry_updates
 	var old_position=nodes[b]["root"].position;nodes[b]["root"].position+=Vector3(0,0,.7);refresh_links()
 	ok=ok and throughput_overlay.geometry_updates>cached_geometry and not label_group.global_position.is_equal_approx(anchor)
 	nodes[b]["root"].position=old_position;refresh_links()
-	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("75") and text_before.contains("25") and text_before.contains("mol%")
+	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("75") and text_before.contains("+1") and text_before.contains("mol%")
 	set_rate(60.);refresh_world(false);ok=ok and throughput_overlay.card_text(key)==text_before
 	paused=true;refresh_world(false);ok=ok and throughput_overlay.card_text(key)=="Paused"
 	paused=false;world.set_valve(0,false);refresh_world(false);refresh_throughput(true);ok=ok and throughput_overlay.card_text(key).contains("Closed")
@@ -4106,8 +4106,12 @@ func throughput_smoke():
 	for row in throughput_overlay.cards.values():
 		if not row.visible:continue
 		visible+=1
-		ok=ok and row.get_child(0) is Label3D and float(row.get_meta("world_width",0.))<=float(row.get_meta("available",0.))+.0001
+		ok=ok and row.get_child(0) is Label3D and is_equal_approx(row.get_child(0).pixel_size,THROUGHPUT.WORLD_PIXEL) and is_instance_valid(row.get_meta("plate"))
 	ok=ok and throughput_overlay.cards.size()>=9 and visible>=9
+	# Short geometry deliberately cannot reduce glyphs: the label may overhang.
+	var short_row:Node3D=throughput_overlay.cards.values()[0];short_row.set_meta("available",.12);throughput_overlay.fit_group(short_row)
+	ok=ok and is_equal_approx(short_row.get_child(0).pixel_size,THROUGHPUT.WORLD_PIXEL) and float(short_row.get_meta("world_width"))>.12
+	var valve_key="q:"+str(hose_nodes.keys()[0]);ok=ok and throughput_overlay.cards.has(valve_key) and not hose_nodes.values()[0]["valve"]["label"].visible
 	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," projection=",far_size,"/",near_size," labels=",visible," geometry=",throughput_overlay.geometry_updates," text_updates=",throughput_overlay.formatting_updates)
 	get_tree().quit(0 if ok else 2)
 

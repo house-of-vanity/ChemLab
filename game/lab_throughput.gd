@@ -2,12 +2,13 @@ extends Node3D
 ## Cached, depth-tested world-space labels. All rates are last accepted model-time
 ## species transfers, not concentrations, pump targets or wall-clock rates.
 const SCI=preload("res://lab_scientific_display.gd")
+const BADGE=preload("res://lab_world_badge.gd")
 const CAT=preload("res://molecule_catalog.gd")
 const EPS=1e-12
 var cards:Dictionary={}
-const FONT_SIZE=24
-const WORLD_PIXEL=.0058
-const GAP_PX=8.
+const FONT_SIZE=BADGE.FONT_SIZE
+const WORLD_PIXEL=BADGE.WORLD_PIXEL
+const GAP=.09
 const REFRESH_MS=250
 var last_refresh_ms=-1000
 var last_paused=false
@@ -16,6 +17,8 @@ var formatting_updates=0
 var geometry_updates=0
 var camera_basis=Basis.IDENTITY
 var camera_seen=false
+var camera_position=Vector3.ZERO
+var camera_view=Vector2.ZERO
 const FLOW_IN=Color("a9dfbd")
 const FLOW_OUT=Color("f1a6a4")
 const MUTED=Color("bbccd4")
@@ -65,14 +68,14 @@ static func breakdown(sample:Dictionary,forward:String,reverse:String)->Dictiona
 static func segment(text:String,tint:Color)->Dictionary:
 	return {"text":text,"tint":tint}
 
-static func flow_segment(arrow:String,sums:Dictionary,tint:Color,limit:int=2)->Dictionary:
-	return segment(arrow+" "+rate(total(sums))+" · "+composition(sums,limit),tint)
+static func flow_segment(arrow:String,sums:Dictionary,tint:Color,_limit:int=1)->Dictionary:
+	return segment(arrow+" "+rate(total(sums))+"\n"+composition(sums,1),tint)
 
 static func pipe_segments(parts:Dictionary,forward:String,reverse:String,opened:bool,paused:bool)->Array:
 	if not opened:return [segment("Closed",MUTED)]
 	if paused:return [segment("Paused",MUTED)]
 	var result:Array=[]
-	var limit=1 if total(parts["forward"])>EPS and total(parts["reverse"])>EPS else 2
+	var limit=1
 	if total(parts["forward"])>EPS:result.append(flow_segment(forward.replace("->",">"),parts["forward"],FLOW_IN,limit))
 	if total(parts["reverse"])>EPS:result.append(flow_segment(reverse.replace("->",">"),parts["reverse"],FLOW_OUT,limit))
 	if result.is_empty():result.append(segment("Idle",MUTED))
@@ -82,7 +85,7 @@ static func endpoint_segments(parts:Dictionary,paused:bool)->Array:
 	if paused:return [segment("Paused",MUTED)]
 	var result:Array=[]
 	# Toward the equipment / away from the equipment (not spatial up/down).
-	var limit=1 if total(parts["in"])>EPS and total(parts["out"])>EPS else 2
+	var limit=1
 	if total(parts["in"])>EPS:result.append(flow_segment(">",parts["in"],FLOW_IN,limit))
 	if total(parts["out"])>EPS:result.append(flow_segment("<",parts["out"],FLOW_OUT,limit))
 	if result.is_empty():result.append(segment("Idle",MUTED))
@@ -98,17 +101,14 @@ func should_sync(paused:bool,selected:int,force:bool=false)->bool:
 func make_group(key:String)->Node3D:
 	var row=Node3D.new();row.name="Flow label "+key.replace(":","_");add_child(row)
 	for i in 2:
-		var label=Label3D.new();label.font=SCI.font();label.font_size=FONT_SIZE;label.pixel_size=WORLD_PIXEL;label.shaded=false
-		label.outline_size=4;label.outline_modulate=Color("19242d");label.no_depth_test=false;label.double_sided=false
-		label.billboard=BaseMaterial3D.BILLBOARD_ENABLED if key.begins_with("v:") else BaseMaterial3D.BILLBOARD_DISABLED
-		label.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;label.hide();row.add_child(label)
-	row.set_meta("count",0);row.set_meta("widths",[0.,0.]);row.set_meta("available",2.5)
+		var label=Label3D.new();BADGE.style_label(label);label.hide();row.add_child(label)
+	row.set_meta("plate",BADGE.make_plate(row));row.set_meta("count",0);row.set_meta("extents",[Vector2.ZERO,Vector2.ZERO]);row.set_meta("available",2.5)
 	cards[key]=row;return row
 
 func card(key:String,segments:Array)->void:
 	var row:Node3D=cards.get(key)
 	if not is_instance_valid(row):row=make_group(key)
-	var count=segments.size();var changed=count!=int(row.get_meta("count",0));var widths:Array=row.get_meta("widths")
+	var count=segments.size();var changed=count!=int(row.get_meta("count",0));var extents:Array=row.get_meta("extents")
 	for i in 2:
 		var label:Label3D=row.get_child(i)
 		label.visible=i<count
@@ -116,24 +116,24 @@ func card(key:String,segments:Array)->void:
 		var part:Dictionary=segments[i];var text:String=part["text"]
 		if label.text!=text:
 			label.text=text;formatting_updates+=1;changed=true
-			widths[i]=label.font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,FONT_SIZE).x
+			extents[i]=BADGE.text_extent(text,label.font)
 		if label.modulate!=part["tint"]:label.modulate=part["tint"]
 	row.set_meta("count",count)
-	if changed:row.set_meta("widths",widths);fit_group(row)
+	if changed:row.set_meta("extents",extents);fit_group(row)
 
 func fit_group(row:Node3D):
-	var count=int(row.get_meta("count",0));var widths:Array=row.get_meta("widths")
-	var width=GAP_PX*maxi(0,count-1)
-	for i in count:width+=float(widths[i])
+	var count=int(row.get_meta("count",0));var extents:Array=row.get_meta("extents")
+	var width=GAP*maxi(0,count-1);var height=0.
+	for i in count:width+=extents[i].x;height=maxf(height,extents[i].y)
 	if width<=0.:return
-	# Only the physical available length limits this fixed-scale label. No
-	# screen font sizing, camera projection or UI layout occurs during motion.
-	var pixel_size=minf(WORLD_PIXEL,float(row.get_meta("available",2.5))/width)
-	var x=-width*pixel_size*.5
+	# Never squeeze the text into the tiny physical length of a short hose.
+	# A compact two-line badge can overhang the span while staying readable.
+	var x=-width*.5
 	for i in count:
-		var label:Label3D=row.get_child(i);var w=float(widths[i])*pixel_size
-		label.pixel_size=pixel_size;label.position=Vector3(x+w*.5,0.,0.);x+=w+GAP_PX*pixel_size
-	row.set_meta("world_width",width*pixel_size)
+		var label:Label3D=row.get_child(i);var w:float=extents[i].x
+		label.position=Vector3(x+w*.5,0.,0.);x+=w+GAP
+	BADGE.fit_plate(row.get_meta("plate"),width,height)
+	row.set_meta("world_width",width)
 
 func card_text(key:String)->String:
 	if not cards.has(key):return ""
@@ -159,31 +159,39 @@ static func route_anchor(pts:PackedVector3Array)->Dictionary:
 	if best<.05:return {}
 	var axis=(pts[hi]-pts[lo]).normalized();var side=Vector3.UP-axis*axis.dot(Vector3.UP)
 	if side.length_squared()<.04:side=Vector3.RIGHT-axis*axis.dot(Vector3.RIGHT)
-	var point=pts[int((lo+hi)/2)]+side.normalized()*.20
+	var point=pts[clampi(int(lerpf(float(lo),float(hi),.38)),1,pts.size()-2)]+side.normalized()*(.57 if best<1.1 else .46)
 	return {"point":point,"axis":axis,"available":clampf(best*.92,.55,3.8)}
 
 # Axis-facing label: baseline follows the physical span in world coordinates,
 # while its normal turns toward the camera. Camera moves alone do not
 # recalculate anchors or text and no 2D collision grid is involved.
 func face(row:Node3D,camera:Camera3D):
-	if not row.has_meta("axis") or camera==null:return
-	var axis:Vector3=row.get_meta("axis");var toward=camera.global_basis.z
-	if axis.dot(camera.global_basis.x)<0.:axis=-axis
-	var front=toward-axis*toward.dot(axis)
-	if front.length_squared()<.0001:front=Vector3.UP-axis*Vector3.UP.dot(axis)
-	if front.length_squared()<.0001:front=Vector3.FORWARD-axis*Vector3.FORWARD.dot(axis)
-	front=front.normalized();row.global_basis=Basis(axis,front.cross(axis).normalized(),front)
+	if camera==null:return
+	if not row.has_meta("axis"):
+		row.global_basis=camera.global_basis
+	else:
+		var axis:Vector3=row.get_meta("axis");var toward=camera.global_basis.z
+		# A short vertical or end-on span would turn the sign nearly edge-on.
+		# Keep its physical anchor, but use a readable horizontal sign there.
+		if absf(axis.dot(camera.global_basis.x))<.35:row.global_basis=camera.global_basis
+		else:
+			if axis.dot(camera.global_basis.x)<0.:axis=-axis
+			var front=(toward-axis*toward.dot(axis)).normalized()
+			row.global_basis=Basis(axis,front.cross(axis).normalized(),front)
+	BADGE.scale_to_camera(row,camera)
 
 func orient(camera:Camera3D):
 	if camera==null:return
-	if camera_seen and camera.global_basis.is_equal_approx(camera_basis):return
-	camera_seen=true;camera_basis=camera.global_basis
+	var view=camera.get_viewport().get_visible_rect().size
+	if camera_seen and camera.global_basis.is_equal_approx(camera_basis) and camera.global_position.is_equal_approx(camera_position) and camera_view==view:return
+	camera_seen=true;camera_basis=camera.global_basis;camera_position=camera.global_position;camera_view=view
 	for row in cards.values():face(row,camera)
 
 func apply_anchor(row:Node3D,data:Dictionary,camera:Camera3D):
 	if data.is_empty():row.hide();return
 	row.global_position=data["point"];row.set_meta("available",data["available"])
-	if data.has("axis"):row.set_meta("axis",data["axis"]);face(row,camera)
+	if data.has("axis"):row.set_meta("axis",data["axis"])
+	face(row,camera)
 	fit_group(row);row.show();geometry_updates+=1
 
 # Called after actual hose transforms or the throttled data refresh. Comparing
@@ -200,6 +208,16 @@ func sync_geometry(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary):
 			if int(row.get_meta("mesh_id",0))!=mesh_id:
 				row.set_meta("mesh_id",mesh_id);apply_anchor(row,route_anchor(tube.get_meta("hose_spine",PackedVector3Array())),camera)
 			continue
+		if str(key).begins_with("q:"):
+			var hose_key=str(key).substr(2)
+			if not hoses.has(hose_key):row.hide();continue
+			var h:Dictionary=hoses[hose_key];var valve:Dictionary=h["valve"];var root:Node3D=valve["root"]
+			if bool(h["tube"].get_meta("hose_blocked",false)) or not root.visible:row.hide();continue
+			var anchor:Node3D=valve.get("badge_anchor")
+			var point=anchor.global_position+Vector3.UP*.16 if is_instance_valid(anchor) else root.global_position+Vector3.UP*.30
+			valve["label"].hide()
+			if not row.visible or not row.global_position.is_equal_approx(point):apply_anchor(row,{"point":point,"available":.70},camera)
+			continue
 		var id=int(str(key).substr(2))
 		if not scene_nodes.has(id):row.hide();continue
 		var n:Dictionary=scene_nodes[id];var root:Node3D=n["root"];var kind=int(n["kind"])
@@ -207,9 +225,9 @@ func sync_geometry(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary):
 		if row.get_meta("vessel_transform",Transform3D())==transform and int(row.get_meta("vessel_kind",-1))==kind:continue
 		row.set_meta("vessel_transform",transform);row.set_meta("vessel_kind",kind)
 		if str(key).begins_with("v:"):
-			apply_anchor(row,{"point":root.to_global(Vector3(0,float(n["height"])+.14,0)),"available":2.7},camera)
+			apply_anchor(row,{"point":root.to_global(Vector3(0,float(n["height"])+.48,0)),"available":2.7},camera)
 		else:
-			var point=Vector3(0,3.65,.50) if kind==5 else Vector3(0,2.10,.42)
+			var point=Vector3(0,3.55,.67) if kind==5 else Vector3(0,1.94,.55)
 			var axis=Vector3.RIGHT if kind==5 else Vector3(1.,-.13,0.).normalized()
 			apply_anchor(row,{"point":root.to_global(point),"axis":(transform.basis*axis).normalized(),"available":1.8 if kind==5 else 2.25},camera)
 
@@ -222,7 +240,8 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 		var heading=str(n["tag"].text).replace("Round flask","Flask").replace("Staged column","Column")
 		var reading=str(n["read"].text)
 		var key="v:%d"%id;keep[key]=true
-		card(key,[segment(heading+" / "+reading,FLOW_IN if id==selected else MUTED)])
+		var short_read=reading.length()<=14 and (reading.ends_with(" C") or reading.ends_with(" kPa") or reading.ends_with(" mL") or reading.begins_with("pH "))
+		card(key,[segment(heading+("\n"+reading if short_read else ""),FLOW_IN if id==selected else MUTED)])
 		if int(n["kind"]) in [4,5]:endpoint[id]={"in":{},"out":{}}
 	for i in range(0,links.size(),5):
 		var index=int(i/5);var a=int(links[i]);var b=int(links[i+2]);var key="%d:%d-%d:%d"%[a,int(links[i+1]),b,int(links[i+3])]
@@ -230,6 +249,12 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 		var f="%d->%d"%[a+1,b+1];var r="%d->%d"%[b+1,a+1]
 		var parts=breakdown(samples[index],f,r);var opened=valves[index]!=0
 		keep["h:"+key]=true;card("h:"+key,pipe_segments(parts,f,r,opened,paused))
+		# Status and physics remain in the valve controller. Reuse its exact
+		# label state (including DRAIN HELD), but draw a smaller contrast badge.
+		var valve:Dictionary=hoses[key]["valve"];var state_label:Label3D=valve["label"]
+		state_label.hide();var status=state_label.text
+		if status.is_empty():status="OPEN" if opened else "CLOSED"
+		keep["q:"+key]=true;card("q:"+key,[segment(status,state_label.modulate)])
 		if opened and not paused:
 			for id in [a,b]:
 				if not endpoint.has(id):continue
@@ -241,3 +266,4 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 	for key in cards.keys():
 		if not keep.has(key):cards[key].queue_free();cards.erase(key)
 	sync_geometry(camera,scene_nodes,hoses)
+	orient(camera)
