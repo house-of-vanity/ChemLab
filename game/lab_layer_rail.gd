@@ -35,7 +35,7 @@ func _ready():
 
 func configure(rows:Array[Button],names:Array,select_cb:Callable):
 	buttons=rows;selector=select_cb
-	bright=LabShell.tab_style(Color(.19,.42,.49,.95),Color("a7e8ef"))
+	bright=LabShell.tab_style(Color(.35,.235,.09,.96),Color("ffc65c"))
 	overlay=Control.new();overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE;get_parent().add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	reveal.resize(buttons.size());widths.resize(buttons.size())
 	for i in buttons.size():
@@ -178,8 +178,9 @@ func _process(delta:float):
 		# Animate by a few pixels only; do not crop neighboring option names.
 		panel.position=Vector2((1.-amount)*6.,0.)
 		var proximity=1./(1.+float(distance)*.55)
-		var tint=Color("cfdee4").lerp(Color("a7f5ff"),proximity) if active>=0 else Color("cfdee4")
-		if i==active:tint=Color("f1ffff")
-		panel.get_child(0).add_theme_color_override("font_color",tint)
+		var tint=Color("bacbd2").lerp(Color("e4edf0"),proximity)
+		if i==active:tint=Color("ffd065")
+		var label:Label=panel.get_child(0)
+		if label.get_theme_color("font_color")!=tint:label.add_theme_color_override("font_color",tint)
 		panel.modulate.a=amount*(.84+.16*proximity)
 	if not still_animating and not scrub and hover<0:set_process(false)
