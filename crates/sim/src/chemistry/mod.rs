@@ -10,3 +10,5 @@ pub mod aldol;
 pub mod grignard;
 
 pub mod organic;
+
+pub mod classroom;

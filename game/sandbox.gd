@@ -289,6 +289,7 @@ func _ready():
 	elif "--sandbox-condenser-preview" in args:condenser_preview.call_deferred()
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
+	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
 	elif "--sandbox-startup-smoke" in args:startup_smoke.call_deferred()
 	elif "--sandbox-source-setting-smoke" in args:source_setting_smoke.call_deferred()
 	elif "--sandbox-solid-smoke" in args:solid_smoke.call_deferred()
@@ -2082,7 +2083,7 @@ func load_preset(index:int):
 		if a.has("target"):a["target"]=ids[int(a["target"])]
 		notes.append(data)
 	rebuild_notes()
-	set_layer(5 if spec.get("showcase",false) else (7 if spec.get("jet_foil",false) else (5 if index==12 else (4 if index in [7,8] else 0))))
+	set_layer(5 if spec.get("showcase",false) or spec.get("connected_demo",false) else (7 if spec.get("jet_foil",false) else (5 if index==12 else (4 if index in [7,8] else 0))))
 	for a in spec.get("autostart",[]):perform_action(a,ids,false)
 	batch_preset=false
 	refresh_world(true)
@@ -3738,4 +3739,26 @@ func registry_smoke():
 		var accepted=float(world.dose(0,name,p,0.01))
 		ok=ok and accepted>0.
 	print("REGISTRY_SMOKE ",ok," entries=",CAT.names().size()," new=",fresh.size())
+	get_tree().quit(0 if ok else 2)
+
+func connected_smoke():
+	set_process(false);load_preset(PRESETS.CONNECTED)
+	var ok=nodes.size()==4 and world.scenario_snapshot()["links"].size()==3 and view_layer==5
+	for id in nodes:ok=ok and valid_position(nodes[id]["root"].position,int(row_for(id)["kind"]),id)
+	run_note(0)
+	var moved=false;var gas=false;var low_ph=14.
+	for i in 800:
+		world.step(.25)
+		var flows:PackedFloat32Array=world.link_flows()
+		moved=moved or absf(flows[1*2+1])>0.000001
+		var sample:Array=world.transit_snapshots()
+		if sample.size()>2:gas=gas or sample[2].get("keys",[]).has("Carbon dioxide")
+		if i%10==0:
+			refresh_world(false);low_ph=minf(low_ph,float(row_for(3)["ph"]))
+	refresh_world(true);update_hose_motion(.2)
+	var d=row_for(2);var product=false
+	for i in d["keys"].size():
+		if d["keys"][i]=="Calcium citrate (formal ledger)":product=product or float(d["amounts"][i])>0.
+	ok=ok and moved and gas and product and low_ph<7. and int(row_for(2)["closure"])==0 and int(row_for(3)["closure"])==0
+	print("SANDBOX_CONNECTED ",ok," drain=",moved," gas=",gas," product=",product," pH min=",low_ph)
 	get_tree().quit(0 if ok else 2)

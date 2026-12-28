@@ -239,3 +239,42 @@ fn gravity_drain_retains_water_until_a_downhill_route_exists(){
  assert!(w.set_link_geometry(0,0.2,-0.02,true));w.step(0.1);assert!(w.links[0].last_liquid_ml_s<0.);assert!(w.vessels[&b].inv.total("Water")>0.);
  assert!(w.set_valve(0,false));let held=w.vessels[&b].inv.total("Water");w.step(0.5);near(w.vessels[&b].inv.total("Water"),held,1e-8);near(total(&w,"Water"),0.,1e-8);
 }
+
+#[test]
+fn connected_classroom_graph_uses_actual_condensate_and_gas() {
+ let mut w=Sandbox::default();
+ let a=w.add_vessel(VesselKind::Flask).unwrap();
+ let b=w.add_vessel(VesselKind::Condenser).unwrap();
+ let c=w.add_vessel(VesselKind::Receiver).unwrap();
+ let d=w.add_vessel(VesselKind::Beaker).unwrap();
+ w.add(a,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ w.add(a,"Sodium chloride",Phase::Solid,20.);
+ w.add(c,"Calcium carbonate",Phase::Solid,0.12);
+ w.add(c,"Citric acid",Phase::Solid,0.08);
+ w.add(d,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ w.add(d,"Bromothymol blue",Phase::Liquid,0.001);
+ w.add(d,"Sodium hydroxide",Phase::Liquid,0.0002);
+ w.closure(c,Closure::Open);w.closure(d,Closure::Open);
+ w.vessels.get_mut(&a).unwrap().heat_target=Some(80.);
+ assert!(w.connect(a,1,b,0));assert!(w.connect(b,3,c,2));
+ assert!(w.connect(c,1,d,0));assert!(w.set_link_geometry(1,0.2,0.02,true));
+ let mut drain=false;let mut gas=false;let mut condensed=false;let mut min_ph=14_f64;
+ for _ in 0..800 {
+   w.step(0.25);
+   drain|=w.links[1].last_liquid_ml_s>0.;
+   gas|=w.links[2].last_species.get("Carbon dioxide").is_some_and(|p|p[2]>0.);
+   condensed|=w.vessels[&b].condensing_mmol_s>0.;
+   min_ph=min_ph.min(w.vessels[&d].ph.unwrap());
+ }
+ assert!(drain&&condensed&&gas,"drain={drain} condensate={condensed} gas={gas}");
+ let extent=w.vessels[&c].inv.total("Calcium citrate (formal ledger)");
+ assert!(extent>0.,"no wet-contact product");
+ assert!(w.vessels[&c].water_ml()>0.);
+ near(total(&w,"Calcium carbonate"),-3.*extent,1e-8);
+ near(total(&w,"Citric acid"),-2.*extent,1e-8);
+ near(total(&w,"Carbon dioxide"),3.*extent,1e-8);
+ near(total(&w,"Water"),3.*extent,1e-7);
+ assert!(w.vessels[&d].inv.get("Carbon dioxide",Phase::Liquid)>0.);
+ assert!(min_ph<7.,"minimum pH {min_ph}");
+ assert!(w.vessels[&c].gas_pressure()<105.&&w.vessels[&d].gas_pressure()<105.);
+}

@@ -273,6 +273,14 @@ impl Vessel{
  self.inv.shift("Sodium hydroxide",Phase::Solid,Phase::Liquid,(rate*dt).min((0.02*water-self.inv.get("Sodium hydroxide",Phase::Liquid)).max(0.)));
  self.field.source=FIELD_N/2+FIELD_N*FIELD_N*(FIELD_N/2);self.field.sync(&self.inv,true);self.field.source=FIELD_N/2+FIELD_N*((FIELD_N-1)+FIELD_N*(FIELD_N/2));
  }
+ // Classroom wet-contact chemistry uses only actual inventory and open vent.
+ if self.chemistry{
+ let gas_room=(MAX_INPUT_PRESSURE_KPA*self.headspace()/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))-self.inv.phase_total(Phase::Gas)).max(0.);
+ if crate::chemistry::classroom::wet_contact(&mut self.inv,self.closure,dt,gas_room)>0.{
+ self.notice="Virtual wet-contact carbonate ledger; kinetics/speciation illustrative".into();
+ }
+ }
+ // Henry exchange in the documented temperature domain; carbon is finite.
  // General finite gas-water partition, using the existing illustrative
  // geometry/time coefficient and temperature-dependent reference constants.
  let absorption=self.absorption_rate();

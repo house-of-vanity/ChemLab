@@ -12,6 +12,7 @@ static func air(target:int,mode:int)->Dictionary:
 static func note(text:String,x:float,z:float,button:String="",action:Dictionary={})->Dictionary:
 	return {"text":text,"pos":Vector3(x,0,z),"button":button,"action":action,"done":false}
 const SHOWCASE=13
+const CONNECTED=15
 static func all()->Array:
 	var items:Array=[
 		{"name":"Free lab","vessels":[],"notes":[]},
@@ -31,6 +32,7 @@ static func all()->Array:
 		{"name":"Warm air jet / thin foil","jet_foil":true,"vessels":[vessel(1,0)],"setup":[air(0,0),dose(0,"Nitrogen",2,15.65),dose(0,"Oxygen",2,4.19),dose(0,"Argon",2,.187),dose(0,"Carbon dioxide",2,.008),dose(0,"Water",2,.32)],"notes":[note("Heat the empty flask. Turn on BLOW. Drag the foil out of the plume.",0,1.8,"Start warm air",{"kind":8,"enabled":true,"temperature":200.}),note("Switch off the heater and pump to watch foil cool.",3.1,2.0,"Stop warm air",{"kind":8,"enabled":false,"temperature":200.})]}
 	]
 	items[SHOWCASE]=showcase(items[5],items[7],items[14])
+	items.append(connected_demo())
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -67,3 +69,8 @@ static func showcase(distill:Dictionary,vacuum:Dictionary,jet:Dictionary)->Dicti
 	# The simulation runs at 1x. No synthetic time advance or decorative flow.
 	out["autostart"]=[equipment(0,true,70.,.3),{"kind":8,"enabled":true,"temperature":200.}]
 	return out
+
+# One actual transport graph. The vent-open contact and indicator are
+# educational approximations, not a practical chemical procedure.
+static func connected_demo()->Dictionary:
+	return {"name":"Water to carbon dioxide (model)","connected_demo":true,"vessels":[vessel(1,-4.5,100.),vessel(4,-1.5),vessel(3,1.5),vessel(0,4.5,100.)],"setup":[air(2,0),air(3,0),dose(0,"Sodium chloride",1,20.),dose(0,"Sucrose",1,10.),dose(3,"Helium",2,.04),dose(2,"Calcium carbonate",1,.12),dose(2,"Citric acid",1,.08),dose(3,"Bromothymol blue",0,.001),dose(3,"Sodium hydroxide",0,.0002),equipment(3,false,25.,.45)],"links":[[0,1,1,0],[1,3,2,2],[2,1,3,0]],"notes":[note("1 / Follow water vapor and the cool tube in Motion.",-4.5,1.7,"Warm water",equipment(0,true,80.,.3)),note("2 / Condensate moves downhill; wet contact consumes the dry solids (illustrative).",0.,1.7),note("3 / Gas passes through the connected headspaces. Both vessels vent to the room.",4.5,1.7),note("Switch between Motion, pH, Temperature and Contents. This is a virtual model, not an experiment recipe.",0.,-3.1)]}
