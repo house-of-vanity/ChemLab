@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.0-rc4
+
+- Source-traceable substance registry and explicit model coverage, with six additional classroom substances and conservative mixture models.
+- Fresh connected laboratory with water / propylene glycol staged separation, reflux, measured stream composition and a virtual indicator experiment. The binary separation is an ideal approximation.
+- Compact phase and directional composition cards, measured throughput labels, live note bindings, and bounded time histories for amount, rate and temperature.
+- Per-object visualization pins, portable compressed experiment codes, responsive touch-hold movement, independent valves and stoppers, and Web loading and iPad rendering refinements.
+
 ## v0.1.0-rc3
 
 - Fresh Lab Showcase combines three independently working stations on a shared bench at 1x: water distillation (70 C target), warm-air jet (200 C dry-air source target), and connected evacuated flasks with an Admit air action.
