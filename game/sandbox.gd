@@ -74,7 +74,14 @@ var drag_offset=Vector3.ZERO
 var pour_source=-1
 var atmosphere_badge:Label
 var gestures=GESTURES.new()
-var touch_move_id=-1
+var touch_move_id=-1 # Armed vessel only, not a candidate.
+const TOUCH_OUTLINE_DELAY_MS=150
+const TOUCH_MOVE_HOLD_MS=780
+var touch_hold_kind=""
+var touch_hold_id=-1
+var touch_hold_started=0
+var touch_hold_mesh:MeshInstance3D
+var touch_hold_armed=false
 var touch_valve=-1
 var flow_hold_target:Dictionary={}
 var flow_hold_point=Vector2.ZERO
@@ -312,6 +319,7 @@ func _ready():
 	elif "--sandbox-shape-smoke" in args:shape_smoke.call_deferred()
 	elif "--sandbox-condenser-preview" in args:condenser_preview.call_deferred()
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
+	elif "--sandbox-touch-hold-smoke" in args:touch_hold_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
 	elif "--sandbox-live-note-smoke" in args:live_note_smoke.call_deferred()
@@ -664,6 +672,7 @@ func pick_port(screen:Vector2,touch=false)->Vector2i:
 	var hit=physical_pick(screen,touch)
 	return Vector2i(hit["id"],hit["port"]) if hit.get("kind","")=="port" else Vector2i(-1,-1)
 func set_tool(value:int):
+	reset_touch_hold()
 	port_hover_tick=1.;port_hover_id=Vector2i(-1,-1)
 	pan_drag=false;vent_drag=-1;note_drag=-1;equipment_drag=Vector2i(-1,-1);jet_control=0;jet_drag=false;jet_power_drag=false;jet_touch=false;note_placement=-1;tool=value;first_port=Vector2i(-1,-1);pour_source=-1;placement=-1;ghost.hide()
 	if value!=0:show_drawer(-1)
@@ -1825,6 +1834,7 @@ func _process(delta:float):
 	if world==null:return
 	tick_flow_hold()
 	if gestures.touches.size()>=2:handle_gesture(gestures.flush_multi())
+	advance_touch_hold(Time.get_ticks_msec())
 	if scenario_ui!=null:scenario_ui.tick(delta)
 	equipment_outline_tick+=delta
 	if equipment_outline_tick>=.06 or equipment_drag.x>=0 or jet_control>0 or jet_power_drag:
@@ -2056,6 +2066,20 @@ func update_equipment_outline(point:Vector2,touch=false):
 	equipment_outline.show_target(source,camera,active)
 func update_object_outline():
 	if not is_instance_valid(object_outline):return
+	if not touch_hold_kind.is_empty():
+		var elapsed=Time.get_ticks_msec()-touch_hold_started
+		if elapsed>=TOUCH_OUTLINE_DELAY_MS and is_instance_valid(touch_hold_mesh):
+			var t=clampf(float(elapsed-TOUCH_OUTLINE_DELAY_MS)/float(TOUCH_MOVE_HOLD_MS-TOUCH_OUTLINE_DELAY_MS),0.,1.)
+			object_outline.show_target(touch_hold_mesh,camera,touch_hold_armed)
+			# Same cached physical silhouette; only the tint/opacity changes.
+			var fade=smoothstep(0.,1.,t)
+			var tint=Color(.74,.88,1.,.15).lerp(Color(.40,.97,.72,.98),fade)
+			if touch_hold_armed:tint=Color(.40,.97,.72,.98)
+			object_outline.line_material.albedo_color=tint
+			return
+		# No animation for the first part of a quick tap.
+		object_outline.hide()
+		return
 	var source:MeshInstance3D=null
 	var active=LabShell.inspector_mode>0
 	if active:
@@ -2267,6 +2291,7 @@ func reset_lab():
 	if scenario_ui!=null:scenario_ui.reset()
 	else:load_preset(active_preset)
 func clear_lab():
+	reset_touch_hold()
 	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
 	jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0;equipment_drag=Vector2i(-1,-1)
 	LabShell.hide_touch_summary()
@@ -3157,6 +3182,10 @@ func catalog_touch(event)->bool:
 		catalog_touch_last=event.position;return true
 	return false
 func _input(event):
+	# A second finger on a HUD control must also abandon a world hold, but
+	# leave the new touch available for that HUD control's usual behavior.
+	if event is InputEventScreenTouch and event.pressed and camera!=null and not gestures.touches.is_empty() and not gestures.touches.has(event.index) and not world_area(event.position):
+		gestures.reset();handle_gesture({"kind":"cancel"})
 	if event is InputEventMouse and event.device!=InputEvent.DEVICE_ID_EMULATION and (equipment_drag.x>=0 or jet_drag or jet_power_drag or jet_control>0):
 		if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 			_unhandled_input(event);get_viewport().set_input_as_handled();return
@@ -3179,12 +3208,39 @@ func _input(event):
 	else:return
 	get_viewport().set_input_as_handled()
 	handle_gesture(action)
+func reset_touch_hold():
+	if not touch_hold_kind.is_empty() and is_instance_valid(object_outline):object_outline.hide()
+	touch_hold_kind="";touch_hold_id=-1;touch_hold_started=0;touch_hold_mesh=null;touch_hold_armed=false;touch_move_id=-1
+func begin_touch_hold(kind:String,id:int,source:MeshInstance3D):
+	reset_touch_hold()
+	if not is_instance_valid(source):return
+	touch_hold_kind=kind;touch_hold_id=id;touch_hold_started=Time.get_ticks_msec();touch_hold_mesh=source
+func advance_touch_hold(now:int):
+	if touch_hold_kind.is_empty() or touch_hold_armed:return
+	if gestures.touches.size()!=1 or not is_instance_valid(touch_hold_mesh) or tool!=0 or placement>=0 or note_placement>=0:
+		reset_touch_hold();return
+	if now-touch_hold_started<TOUCH_MOVE_HOLD_MS:return
+	# Anchor to the current finger rather than original press, allowing small
+	# jitter without teleporting the apparatus when the hold completes.
+	var point:Vector2=gestures.touches.values()[0]
+	if touch_hold_kind=="vessel" and nodes.has(touch_hold_id):
+		touch_move_id=touch_hold_id;drag_offset=nodes[touch_move_id]["root"].position-plane_point(point);choose_vessel(touch_move_id)
+	elif touch_hold_kind=="foil" and is_instance_valid(jet_foil):
+		jet_touch=true;jet_drag=true;jet_foil.begin_drag(camera,point)
+	else:reset_touch_hold();return
+	touch_hold_armed=true
+func _notification(what:int):
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT] and not gestures.touches.is_empty():
+		gestures.reset();handle_gesture({"kind":"cancel"})
 func handle_gesture(action:Dictionary):
 	match action.get("kind",""):
 		"begin":
 			flow_hold_target.clear();flow_hold_consumed=false
+			reset_touch_hold()
 			var point:Vector2=action["position"]
 			if tool==0 and placement<0 and note_placement<0:
+				if jet_hit(point,true)==2:
+					begin_touch_hold("foil",jet_foil.source_id,jet_foil.foil);return
 				if jet_begin(point,true):jet_touch=true;touch_move_id=-1;return
 				if begin_equipment(point,true):touch_move_id=-1;return
 				touch_valve=pick_valve(point,true)
@@ -3201,16 +3257,19 @@ func handle_gesture(action:Dictionary):
 				if pending.is_empty():
 					var probe=molecule_target_at(point)
 					if str(probe.get("kind",""))=="link":pending=probe
-				if not pending.is_empty():flow_hold_target=pending;flow_hold_point=point;flow_hold_since=Time.get_ticks_msec()
-			touch_move_id=pick(point,true)
-			if tool!=0 or placement>=0:touch_move_id=-1
-			if touch_move_id>=0:drag_offset=nodes[touch_move_id]["root"].position-plane_point(action["position"])
+				if not pending.is_empty():
+					flow_hold_target=pending;flow_hold_point=point;flow_hold_since=Time.get_ticks_msec();return
+				var hit=physical_pick(point,true);var id=int(hit.get("id",-1))
+				if str(hit.get("kind","")) in ["vessel","vent","vent_base","port"] and nodes.has(id):
+					begin_touch_hold("vessel",id,hit.get("mesh",nodes[id]["pick_shell"]))
 		"multi_begin","multi_end","cancel":
-			flow_hold_target.clear();flow_hold_consumed=false
+			flow_hold_target.clear();flow_hold_consumed=false;reset_touch_hold()
 			jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0
 			touch_move_id=-1;touch_valve=-1;dragging=false;note_drag=-1;vent_drag=-1;equipment_drag=Vector2i(-1,-1)
 		"drag":
 			flow_hold_target.clear()
+			if flow_hold_consumed:return
+			if not touch_hold_kind.is_empty() and not touch_hold_armed:reset_touch_hold()
 			if touch_valve>=0:return
 			if jet_touch:
 				if jet_drag:jet_foil.move_to(world,camera,action["position"])
@@ -3237,7 +3296,12 @@ func handle_gesture(action:Dictionary):
 			if action.get("changed",false):print("LAB_TOUCH_MODE twist")
 		"tap":
 			flow_hold_target.clear()
-			if flow_hold_consumed:flow_hold_consumed=false;touch_move_id=-1;return
+			if flow_hold_consumed:flow_hold_consumed=false;reset_touch_hold();touch_move_id=-1;return
+			var was_armed=touch_hold_armed
+			reset_touch_hold()
+			if was_armed:
+				if jet_touch:jet_finish(action["position"]);jet_touch=false
+				return
 			if touch_valve>=0:
 				var valve=touch_valve;touch_valve=-1;touch_move_id=-1;toggle_valve(valve);return
 			if jet_touch:
@@ -3254,6 +3318,7 @@ func handle_gesture(action:Dictionary):
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap its card for controls")
 		"end":
 			flow_hold_target.clear();flow_hold_consumed=false
+			reset_touch_hold()
 			if touch_valve>=0:touch_valve=-1;touch_move_id=-1;return
 			if jet_touch:jet_finish(action["position"]);jet_touch=false;return
 			if equipment_drag.x>=0:finish_equipment(action["position"]);return
@@ -4247,7 +4312,7 @@ func equipment_hit_smoke():
 	var base=camera.unproject_position(board.base_mesh.to_global(Vector3(0,0,board.base_mesh.get_aabb().size.z*.5-.001)))
 	ok=ok and pick(base,true)==0 and equipment_hit(base,null,true).x<0
 	handle_gesture({"kind":"begin","position":base})
-	ok=ok and touch_move_id==0
+	ok=ok and touch_hold_id==0 and touch_move_id<0
 	handle_gesture({"kind":"cancel","position":base})
 	handle_gesture({"kind":"begin","position":heat_edge});handle_gesture({"kind":"cancel","position":heat_edge})
 	ok=ok and not board.heat_on
@@ -4376,4 +4441,53 @@ func live_note_smoke():
 	var started=Time.get_ticks_usec()
 	for i in 2000:NOTE_BINDINGS.render(NOTE_BINDINGS.compile(raw),indexed,time_before,water)
 	print("SANDBOX_LIVE_NOTE ",ok," before=",before_text," after=",after_text," receiver=",after_water," invalid=",invalid," parser/render 2000 iterations us=",Time.get_ticks_usec()-started)
+	get_tree().quit(0 if ok else 2)
+
+func touch_hold_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(12)
+	await get_tree().process_frame
+	var apparatus:Node3D=nodes[0]["root"]
+	var point=camera.unproject_position(apparatus.position+Vector3.UP*.8)
+	var old=apparatus.position;var center=pivot;var ok=pick(point,true)==0
+	handle_gesture(gestures.press(0,point))
+	ok=ok and touch_hold_id==0 and touch_move_id<0
+	update_object_outline()
+	ok=ok and not object_outline.visible
+	handle_gesture(gestures.release(0,point))
+	ok=ok and selected==0 and LabShell.inspector_mode>0 and touch_hold_kind.is_empty() and apparatus.position==old
+	LabShell.hide_touch_summary()
+	# Early swipe pans; later time passage cannot arm the abandoned hold.
+	handle_gesture(gestures.press(0,point))
+	handle_gesture(gestures.drag(0,point+Vector2(30,0)))
+	advance_touch_hold(Time.get_ticks_msec()+1000)
+	ok=ok and apparatus.position==old and pivot.distance_to(center)>.001 and touch_hold_kind.is_empty()
+	handle_gesture(gestures.release(0,point+Vector2(30,0)))
+	reset_view();point=camera.unproject_position(apparatus.position+Vector3.UP*.8);center=pivot
+	handle_gesture(gestures.press(0,point))
+	# A 3-pixel jitter stays within the existing 9-pixel tap slop.
+	handle_gesture(gestures.drag(0,point+Vector2(3,0)))
+	var start=touch_hold_started
+	advance_touch_hold(start+TOUCH_MOVE_HOLD_MS-1)
+	ok=ok and touch_move_id<0
+	touch_hold_started=Time.get_ticks_msec()-400;update_object_outline()
+	ok=ok and object_outline.visible and object_outline.line_material.albedo_color.a>0.
+	advance_touch_hold(touch_hold_started+TOUCH_MOVE_HOLD_MS)
+	ok=ok and touch_hold_armed and touch_move_id==0 and apparatus.position==old
+	handle_gesture(gestures.drag(0,point+Vector2(30,0)))
+	ok=ok and apparatus.position.distance_to(old)>.01 and pivot==center
+	var moved=apparatus.position
+	handle_gesture(gestures.release(0,point+Vector2(30,0)))
+	ok=ok and touch_hold_kind.is_empty() and touch_move_id<0
+	point=camera.unproject_position(apparatus.position+Vector3.UP*.8)
+	handle_gesture(gestures.press(0,point));handle_gesture(gestures.press(1,point+Vector2(80,0)))
+	advance_touch_hold(Time.get_ticks_msec()+1000)
+	ok=ok and touch_hold_kind.is_empty() and touch_move_id<0 and apparatus.position==moved
+	var previous_zoom=zoom
+	handle_gesture(gestures.drag(0,point-Vector2(30,0)));handle_gesture(gestures.drag(1,point+Vector2(110,0)))
+	ok=ok and zoom!=previous_zoom and apparatus.position==moved
+	handle_gesture(gestures.release(0,point));handle_gesture(gestures.release(1,point))
+	point=camera.unproject_position(apparatus.position+Vector3.UP*.8)
+	handle_gesture(gestures.press(0,point));_notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	ok=ok and gestures.touches.is_empty() and touch_hold_kind.is_empty()
+	print("TOUCH_HOLD_SMOKE ",ok," moved=",old.distance_to(moved))
 	get_tree().quit(0 if ok else 2)
