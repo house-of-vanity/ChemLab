@@ -4,6 +4,8 @@ uniform vec3 glass_tint : source_color=vec3(.96,.98,1.);
 uniform float face_alpha : hint_range(0.,1.)=.04;
 uniform float edge_alpha : hint_range(0.,1.)=.46;
 uniform float ior=1.47;
+uniform float reflection_scale : hint_range(.2,1.)=1.;
+uniform float wet_axis=1.;
 varying float glass_world_y;
 uniform float condensation : hint_range(0.,1.)=0.;
 uniform vec4 aperture_0=vec4(0.);
@@ -21,7 +23,8 @@ vec2 wet_pattern(vec3 p,float amount){
  float lane=floor(lon);
  float h=wet_hash(lane);
  float enabled=step(h,amount*.92);
- float y=fract(p.y*2.2+effect_clock*(.25+.32*h)+h*10.);
+ // The vertical vessel drains toward -Y; the sloped process core toward +Y.
+ float y=fract(p.y*wet_axis*2.2+effect_clock*(.25+.32*h)+h*10.);
  float crossline=abs(fract(lon)-.5+.09*sin(p.y*8.+h*31.));
  float head=(1.-smoothstep(.075,.17,crossline))*(1.-smoothstep(.025,.11,abs(y-.24)));
  float tail=(1.-smoothstep(.023,.055,crossline))*smoothstep(.26,.33,y)*(1.-smoothstep(.65,.97,y));
@@ -37,8 +40,8 @@ float strip_lobe(vec3 r,vec3 axis,vec2 extent,float soft){
  vec3 up=cross(axis,side);
  float facing=max(dot(r,axis),.0001);
  vec2 uv=abs(vec2(dot(r,side),dot(r,up)))/facing;
- vec2 m=1.-smoothstep(extent,extent+vec2(soft),uv);
- return m.x*m.y*smoothstep(.02,.24,facing);
+ vec2 d=uv/(extent+vec2(soft*.65));
+ return exp(-1.55*dot(d,d))*smoothstep(.02,.24,facing);
 }
 
 void fragment(){
@@ -57,14 +60,14 @@ void fragment(){
  vec3 r=normalize((INV_VIEW_MATRIX*vec4(reflect(-v,n),0.)).xyz);
  float key=strip_lobe(r,normalize(vec3(-.55,.47,.68)),vec2(.08,.50),.10);
  float strip=strip_lobe(r,normalize(vec3(.58,.30,-.76)),vec2(.05,.42),.07);
- float glint=clamp(key*.9+strip*.7,0.,1.);
+ float glint=clamp(key*.9+strip*.7,0.,1.)*reflection_scale;
  // Cool desaturated edge tint reads on pale walls as well as dark benches.
- ALBEDO=mix(glass_tint,vec3(.39,.59,.66),rim*.60);
- EMISSION=vec3(.98,.96,.90)*glint*1.15+vec3(.07,.10,.12)*rim;
- ROUGHNESS=.10;
+ ALBEDO=mix(glass_tint*.88,vec3(.39,.59,.66),rim*.60);
+ EMISSION=vec3(.98,.96,.90)*glint*.74+vec3(.07,.10,.12)*rim;
+ ROUGHNESS=.16+.09*(1.-reflection_scale);
  METALLIC=0.;
- SPECULAR=.5;
- ALPHA=clamp(.025+face_alpha*.55+edge_alpha*(f*.48+rim*.62)+glint*.38,0.,.68);
+ SPECULAR=.43*reflection_scale;
+ ALPHA=clamp(.025+face_alpha*.55+edge_alpha*(f*.48+rim*.62)+glint*.25,0.,.66);
  if(condensation>.002){
   vec2 w=wet_pattern(glass_local,condensation)*smoothstep(condensation_floor+.01,condensation_floor+.09,glass_world_y);
   ALBEDO=mix(ALBEDO,vec3(.76,.83,.85),w.x*.55);

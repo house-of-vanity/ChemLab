@@ -443,6 +443,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		var direction=PORT_GEOMETRY.condenser_axis()
 		var jacket=RENDER_ROOM.glass(Color(.77,.90,.96,.08),.56)
 		vessel=add_mesh(root,LABWARE.straight_glass(2.35,.30,.029,true),PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
+		glass.set_shader_parameter("wet_axis",-1.)
 		var core=add_mesh(root,LABWARE.straight_glass(PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,.017),PORT_GEOMETRY.CONDENSER_CENTER,glass);core.basis=Basis(Quaternion(Vector3.UP,direction));outline_internal.append(core)
 		# Two stand feet with a slim support.
 		box(root,Vector3(.55,.08,.66),Vector3(-.84,.04,0),mat(Color("47555b")))
@@ -555,6 +556,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 			var conform=(kind<4 and i>=2) or kind==5
 			var nozzle=LABWARE.nozzle_mesh(mount,outer if conform else PackedVector2Array(),profile if conform else PackedVector2Array())
 			var nozzle_mat=glass.duplicate() as ShaderMaterial
+			nozzle_mat.set_shader_parameter("reflection_scale",.54)
 			for cut in 4:nozzle_mat.set_shader_parameter("aperture_%d"%cut,Vector4.ZERO)
 			var stem=add_mesh(root,nozzle,Vector3.ZERO,nozzle_mat);stem.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;stem.set_meta("mount_tip",mount.origin);stem.set_meta("mount_axis",mount.axis);stem.set_meta("mount_radius",mount.radius)
 			fittings.append(stem);hose_obstacles.append(stem);outline_parts.append(stem)
@@ -562,6 +564,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		# A flame-polished glass lip, with an actual open bore and no metal cap
 		# across the unoccupied connector's end.
 		var lip_mat=glass.duplicate() as ShaderMaterial
+		lip_mat.set_shader_parameter("reflection_scale",.42)
 		for cut in 4:lip_mat.set_shader_parameter("aperture_%d"%cut,Vector4.ZERO)
 		var lip=add_mesh(root,ASSETS.torus(maxf(.005,mount.radius*.72),mount.radius*1.12,32,12),mount.origin-mount.axis*.010,lip_mat)
 		lip.basis=mount.local_transform().basis;hose_obstacles.append(lip);outline_parts.append(lip)
@@ -1121,7 +1124,7 @@ func refresh_links(update_ui=true):
 			var root=Node3D.new();pipes.add_child(root)
 			var tube=MeshInstance3D.new();root.add_child(tube)
 			# A clear glass jacket with the same specular/edge optics as vessels.
-			var tube_glass=RENDER_ROOM.glass(Color(.94,.98,1.,.025),.62)
+			var tube_glass=RENDER_ROOM.glass(Color(.94,.98,1.,.025),.62);tube_glass.set_shader_parameter("reflection_scale",.72)
 			if RENDER_ROOM.desktop_quality():tube_glass.set_shader_parameter("refraction_strength",.006)
 			tube.material_override=tube_glass;tube.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			var content=TUBE_CONTENT.new();root.add_child(content);content.build(pa<2)
@@ -1762,7 +1765,10 @@ func refresh_world(rebuild=false):
 			var conversion=clampf(deposition/maxf(.00001,steam),0.,1.) if steam>.000001 else 0.
 			var front=lerpf(1.,.34,conversion);var enabled=mode!=SURFACE.LAYER
 			n["condenser_vapor"].show_flow((1.-exp(-steam/.025)) if enabled else 0.,bool(n.get("steam_reverse",false)),0.,front)
-			n["condenser_liquid"].show_flow(maxf(1.-exp(-deposition/.025),smoothstep(.000001,.008,f)*.32) if enabled else 0.,false,clampf(front-.12,.15,.78) if steam>.000001 else .4,1.)
+			# Core local +X (positive routed distance) is always the lower end;
+			# even a reversed vapor inlet does not reverse gravity drainage.
+			var drain_start=clampf((1.-front if bool(n.get("steam_reverse",false)) else front)-.12,.15,.78) if steam>.000001 else .4
+			n["condenser_liquid"].show_flow(maxf(1.-exp(-deposition/.025),smoothstep(.000001,.008,f)*.32) if enabled else 0.,false,drain_start,1.)
 		n["read"].text=("%.1f C"%d["temperature"] if mode==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if mode==4 else ("pH %.2f"%d["ph"] if mode==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
 		if mode==1 and int(n["kind"]) not in [4,5]:
 			n["read"].text=tracer+" | rel. concentration" if not tracer.is_empty() else COMPOSITION.EMPTY_TRACER
