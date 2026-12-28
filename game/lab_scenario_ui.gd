@@ -61,6 +61,8 @@ func rebuild():
 	add("My experiments",{"type":"header"},true)
 	add("+ New experiment…",{"type":"new"})
 	add("Save a copy…",{"type":"copy"})
+	add("Share / copy code",{"type":"share"})
+	add("Paste / import code",{"type":"import"})
 	if not active_id.is_empty():add("Rename experiment…",{"type":"rename"})
 	var chosen=-1
 	for item in STORE.list_saves():
