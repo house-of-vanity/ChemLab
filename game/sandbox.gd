@@ -2,6 +2,7 @@ extends Node3D
 const VIS=preload("res://lab_visuals.gd")
 const BENCH_CONTROLS=preload("res://lab_bench_controls.gd")
 const BENCH_PAPER=preload("res://lab_bench_paper.gd")
+const NOTE_BINDINGS=preload("res://lab_note_bindings.gd")
 const GEOM=preload("res://vessel_geometry.gd")
 const ICON=preload("res://sandbox_icons.gd")
 const CATALOG_TILE=preload("res://lab_catalog_tile.gd")
@@ -214,6 +215,12 @@ var note_cards:Array=[]
 var note_visuals:Array=[]
 var note_viewports:Array=[]
 var note_edits:Array=[]
+var note_templates:Array=[]
+var note_live_labels:Array=[]
+var note_live_tick:int=0
+var note_bind_vessel:OptionButton
+var note_bind_field:OptionButton
+var note_bind_material:OptionButton
 var note_actions:Array=[]
 var note_placement=-1
 var note_edit=-1
@@ -300,6 +307,7 @@ func _ready():
 	elif "--sandbox-touch-smoke" in args:touch_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
+	elif "--sandbox-live-note-smoke" in args:live_note_smoke.call_deferred()
 	elif "--sandbox-throughput-smoke" in args:throughput_smoke.call_deferred()
 	elif "--sandbox-throughput-preview" in args:throughput_preview.call_deferred()
 	elif "--sandbox-startup-smoke" in args:startup_smoke.call_deferred()
@@ -1428,6 +1436,7 @@ func refresh_selection(reset:bool):
 func refresh_world(rebuild=false):
 	if world==null or batch_preset:return
 	rows=world.snapshots()
+	refresh_note_bindings(rebuild)
 	if is_instance_valid(jet_foil):jet_foil.refresh(world,view_layer)
 	for d in rows:
 		var id=int(d["id"])
@@ -2390,6 +2399,12 @@ func build_note_dialog():
 	note_dialog=ConfirmationDialog.new();note_dialog.title="Edit notebook sticker";note_dialog.ok_button_text="Save";note_dialog.dialog_hide_on_ok=false;add_child(note_dialog)
 	var content=VBoxContainer.new();content.custom_minimum_size=Vector2(285,0);content.add_theme_constant_override("separation",4);note_dialog.add_child(content)
 	note_text=TextEdit.new();note_text.custom_minimum_size.y=65;note_text.wrap_mode=TextEdit.LINE_WRAPPING_BOUNDARY;content.add_child(note_text)
+	var live=HBoxContainer.new();content.add_child(live)
+	note_bind_vessel=option(live,[]);note_bind_vessel.tooltip_text="Vessel number in the scene"
+	note_bind_field=option(live,NOTE_BINDINGS.OPTIONS);note_bind_field.tooltip_text="Insert a read-only live value; edit :1 for 0–3 decimals"
+	var insert=button(live,"+ Live",insert_note_binding);insert.size_flags_horizontal=Control.SIZE_SHRINK_END
+	note_bind_material=option(content,world_material_names());note_bind_material.hide()
+	note_bind_field.item_selected.connect(func(i):note_bind_material.visible=i==8)
 	note_button_text=LineEdit.new();note_button_text.placeholder_text="Action button label (optional)";note_button_text.max_length=28;content.add_child(note_button_text)
 	label(content,"ACTION",10,Color("92d3da"))
 	note_kind=option(content,["No action","Add substance","Set heat / stir","Atmosphere"])
@@ -2438,6 +2453,11 @@ func edit_note(idx:int):
 	note_edit=idx
 	var n:Dictionary=notes[idx];var a:Dictionary=n["action"]
 	note_text.text=n["text"];note_button_text.text=n["button"]
+	note_bind_vessel.clear()
+	for d in rows:
+		note_bind_vessel.add_item(str(d["title"]),int(d["id"]))
+		if int(d["id"])==selected:note_bind_vessel.select(note_bind_vessel.item_count-1)
+	note_bind_field.select(0);note_bind_material.hide()
 	note_kind.set_item_disabled(4,not is_instance_valid(jet_foil))
 	for i in note_kind.item_count:
 		if note_kind.get_item_id(i)==int(a.get("kind",0)):note_kind.select(i);break
@@ -2455,6 +2475,13 @@ func edit_note(idx:int):
 	var stir=float(a.get("stir",d.get("stir",0.)));note_stir.set_pressed_no_signal(stir>0.);note_stir_power.value=maxf(.05,stir if stir>0. else .6)
 	note_air.select(int(a.get("mode",0)));note_jet.set_pressed_no_signal(bool(a.get("enabled",true)))
 	update_note_options();note_dialog.popup_centered(Vector2i(320,365))
+func insert_note_binding()->void:
+	var display_id=note_bind_vessel.get_selected_id()+1 if note_bind_vessel.selected>=0 else 0
+	var material=note_bind_material.get_item_text(note_bind_material.selected) if note_bind_material.selected>=0 else ""
+	var token=NOTE_BINDINGS.insertion(display_id,note_bind_field.selected,material)
+	if token.is_empty():note_validation_error("Choose a live value and vessel");return
+	if note_text.text.length()+token.length()>NOTE_BINDINGS.MAX_CHARS:note_validation_error("Sticker text is limited to 180 characters");return
+	note_text.insert_text_at_caret(token);note_text.grab_focus();note_error.hide()
 func default_note_caption(a:Dictionary)->String:
 	match int(a.get("kind",0)):
 		1:return ("Add "+str(a.get("material","substance"))).left(28)
@@ -2497,7 +2524,7 @@ func rebuild_notes():
 		if is_instance_valid(v):v.queue_free()
 	for v in note_viewports:
 		if is_instance_valid(v):v.queue_free()
-	note_cards.clear();note_visuals.clear();note_viewports.clear();note_edits.clear();note_actions.clear()
+	note_cards.clear();note_visuals.clear();note_viewports.clear();note_edits.clear();note_actions.clear();note_templates.clear();note_live_labels.clear()
 	if sticky_layer==null:return
 	for i in notes.size():
 		var n:Dictionary=notes[i]
@@ -2510,7 +2537,9 @@ func rebuild_notes():
 		var row=HBoxContainer.new();col.add_child(row)
 		var title=label(row,"Note "+str(i+1),13,Color("605a48"));title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;title.add_theme_font_override("font",BENCH_PAPER.handwriting())
 		var edit=button(row,"...",edit_note.bind(i));edit.size_flags_horizontal=0;edit.custom_minimum_size=Vector2(30,25);paper_button(edit,14)
-		var t=label(col,n["text"],19,Color("25384a"));t.custom_minimum_size.x=190.;t.add_theme_font_override("font",BENCH_PAPER.handwriting())
+		var template=NOTE_BINDINGS.compile(str(n["text"]))
+		var t=label(col,NOTE_BINDINGS.render(template,NOTE_BINDINGS.index_rows(rows),world.time(),world.molar_volume("Water")),19,Color("25384a"));t.custom_minimum_size.x=190.;t.add_theme_font_override("font",BENCH_PAPER.handwriting())
+		note_templates.append(template);note_live_labels.append(t)
 		var action:Button=null
 		if not n["action"].is_empty():
 			action=button(col,"Done" if n["done"] else ("Adding..." if n.get("running",false) else (n["button"] if not n["button"].is_empty() else "Run action")),run_note.bind(i))
@@ -2519,6 +2548,18 @@ func rebuild_notes():
 		note_cards.append(c);note_visuals.append(sprite);note_viewports.append(sub);note_edits.append(edit);note_actions.append(action)
 		refresh_note_layout.call_deferred(i)
 	position_notes()
+func refresh_note_bindings(force:bool=false)->void:
+	if note_templates.is_empty() or world==null:return
+	var now=Time.get_ticks_msec()
+	if not force and now-note_live_tick<250:return
+	note_live_tick=now
+	var indexed=NOTE_BINDINGS.index_rows(rows);var time=float(world.time());var water=float(world.molar_volume("Water"))
+	for i in mini(note_templates.size(),note_live_labels.size()):
+		var t:Label=note_live_labels[i]
+		if not is_instance_valid(t) or not note_templates[i].any(func(part):return part is Dictionary):continue
+		var rendered=NOTE_BINDINGS.render(note_templates[i],indexed,time,water)
+		if t.text==rendered:continue
+		t.text=rendered;refresh_note_layout.call_deferred(i)
 func paper_button(b:Button,font_size:int):
 	b.add_theme_font_override("font",BENCH_PAPER.handwriting())
 	b.add_theme_font_size_override("font_size",font_size)
@@ -2536,7 +2577,9 @@ func refresh_note_layout(idx:int):
 	var c:Control=note_cards[idx];var sub:SubViewport=note_viewports[idx]
 	if not is_instance_valid(c) or not is_instance_valid(sub):return
 	var h=maxi(85,int(ceil(c.get_combined_minimum_size().y)))
-	sub.size=Vector2i(236,h);c.size=Vector2(236,h);var paper:Control=sub.get_child(0);paper.size=Vector2(236,h);sub.render_target_update_mode=SubViewport.UPDATE_ONCE
+	if sub.size!=Vector2i(236,h):
+		sub.size=Vector2i(236,h);c.size=Vector2(236,h);var paper:Control=sub.get_child(0);paper.size=Vector2(236,h)
+	sub.render_target_update_mode=SubViewport.UPDATE_ONCE
 	position_notes()
 func position_notes():
 	for i in mini(notes.size(),note_visuals.size()):
@@ -4163,4 +4206,37 @@ func layer_dashboard_smoke():
 	LabShell.inspect_target(self,link,Vector2(350,160),true);await get_tree().process_frame
 	ok=ok and int(card.current_dashboard["layer"])==5 and card.current_dashboard["basis"].contains("mmol/s") and card.action_buttons.has("valve")
 	print("LAYER_DASHBOARD_SMOKE ",ok," hover_size=",stable," selected_size=",chosen_size," touch_size=",card.size," viewport=",get_viewport().get_visible_rect().size)
+	get_tree().quit(0 if ok else 2)
+
+func live_note_smoke():
+	set_process(false);load_preset(PRESETS.CONNECTED)
+	await get_tree().process_frame
+	var before_text:String=note_live_labels[0].text
+	var before_water:String=note_live_labels[1].text
+	var raw:String=notes[1]["text"]
+	var ok=before_text.contains("25") and before_water.contains("0.00 mmol") and raw.contains("{{4.amount.Sucrose:2}}")
+	var paper_id=note_visuals[0].get_instance_id();var view_id=note_viewports[0].get_instance_id()
+	for i in 700:world.step(.25)
+	refresh_world(true);await get_tree().process_frame
+	var after_text:String=note_live_labels[0].text;var after_water:String=note_live_labels[1].text
+	ok=ok and after_text!=before_text and after_water!=before_water and after_water.contains("0.00 mmol") and notes[1]["text"]==raw
+	ok=ok and paper_id==note_visuals[0].get_instance_id() and view_id==note_viewports[0].get_instance_id()
+	var indexed=NOTE_BINDINGS.index_rows(rows);var time_before=float(world.time());var water=float(world.molar_volume("Water"))
+	var invalid=NOTE_BINDINGS.render(NOTE_BINDINGS.compile("{{99.temp:2}} {{1.exec:1}} {{1.temp:9}} {{1.amount.No such substance:1}}"),indexed,time_before,water)
+	ok=ok and invalid=="— — — —" and world.time()==time_before
+	# UI insertion is ordinary text and preserves existing action.
+	edit_note(0);note_text.text="Heat now: ";note_text.set_caret_column(note_text.text.length());note_bind_vessel.select(0);note_bind_field.select(0);insert_note_binding()
+	ok=ok and note_text.text.contains("{{1.temp:1}}")
+	save_note();ok=ok and int(notes[0]["action"].get("kind",0))==2
+	run_note(0);ok=ok and bool(notes[0]["done"])
+	var scene=capture_experiment_scene();var codec=preload("res://lab_scenario_share.gd")
+	var enc=codec.encode("Live note fixture",scene);var dec=codec.decode(enc.get("code",""))
+	ok=ok and dec.has("data") and str(dec["data"]["scene"]["notes"][1]["text"])==raw
+	if dec.has("data"):ok=ok and restore_experiment_scene(dec["data"]["scene"]).is_empty()
+	refresh_world(true);ok=ok and note_live_labels[1].text==after_water
+	var old=capture_experiment_scene();old["notes"][0]["text"]="Old plain paper note"
+	ok=ok and restore_experiment_scene(old).is_empty() and note_live_labels[0].text=="Old plain paper note"
+	var started=Time.get_ticks_usec()
+	for i in 2000:NOTE_BINDINGS.render(NOTE_BINDINGS.compile(raw),indexed,time_before,water)
+	print("SANDBOX_LIVE_NOTE ",ok," before=",before_text," after=",after_text," receiver=",after_water," invalid=",invalid," parser/render 2000 iterations us=",Time.get_ticks_usec()-started)
 	get_tree().quit(0 if ok else 2)

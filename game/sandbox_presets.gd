@@ -79,7 +79,7 @@ static func connected_demo()->Dictionary:
 		"setup":[air(3,0),air(4,0),dose(0,"Sodium chloride",1,20.),dose(0,"Sucrose",1,10.),dose(4,"Helium",2,.04),dose(3,"Calcium carbonate",1,.12),dose(3,"Citric acid",1,.08),dose(4,"Bromothymol blue",0,.001),dose(4,"Sodium hydroxide",0,.0002),equipment(4,false,25.,.45),equipment(1,true,40.,0.)],
 		"links":[[0,1,1,0],[1,1,2,0],[2,3,3,2,5],[3,1,4,0],[1,3,0,3,5]],
 		"autostart":[equipment(0,true,80.,.3)],
-		"notes":[note("Keep an eye on the heat.",-4.8,1.7,"Heat water",equipment(0,true,80.,.3)),note("Clear droplets = progress.",0.,1.7),note("Watch the indicator shift.",4.4,1.7),note("Try the view modes on the right.",0.,-3.1)]}
+		"notes":[note("Warm enough? {{1.temp:0}} °C",-4.8,1.7,"Heat water",equipment(0,true,80.,.3)),note("Clear droplets: {{4.water:1}} mL. Sugar here? {{4.amount.Sucrose:2}} mmol.",0.,1.7),note("Watch the shift: pH {{5.ph:2}}.",4.4,1.7),note("Column Δ {{2.stage_delta:1}} °C. Try the view modes.",-3.3,-3.1)]}
 	# Distinct local diagnostics while the remaining glass and links inherit global mode.
 	spec["vessels"][0]["view_pin"]=3
 	spec["vessels"][1]["view_pin"]=3
