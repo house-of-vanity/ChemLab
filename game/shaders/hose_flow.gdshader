@@ -16,13 +16,19 @@ void fragment(){
  float path=clamp(UV.y/max(path_uv_length,.0001),0.,1.);
  float facing=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
  float across=sqrt(max(0.,1.-facing*facing));
- float pulse=1.-smoothstep(.26,.39,abs(fract(path-phase+.5)-.5));
- float shaft=(1.-smoothstep(.27,.42,across))*(.32+.52*pulse);
+ // The arrowhead has a fixed physical scale relative to the tube radius,
+ // not to the total hose length. The moving shaft is always attached to it.
  float axial=(fract(path-head_phase+.5)-.5)*direction;
- float head_mask=smoothstep(-.105,-.085,axial)*(1.-smoothstep(.065,.085,axial));
- float width=.87*clamp((.085-axial)/.19,0.,1.);
- float head=(1.-smoothstep(max(.015,width-.08),max(.04,width+.05),across))*head_mask;
- float edge=smoothstep(0.,max(.004,fade_start),path)*smoothstep(0.,max(.004,fade_end),1.-path);
+ float half_head=clamp(.24/max(path_uv_length,.0001),.008,.11);
+ float soft=max(.002,half_head*.12);
+ float tail=clamp(.32+half_head,.35,.46);
+ float active_band=smoothstep(-tail,-tail+.028,axial)*(1.-smoothstep(half_head-soft,half_head,axial));
+ float pulse=1.-smoothstep(.26,.39,abs(fract(path-phase+.5)-.5));
+ float shaft=(1.-smoothstep(.27,.42,across))*active_band*(.62+.23*pulse);
+ float head_mask=smoothstep(-half_head,-half_head+soft,axial)*(1.-smoothstep(half_head-soft,half_head,axial));
+ float width=.87*clamp((half_head-axial)/(2.*half_head),0.,1.);
+ float head=(1.-smoothstep(max(.015,width-.08),max(.04,width+.05),across))*head_mask*active_band;
+ float edge=smoothstep(0.,clamp(fade_start*.38,.004,.055),path)*smoothstep(0.,clamp(fade_end*.38,.004,.055),1.-path);
  float toward_inlet=direction>0.?path:1.-path;
  vec3 tint=pressure_mode?mix(vec3(.12,.48,.95),flow_color.rgb,smoothstep(.35,.65,toward_inlet)):flow_color.rgb;
  ALBEDO=mix(tint,tint*.74,head*.7);

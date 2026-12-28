@@ -343,6 +343,8 @@ func _ready():
 	elif "--sandbox-review-preview" in args:review_preview.call_deferred()
 	elif "--sandbox-composition-smoke" in args:composition_smoke.call_deferred()
 	elif "--sandbox-composition-preview" in args:composition_preview.call_deferred()
+	elif "--sandbox-toy-preview" in args:toy_preview.call_deferred()
+	elif "--sandbox-toy-smoke" in args:toy_smoke.call_deferred()
 	elif "--sandbox-motion-smoke" in args:motion_smoke.call_deferred()
 	elif "--sandbox-motion-preview" in args:motion_preview.call_deferred()
 	elif "--sandbox-flow-readability-smoke" in args:flow_readability_smoke.call_deferred()
@@ -387,10 +389,13 @@ func ring(parent:Node3D,r:float,p:Vector3,m:Material)->MeshInstance3D:
 func text3(parent:Node3D,t:String,p:Vector3,px=.006)->Label3D:
 	var n=Label3D.new();n.text=t;n.position=p;n.pixel_size=px;n.font_size=24;n.billboard=BaseMaterial3D.BILLBOARD_ENABLED;n.outline_size=8;n.outline_modulate=Color("#101c25");parent.add_child(n);return n
 const RENDER_ROOM=preload("res://lab_render_room.gd")
+const BENCH_TOY=preload("res://lab_bench_toy.gd")
+var bench_toy:Node3D
 var render_room:Node3D
 func build_world():
 	var env=WorldEnvironment.new();var e=Environment.new();env.environment=e;add_child(env)
 	render_room=RENDER_ROOM.new();render_room.name="Laboratory room";add_child(render_room);render_room.build(e)
+	bench_toy=BENCH_TOY.new();add_child(bench_toy);bench_toy.position=Vector3(6.75,0.,3.7);bench_toy.build()
 	camera=Camera3D.new();camera.projection=Camera3D.PROJECTION_PERSPECTIVE;camera.fov=44.;camera.current=true;add_child(camera);update_camera()
 	object_outline=OUTLINE.new();add_child(object_outline)
 	equipment_outline=OUTLINE.new();add_child(equipment_outline)
@@ -563,6 +568,7 @@ func place_vessel(kind:int,pos:Vector3)->int:
 func valid_position(p:Vector3,kind:int,ignore=-1)->bool:
 	var r=dimensions(kind).x
 	if absf(p.x)>8.-r or absf(p.z)>5.-r:return false
+	if is_instance_valid(bench_toy) and p.distance_to(bench_toy.position)<r+.55:return false
 	for id in nodes:
 		if id==ignore:continue
 		if p.distance_to(nodes[id]["root"].position)<r+float(nodes[id]["radius"])+.30:return false
@@ -656,7 +662,7 @@ func vent_parking_clear(id:int,point:Vector3)->bool:
 	return true
 func vent_parking(id:int)->Vector3:
 	var n:Dictionary=nodes[id];var root:Node3D=n["root"]
-	var dirs=[Vector3(.66,0,.75),Vector3(.34,0,.9404),Vector3(-.66,0,.75),Vector3(-.34,0,.9404),Vector3(0,0,1),Vector3(.34,0,-.9404),Vector3(-.34,0,-.9404),Vector3.FORWARD]
+	var dirs=[Vector3(.34,0,-.9404),Vector3(.66,0,-.75),Vector3.FORWARD,Vector3(-.34,0,-.9404),Vector3(-.66,0,-.75)]
 	var cap_y=float(n["height"])+.09
 	# Actual horizontal plug radius is .10 (knob). Its lowest point rests on
 	# the existing cap. Small necks prefer the front/right quadrant.
@@ -666,7 +672,7 @@ func vent_parking(id:int)->Vector3:
 			var at=direction.normalized()*rr+Vector3.UP*(cap_y+.10)
 			if vent_parking_clear(id,root.to_global(at)):return at
 	# Tight layouts retain a cap-supported local pose, never an airborne or floor fallback.
-	return Vector3(0.,cap_y+.10,radius)
+	return Vector3(radius*.32,cap_y+.10,-radius*.947)
 func begin_vent(id:int,point:Vector2):
 	if not nodes.has(id) or int(nodes[id]["kind"]) in [4,5]:return
 	vent_drag=id;vent_anchor=point;vent_dragged=false;vent_began_open=int(row_for(id).get("closure",1))==0
@@ -908,6 +914,12 @@ func world_tap(pos:Vector2,from_mouse=false):
 			elif nh.y==2:run_note(nh.x)
 			elif from_mouse:note_drag=nh.x;drag_offset=notes[nh.x]["pos"]-plane_point(pos)
 			return
+	if tool==0 and is_instance_valid(bench_toy):
+		var distance:float=bench_toy.hit(camera,pos)
+		if is_finite(distance):
+			var obstruction=physical_ray_pick(pos)
+			if obstruction.is_empty() or distance<float(obstruction.get("distance",INF)):
+				bench_toy.kick();return
 	var id=pick(pos,not from_mouse)
 	if tool==2:
 		if id<0:return
@@ -1056,6 +1068,12 @@ func sync_port_stoppers()->void:
 		for p in n["port_stoppers"].size():
 			var free=not occupied.has(Vector2i(id,p));n["port_stoppers"][p].visible=free;n["ports"][p].visible=free and tool==1
 func refresh_links(update_ui=true):
+	if is_instance_valid(bench_toy):
+		for corner in [Vector3(6.75,0.,3.7),Vector3(-6.75,0.,3.7),Vector3(6.75,0.,-3.7),Vector3(-6.75,0.,-3.7)]:
+			var clear=true
+			for id in nodes:
+				if corner.distance_to(nodes[id]["root"].position)<float(nodes[id]["radius"])+.62:clear=false;break
+			if clear:bench_toy.position=corner;break
 	sync_port_stoppers()
 	var obstacles=physical_hose_obstacles()
 	var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves()
@@ -2117,7 +2135,7 @@ func sample_lab_history(force:bool=false):
 
 func refresh_throughput(force:bool=false)->void:
 	if is_instance_valid(throughput_overlay) and world!=null and throughput_overlay.should_sync(paused,selected,force):
-		throughput_overlay.sync(camera,nodes,hose_nodes,world.links(),world.link_valves(),transit_views(),paused,selected,LabShell.compact_layout)
+		throughput_overlay.sync(camera,nodes,hose_nodes,world.links(),world.link_valves(),[],paused,selected,LabShell.compact_layout)
 func molecule_snapshots()->Array:
 	var result=rows.duplicate();result.append_array(transit_views())
 	if is_instance_valid(jet_foil):result.append(jet_foil.foil_sample())
@@ -4457,66 +4475,20 @@ func view_pin_smoke():
 	get_tree().quit(0 if ok else 2)
 
 func throughput_smoke():
-	set_process(false);LabShell.set_process(false)
-	LabShell.compact_layout="--throughput-portrait" in OS.get_cmdline_user_args()
-	get_tree().root.content_scale_size=Vector2i(430,850) if "--throughput-portrait" in OS.get_cmdline_user_args() else Vector2i(1280,720)
-	await get_tree().process_frame
-	load_preset(0)
+	set_process(false);LabShell.set_process(false);load_preset(0)
 	var a=place_vessel(1,Vector3(-2,0,0));var b=place_vessel(1,Vector3(2,0,0))
 	world.dose(a,"Nitrogen",2,3.);world.dose(a,"Oxygen",2,1.);world.connect_ports(a,1,b,0);refresh_world(true)
-	var key="h:%d:1-%d:0"%[a,b];var idle=throughput_overlay.card_text(key)
 	world.step(.1);refresh_world(false);refresh_throughput(true)
-	var p=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
-	var text_before=throughput_overlay.card_text(key)
-	var label_group:Node3D=throughput_overlay.cards[key];var label:Label3D=label_group.get_child(0)
-	var world_size=label.pixel_size;var anchor=label_group.global_position;var old_zoom=zoom
-	var axis:Vector3=label_group.get_meta("axis")
-	var far_size=camera.unproject_position(anchor).distance_to(camera.unproject_position(anchor+camera.global_basis.y*.1))
-	zoom*=.55;update_camera()
-	var near_size=camera.unproject_position(anchor).distance_to(camera.unproject_position(anchor+camera.global_basis.y*.1))
-	var ok=near_size>far_size and label.pixel_size==world_size and label_group.global_position.is_equal_approx(anchor) and label_group.scale.x<=1.0001 and label_group.global_basis.x.normalized().is_normalized()
-	ok=ok and label_group.visible and throughput_overlay.pick_mini(camera,camera.unproject_position(anchor),true)==key
-	var full=molecule_sample_for(flow_tag_target(camera.unproject_position(anchor),true));ok=ok and full.get("amounts",[]).size()==2
-	var touch_point=camera.unproject_position(anchor);handle_gesture(gestures.press(41,touch_point))
-	flow_hold_since=Time.get_ticks_msec()-450;tick_flow_hold()
-	ok=ok and flow_hold_consumed and str(LabShell.inspector_target.get("kind",""))=="link"
-	handle_gesture(gestures.release(41,touch_point));ok=ok and not flow_hold_consumed
-	LabShell.hide_touch_summary()
-	zoom=old_zoom;update_camera()
-	ok=ok and not text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
-	var updates:int=throughput_overlay.formatting_updates;var cached_geometry:int=throughput_overlay.geometry_updates
-	for i in 12:refresh_throughput(true)
-	ok=ok and updates==throughput_overlay.formatting_updates and cached_geometry==throughput_overlay.geometry_updates
-	var old_position=nodes[b]["root"].position;nodes[b]["root"].position+=Vector3(0,0,.7);refresh_links()
-	ok=ok and throughput_overlay.geometry_updates>cached_geometry and not label_group.global_position.is_equal_approx(anchor)
-	nodes[b]["root"].position=old_position;refresh_links()
-	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("N2") and text_before.contains("2.7m") and not text_before.contains("mol%")
-	set_rate(60.);refresh_world(false);ok=ok and throughput_overlay.card_text(key)==text_before
-	paused=true;refresh_world(false);ok=ok and throughput_overlay.card_text(key)=="Paused"
-	paused=false;world.set_valve(0,false);refresh_world(false);refresh_throughput(true);ok=ok and throughput_overlay.card_text(key).contains("Closed")
-	world.set_valve(0,true);world.dose(b,"Oxygen",2,5.);world.step(.1);refresh_world(false);refresh_throughput(true)
-	var rev=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
-	ok=ok and THROUGHPUT.total(rev["reverse"])>0.
-	var counter=THROUGHPUT.breakdown({"keys":["Nitrogen","Oxygen"],"amounts":[2.,1.],"directions":["1->2","2->1"]},"1->2","2->1")
-	var segments=THROUGHPUT.pipe_segments(counter,"1->2","2->1",true,false)
-	ok=ok and segments.size()==2 and segments[0]["tint"]!=segments[1]["tint"] and str(segments[0]["text"]).contains("N2 2.0m") and str(segments[1]["text"]).contains("O2 1.0m")
-	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
-	ok=ok and restore_experiment_scene(payload).is_empty();refresh_world(true)
-	ok=ok and throughput_overlay.card_text(key).contains("Idle")
+	var key="%d:1-%d:0"%[a,b];var target={"kind":"link","id":0,"link":key}
+	var full=molecule_sample_for(target);var parts=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
+	var ok=full.get("amounts",[]).size()==2 and absf(float(parts["all"]["Nitrogen"])/THROUGHPUT.total(parts["all"])-.75)<.00001
+	ok=ok and not throughput_overlay.cards.has("h:"+key) and throughput_overlay.cards.has("q:"+key)
+	toggle_valve(0);refresh_world(false);refresh_throughput(true)
+	ok=ok and molecule_sample_for(target).get("amounts",[]).is_empty() and throughput_overlay.card_text("q:"+key).contains("CLOSED")
 	load_preset(PRESETS.CONNECTED);refresh_world(true)
-	await get_tree().process_frame
-	var visible=0
-	for row in throughput_overlay.cards.values():
-		if not row.visible:continue
-		visible+=1
-		if row.get_meta("mini",false):ok=ok and is_equal_approx(row.get_child(0).pixel_size,THROUGHPUT.MINI_PIXEL) and not row.has_meta("plate")
-		else:ok=ok and row.get_child(0) is Label3D and is_equal_approx(row.get_child(0).pixel_size,THROUGHPUT.WORLD_PIXEL) and is_instance_valid(row.get_meta("plate"))
-	ok=ok and throughput_overlay.cards.size()>=9 and visible>=9
-	# Short geometry deliberately cannot reduce glyphs: the label may overhang.
-	var short_row:Node3D=throughput_overlay.cards["h:"+str(hose_nodes.keys()[0])];short_row.set_meta("available",.12);throughput_overlay.fit_group(short_row)
-	ok=ok and is_equal_approx(short_row.get_child(0).pixel_size,THROUGHPUT.MINI_PIXEL) and float(short_row.get_meta("world_width"))>.12
-	var valve_key="q:"+str(hose_nodes.keys()[0]);ok=ok and throughput_overlay.cards.has(valve_key) and not hose_nodes.values()[0]["valve"]["label"].visible
-	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," projection=",far_size,"/",near_size," labels=",visible," geometry=",throughput_overlay.geometry_updates," text_updates=",throughput_overlay.formatting_updates)
+	for badge in throughput_overlay.cards.keys():ok=ok and not str(badge).begins_with("h:") and not str(badge).begins_with("p:")
+	ok=ok and throughput_overlay.cards.size()>=9
+	print("SANDBOX_THROUGHPUT ",ok," unobstructed scene, inventory in inspector, equipment/valve labels=",throughput_overlay.cards.size())
 	get_tree().quit(0 if ok else 2)
 
 func equipment_hit_smoke():
@@ -4818,3 +4790,22 @@ func history_smoke():
 	load_preset(0);ok=ok and lab_history.view(group).is_empty()
 	print("SANDBOX_HISTORY ",ok," points=",points.size()," water=",points[0].y," -> ",points[-1].y," sucrose=",before)
 	get_tree().quit(0 if ok else 2)
+
+func toy_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(PRESETS.CONNECTED)
+	var old_time=world.time();var old_links=world.links().size();var ok=is_instance_valid(bench_toy) and bench_toy.get_child_count()==3 and not bench_toy.is_processing()
+	pivot=bench_toy.position+Vector3(0.,-.36,0.);zoom=2.2;yaw=.10;pitch=.21;update_camera()
+	var point=camera.unproject_position(bench_toy.to_global(Vector3(0.,.65,0.)))
+	ok=ok and is_finite(bench_toy.hit(camera,point))
+	world_tap(point,true);bench_toy._process(.1);ok=ok and bench_toy.angle.length()>.01
+	for i in 240:bench_toy._process(.016)
+	ok=ok and bench_toy.angle.length()<.002 and not bench_toy.is_processing() and world.time()==old_time and world.links().size()==old_links
+	print("SANDBOX_TOY ",ok," meshes=",bench_toy.get_child_count()," age=",world.time())
+	get_tree().quit(0 if ok else 2)
+
+func toy_preview():
+	set_process(false);LabShell.set_process(false);load_preset(PRESETS.CONNECTED)
+	pivot=bench_toy.position+Vector3(0.,-.36,0.);zoom=2.2;yaw=.10;pitch=.21;update_camera()
+	await get_tree().create_timer(.7).timeout;await RenderingServer.frame_post_draw
+	var path=ProjectSettings.globalize_path("res://../target/bench-toy-preview.png")
+	get_viewport().get_texture().get_image().save_png(path);print("TOY_PREVIEW ",path);get_tree().quit(0)

@@ -339,11 +339,10 @@ func sync_geometry(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary):
 			var axis=Vector3.RIGHT if kind==5 else Vector3(1.,-.13,0.).normalized()
 			apply_anchor(row,{"point":root.to_global(point),"axis":(transform.basis*axis).normalized(),"available":1.8 if kind==5 else 2.25},camera)
 
-func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFloat32Array,valves:PackedInt32Array,samples:Array,paused:bool,selected:int,_is_compact:bool)->void:
-	var keep:Dictionary={};var endpoint:Dictionary={}
+func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFloat32Array,valves:PackedInt32Array,_samples:Array,_paused:bool,selected:int,_is_compact:bool)->void:
+	var keep:Dictionary={}
 	for id in scene_nodes:
 		var n:Dictionary=scene_nodes[id]
-		# Keep original text for inspectors/tests but render one small world label.
 		n["tag"].hide();n["read"].hide()
 		var heading=str(n["tag"].text).replace("Round flask","Flask").replace("Staged column","Column")
 		var reading=str(n["read"].text)
@@ -353,28 +352,17 @@ func sync(camera:Camera3D,scene_nodes:Dictionary,hoses:Dictionary,links:PackedFl
 		if diagnostic.is_empty():diagnostic=str(n.get("field_summary","")) if id==selected else ""
 		if not diagnostic.is_empty():reading=diagnostic;short_read=true
 		card(key,[segment(heading+("\n"+reading if short_read else ""),Color("d2eee9") if id==selected else Color("c4d6db"))])
-		if int(n["kind"]) in [4,5]:endpoint[id]={"in":{},"out":{}}
+	# Only equipment titles and valve state are drawn in the world. The
+	# complete measured directional transport is still available in the
+	# ordinary hose/equipment hover/touch inspector and history.
 	for i in range(0,links.size(),5):
-		var index=int(i/5);var a=int(links[i]);var b=int(links[i+2]);var key="%d:%d-%d:%d"%[a,int(links[i+1]),b,int(links[i+3])]
-		if not hoses.has(key) or index>=samples.size() or index>=valves.size():continue
-		var f="%d->%d"%[a+1,b+1];var r="%d->%d"%[b+1,a+1]
-		var parts=breakdown(samples[index],f,r);var opened=valves[index]!=0
-		keep["h:"+key]=true;card("h:"+key,pipe_segments(parts,f,r,opened,paused))
-		# Status and physics remain in the valve controller. Reuse its exact
-		# label state (including DRAIN HELD), but draw a smaller contrast badge.
+		var index=int(i/5);var key="%d:%d-%d:%d"%[int(links[i]),int(links[i+1]),int(links[i+2]),int(links[i+3])]
+		if not hoses.has(key) or index>=valves.size():continue
 		var valve:Dictionary=hoses[key]["valve"];var state_label:Label3D=valve["label"]
 		state_label.hide();var status=state_label.text
-		if status.is_empty():status="OPEN" if opened else "CLOSED"
+		if status.is_empty():status="OPEN" if valves[index]!=0 else "CLOSED"
 		if status=="DRAIN HELD":status="HELD"
 		keep["q:"+key]=true;card("q:"+key,[segment(status,state_label.modulate)])
-		if opened and not paused:
-			for id in [a,b]:
-				if not endpoint.has(id):continue
-				for way in ["in","out"]:
-					var source:Dictionary=parts["forward"] if ((id==b)==(way=="in")) else parts["reverse"]
-					for species in source:add_species(endpoint[id][way],species,float(source[species]))
-	for id in endpoint:
-		var key="p:%d"%id;keep[key]=true;card(key,endpoint_segments(endpoint[id],paused))
 	for key in cards.keys():
 		if not keep.has(key):cards[key].queue_free();cards.erase(key)
 	sync_geometry(camera,scene_nodes,hoses)
