@@ -8,6 +8,8 @@ uniform float fill_bottom=.2;
 uniform float fill_top=1.;
 uniform float extent=2.;
 uniform float top_radius=.8;
+uniform float boil_strength=0.;
+uniform float effect_clock=0.;
 varying vec3 local_pos;
 varying vec3 local_camera;
 varying vec3 view_x;
@@ -46,7 +48,14 @@ void fragment(){
  float wet_edge=on_top*smoothstep(.88,.985,radial);
  vec2 outward=local_pos.xz/max(.0001,length(local_pos.xz));
  vec3 radial_view=normalize(view_x*outward.x+view_z*outward.y+vec3(.000001));
- NORMAL=normalize(NORMAL-radial_view*wet_edge*.34);
+ vec2 ripples=vec2(0.);
+ if(boil_strength>.01 && on_top>.0){
+  vec2 p=local_pos.xz;
+  float phase=effect_clock*5.;
+  ripples=vec2(cos(p.x*19.+p.y*11.-phase)+.5*cos(p.x*33.-p.y*16.+phase*1.42),sin(p.y*21.-p.x*12.+phase)+.5*sin(p.y*30.+p.x*15.-phase*1.27));
+  ripples*=boil_strength*.13*on_top*(1.-wet_edge*.75);
+ }
+ NORMAL=normalize(NORMAL-radial_view*wet_edge*.34+view_x*ripples.x+view_z*ripples.y);
  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
  float fresnel=.0204+.9796*pow(1.-nv,5.);
  ALBEDO=col;

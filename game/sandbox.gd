@@ -30,6 +30,8 @@ const LABWARE=preload("res://labware_models.gd")
 const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
+const PHASE_FX=preload("res://lab_phase_effects.gd")
+const TUBE_CONTENT=preload("res://lab_tube_content.gd")
 const COMPOSITION=preload("res://lab_composition.gd")
 const SURFACE=preload("res://lab_surface_temperature.gd")
 const JET_FOIL=preload("res://lab_jet_foil.gd")
@@ -429,6 +431,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var vessel:MeshInstance3D
 	var condensate:MeshInstance3D=null
 	var outline_internal:Array=[]
+	var condenser_vapor:MeshInstance3D=null;var condenser_liquid:MeshInstance3D=null
 	if kind==5:
 		vessel=add_mesh(root,GEOM.lathe_static(outer,true,true),Vector3.ZERO,glass)
 		# Open ring packing (not impervious decorative plates) and stand.
@@ -438,7 +441,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		for y in [1.25,3.5]:box(root,Vector3(.60,.065,.09),Vector3(.40,y,.29),metal)
 	elif kind==4:
 		var direction=PORT_GEOMETRY.condenser_axis()
-		var jacket=RENDER_ROOM.glass(Color(.54,.81,.89,.10),.48)
+		var jacket=RENDER_ROOM.glass(Color(.77,.90,.96,.08),.56)
 		vessel=cyl(root,.30,2.35,PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
 		var core=cyl(root,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CENTER,glass,true);core.basis=Basis(Quaternion(Vector3.UP,direction));outline_internal.append(core)
 		for x in [-1.,1.]:
@@ -467,6 +470,13 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var outline_parts:Array=hose_obstacles.filter(func(m):return m!=condensate and m not in outline_internal)
 	var lm=ShaderMaterial.new();lm.shader=LIQUID_SHADER;lm.render_priority=1
 	var liquid=add_mesh(root,ArrayMesh.new(),Vector3.ZERO,lm);liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;liquid.hide()
+	var phase_fx=PHASE_FX.new();root.add_child(phase_fx);phase_fx.build(profile,kind,lm,glass)
+	if kind==4:
+		# Architectural coolant jacket remains separate: no fictional coolant inventory.
+		var pts=PackedVector3Array()
+		for i in 25:pts.append(PORT_GEOMETRY.condenser_point(lerpf(-1.32,1.32,float(i)/24.)))
+		condenser_vapor=TUBE_CONTENT.new();root.add_child(condenser_vapor);condenser_vapor.build(true);condenser_vapor.route(pts,.083)
+		condenser_liquid=TUBE_CONTENT.new();root.add_child(condenser_liquid);condenser_liquid.build(false);condenser_liquid.route(pts,.026,.057)
 	var gas_material=VIS.liquid(Color(.29,.6,1.,.10))
 	var gas_mesh=add_mesh(root,GEOM.lathe_static(profile,true,true),Vector3.ZERO,gas_material)
 	if kind==4:
@@ -565,7 +575,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"rim_radius":rim_radius,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"vent_plume":plume,"vent_out_rate":0.,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"rim_radius":rim_radius,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"condenser_vapor":condenser_vapor,"condenser_liquid":condenser_liquid,"steam_in":0.,"steam_reverse":false,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"phase_fx":phase_fx,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"vent_plume":plume,"vent_out_rate":0.,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
@@ -1040,6 +1050,9 @@ func update_hose_motion(delta:float):
 				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:flow+=float(j.get("accepted_rate",0.))
 				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:flow-=float(j.get("accepted_rate",0.))
 		var sleeve:MeshInstance3D=n["sleeve"];var mode=link_layer(key)
+		var contents=n["content"];var can_show=opened and not n["tube"].get_meta("hose_blocked",false) and mode!=SURFACE.LAYER
+		var physical_strength=float(n.get("steam_activity",0.)) if gas else (1.-exp(-absf(flow)/.025))
+		contents.show_flow(physical_strength if can_show else 0.,bool(n.get("steam_reverse",false)) if gas else flow<0.);contents.tick(delta,paused,animation_rate)
 		var show=(mode==5 or (mode==4 and gas)) and opened and not n["tube"].get_meta("hose_blocked",false)
 		if not show:MOTION.clear(sleeve);continue
 		var sm:ShaderMaterial=sleeve.material_override
@@ -1091,25 +1104,26 @@ func refresh_links(update_ui=true):
 		if not hose_nodes.has(key):
 			var root=Node3D.new();pipes.add_child(root)
 			var tube=MeshInstance3D.new();root.add_child(tube)
-			# Translucent silicone, not the thin glass-wall shader (whose
-			# face alpha makes flexible hoses almost invisible in WebGL).
-			var tint=(GAS if pa<2 else LIQUID).lerp(Color(.62,.67,.67),.4);tint.a=.48
-			var silicone=VIS.liquid(tint);silicone.roughness=.42;silicone.cull_mode=BaseMaterial3D.CULL_BACK
-			tube.material_override=silicone;tube.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# A clear glass jacket with the same specular/edge optics as vessels.
+			var tube_glass=RENDER_ROOM.glass(Color(.94,.98,1.,.025),.62)
+			if RENDER_ROOM.desktop_quality():tube_glass.set_shader_parameter("refraction_strength",.006)
+			tube.material_override=tube_glass;tube.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var content=TUBE_CONTENT.new();root.add_child(content);content.build(pa<2)
 			var fittings=mat(Color("779199"),.28)
 			var ca=HOSE.collar(root,start,da,fittings,PORT_GEOMETRY.HOSE_RADIUS,ra);var cb=HOSE.collar(root,end,db,fittings,PORT_GEOMETRY.HOSE_RADIUS,rb)
 			var drain=pa>=2 and (int(nodes[a]["kind"]) in [4,5] or int(nodes[b]["kind"]) in [4,5])
 			var sleeve=make_flow_sleeve(root,Color("3aa8ff") if drain else Color("f52238"))
 			var valve=make_valve(root)
-			hose_nodes[key]={"root":root,"tube":tube,"a":ca,"b":cb,"sleeve":sleeve,"valve":valve,"phase":0.,"idx":int(i/5)}
+			hose_nodes[key]={"root":root,"tube":tube,"content":content,"steam_activity":0.,"steam_reverse":false,"a":ca,"b":cb,"sleeve":sleeve,"valve":valve,"phase":0.,"idx":int(i/5)}
 		var n=hose_nodes[key];n["idx"]=int(i/5)
 		var was_blocked=bool(n["tube"].get_meta("hose_blocked",false))
 		var gravity=pa>=2 and (int(nodes[a]["kind"]) in [4,5] or int(nodes[b]["kind"]) in [4,5])
-		if HOSE.update_hose(n["tube"],start,end,da,db,PORT_GEOMETRY.HOSE_RADIUS,.08,10,obstacles,a,b,gravity):
+		if HOSE.update_hose(n["tube"],start,end,da,db,PORT_GEOMETRY.HOSE_RADIUS,.08,12,obstacles,a,b,gravity):
 			HOSE.place_collar(n["a"],start,da)
 			HOSE.place_collar(n["b"],end,db)
 			var pts:PackedVector3Array=n["tube"].get_meta("hose_spine")
 			var blocked=bool(n["tube"].get_meta("hose_blocked",false))
+			n["content"].route(pts,.042 if pa<2 else .022,0. if pa<2 else .029)
 			n["valve"]["root"].visible=not blocked
 			n["tube"].visible=not blocked
 			# Extend only the visual spine through the glass nozzles, not the physical hose.
@@ -1711,9 +1725,10 @@ func refresh_world(rebuild=false):
 		fm.set_shader_parameter("base_tint",color)
 		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",y)
 		fm.set_shader_parameter("top_radius",GEOM.radius_at(profile,y))
-		if RENDER_ROOM.desktop_quality() and n["root"].has_meta("render_glass_material"):
+		if RENDER_ROOM.desktop_quality() and int(n["kind"])!=4 and n["root"].has_meta("render_glass_material"):
 			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
+		n["phase_fx"].refresh(d,bottom,y,top,mode in [0,2,3,5],int(n["kind"]))
 		var real_field=(mode in [2,3] or (mode in [0,5] and keys.has("Bromothymol blue"))) and visible_fill and int(n["kind"]) not in [4,5]
 		var composition_field=mode==1 and not tracer.is_empty() and visible_fill and int(n["kind"]) not in [4,5]
 		if mode in [2,3]:n["transport"]=world.spatial_transport(id)
@@ -1725,8 +1740,13 @@ func refresh_world(rebuild=false):
 		update_ph_badge(n,d,keys)
 		if int(n["kind"])==4:
 			n["liquid"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
-			var c:MeshInstance3D=n["condensate"];c.visible=f>.00001
-			c.scale.y=clampf(f*2.5,.02,2.3)
+			var c:MeshInstance3D=n["condensate"];c.hide()
+			# Incoming species rates are cached by the existing history sampler.
+			var steam=float(n.get("steam_in",0.));var deposition=maxf(0.,float(d.get("condensing",0.)))
+			var conversion=clampf(deposition/maxf(.00001,steam),0.,1.) if steam>.000001 else 0.
+			var front=lerpf(1.,.34,conversion);var enabled=mode!=SURFACE.LAYER
+			n["condenser_vapor"].show_flow((1.-exp(-steam/.025)) if enabled else 0.,bool(n.get("steam_reverse",false)),0.,front)
+			n["condenser_liquid"].show_flow(maxf(1.-exp(-deposition/.025),smoothstep(.000001,.008,f)*.32) if enabled else 0.,false,clampf(front-.12,.15,.78) if steam>.000001 else .4,1.)
 		n["read"].text=("%.1f C"%d["temperature"] if mode==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if mode==4 else ("pH %.2f"%d["ph"] if mode==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
 		if mode==1 and int(n["kind"]) not in [4,5]:
 			n["read"].text=tracer+" | rel. concentration" if not tracer.is_empty() else COMPOSITION.EMPTY_TRACER
@@ -1822,7 +1842,7 @@ func update_condensing(n:Dictionary,d:Dictionary,dt:float):
 	var amount=maxf(0.,float(d.get("condensing",0.)))
 	var sleeve:MeshInstance3D=n["condense_arrow"];var drop:Node3D=n["condense_drip"]
 	var show=int(n.get("effective_layer",view_layer)) in [4,5]
-	drop.visible=int(n.get("effective_layer",view_layer))==0 and amount>.0001
+	drop.visible=false # Physical-looking wall streaks are handled by phase_fx.
 	if not show:MOTION.clear(sleeve)
 	if not show and not drop.visible:return
 	if absf(float(n["condense_path_y"])-float(n["level"]))>.008 or n["condense_path"].is_empty():
@@ -2004,6 +2024,9 @@ func _process(delta:float):
 		if not d.is_empty():
 			var n=nodes[id];var mode=vessel_layer(id)
 			update_motion_appearance(n,d,delta)
+			n["phase_fx"].tick(delta,paused,animation_rate)
+			if int(n["kind"])==4:
+				n["condenser_vapor"].tick(delta,paused,animation_rate);n["condenser_liquid"].tick(delta,paused,animation_rate)
 			update_field_arrows(n,delta)
 			tick_vent_pose(id,int(d["closure"]),delta)
 			var flow=float(d.get("ambient_flow",0.))
@@ -2082,6 +2105,8 @@ func transit_views()->Array:
 func sample_lab_history(force:bool=false):
 	if not lab_history.begin(float(world.time()),Time.get_ticks_msec(),force):return
 	var active={};var views=transit_views();var links:PackedFloat32Array=world.links();var valves:PackedInt32Array=world.link_valves();var net:PackedFloat32Array=world.link_flows()
+	for node in nodes.values():
+		if int(node["kind"])==4:node["steam_in"]=0.;node["steam_reverse"]=false
 	# Index once, then accumulate each accepted link at its two endpoints.
 	# No vessel x link matrix, no per-cell diagnostic reads.
 	var index={};var boundary={};var complete={}
@@ -2107,6 +2132,23 @@ func sample_lab_history(force:bool=false):
 		if idx<0 or idx*5+4>=links.size():continue
 		var raw=index.get("link/"+str(idx),{})
 		var a=int(links[idx*5]);var b=int(links[idx*5+2]);var closed=idx<valves.size() and valves[idx]==0
+		# Only actual water-vapor flux is shown as wisps. Dry gas remains invisible.
+		var h:Dictionary=hose_nodes[key];var water_forward=0.;var water_reverse=0.
+		if not closed:
+			var gases=raw.get("keys",[]);var phases=raw.get("phases",[]);var quantities=raw.get("amounts",[]);var ways=raw.get("directions",[])
+			for k in mini(mini(gases.size(),phases.size()),mini(quantities.size(),ways.size())):
+				if gases[k]!="Water" or int(phases[k])!=2:continue
+				if str(ways[k])=="%d->%d"%[a+1,b+1]:water_forward+=float(quantities[k])
+				elif str(ways[k])=="%d->%d"%[b+1,a+1]:water_reverse+=float(quantities[k])
+		var reverse=water_reverse>water_forward;var source=b if reverse else a;var q=maxf(water_forward,water_reverse)
+		var source_row=row_for(source);var cue=PHASE_FX.cues(source_row).y if not source_row.is_empty() else 0.
+		h["steam_activity"]=(1.-exp(-q/.020))*cue;h["steam_reverse"]=reverse
+		if nodes.has(a) and int(nodes[a]["kind"])==4 and water_reverse>0.:
+			if water_reverse>float(nodes[a]["steam_in"]):nodes[a]["steam_reverse"]=int(links[idx*5+1])==1
+			nodes[a]["steam_in"]+=water_reverse
+		if nodes.has(b) and int(nodes[b]["kind"])==4 and water_forward>0.:
+			if water_forward>float(nodes[b]["steam_in"]):nodes[b]["steam_reverse"]=int(links[idx*5+3])==1
+			nodes[b]["steam_in"]+=water_forward
 		var known=closed or (not raw.is_empty() and (not raw.get("amounts",[]).is_empty() or (idx*2+1<net.size() and absf(net[idx*2])+absf(net[idx*2+1])<=1e-12)))
 		for ref in [a,b]:
 			var entries=[] if closed else FLOW_INSPECT.rows_from(raw,ref)

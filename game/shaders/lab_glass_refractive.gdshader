@@ -10,7 +10,28 @@ uniform float ior=1.47;
 uniform float refraction_strength : hint_range(0.,.04)=.025;
 uniform float liquid_level=-100.;
 varying float glass_world_y;
-void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;}
+uniform float condensation : hint_range(0.,1.)=0.;
+uniform float condensation_floor=-100.;
+uniform float effect_clock=0.;
+varying vec3 glass_local;
+float wet_hash(float x){return fract(sin(x*127.1+31.7)*43758.5453);}
+// Approximate wall wetting by local cylindrical coordinates. Continuous
+// streaks move toward the lower end; the pattern is attached to the vessel.
+vec2 wet_pattern(vec3 p,float amount){
+ float lon=(atan(p.z,p.x)+3.14159265)/6.2831853*24.;
+ float lane=floor(lon);
+ float h=wet_hash(lane);
+ float enabled=step(h,amount*.92);
+ float y=fract(p.y*2.2+effect_clock*(.25+.32*h)+h*10.);
+ float crossline=abs(fract(lon)-.5+.09*sin(p.y*8.+h*31.));
+ float head=(1.-smoothstep(.075,.17,crossline))*(1.-smoothstep(.025,.11,abs(y-.24)));
+ float tail=(1.-smoothstep(.023,.055,crossline))*smoothstep(.26,.33,y)*(1.-smoothstep(.65,.97,y));
+ float droplet=enabled*max(head,tail*.62);
+ float fog=amount*(.68+.21*sin(p.y*7.+lon*.68)+.11*sin(p.y*13.-lon*2.1));
+ return vec2(clamp(fog,0.,1.),droplet);
+}
+
+void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;}
 uniform sampler2D opaque_scene : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 
 // View-dependent rectangular softboxes in world space. Unlike a circular
@@ -55,4 +76,12 @@ void fragment(){
  float clear_space=smoothstep(liquid_level+.015,liquid_level+.09,glass_world_y);
  float transmission_opacity=mix(.022,.20,clear_space);
  ALPHA=clamp(transmission_opacity+face_alpha*.45+edge_alpha*(f*.50+rim*.59)+glint*.43,0.,.76);
+ if(condensation>.002){
+  float wet_zone=smoothstep(condensation_floor+.01,condensation_floor+.09,glass_world_y);
+  vec2 w=wet_pattern(glass_local,condensation)*wet_zone;
+  vec3 frosted=textureLod(opaque_scene,suv,.9+2.0*w.x).rgb;
+  EMISSION=mix(EMISSION,frosted*.76+vec3(.17,.20,.21),w.x*.77)+vec3(.81,.94,1.)*w.y*.42;
+  ROUGHNESS=mix(ROUGHNESS,.43,w.x);
+  ALPHA=clamp(ALPHA+w.x*.26+w.y*.22,0.,.85);
+ }
 }
