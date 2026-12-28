@@ -60,8 +60,8 @@ static func pipe_text(parts:Dictionary,forward:String,reverse:String,opened:bool
 	if paused:return "Paused"
 	var sum=total(parts["all"])
 	if sum<=EPS:return "Idle · 0 mmol/s"
-	var way=(forward.replace("->","→") if total(parts["forward"])>EPS else reverse.replace("->","→"))
-	if total(parts["forward"])>EPS and total(parts["reverse"])>EPS:way="↔"
+	var way=(forward.replace("->",">") if total(parts["forward"])>EPS else reverse.replace("->",">"))
+	if total(parts["forward"])>EPS and total(parts["reverse"])>EPS:way="<>"
 	return way+" · "+rate(sum)+" Σ|net|"+"\n"+composition(parts["all"])
 
 static func endpoint_line(title:String,sums:Dictionary)->String:
