@@ -98,7 +98,21 @@ func build(r:float):
 	var rubber=material(Color("172027"),.66)
 	var knob=material(Color("bfc8c9"),.39);knob.metallic=.3
 	base_mesh=box(Vector3(face_width,.18,r*2.+face_depth+.16),Vector3(0,.04,.5*(face_z+face_depth*.5-r)),body)
-	surface_plate=mesh(ASSETS.cylinder(r*.96,.07,32),Vector3(0,.15,0),steel)
+	# Cast metal rim, ceramic top, inset side panels and rubber anti-slip feet.
+	var edge=material(Color("819095"),.31);edge.metallic=.82
+	var ceramic=material(Color("d4d0c3"),.36);ceramic.metallic=.03
+	var vent=material(Color("20272a"),.72)
+	var depth=r*2.+face_depth+.16;var center=.5*(face_z+face_depth*.5-r)
+	box(Vector3(face_width*.985,.025,depth*.988),Vector3(0,.129,center),edge)
+	mesh(ASSETS.cylinder(r*.99,.058,48),Vector3(0,.143,0),edge)
+	surface_plate=mesh(ASSETS.cylinder(r*.95,.045,48),Vector3(0,.168,0),ceramic)
+	for sx in [-1.,1.]:
+		for zz in [-r*.69,face_z+.19]:
+			mesh(ASSETS.cylinder(.105,.048,16),Vector3(sx*face_width*.40,-.054,zz),rubber)
+		for k in 6:
+			box(Vector3(.010,.033,.075),Vector3(sx*(face_width*.5+.002),.044,-r*.55+k*.12),vent)
+		for zz in [-r*.78,face_z+.27]:
+			mesh(ASSETS.cylinder(.023,.011,12),Vector3(sx*face_width*.44,.149,zz),edge)
 	control_face=box(Vector3(face_width,.052,face_depth),Vector3(0,FACE_Y-.028,face_z),body)
 	# Top surface front ledge, with a genuine panel face oriented along the bench.
 	display=SubViewport.new();display.size=Vector2i(int(W),int(H));display.transparent_bg=false;display.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(display)

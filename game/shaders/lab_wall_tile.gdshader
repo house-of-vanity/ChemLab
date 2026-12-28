@@ -19,7 +19,12 @@ void fragment(){
  float grout=1.-smoothstep(.012,.024,dist);
  float bevel=smoothstep(.018,.04,dist);
  float v=fract(sin(dot(floor(grid),vec2(12.9898,78.233)))*43758.5453);
- ALBEDO=mix(tile_color*(.92+.10*v)*(.87+.13*bevel),grout_color,grout);
- ROUGHNESS=mix(.37,.84,grout);
+ float glaze=sin(plane.x*21.3+sin(plane.y*12.2))*sin(plane.y*24.8+sin(plane.x*11.));
+ float grain=sin(plane.x*155.7+sin(plane.y*74.))*sin(plane.y*143.2+sin(plane.x*82.));
+ vec2 slope=vec2(sign(q.x-.5),sign(q.y-.5))*(1.-smoothstep(.020,.043,dist))*.16;
+ slope+=vec2(glaze*.022,grain*.009)*(1.-grout);
+ NORMAL=normalize(NORMAL + TANGENT*slope.x + BINORMAL*slope.y);
+ ALBEDO=mix(tile_color*(.91+.13*v)*(.88+.12*bevel)*(1.+glaze*.025+grain*.009),grout_color*(.95+grain*.075),grout);
+ ROUGHNESS=mix(.31+glaze*.045+grain*.018,.85,grout);
  SPECULAR=.43;
 }

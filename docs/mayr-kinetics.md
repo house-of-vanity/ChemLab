@@ -1,0 +1,18 @@
+# Mayr evidence and symbolic kinetic demonstration
+The literature relation is log10(k)=s_N(N+E) at 20 °C for its calibrated reaction class. It is not a reaction-discovery or product rule. References: [Mayr group](https://www.cup.lmu.de/oc/mayr/DBintro.html), [water](https://www.cup.lmu.de/oc/mayr/reaktionsdatenbank2/fe/details/101), [ethanol](https://www.cup.lmu.de/oc/mayr/reaktionsdatenbank2/fe/details/313), [original solvent-scale paper](https://doi.org/10.1021/ja031828z). The water/ethanol solvent-scale measurements are first-order; no real reaction is enabled by them. Unknown values do not imply inertness. The initial data import covers two records only; other records are not yet audited.
+
+The removed teaching viewer is no longer shipped. Its test-only numerical fixture uses a 24×12 closed grid, fixed abstract A+B→AB and four scenarios: fast, slow, trace 128 fmol, and missing-data gate. Integer i128 balances conserve A and B identities exactly. Stochastic rounding prevents trace transport freezing. Time and reaction coefficients are synthetic dimensionless examples, computed with two fixed fictional N/E/s_N combinations and a normalization factor, not rates for a real chemical mixture. No new chemistry is inserted into the real Sandbox ledger. No automatic product creation, temperature/pH/pressure extrapolation or reaction prediction.
+
+For the supplied sketches, distinct reactive atom sites and explicit bond-change descriptions are conceptually separate from rate metadata; an acid byproduct is not a quantitative pH prediction without equilibrium and medium data.
+
+Mechanism background: [OpenStax, nucleophilic acyl substitution](https://openstax.org/books/organic-chemistry/pages/21-2-nucleophilic-acyl-substitution-reactions). Three additional Sandbox presets compare validated existing glycine, free-ligand EDTA, and acetone protonation/tautomer models. They are equilibrium demonstrations, not Mayr reaction simulations.
+
+Upper and lower layers begin separated; the stirrer is off. Switching it on increases effective lower-layer dispersion in the symbolic grid. It accelerates contact at equal elapsed ticks but does not prove a change of final equilibrium yield.
+
+The active 3D preset Reaction contact / stirring uses the existing aqueous Sandbox model, top-localized dosing, shared spatial transport and local pH equilibrium. Acetate is a diagnostic species fraction, not an extra inventory entry. Contact is co-located analytical equivalents, not reaction extent. No real Mayr rate inferred.
+
+Acyl substitution / amine (model): a fixed, nonphysical classroom visualization of the supplied equation in two ordinary 3D flasks. Real structures registered as identity-only. Normalized symbolic stock is separate from physical inventory, uses the shared scalar spatial stencil, and never derives actual concentrations, pH, temperatures, kinetics or physical yields. This is intentionally not an automatic Mayr reaction engine. The model overlay flag is saved in scene poses. On reload, symbolic progress is reset, physical inventory remains unchanged.
+
+The fixed classroom progress coefficient is stored as interaction.illustrative_rate, independent from literature N/E/s_N. Missing E and k remain absent. The compact reference note uses the measured diethylamine MeCN reference and the published scale identity k=1 for N+E=0 (https://www.cup.lmu.de/oc/mayr/2023_MayrPoster.pdf). ΔX is sampled over one model-second interval.
+
+RC6: one empty display flask and independent model-component additions. Either order produces the same normalized evolution by symmetry. A formal acid-equivalent indicator increases with symbolic conversion; numeric pH is not inferred for an unspecified medium.

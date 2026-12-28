@@ -12,3 +12,8 @@ pub mod grignard;
 pub mod organic;
 
 pub mod classroom;
+
+#[cfg(test)]
+pub mod kinetic_demo;
+
+pub mod reference_acyl;

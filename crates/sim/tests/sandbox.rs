@@ -108,8 +108,11 @@ fn condenser_collects_water_and_passively_drains_through_connected_outlet(){
  w.vessels.get_mut(&a).unwrap().heat_target=Some(80.);
  assert!(w.connect(a,0,b,0));assert!(w.connect(b,3,c,2));assert!(w.set_link_geometry(1,0.2,0.02,true));
  // The spatial thermostat takes longer to warm the upper layers.
- for _ in 0..400{w.step(0.5);}
- assert!(w.vessels[&a].temperature>79., "hot flask: {}",w.vessels[&a].temperature);
+ let mut latent=0.;
+ for _ in 0..400{w.step(0.5);latent+=w.vessels[&a].boiling_latent_j;}
+ // Some heating energy now goes into evaporation instead of all sensible heat.
+ assert!(w.vessels[&a].temperature>76.&&w.vessels[&a].temperature<=80., "hot flask: {}",w.vessels[&a].temperature);
+ assert!(latent>0.);
  assert!(w.vessels[&b].temperature<16.);
  assert!(w.vessels[&c].water_ml()>0.1);
  near(total(&w,"Water"),0.,1e-7);
@@ -277,4 +280,47 @@ fn connected_classroom_graph_uses_actual_condensate_and_gas() {
  assert!(w.vessels[&d].inv.get("Carbon dioxide",Phase::Liquid)>0.);
  assert!(min_ph<7.,"minimum pH {min_ph}");
  assert!(w.vessels[&c].gas_pressure()<105.&&w.vessels[&d].gas_pressure()<105.);
+}
+
+#[test]
+fn hot_virtual_water_after_opening_keeps_mass_and_debits_superheat(){
+ let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::Flask).unwrap();
+ w.closure(a,Closure::Sealed);w.add(a,"Water",Phase::Liquid,1000.);
+ let (head,temp)={let v=w.vessels.get_mut(&a).unwrap();v.temperature=105.;v.thermal.temperatures=[105.;8];(v.headspace(),v.temperature)};
+ let n=Vessel::water_vapor_pressure(temp)*head/(8.314462618*(temp+273.15));
+ w.add(a,"Water",Phase::Gas,n);
+ w.closure(a,Closure::Open);assert!(w.vessels[&a].boiling_visual()>0.7);
+ let mut latent=0.;
+ for _ in 0..50{w.step(0.1);latent+=w.vessels[&a].boiling_latent_j;}
+ let v=&w.vessels[&a];assert!(latent>0.);assert!(v.temperature<temp);
+ assert!(v.inv.get("Water",Phase::Liquid)>0.);
+ near(total(&w,"Water"),0.,1e-8);
+}
+
+#[test]
+fn acetate_contact_diffusion_and_stirring() {
+ let mut w=Sandbox::default();
+ let a=w.add_vessel(VesselKind::Flask).unwrap();
+ let b=w.add_vessel(VesselKind::Flask).unwrap();
+ for id in [a,b]{
+  w.add(id,"Water",Phase::Liquid,120.*WATER_MMOL_PER_ML);
+  w.add(id,"Acetic acid",Phase::Liquid,0.06_f64);
+  w.add(id,"Bromothymol blue",Phase::Liquid,0.001_f64);
+  let v=w.vessels.get_mut(&id).unwrap();v.field.initialize_uniform(&v.inv);
+  w.add(id,"Sodium hydroxide",Phase::Liquid,0.065_f64);
+ }
+ w.vessels.get_mut(&b).unwrap().stir=0.85_f64;
+ let base=w.vessels[&a].acetate_contact().unwrap();
+ for _ in 0..80{w.step(0.1_f64);}
+ let still=w.vessels[&a].acetate_contact().unwrap();
+ let stirred=w.vessels[&b].acetate_contact().unwrap();
+ eprintln!("initial={base:?} still={still:?} stirred={stirred:?}");
+ assert!(still.1>base.1);
+ assert!(stirred.1>still.1);
+ assert!(stirred.0>still.0);
+ for id in [a,b]{
+   let v=&w.vessels[&id];
+   assert!((v.field.total("Acetic acid")-v.inv.get("Acetic acid",Phase::Liquid)).abs()<1e-6);
+   assert!((v.field.total("Sodium hydroxide")-v.inv.get("Sodium hydroxide",Phase::Liquid)).abs()<1e-6);
+ }
 }

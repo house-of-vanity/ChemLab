@@ -24,7 +24,7 @@ static func unit(key:String)->String:
 	return glyph(str(item[2]),str(item[2]).replace("°"," degrees ").replace("³","^3"))
 # Shared scientific icon vocabulary. A quantity has the same glyph on any
 # apparatus; endpoint letters and units remain in the short text labels.
-const METRIC_ICONS={"T":"temperature","Range":"temperature","Wall":"temperature","Outlet":"temperature","Center":"temperature","p":"pressure","pA":"pressure","pB":"pressure","pH":"ph","V":"volume","Swirl":"stir","Turnover":"stir","Cond.":"phase_change","Heat":"heat","Bottom":"motion","Top":"motion","Gas net":"motion","L net":"motion","Air":"motion",">":"flow_in","<":"flow_out","Valve":"valve"}
+const METRIC_ICONS={"X":"phase_change","T":"temperature","Range":"temperature","Wall":"temperature","Outlet":"temperature","Center":"temperature","p":"pressure","pA":"pressure","pB":"pressure","pH":"ph","V":"volume","Swirl":"stir","Turnover":"stir","Cond.":"phase_change","Heat":"heat","Bottom":"motion","Top":"motion","Gas net":"motion","L net":"motion","Air":"motion",">":"flow_in","<":"flow_out","Valve":"valve"}
 static func metric_icon(label:String)->String:return METRIC_ICONS.get(label,"")
 static func phase_icon(phase:int)->String:
 	return ["phase_liquid","phase_solid","phase_gas"][phase] if phase in [0,1,2] else "composition"

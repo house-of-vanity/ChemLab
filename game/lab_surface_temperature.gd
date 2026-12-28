@@ -1,6 +1,9 @@
 extends RefCounted
 const SHADER=preload("res://shaders/surface_temperature.gdshader")
 const GEOM=preload("res://vessel_geometry.gd")
+const LABWARE=preload("res://labware_models.gd")
+const HOSE=preload("res://lab_hose.gd")
+const PORT_GEOMETRY=preload("res://lab_ports.gd")
 const LAYER=7
 const BANDS=8
 # Model units approximate lab scale: 45 mm per scene unit. The calculated
@@ -36,14 +39,6 @@ static func configure(m:ShaderMaterial,values:PackedFloat32Array,origin:Vector3,
 	m.set_shader_parameter("by_uv",uv)
 static func vessel_parts(n:Dictionary)->Array:
 	var parts=[]
-	for node in n["root"].find_children("*","MeshInstance3D",true,false):
-		var mesh:MeshInstance3D=node
-		if mesh.mesh==null:continue
-		if is_glass(mesh.material_override):save_part(parts,mesh,-1,mesh.material_override)
-		elif mesh.material_override==null:
-			for i in mesh.mesh.get_surface_count():
-				var m=mesh.get_surface_override_material(i)
-				if is_glass(m):save_part(parts,mesh,i,m)
 	# Caps/plug are in contact with headspace. Keep their original material
 	# recorded; diagnostic colors never replace controls after leaving the layer.
 	if int(n["kind"])!=4:
@@ -57,9 +52,23 @@ static func apply_vessel(n:Dictionary,world,id:int,on:bool):
 			for p in n["surface_parts"]:assign(p,p["original"])
 			if n.has("surface_plate_part"):var p:Dictionary=n["surface_plate_part"];assign(p,p["original"])
 			n["surface_active"]=false
+			if n.has("surface_inner"):n["surface_inner"].hide()
 		return
 	if not n.has("surface_parts"):
 		n["surface_parts"]=vessel_parts(n);n["surface_material"]=material()
+		# Thermal pigment sits just behind the inner wall. The physical glass
+		# is never replaced, so every ray traverses its wet/refraction material.
+		var overlay=MeshInstance3D.new();overlay.material_override=n["surface_material"];overlay.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if int(n["kind"])==4:
+			var inner=PackedVector2Array([Vector2(-1.12,.10),Vector2(-1.06,.16),Vector2(-.92,.246),Vector2(.92,.246),Vector2(1.06,.16),Vector2(1.12,.10)])
+			overlay.mesh=LABWARE.lathe_path(inner,48);overlay.transform=n["pick_shell"].transform
+		else:
+			var inner=PackedVector2Array()
+			for q in n["profile"]:inner.append(Vector2(q.x,maxf(.0005,q.y*.97-.003)))
+			overlay.mesh=GEOM.lathe_static(inner,true,false)
+			# Raise the bottom pigment slightly off the inner glass to avoid overlap.
+			overlay.position.y=.006
+		n["root"].add_child(overlay);overlay.set_meta("thermal_inner",true);n["surface_inner"]=overlay
 		var board=n["heater"]
 		if is_instance_valid(board.surface_plate):
 			n["surface_plate_part"]={"node":board.surface_plate,"slot":-1,"original":board.surface_plate.material_override}
@@ -70,6 +79,7 @@ static func apply_vessel(n:Dictionary,world,id:int,on:bool):
 	if condenser:origin=r.to_global(Vector3(-1.375,0.,0.));axis=r.global_basis.x;extent=2.75*r.global_basis.x.length()
 	var values:PackedFloat32Array=world.surface_wall(id)
 	configure(m,values,origin,axis,extent)
+	n["surface_inner"].show()
 	if n.has("surface_plate_part"):
 		configure(n["surface_plate_material"],constant_profile(world.surface_plate(id)),origin,axis,extent)
 		n["surface_plate_part"]["node"].material_override=n["surface_plate_material"]
@@ -81,30 +91,34 @@ static func apply_hose(n:Dictionary,world,index:int,on:bool):
 	if not on:
 		if n.get("surface_active",false):
 			for p in n["surface_parts"]:assign(p,p["original"])
-			n["surface_active"]=false
+			n["surface_inner"].hide();n["surface_active"]=false
 		return
 	if not n.has("surface_parts"):
-		var parts=[];save_part(parts,tube,-1,tube.material_override)
+		var parts=[]
 		for k in ["a","b"]:var o:MeshInstance3D=n[k];save_part(parts,o,-1,o.material_override)
-		var valve_meshes=n["valve"]["root"].get_children()
-		for o in valve_meshes:
+		for o in n["valve"]["root"].get_children():
 			if o is MeshInstance3D:save_part(parts,o,-1,o.material_override)
 		n["surface_parts"]=parts;n["surface_materials"]=[]
 		for p in parts:n["surface_materials"].append(material())
+		var overlay=MeshInstance3D.new();overlay.material_override=material();overlay.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tube.add_child(overlay);overlay.set_meta("thermal_inner",true);n["surface_inner"]=overlay
+	var overlay:MeshInstance3D=n["surface_inner"]
+	if n.get("surface_uv_mesh")!=tube.mesh:
+		var pts:PackedVector3Array=tube.get_meta("hose_spine",PackedVector3Array())
+		overlay.mesh=HOSE.tube(pts,PORT_GEOMETRY.HOSE_RADIUS*.70,20)
+		var length_uv=1.
+		if overlay.mesh.get_surface_count()>0:
+			for uv in overlay.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]:length_uv=maxf(length_uv,uv.y)
+		n["surface_uv_mesh"]=tube.mesh;n["surface_uv_length"]=length_uv
 	var values:PackedFloat32Array=world.surface_hose(index)
-	var length_uv=1.
-	if tube.mesh!=null and tube.mesh.get_surface_count()>0:
-		# UV length is exact for any router/bore. Cache by mesh instance, not frame.
-		if n.get("surface_uv_mesh")!=tube.mesh:
-			for uv in tube.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]:length_uv=maxf(length_uv,uv.y)
-			n["surface_uv_mesh"]=tube.mesh;n["surface_uv_length"]=length_uv
-		else:length_uv=float(n["surface_uv_length"])
+	var m:ShaderMaterial=overlay.material_override
+	configure(m,values,Vector3.ZERO,Vector3.UP,1.,true);m.set_shader_parameter("uv_extent",float(n.get("surface_uv_length",1.)))
+	overlay.visible=not tube.get_meta("hose_blocked",false)
 	for i in n["surface_parts"].size():
-		var m:ShaderMaterial=n["surface_materials"][i]
-		var t=values if i==0 else constant_profile(values[0] if i==1 else (values[-1] if i==2 else (values[3]+values[4])*.5))
-		configure(m,t,Vector3.ZERO,Vector3.UP,1.,i==0)
-		m.set_shader_parameter("uv_extent",length_uv)
-		if not n.get("surface_active",false):assign(n["surface_parts"][i],m)
+		var pm:ShaderMaterial=n["surface_materials"][i]
+		var t=constant_profile(values[0] if i==0 else (values[-1] if i==1 else (values[3]+values[4])*.5))
+		configure(pm,t,Vector3.ZERO,Vector3.UP,1.)
+		if not n.get("surface_active",false):assign(n["surface_parts"][i],pm)
 	n["surface_active"]=true
 static func geometry(world,n:Dictionary,index:int,a:Dictionary,pa:int,b:Dictionary,pb:int):
 	var tube:MeshInstance3D=n["tube"]

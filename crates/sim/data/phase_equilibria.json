@@ -1,0 +1,473 @@
+{
+  "schema_version": 1,
+  "pure": [
+    {
+      "name": "Acetone",
+      "id": "acetone",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641&Type=ANTOINE",
+      "segments": [
+        [
+          259.16,
+          507.6,
+          4.42448,
+          1312.253,
+          -32.445
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Ethyl acetoacetate",
+      "id": "ethyl-acetoacetate",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141979&Type=ANTOINE",
+      "segments": [
+        [
+          301.7,
+          454.0,
+          5.16327,
+          2189.547,
+          -29.184
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Benzaldehyde",
+      "id": "benzaldehyde",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C100527&Type=ANTOINE",
+      "segments": [
+        [
+          273.14,
+          322.06,
+          5.21496,
+          2337.539,
+          -5.103
+        ],
+        [
+          299.4,
+          452.0,
+          3.87652,
+          1380.729,
+          -94.98
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Water",
+      "id": "water",
+      "method": "iapws",
+      "status": "validated",
+      "source": "https://iapws.org/public/documents/GmY0m/Supp-sat.pdf",
+      "segments": [],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 0.0,
+      "note": "Existing IAPWS-compatible saturation correlation; restricted Sandbox range."
+    },
+    {
+      "name": "Acetic acid",
+      "id": "acetic-acid",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Type=ANTOINE",
+      "segments": [
+        [
+          290.26,
+          391.01,
+          4.68206,
+          1642.54,
+          -39.764
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Ethanol",
+      "id": "ethanol",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64175&Type=ANTOINE",
+      "segments": [
+        [
+          273.0,
+          351.7,
+          5.37229,
+          1670.409,
+          -40.191
+        ],
+        [
+          292.77,
+          366.63,
+          5.24677,
+          1598.673,
+          -46.424
+        ],
+        [
+          364.8,
+          513.91,
+          4.92531,
+          1432.526,
+          -61.819
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Ethyl acetate",
+      "id": "ethyl-acetate",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141786&Type=ANTOINE",
+      "segments": [
+        [
+          288.73,
+          348.98,
+          4.22809,
+          1245.702,
+          -55.189
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Glycerol",
+      "id": "glycerol",
+      "method": "unavailable",
+      "status": "not_modeled",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
+      "segments": [],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 0.0,
+      "note": "No supported saturation curve in current medium-temperature domain."
+    },
+    {
+      "name": "Benzene",
+      "id": "benzene",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C71432&Type=ANTOINE",
+      "segments": [
+        [
+          287.7,
+          354.07,
+          4.01814,
+          1203.835,
+          -53.226
+        ],
+        [
+          333.4,
+          373.5,
+          4.72583,
+          1660.652,
+          -1.461
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Toluene",
+      "id": "toluene",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108883&Type=ANTOINE",
+      "segments": [
+        [
+          273.0,
+          323.0,
+          4.14157,
+          1377.578,
+          -50.507
+        ],
+        [
+          308.52,
+          384.66,
+          4.07827,
+          1343.943,
+          -53.773
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Bromobenzene",
+      "id": "bromobenzene",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108861&Type=ANTOINE",
+      "segments": [
+        [
+          329.22,
+          427.39,
+          4.07202,
+          1495.044,
+          -61.508
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Bromoethane",
+      "id": "bromoethane",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C74964&Type=ANTOINE",
+      "segments": [
+        [
+          301.29,
+          348.51,
+          4.11242,
+          1121.371,
+          -38.478
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Allyl bromide",
+      "id": "allyl-bromide",
+      "method": "clausius_clapeyron",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C106956&Mask=4",
+      "segments": [],
+      "t_min_k": 308.3,
+      "t_max_k": 378.3,
+      "continuation_k": 0.0,
+      "note": "Local Clausius-Clapeyron estimate from measured transition enthalpy/normal point, not a wide-range correlation.",
+      "anchor_k": 343.3,
+      "anchor_kpa": 101.325,
+      "enthalpy_j_mol": 30240.0
+    },
+    {
+      "name": "THF",
+      "id": "thf",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C109999&Type=ANTOINE",
+      "segments": [
+        [
+          296.29,
+          372.8,
+          4.12118,
+          1202.942,
+          -46.818
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Diethyl ether",
+      "id": "diethyl-ether",
+      "method": "antoine",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C60297&Type=ANTOINE",
+      "segments": [
+        [
+          250.04,
+          328.57,
+          4.022,
+          1062.64,
+          -44.93
+        ],
+        [
+          350.14,
+          466.73,
+          4.46988,
+          1354.913,
+          -5.537
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 15.0,
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+    },
+    {
+      "name": "Sulfuric acid",
+      "id": "sulfuric-acid",
+      "method": "unavailable",
+      "status": "not_modeled",
+      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram; concentration-dependent aqueous boiling behavior and high-temperature decomposition are not represented.",
+      "segments": [],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 0.0,
+      "note": "No supported saturation curve in current medium-temperature domain."
+    },
+    {
+      "name": "Silicone oil",
+      "id": "silicone-oil",
+      "method": "unavailable",
+      "status": "not_modeled",
+      "source": "Repository game/sandbox.gd solvent palette; grade/molecular distribution unspecified; molecular mass, density and viscosity deliberately not assigned without grade; no single normal boiling point for unspecified polymer mixture.",
+      "segments": [],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 0.0,
+      "note": "No supported saturation curve in current medium-temperature domain."
+    },
+    {
+      "name": "Propylene glycol",
+      "id": "propylene-glycol",
+      "method": "antoine_anchor",
+      "status": "approximate",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C57556&Type=ANTOINE",
+      "segments": [
+        [
+          318.7,
+          461.4,
+          6.07936,
+          2692.187,
+          -17.94
+        ]
+      ],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 0.0,
+      "note": "Bounded log-pressure/reciprocal-temperature continuation to the documented ambient reference.",
+      "anchor_k": 293.15,
+      "anchor_kpa": 0.009332565760000001
+    },
+    {
+      "name": "Triacetin",
+      "id": "triacetin",
+      "method": "unavailable",
+      "status": "not_modeled",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=2&Units=SI",
+      "segments": [],
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "continuation_k": 0.0,
+      "note": "No supported saturation curve in current medium-temperature domain."
+    }
+  ],
+  "pairs": [
+    {
+      "components": [
+        "Ethanol",
+        "Water"
+      ],
+      "method": "nrtl",
+      "status": "approximate",
+      "alpha": 0.3,
+      "coefficients": [
+        -0.09540651035742465,
+        1.7615806307259616,
+        0.15665708388252575,
+        -0.3415868044089166
+      ],
+      "reference_temperature_k": 350.0,
+      "t_min_k": 307.44,
+      "t_max_k": 373.15,
+      "p_min_kpa": 13.15,
+      "p_max_kpa": 101.3,
+      "continuation_k": 10.0,
+      "source": "https://trc.nist.gov/ThermoML/10.1016/j.jct.2013.08.020.html; https://trc.nist.gov/ThermoML/10.1016/j.fluid.2011.06.009.html",
+      "note": "Independent reduced-order fit; 12 holdout points, pressure relative RMSE 0.00648 and vapor mole fraction RMSE 0.00716. Limited temperature continuation for cold-start phase exchange, not bubble-point validation."
+    },
+    {
+      "components": [
+        "Propylene glycol",
+        "Water"
+      ],
+      "method": "ideal",
+      "status": "approximate",
+      "alpha": null,
+      "coefficients": [],
+      "reference_temperature_k": null,
+      "t_min_k": 278.15,
+      "t_max_k": 393.15,
+      "p_min_kpa": 0.01,
+      "p_max_kpa": 101.325,
+      "continuation_k": 0.0,
+      "source": "https://trc.nist.gov/ThermoML/10.1021/je4009014.html",
+      "note": "Legacy ideal finite split, not its measured nonideal fit."
+    },
+    {
+      "components": [
+        "Acetone",
+        "Ethanol"
+      ],
+      "method": "nrtl",
+      "status": "approximate",
+      "alpha": 0.3,
+      "coefficients": [
+        0.3630790710449219,
+        0.2683753967285156,
+        0.0,
+        0.0
+      ],
+      "reference_temperature_k": 350.0,
+      "t_min_k": 329.26,
+      "t_max_k": 351.44,
+      "p_min_kpa": 101.32,
+      "p_max_kpa": 101.32,
+      "continuation_k": 10.0,
+      "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.01.007.html",
+      "note": "Independent constant NRTL fit; held-out relative P RMSE 0.00331, vapor fraction RMSE 0.01178; atmospheric data only, bounded cold continuation."
+    },
+    {
+      "components": [
+        "Ethyl acetate",
+        "Ethanol"
+      ],
+      "method": "nrtl",
+      "status": "approximate",
+      "alpha": 0.3,
+      "coefficients": [
+        0.3597297668457031,
+        0.5397167205810547,
+        0.0,
+        0.0
+      ],
+      "reference_temperature_k": 350.0,
+      "t_min_k": 345.19,
+      "t_max_k": 350.77,
+      "p_min_kpa": 101.325,
+      "p_max_kpa": 101.325,
+      "continuation_k": 10.0,
+      "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html",
+      "note": "Independent constant NRTL fit; held-out relative P RMSE 0.00530, vapor fraction RMSE 0.00490; atmospheric data only, bounded cold continuation."
+    }
+  ]
+}

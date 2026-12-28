@@ -28,6 +28,7 @@ static func display_name(s:Dictionary,i:int,with_direction:bool=true)->String:
 	return title
 static func amount(q:float,basis:String)->String:
 	var unit=basis.split(char(183))[0].split(",")[0].strip_edges()
+	if unit=="Model fraction":return "%.1f%% model share"%(q*100.)
 	if unit in ["mmol","mmol/s"]:
 		var suffix="/s" if unit=="mmol/s" else ""
 		if q<.001:return ("%.2f nmol"%(q*1e6))+suffix
@@ -41,6 +42,7 @@ static func amount(q:float,basis:String)->String:
 static func share(q:float,total:float)->String:
 	if total<=0.:return "--"
 	var f=maxf(0.,q/total)
+	if f==0.:return "0.0%"
 	if f<.000001:return "%.2f ppb"%(f*1e9)
 	if f<.001:return "%.1f ppm"%(f*1e6)
 	return "%.1f%%"%(100.*f)

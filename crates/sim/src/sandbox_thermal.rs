@@ -3,7 +3,7 @@
 //! NIST reference correlations doi:10.1063/1.3043575 Table 8 at 298.15 K:
 //! conductivity 0.607198237 W/m/K; cp 4181.44618 J/kg/K; rho ~997 kg/m³.
 //! Other liquids use a declared water-equivalent heat capacity proxy.
-//! No resolved buoyancy flow, heat losses, or reaction/latent enthalpy in Sandbox.
+//! No resolved buoyancy flow, heat losses or reaction enthalpy. Pure water has a bounded latent debit when boiling; other matrices retain the sensible proxy.
 //! The existing external thermostat is a sensible-energy boundary reservoir.
 pub const N:usize=8;
 const CP_VOL:f64=997.*4181.44618;
@@ -33,6 +33,21 @@ impl ThermalColumn{
    for t in &mut self.temperatures{*t=*t*frac+incoming_c*(1.-frac);}
   }
   self.volume_ml=new;
+ }
+ /// Available sensible energy above the current saturation temperature.
+ /// This is a reduced liquid-energy reservoir, not a pressure vessel model.
+ pub fn superheat_j(&self,saturation_c:f64)->f64{
+  let capacity=self.volume_ml*1e-6*CP_VOL/N as f64;
+  self.temperatures.iter().map(|t|(t-saturation_c).max(0.)*capacity).sum()
+ }
+ /// Remove no more energy than superheat can supply, sharing the debit
+ /// across the hot slabs. Cool slabs are not driven below saturation.
+ pub fn debit_phase_heat(&mut self,joules:f64,saturation_c:f64)->f64{
+  let available=self.superheat_j(saturation_c);
+  if available<=1e-12||joules<=0.{return 0.;}
+  let frac=(joules/available).clamp(0.,1.);
+  for t in &mut self.temperatures{*t-=(*t-saturation_c).max(0.)*frac;}
+  available*frac
  }
  pub fn step(&mut self,dt:f64,area:f64,target:Option<f64>,mixing:f64){
   self.flux_w=[0.;N-1];

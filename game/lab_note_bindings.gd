@@ -6,10 +6,10 @@ const CAT=preload("res://molecule_catalog.gd")
 const MAX_CHARS=180
 const MAX_TOKENS=8
 const EMPTY="—"
-const FIELDS={"temp":"temperature","pressure":"pressure","ph":"ph","liquid":"liquid_ml","volume":"volume","condense":"condensing","stir":"stir","pg_in":"column_pg_in","pg_top":"column_pg_top","pg_reflux":"column_pg_reflux"}
-const OPTIONS=["Temp °C","pH","Pressure kPa","Liquid mL","Water mL","Stage Δ°C","Condense mmol/s","Model time s","Amount mmol","Liquid share mol%"]
-const OPTION_FIELDS=["temp","ph","pressure","liquid","water","stage_delta","condense","time","amount","liquid_share"]
-const OPTION_UNITS=[" °C",""," kPa"," mL"," mL"," °C"," mmol/s"," s"," mmol"," mol%"]
+const FIELDS={"temp":"temperature","pressure":"pressure","ph":"ph","liquid":"liquid_ml","volume":"volume","condense":"condensing","stir":"stir","pg_in":"column_pg_in","pg_top":"column_pg_top","pg_reflux":"column_pg_reflux","bubble_point":"bubble_point_c","vapor_ethanol":"vapor_ethanol_pct","acetate":"local_acetate_mmol","contact":"acid_base_contact_mmol","model_progress":"model_progress","model_contact":"model_contact","model_delta_x":"model_delta_x","model_rate":"model_rate","mayr_n":"mayr_n","mayr_sn":"mayr_sn","mayr_e":"mayr_e","mayr_k":"mayr_k","mayr_check":"mayr_scale_check","model_acid_eq":"model_acid_eq"}
+const OPTIONS=["Temp °C","pH","Pressure kPa","Liquid mL","Water mL","Stage Δ°C","Condense mmol/s","Model time s","Amount mmol","Liquid share mol%","Bubble point °C","Equilibrium ethanol vapor mol%","Local acetate mmol","Acid/base contact mmol"]
+const OPTION_FIELDS=["temp","ph","pressure","liquid","water","stage_delta","condense","time","amount","liquid_share","bubble_point","vapor_ethanol","acetate","contact"]
+const OPTION_UNITS=[" °C",""," kPa"," mL"," mL"," °C"," mmol/s"," s"," mmol"," mol%"," °C"," mol%"," mmol"," mmol"]
 
 static func compile(text:String)->Array:
 	var input=text.left(MAX_CHARS);var result:Array=[];var cursor=0;var count=0

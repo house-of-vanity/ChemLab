@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.0-rc6
+
+- Desktop RTX glass and liquid optics, warm adjustable desk lighting, scene materials, condensation and flow visualization.
+- Expanded sourced structure and physical-property registry, evaporation/boiling cues and binary phase coverage.
+- Unified reaction provenance and compact conversion indicators. New single-flask acyl substitution classroom model with independent input buttons and order-independent symbolic contact; no physical kinetics or numeric pH inferred for an unspecified medium.
+
 ## v0.1.0-rc5
 
 - Clearer motion ribbons with compact direction markers, short fades through connector ends, and spreading ambient gas plumes. Passive equipment and pipe labels are disabled by default except pH; full live measurements remain in the inspector.

@@ -9,6 +9,10 @@ uniform float fill_top=1.;
 uniform float extent=2.;
 uniform float top_radius=.8;
 uniform float boil_strength=0.;
+uniform float surface_swirl=0.;
+uniform float vortex_depth=0.;
+uniform float vortex_rim=0.;
+uniform float vortex_radius=1.;
 uniform float effect_clock=0.;
 varying vec3 local_pos;
 varying vec3 local_camera;
@@ -43,7 +47,8 @@ void fragment(){
  // Optical meniscus on the unchanged volume-integrated fill plane.
  // A wetting-liquid surface bends upward very slightly toward the wall;
  // tilt the normal near the perimeter rather than changing the solver fill.
- float on_top=step(.73,dot(normalize(NORMAL),normalize(view_y)))*(1.-smoothstep(.006,.026,abs(local_pos.y-fill_top)));
+ float target_y=vortex_depth>.0001?vortex_rim-vortex_depth+vortex_depth*pow(clamp(length(local_pos.xz)/max(.001,vortex_radius),0.,1.),2.):fill_top;
+ float on_top=step(.73,dot(normalize(NORMAL),normalize(view_y)))*(1.-smoothstep(.006,.026,abs(local_pos.y-target_y)));
  float radial=length(local_pos.xz)/max(.0001,top_radius);
  float wet_edge=on_top*smoothstep(.88,.985,radial);
  vec2 outward=local_pos.xz/max(.0001,length(local_pos.xz));
@@ -55,7 +60,7 @@ void fragment(){
   ripples=vec2(cos(p.x*19.+p.y*11.-phase)+.5*cos(p.x*33.-p.y*16.+phase*1.42),sin(p.y*21.-p.x*12.+phase)+.5*sin(p.y*30.+p.x*15.-phase*1.27));
   ripples*=boil_strength*.13*on_top*(1.-wet_edge*.75);
  }
- NORMAL=normalize(NORMAL-radial_view*wet_edge*.34+view_x*ripples.x+view_z*ripples.y);
+ NORMAL=normalize(NORMAL-radial_view*(wet_edge*.34+(vortex_depth>.0001?0.:surface_swirl*radial*.20)*on_top)+view_x*ripples.x+view_z*ripples.y);
  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
  float fresnel=.0204+.9796*pow(1.-nv,5.);
  ALBEDO=col;

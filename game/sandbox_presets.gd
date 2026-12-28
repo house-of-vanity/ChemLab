@@ -13,13 +13,15 @@ static func note(text:String,x:float,z:float,button:String="",action:Dictionary=
 	return {"text":text,"pos":Vector3(x,0,z),"button":button,"action":action,"done":false}
 const SHOWCASE=13
 const CONNECTED=15
+const REACTION_CONTACT=20
+const ACYL_REFERENCE=21
 static func all()->Array:
 	var items:Array=[
 		{"name":"Free lab","vessels":[],"notes":[]},
 		{"name":"Color change","vessels":[vessel(0,0,110.)],"setup":[dose(0,"Bromothymol blue",0,.001),dose(0,"Sodium hydroxide",0,.002),equipment(0,false,25.,.65)],"notes":[note("Add acid. Watch yellow spread through the stirred liquid.",0,2.0,"Add acid",dose(0,"Acetic acid",0,.08))]},
 		{"name":"Acid / base","vessels":[vessel(0,0,100.)],"setup":[dose(0,"Bromothymol blue",0,.001),dose(0,"Acetic acid",0,.06),equipment(0,false,25.,.65)],"notes":[note("Add base. Watch blue spread through the stirred liquid.",0,2.0,"Add base",dose(0,"Sodium hydroxide",0,.065))]},
 		{"name":"Diffusion & stirring","vessels":[vessel(0,-1.7,120.),vessel(0,1.7,120.)],"setup":[dose(0,"Bromothymol blue",0,.001),dose(1,"Bromothymol blue",0,.001),dose(0,"Sodium hydroxide",0,.002),dose(1,"Sodium hydroxide",0,.002),equipment(1,false,25.,.8)],"notes":[note("Add acid to still water. Watch the color near the surface.",-1.7,2.2,"Add acid",dose(0,"Acetic acid",0,.1)),note("Add acid here. Compare how quickly the color spreads.",1.7,2.2,"Add acid",dose(1,"Acetic acid",0,.1))]},
-		{"name":"Salt crystals","vessels":[vessel(0,0,60.)],"setup":[dose(0,"Sodium chloride",1,390.),equipment(0,true,80.,.25)],"notes":[note("Cool the warm solution. Watch crystals grow.",0,2.0,"Cool water",equipment(0,true,20.,.15))]},
+		{"name":"Salt crystals","vessels":[vessel(0,-3.6,60.),vessel(1,0.,45.),vessel(0,3.6,65.)],"setup":[dose(0,"Sodium chloride",1,390.),equipment(0,true,80.,.25),dose(1,"Sucrose",1,305.),equipment(1,true,48.,.25),dose(2,"Potassium sulfate",1,64.),equipment(2,true,75.,.25)],"notes":[note("NaCl: inventory {{1.amount.Sodium chloride:1}} mmol. Compare weak temperature dependence.",-3.6,2.0,"Cool salt",equipment(0,true,20.,.15)),note("Sucrose: dissolve in the warm flask, then cool. Watch the prismatic crystals.",0.,2.2,"Cool sugar",equipment(1,true,21.,.15)),note("Potassium sulfate: compare the larger solubility change as the solution cools.",3.6,2.0,"Cool sulfate",equipment(2,true,27.,.15))]},
 		{"name":"Water distillation","vessels":[vessel(1,-3,100.),vessel(4,0),vessel(3,3)],"links":[[0,1,1,0],[1,3,2,2]],"notes":[note("Warm the water. Watch vapor condense into the receiver.",-3,2.1,"Heat water",equipment(0,true,80.,.3)),note("The cool tube collects water. Look for liquid in the right flask.",3,2.1)]},
 		{"name":"Carbon dioxide","vessels":[vessel(0,0,100.)],"setup":[dose(0,"Bromothymol blue",0,.001),dose(0,"Sodium hydroxide",0,.002),equipment(0,false,25.,.45)],"notes":[note("Admit CO2. Watch it dissolve and lower the pH.",0,2.0,"Add CO2",dose(0,"Carbon dioxide",2,.25))]},
 		{"name":"Air & vacuum","vessels":[vessel(1,-1.7,100.),vessel(1,1.7,100.)],"links":[[0,1,1,0]],"notes":[note("Open one flask. Air spreads through the connected glassware.",0,2.0,"Admit air",air(0,0))]},
@@ -32,7 +34,16 @@ static func all()->Array:
 		{"name":"Warm air jet / thin foil","jet_foil":true,"vessels":[vessel(1,0)],"setup":[air(0,0),dose(0,"Nitrogen",2,15.65),dose(0,"Oxygen",2,4.19),dose(0,"Argon",2,.187),dose(0,"Carbon dioxide",2,.008),dose(0,"Water",2,.32)],"notes":[note("Heat the empty flask. Turn on BLOW. Drag the foil out of the plume.",0,1.8,"Start warm air",{"kind":8,"enabled":true,"temperature":200.}),note("Switch off the heater and pump to watch foil cool.",3.1,2.0,"Stop warm air",{"kind":8,"enabled":false,"temperature":200.})]}
 	]
 	items[SHOWCASE]=showcase(items[5],items[7],items[14])
-	items.append(connected_demo())
+	items.append(connected_demo());items.append(azeotrope_demo())
+	# These three presets reuse existing sourced aqueous equilibrium models.
+	for candidate in [
+		["Glycine charge states","Glycine","Amino and carboxyl sites: compare fractions in Contents."],
+		["EDTA protonation states","EDTA","Multiple protonation sites: inspect the charge-state distribution."],
+		["Acetone / keto-enol states","Acetone","Carbonyl and alpha-H sites: inspect the modeled equilibrium."]
+	]:
+		items.append({"name":candidate[0],"vessels":[vessel(0,-1.7,100.),vessel(0,1.7,100.)],"setup":[dose(0,candidate[1],0,.1),dose(1,candidate[1],0,.1),dose(0,"Acetic acid",0,.1),dose(1,"Sodium hydroxide",0,.1)],"notes":[note(candidate[2],-1.7,2.1),note("Compare the aqueous pH and molecular forms.",1.7,2.1)]})
+	items.append(reaction_contact_demo())
+	items.append(acyl_reference_demo())
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -72,6 +83,15 @@ static func showcase(distill:Dictionary,vacuum:Dictionary,jet:Dictionary)->Dicti
 
 # One actual transport graph. The vent-open contact and indicator are
 # educational approximations, not a practical chemical procedure.
+# Comparative virtual bubble points, at the same atmospheric reference.
+# No reaction or production recipe; every vessel uses the shared phase solver.
+static func azeotrope_demo()->Dictionary:
+	return {"name":"Boiling & azeotrope (ethanol / water)","vessels":[vessel(0,-5.1,70.),vessel(1,-1.7),vessel(0,1.7,30.),vessel(1,5.1,5.)],
+		"setup":[air(0,0),air(1,0),air(2,0),air(3,0),dose(1,"Ethanol",0,1100.),dose(2,"Ethanol",0,714.),dose(3,"Ethanol",0,2269.)],
+		"notes":[note("Water | T {{1.temp:1}} °C | bubble {{1.bubble_point:1}} °C",-5.1,2.1,"Heat water",equipment(0,true,105.,.3)),
+			note("Ethanol | T {{2.temp:1}} °C | bubble {{2.bubble_point:1}} °C",-1.7,2.1,"Heat ethanol",equipment(1,true,86.,.3)),
+			note("Mixture | liquid {{3.liquid_share.Ethanol:1}}% / vapor {{3.vapor_ethanol:1}}% EtOH | bubble {{3.bubble_point:1}} °C",1.7,2.1,"Heat mixture",equipment(2,true,90.,.3)),
+			note("Near azeotrope | liquid {{4.liquid_share.Ethanol:1}}% / vapor {{4.vapor_ethanol:1}}% EtOH | bubble {{4.bubble_point:1}} °C",5.1,2.1,"Heat mixture",equipment(3,true,86.,.3))]}
 static func connected_demo()->Dictionary:
 	var spec:Dictionary={
 		"name":"Water / glycol separation (model)","connected_demo":true,
@@ -86,3 +106,32 @@ static func connected_demo()->Dictionary:
 	spec["vessels"][3]["view_pin"]=1
 	spec["vessels"][4]["view_pin"]=2
 	return spec
+
+
+# One real Sandbox scene; both vessels start with the same aqueous composition
+# and no stirring. Dosing remains a top-localised inventory operation.
+static func reaction_contact_demo()->Dictionary:
+	var left=vessel(1,-2.5,120.)
+	var right=vessel(1,2.5,120.)
+	return {"name":"Reaction contact / stirring","reaction_contact":true,"vessels":[left,right],
+		"setup":[dose(0,"Acetic acid",0,.06),dose(1,"Acetic acid",0,.06),dose(0,"Bromothymol blue",0,.001),dose(1,"Bromothymol blue",0,.001),equipment(0,false,25.,0.),equipment(1,false,25.,0.)],
+		"notes":[
+			note("Still flask | local acetate {{1.acetate:3}} mmol\nContact {{1.contact:3}} mmol", -2.5,2.1,"Add base",dose(0,"Sodium hydroxide",0,.065)),
+			note("Stirred flask | local acetate {{2.acetate:3}} mmol\nContact {{2.contact:3}} mmol",2.5,2.1,"Add base",dose(1,"Sodium hydroxide",0,.065)),
+			note("Add base to both. Then stir the right flask. Color shows local pH. Compare both at equal time.",0.,.9,"Start right stirrer",equipment(1,false,25.,.85)),
+			note("Time {{time:1}} s | pH 1: {{1.ph:2}}  2: {{2.ph:2}}\nContact = co-located acid / base equivalents.",0.,3.1)
+		]}
+
+
+# This preset is a fixed symbolic teaching visualization of the user-supplied
+# reaction graph. Real physical inventory remains empty because rates/medium
+# are not validated. The usual 3D flasks, field texture and controls render
+# normalized model shares, not physical color, pH or lab quantities.
+static func acyl_reference_demo()->Dictionary:
+	return {"name":"Acyl substitution / amine (model)","acyl_reference":true,"vessels":[vessel(1,0.)],
+		"notes":[
+			note("Acetyl chloride | electrophile\nAdd this model component first or second.",-2.2,2.1,"Add acetyl chloride",{"kind":9,"target":0,"component":0}),
+			note("Diethylamine | nucleophile\nAdd this model component first or second.",2.2,2.1,"Add diethylamine",{"kind":9,"target":0,"component":1}),
+			note("X {{1.model_progress:1}}%  ΔX {{1.model_delta_x:1}} pp/s\nAcid equivalent {{1.model_acid_eq:1}}%\npH — (medium unspecified)",0.,3.1),
+			note("N {{1.mayr_n:2}}  sN {{1.mayr_sn:2}} (MeCN ref.)\nE {{1.mayr_e:2}}  k {{1.mayr_k:2}} | k_model {{1.model_rate:2}}\nClick flask for composition.",0.,.9)
+		]}

@@ -25,7 +25,7 @@ Coverage records should distinguish:
 - known but not modeled;
 - unknown/unverified.
 
-When adding an educational substance, audit its relevant properties and supported interactions against the current catalog and reaction families. Seek primary measurements, evaluated data (e.g. NIST/IUPAC) and documented mathematical models. Reuse an existing general rule when valid, extend the shared registry or physical primitive when needed, and log gaps rather than fabricating rates or claiming exhaustive chemistry. Do not curate actionable hazardous reaction procedures, dangerous synthesis, or destructive real-world material effects. Do not require an exhaustive all-pairs list; prioritize meaningful safe classroom interactions and clear coverage.
+When adding an educational substance, audit its relevant properties and supported interactions against the current catalog and reaction families. Seek primary measurements, evaluated data (e.g. NIST/IUPAC) and documented mathematical models. Reuse an existing general rule when valid, extend the shared registry or physical primitive when needed, and log gaps rather than fabricating rates or claiming exhaustive chemistry. Do not curate actionable hazardous reaction procedures, dangerous synthesis, or destructive real-world material effects. Maintain a generated, complete coverage inventory for current liquid/liquid pairs and phase-specific required inputs. A missing pair is an explicit research/model gap, not an ideal-mixture fallback. Require the needed properties and documented interaction laws before enabling a model; prioritize meaningful safe classroom interactions. See [physics data completeness gate](physical-data-coverage.md).
 
 ## 3. Validation and performance gates
 
@@ -41,3 +41,6 @@ When adding an educational substance, audit its relevant properties and supporte
 3. Recover a benign precipitate (e.g. calcium carbonate in a virtual classroom model): precipitation, filtration and drying.
 
 Start with these shared primitives and a small set of validated safe reactions; expand to 20–30 linked operations only after they can be independently tested and composed.
+
+### Boiling onset
+Use mechanical pressure and local heated-liquid saturation, separate from net vapor exchange. Open-surface boiling uses the ambient boundary; closed headspace includes noncondensables. Heating a closed vessel may produce no nucleate boiling when its mechanical pressure exceeds saturation. Pure water boiling debits available superheat using the bounded NISTIR 5078 Table 1 latent heat interpolated at 40–110 °C; ordinary subcooled evaporation and other mixtures retain the existing reduced thermal approximation. No real-vessel release timing, gas enthalpy, calibrated nucleation, rupture or high-pressure extrapolation is asserted. Sources: [IAPWS IF97](https://iapws.org/technical-guidance/release/IF97-Rev), [NIST water](https://webbook.nist.gov/cgi/cbook.cgi?ID=C7732185&Mask=3&Units=SI), [nucleation/wettability research](https://www.sciencedirect.com/science/article/pii/S0001868615000718).

@@ -445,7 +445,13 @@ func render_badges(section:Dictionary,h:Dictionary,count:int,needed:Dictionary):
 		var e=entries[unique];var caption=SUMMARY.display_name(sample,i,false)
 		var share=percentage(float(amounts[i]),float(section["total"]))
 		set_text(e["qty"],share)
+		var generated:bool=sample.get("generated_species",[]).has(substance) and not rate
+		var plate_style=e["row"].get_theme_stylebox("panel") as StyleBoxFlat
+		if plate_style!=null:
+			plate_style.set_border_width(SIDE_LEFT,2 if generated else 0)
+			plate_style.border_color=Color("78d7b0")
 		var hint=caption+" ("+str(CATALOG.info(substance).get("formula",formula_for(substance)))+") | "+share+" of this phase"+(" and direction (molar flux)" if rate else " inventory")+" | "+SUMMARY.amount(float(amounts[i]),basis)
+		if generated:hint+=" | Reaction-formed species"
 		e["formula"].tooltip_text=hint;e["qty"].tooltip_text=hint;e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24))
 		var phases=sample.get("phases",[]);var phase=int(phases[i]) if i<phases.size() else -1
 		var history_key=HISTORY.key(str(section["direction"]) if rate else "I",phase,substance)

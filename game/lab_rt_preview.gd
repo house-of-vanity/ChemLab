@@ -9,6 +9,7 @@ var enabled=false
 var changed:Dictionary={}
 var sprite_changes:Dictionary={}
 var status:Label
+var rt_switch:CheckButton
 var sample_tick=0.
 var started=0
 var failure_logged=false
@@ -17,32 +18,40 @@ var scale_tick=0.
 var last_scale=1.
 var last_window=Vector2i.ZERO
 var baseline_exposure=1.
+var exposure_choice=.64
+var hdr_status:Label
+var hdr_toggle:CheckButton
 var light_settings:Array=[]
 var last_report=0
+var quality_index=1
+var resolution_choice=1.0
+var raster_msaa=Viewport.MSAA_2X
+var settings_panel:PanelContainer
+var quality_control:OptionButton
+var quality_description:Label
+var settings_enabled:CheckButton
+
 
 func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status)
+	rt_switch=CheckButton.new();rt_switch.text="Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(true);rt_switch.toggled.connect(func(_value:bool):toggle())
+	build_graphics_settings(overlay)
 	if not RT.hardware_supported():
-		status.text="RT unavailable: raster fallback";print("LAB_RT_UNAVAILABLE");return
+		rt_switch.set_pressed_no_signal(false);rt_switch.disabled=true;status.text="RT unavailable: raster fallback";print("LAB_RT_UNAVAILABLE");return
 	# Full hardware pass (not just raster shadows) with bounded desktop cost.
-	effect=RT.new();effect.hybrid_mode=false;effect.samples_per_frame=1;effect.max_reflection_bounces=8;effect.max_accumulated_samples=24
-	effect.denoiser_enabled=true;effect.denoiser_strength=.64;effect.temporal_accumulation=true
+	effect=RT.new();effect.hybrid_mode=false;effect.hybrid_interleave=false;effect.samples_per_frame=4;effect.max_reflection_bounces=10;effect.max_accumulated_samples=24;effect.live_stable_sampling=true
+	effect.denoiser_enabled=true;effect.denoiser_strength=.68;effect.temporal_accumulation=true
 	# Deterministic dielectric rays and one-trace specular instead of noisy
 	# diffuse path tracing. Real glass reflection and refraction are retained.
-	effect.global_illumination=false;effect.gi_intensity=0.;effect.glossy_reflections=false;effect.frosted_glass=false;effect.soft_shadow_radius=.025;effect.ambient_strength=.48
-	effect.sync_world_environment=false;effect.sky_color=Color(.44,.48,.52);effect.sky_horizon_color=Color(.53,.56,.58);effect.sky_ground_color=Color(.27,.29,.30)
+	effect.global_illumination=false;effect.gi_intensity=0.;effect.glossy_reflections=false;effect.frosted_glass=false;effect.soft_shadow_radius=.075;effect.ambient_strength=.31
+	effect.sync_world_environment=false;effect.sky_color=Color(.37,.35,.32);effect.sky_horizon_color=Color(.43,.40,.36);effect.sky_ground_color=Color(.24,.23,.21)
 	var compositor=Compositor.new();compositor.compositor_effects=[effect];env.compositor=compositor
-	get_viewport().msaa_3d=Viewport.MSAA_DISABLED;get_viewport().scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR;get_viewport().fsr_sharpness=.35
-	baseline_exposure=environment.environment.tonemap_exposure;environment.environment.tonemap_exposure=.88
-	for light in lab.render_room.find_children("*","Light3D",true,false):
-		light_settings.append([weakref(light),light.light_energy]);light.light_energy=.78 if light is DirectionalLight3D else (.32 if "fill" in light.name.to_lower() else .23)
+	get_viewport().msaa_3d=Viewport.MSAA_DISABLED;get_viewport().scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR;get_viewport().fsr_sharpness=.15
+	baseline_exposure=environment.environment.tonemap_exposure;print("LAB_HDR_INITIAL requested=",get_window().hdr_output_requested," active=",DisplayServer.window_is_hdr_output_enabled());get_window().hdr_output_requested=false;environment.environment.tonemap_exposure=exposure_choice;update_hdr_status()
+	apply_quality(quality_index)
 	update_resolution(true)
-	# Visible studio emitters are actually hit by reflection rays. They no
-	# longer spawn two additional costly point lights on every glass hit.
-	add_softbox(Vector3(-3.3,6.65,1.4),Vector3(3.0,.07,1.04),Color(.97,.98,1.),2.0)
-	add_softbox(Vector3(3.2,6.45,-2.5),Vector3(2.4,.07,.85),Color(1.,.96,.89),1.7)
 	# Set to normal optical presentation; existing live controls remain available.
 	lab.vessel_view_pins.clear();lab.link_view_pins.clear();lab.set_layer(0)
 	enabled=true;started=Time.get_ticks_msec();sync_meshes();status.text="RTX · Ray tracing starting (F9)";print("LAB_RT_HARDWARE true")
@@ -51,24 +60,30 @@ func add_softbox(p:Vector3,size:Vector3,tint:Color,energy:float):
 	var m=StandardMaterial3D.new();m.albedo_color=tint;m.emission_enabled=true;m.emission=tint;m.emission_energy_multiplier=energy;m.roughness=.55
 	var mesh=BoxMesh.new();mesh.size=size;var box=MeshInstance3D.new();box.mesh=mesh;box.material_override=m;box.position=p;box.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;lab.add_child(box)
 
-func is_dielectric(node:MeshInstance3D)->bool:
+func is_dielectric(node:GeometryInstance3D)->bool:
+	if node.material_override is BaseMaterial3D and (node.material_override.has_meta("rt_crystal_ior") or node.material_override.has_meta("rt_gas_diagnostic")):return true
 	if not node.material_override is ShaderMaterial:return false
 	var sm=node.material_override as ShaderMaterial
 	if sm.shader==null:return false
 	var path=sm.shader.resource_path
-	return path.contains("lab_glass") or path.ends_with("sandbox_liquid.gdshader")
+	return path.contains("lab_glass") or path.ends_with("sandbox_liquid.gdshader") or path.ends_with("surface_temperature.gdshader") or (path.ends_with("lab_tube_contents.gdshader") and not bool(sm.get_shader_parameter("is_vapor")))
 
 func sync_meshes():
 	if not enabled:return
-	for item in lab.find_children("*","MeshInstance3D",true,false):
-		var node=item as MeshInstance3D
+	for n in lab.nodes.values():n["phase_fx"].set_rt_enabled(true)
+	var renderables:Array=lab.find_children("*","MeshInstance3D",true,false)
+	renderables.append_array(lab.find_children("*","MultiMeshInstance3D",true,false))
+	for item in renderables:
+		var node=item as GeometryInstance3D
 		if not is_dielectric(node):continue
 		if not changed.has(node.get_instance_id()):changed[node.get_instance_id()]=[weakref(node),node.layers]
 		# The compositor scans geometry independent of camera cull layers. Avoid
 		# drawing the old screen-space glass again after the ray-traced frame.
 		node.layers=0
 	for id in changed.keys():
-		if changed[id][0].get_ref()==null:changed.erase(id)
+		var tracked=changed[id][0].get_ref()
+		if tracked==null:changed.erase(id)
+		elif not is_dielectric(tracked):tracked.layers=changed[id][1];changed.erase(id)
 	# Notebook and hotplate screen are intentionally raster overlays. Their
 	# former alpha test put them in the opaque frame overwritten by RT;
 	# moving them to the normal transparent pass restores their live textures.
@@ -83,22 +98,22 @@ func sync_meshes():
 # Bound ray count by actual window resolution; adjust slowly with GPU time.
 func update_resolution(force=false):
 	var size=get_window().size;var area=maxf(1.,float(size.x)*float(size.y))
-	var cap=clampf(sqrt(2073600./area),.35,1.)
-	var wanted=minf(cap,.90)
-	if not force and size==last_window:
-		wanted=last_scale
-		if gpu_average>19. or (gpu_average>12. and Engine.get_frames_per_second()<45):wanted=maxf(.35,last_scale*.90)
-		elif gpu_average>0. and gpu_average<12.5 and Engine.get_frames_per_second()>55:wanted=minf(cap,last_scale+.075)
+	# Stable native resolution: avoid resizes and history clears while orbiting.
+	# Only cap very large windows; no moving/still quality switch.
+	var cap=clampf(sqrt(3686400./area),.60,1.)
+	var wanted=minf(cap,resolution_choice)
 	wanted=clampf(snappedf(wanted,.025),.35,1.)
 	if force or size!=last_window or absf(wanted-last_scale)>.018:
 		last_scale=wanted;last_window=size;get_viewport().scaling_3d_scale=wanted;print("LAB_RT_SCALE ",wanted," window=",size)
 
 func toggle():
 	if effect==null:return
-	enabled=not enabled;effect.enabled=enabled
+	enabled=not enabled;effect.enabled=enabled;rt_switch.set_pressed_no_signal(enabled)
+	if is_instance_valid(settings_enabled):settings_enabled.set_pressed_no_signal(enabled)
 	if enabled:
-		sync_meshes();environment.environment.tonemap_exposure=.88;update_resolution(true)
+		get_viewport().msaa_3d=Viewport.MSAA_DISABLED;sync_meshes();environment.environment.tonemap_exposure=exposure_choice;update_resolution(true)
 	else:
+		for n in lab.nodes.values():n["phase_fx"].set_rt_enabled(false)
 		for data in changed.values():
 			var node=data[0].get_ref()
 			if is_instance_valid(node):node.layers=data[1]
@@ -106,10 +121,12 @@ func toggle():
 		for data in sprite_changes.values():
 			var sprite=data[0].get_ref()
 			if is_instance_valid(sprite):sprite.alpha_cut=data[1];sprite.render_priority=data[2]
-		sprite_changes.clear();get_viewport().scaling_3d_scale=1.;environment.environment.tonemap_exposure=baseline_exposure
+		sprite_changes.clear();get_viewport().msaa_3d=raster_msaa;get_viewport().scaling_3d_scale=resolution_choice;environment.environment.tonemap_exposure=exposure_choice
 	status.text="RTX · Ray tracing (F9)" if enabled else "Raster · comparison (F9)"
 
 func _input(event):
+	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE and is_instance_valid(settings_panel) and settings_panel.visible:
+		settings_panel.hide();get_viewport().set_input_as_handled();return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F9:
 		toggle();get_viewport().set_input_as_handled()
 
@@ -118,6 +135,7 @@ func _process(delta:float):
 	sample_tick+=delta
 	if sample_tick<.5:return
 	sample_tick=0.
+	update_hdr_status()
 	if not enabled:return
 	if Time.get_ticks_msec()-started>2000 and effect._init_attempted and not effect.rt_supported:
 		if not failure_logged:print("LAB_RT_FAILED; reverting to raster");failure_logged=true
@@ -131,3 +149,70 @@ func _process(delta:float):
 	status.text="RTX · %.0f%% · %.1f ms GPU · F9"%[last_scale*100.,gpu_average] if gpu>0. else "RTX · Ray tracing starting (F9)"
 	if not stats.is_empty() and Time.get_ticks_msec()-last_report>3000:
 		last_report=Time.get_ticks_msec();print("LAB_RT_STATS ",stats," fps=",Engine.get_frames_per_second()," scale=",last_scale)
+
+func build_graphics_settings(overlay:CanvasLayer):
+	var gear=Button.new();gear.text="Settings";gear.tooltip_text="Graphics settings";gear.position=Vector2(385.,12.);gear.custom_minimum_size=Vector2(44.,36.);gear.add_theme_font_size_override("font_size",22);overlay.add_child(gear)
+	settings_panel=PanelContainer.new();settings_panel.custom_minimum_size=Vector2(440.,450.);settings_panel.mouse_filter=Control.MOUSE_FILTER_STOP;settings_panel.z_index=10;overlay.add_child(settings_panel)
+	var style=StyleBoxFlat.new();style.bg_color=Color("19252c");style.border_color=Color("52737d");style.set_border_width_all(1);style.set_corner_radius_all(12);style.content_margin_left=22.;style.content_margin_right=22.;style.content_margin_top=20.;style.content_margin_bottom=20.;settings_panel.add_theme_stylebox_override("panel",style)
+	var col=VBoxContainer.new();col.add_theme_constant_override("separation",13);settings_panel.add_child(col)
+	var header=HBoxContainer.new();col.add_child(header)
+	var title=Label.new();title.text="Graphics settings";title.add_theme_font_size_override("font_size",23);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
+	var close=Button.new();close.text="X";header.add_child(close);close.pressed.connect(func():settings_panel.hide())
+	settings_enabled=CheckButton.new();settings_enabled.text="Hardware ray tracing";settings_enabled.set_pressed_no_signal(true);col.add_child(settings_enabled);settings_enabled.toggled.connect(func(v):
+		if effect!=null and enabled!=v:toggle()
+	)
+	quality_control=OptionButton.new();for label in ["Fast — 2 rays", "Balanced — 4 rays", "High — 6 rays", "Ultra — 8 rays"]:quality_control.add_item(label)
+	quality_control.select(quality_index);graphics_row(col,"RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
+	quality_description=Label.new();quality_description.text="Balanced: clear glass, soft shadows, stable motion.";quality_description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;quality_description.custom_minimum_size.x=390.;col.add_child(quality_description)
+	var resolution=OptionButton.new();for label in ["100% — Native", "85% — Performance", "70% — Fast"]:resolution.add_item(label)
+	graphics_row(col,"Render resolution",resolution);resolution.item_selected.connect(func(i):
+		resolution_choice=[1.,.85,.70][i]
+		if enabled:update_resolution(true)
+		else:get_viewport().scaling_3d_scale=resolution_choice
+	)
+	var aa=OptionButton.new();for label in ["Off", "2× MSAA", "4× MSAA"]:aa.add_item(label)
+	aa.select(1);graphics_row(col,"Raster antialiasing",aa);aa.item_selected.connect(func(i):
+		raster_msaa=[Viewport.MSAA_DISABLED,Viewport.MSAA_2X,Viewport.MSAA_4X][i]
+		if not enabled:get_viewport().msaa_3d=raster_msaa
+	)
+	hdr_toggle=CheckButton.new();hdr_toggle.text="HDR display output";hdr_toggle.set_pressed_no_signal(false);col.add_child(hdr_toggle)
+	hdr_toggle.disabled=not DisplayServer.has_feature(DisplayServer.FEATURE_HDR_OUTPUT)
+	hdr_toggle.toggled.connect(func(on):
+		get_window().hdr_output_requested=on
+		update_hdr_status()
+	)
+	hdr_status=Label.new();hdr_status.add_theme_font_size_override("font_size",12);hdr_status.add_theme_color_override("font_color",Color("9fb8c0"));col.add_child(hdr_status)
+	update_hdr_status()
+	var exposure_row=HBoxContainer.new();col.add_child(exposure_row)
+	var exposure_label=Label.new();exposure_label.text="Exposure";exposure_row.add_child(exposure_label)
+	var slider=HSlider.new();slider.min_value=.30;slider.max_value=1.25;slider.step=.025;slider.value=exposure_choice;slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;exposure_row.add_child(slider)
+	var value=Label.new();value.text="%.2f"%exposure_choice;exposure_row.add_child(value)
+	slider.value_changed.connect(func(v):
+		exposure_choice=v;value.text="%.2f"%v
+		if environment!=null:environment.environment.tonemap_exposure=v
+	)
+	var hint=Label.new();hint.text="Changes apply immediately. F9 toggles RTX.";hint.add_theme_color_override("font_color",Color("9fb8c0"));col.add_child(hint)
+	settings_panel.hide();gear.pressed.connect(func():
+		settings_panel.visible=not settings_panel.visible
+		if settings_panel.visible:settings_panel.position=(get_viewport().get_visible_rect().size-settings_panel.size)*.5
+	)
+
+func update_hdr_status():
+	if hdr_status==null:return
+	var active=DisplayServer.window_is_hdr_output_enabled()
+	hdr_status.text="HDR active" if active else ("SDR (HDR unavailable on this display/driver)" if hdr_toggle.disabled or get_window().hdr_output_requested else "SDR active")
+
+func graphics_row(col:VBoxContainer,label:String,control:Control):
+	var row=HBoxContainer.new();col.add_child(row);var l=Label.new();l.text=label;l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(l);row.add_child(control)
+
+func apply_quality(index:int):
+	quality_index=clampi(index,0,3)
+	if effect==null:return
+	effect.samples_per_frame=[2,4,6,8][quality_index]
+	effect.max_reflection_bounces=[8,10,12,12][quality_index]
+	effect.live_shadow_samples=2 if quality_index==3 else 1
+	effect.glossy_reflections=quality_index>=2
+	effect.soft_shadow_radius=[.055,.075,.08,.085][quality_index]
+	effect.denoiser_strength=[.64,.62,.65,.68][quality_index]
+	if is_instance_valid(quality_description):quality_description.text=["Fast: crisp optics, lowest ray cost.","Balanced: clear glass, soft shadows, stable motion.","High: rough reflections and softer shadows.","Ultra: sixteen key-light shadow samples; expensive close-up."][quality_index]
+	print("LAB_RT_QUALITY ",quality_index," spp=",effect.samples_per_frame," shadow_samples=",effect.live_shadow_samples)

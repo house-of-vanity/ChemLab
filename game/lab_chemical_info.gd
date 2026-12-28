@@ -28,14 +28,55 @@ static func card(name:String,phases:Array,volume:float,compact=false)->VBoxConta
 		var groups=d.get("groups",[]);text(col,"Groups: "+(", ".join(groups) if groups is Array and not groups.is_empty() else "Unknown"),12)
 		text(col,"Model liquid molar volume: "+("%.5f mL/mmol"%volume if volume>0. else "Not registered"),12)
 		text(col,"Structural descriptors are estimates from the bundled RDKit registry. Dosing phases are model inputs, not a real-world phase diagram.",11,Color("aac8d5"))
+	append_classification(col,d.get("classification",{}),compact)
 	append_registry(col,name,record,compact)
 	return col
+
+static func append_classification(col:Control,c:Dictionary,compact:bool):
+	if c.is_empty():return
+	text(col,"Structure: "+str(c.get("status","unknown")).replace("-"," "),12,Color("a9e1ed"))
+	if c.get("status")=="material-family":
+		text(col,str(c.get("family","material"))+" | molecular counts unknown",12);return
+	var roles:Dictionary={}
+	for site in c.get("sites",[]):
+		for role in site.get("roles",[]):
+			if not roles.has(role):roles[role]=0
+			roles[role]+=1
+	if compact:
+		var list:Array[String]=[]
+		for role in ["electron-pair-donor","electrophile-candidate","alpha-h-site"]:
+			if roles.has(role):list.append("%s × %d"%[role.replace("-"," "),roles[role]])
+		if not list.is_empty():text(col,", ".join(list),11)
+		return
+	var use_roles:Array= c.get("material_roles",[])
+	if not use_roles.is_empty():text(col,"Material roles: "+", ".join(use_roles),12)
+	for site in c.get("sites",[]):
+		var site_roles:Array=site.get("roles",[])
+		var pairs=site.get("lone_pairs")
+		if pairs==null and site_roles==["pi-donor-candidate"]:continue
+		if pairs==null and site_roles.is_empty():continue
+		var line="%s #%d"%[site["element"],int(site["atom_index"])+1]
+		if pairs!=null:line+=": "+str(int(pairs))+" lone pair(s)"
+		if not site_roles.is_empty():line+=" | "+", ".join(site_roles).replace("-"," ")
+		line+=" ("+str(site["availability"]).replace("-"," ")+")"
+		text(col,line,11)
+	text(col,"Structural roles only; no automatic reaction or pKa inference.",11,Color("aac8d5"))
+	text(col,str(c.get("source","")),10,Color("aac8d5"))
 
 static func append_registry(col:Control,name:String,record:Dictionary,compact:bool):
 	if record.is_empty():
 		text(col,"Evidence registry: not registered. Interaction coverage unknown.",11,Color("aac8d5"));return
 	var props:Dictionary=record.get("properties",{})
 	var links=CAT.registry_interactions(name)
+	var mayr=record.get("mayr",[])
+	if mayr is Array and not mayr.is_empty():
+		for m in mayr:
+			var desc="Mayr: "+str(m["scale"])+" | "+str(m["solvent"])
+			if m.get("n")!=null:desc+=" | N %.2f, sN %.2f"%[float(m["n"]),float(m["s_n"])]
+			if m.get("e")!=null:desc+=" | E %.2f"%float(m["e"])
+			text(col,desc,12,Color("a9e1ed"))
+			if not compact:text(col,str(m["source"]),10,Color("aac8d5"))
+	elif not compact:text(col,"Mayr data: not audited / unavailable; not used in kinetics.",11,Color("aac8d5"))
 	text(col,"Evidence registry: "+str(props.size())+" sourced properties, "+str(links.size())+" coverage entries.",12,Color("a9e1ed"))
 	if not compact:
 		var identity_source=str(record.get("source",""))

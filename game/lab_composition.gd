@@ -103,7 +103,7 @@ static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,pha
 	var indexes:Array[int]=[]
 	var key:Array=[phase_layer]
 	for i in names.size():
-		if phases[i]!=1 or names[i]=="Sodium chloride" or amounts[i]<=0.:continue
+		if phases[i]!=1 or names[i] in ["Sodium chloride","Sucrose","Potassium sulfate"] or amounts[i]<=0.:continue
 		indexes.append(i)
 		key.append(names[i]);key.append(amounts[i])
 		total_ml+=amounts[i]*float(SOLID_ML.get(names[i],.02))
@@ -143,6 +143,24 @@ static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,pha
 			out+=1
 	mm.visible_instance_count=out
 	mm.set_meta("composition_transforms",transforms)
+static var crystal_meshes:Dictionary={}
+static func faceted_crystal(kind:String)->ArrayMesh:
+	if crystal_meshes.has(kind):return crystal_meshes[kind]
+	# Four chamfered square/octagonal rings. Different materials use the
+	# dimensions returned by the solver, never fictitious solid quantities.
+	var st=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES);st.set_smooth_group(-1)
+	var rings=[[-.5,.75],[-.39,1.],[.39,1.],[.5,.75]]
+	var xy=[Vector2(-.34,-.5),Vector2(.34,-.5),Vector2(.5,-.34),Vector2(.5,.34),Vector2(.34,.5),Vector2(-.34,.5),Vector2(-.5,.34),Vector2(-.5,-.34)]
+	var vs=[]
+	for ring in rings:
+		for v in xy:vs.append(Vector3(v.x*ring[1]+(ring[0]*.12 if kind=="Sucrose" else 0.),ring[0],v.y*ring[1]))
+	for layer in 3:
+		for j in 8:
+			var a=layer*8+j;var b=layer*8+(j+1)%8
+			face(st,vs[a],vs[b],vs[a+8]);face(st,vs[b],vs[b+8],vs[a+8])
+	for j in 8:
+		face(st,Vector3(0,-.5,0),vs[j],vs[(j+1)%8]);face(st,Vector3(0,.5,0),vs[24+j],vs[24+(j+1)%8])
+	st.generate_normals();var mesh=st.commit();crystal_meshes[kind]=mesh;return mesh
 static func fill_crystals(mm:MultiMesh,grains:PackedFloat32Array,profile:PackedVector2Array):
 	# NaCl retains every solver crystal's ID and dimension. Only its visual
 	# placement is clipped to the actual inner profile, not to the nominal cup.

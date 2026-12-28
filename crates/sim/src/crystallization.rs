@@ -45,6 +45,28 @@ pub const NACL_CRYSTAL: CrystalMaterial = CrystalMaterial {
     volume_factor: 0.91*0.91*0.91+6.*0.91*0.91*0.045+6.*0.91*0.045*0.045+4./3.*0.045*0.045*0.045,
     initial_sites: 28, seed_kg: 0.000_025, supersaturation_threshold: 1.035,
 };
+/// Reference morphology approximations: sucrose monoclinic prism (density
+/// 1590 kg/m³); potassium sulfate orthorhombic habit, density 2660 kg/m³.
+/// Nucleation timing is illustrative for both, not calibrated kinetics.
+pub const SUCROSE_CRYSTAL: CrystalMaterial = CrystalMaterial{
+ density_kg_m3:1590.,habit:CrystalHabit::Prismatic,aspect:[0.78,1.65,0.82],
+ volume_factor:0.80,initial_sites:12,seed_kg:0.000035,supersaturation_threshold:1.04,
+};
+pub const K2SO4_CRYSTAL: CrystalMaterial = CrystalMaterial{
+ density_kg_m3:2660.,habit:CrystalHabit::Platy,aspect:[1.55,0.65,1.08],
+ volume_factor:0.80,initial_sites:20,seed_kg:0.000018,supersaturation_threshold:1.025,
+};
+/// Potter & Clynne (USGS 1978), table 1 calculated mass percentages,
+/// converted to kg solute/kg solvent; interpolated strictly in measured range.
+/// https://pubs.usgs.gov/publication/70162702
+pub fn k2so4_solubility(t:f64)->Option<f64>{
+ let w=crate::mixture::tabulated_solubility(t,&[(25.84,10.76),(40.86,12.87),(53.02,14.44),(67.49,16.12),(80.74,17.49),(92.55,18.58)])?;
+ Some(w/(100.-w))
+}
+pub fn extra_crystal_material(name:&str)->Option<(CrystalMaterial,f64)>{
+ match name{"Sucrose"=>Some((SUCROSE_CRYSTAL,crate::mixture::SUCROSE_MOLAR_MASS_KG_MOL)),
+ "Potassium sulfate"=>Some((K2SO4_CRYSTAL,0.17426)),_=>None}
+}
 pub const CRYSTAL_SITES: usize = 160;
 #[derive(Clone, Debug)]
 pub struct CrystalPopulation {

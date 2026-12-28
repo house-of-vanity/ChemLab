@@ -49,6 +49,14 @@ static func info(name:String)->Dictionary:
 	var merged=base.duplicate()
 	for key in ["formula","molar_mass_g_mol"]:
 		if record.get(key)!=null and str(record[key])!="":merged[key]=record[key]
+	var classification:Dictionary=record.get("classification",{})
+	if not classification.is_empty():
+		merged["classification"]=classification
+		if classification.get("smiles")!=null:merged["smiles"]=classification["smiles"]
+		merged["charge"]=classification.get("formal_charge")
+		var groups:Array[String]=[]
+		for g in classification.get("groups",[]):groups.append("%s × %d"%[str(g["id"]).replace("-"," "),int(g["count"])])
+		merged["groups"]=groups
 	return merged
 static func texture(name:String)->Texture2D:
 	if _textures.has(name):return _textures[name]

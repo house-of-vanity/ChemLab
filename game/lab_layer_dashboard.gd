@@ -113,9 +113,29 @@ static func build(layer:int,kind:String,sample:Dictionary,row:Dictionary,extra:D
 		if row.has("column_bottom_flow"):
 			slots[8]=slot("Bottom",val(row,"column_bottom_flow","mmol/s",3),"Signed column bottom gas flow",true)
 			slots[9]=slot("Top",val(row,"column_top_flow","mmol/s",3),"Signed column top gas flow",true)
+	# Reaction quantities are optional for any sample. Use existing metric
+	# slots, never build a reaction-specific card. X is fractional conversion.
+	var reaction:Dictionary=sample.get("reaction_metrics",{})
+	if reaction.has("conversion"):
+		var conversion=slot("X",num(100.*float(reaction["conversion"]),"%",1),"Conversion of "+str(reaction.get("reactant","limiting reactant"))+" (model)")
+		var replacement=-1
+		for i in range(slots.size()-1,-1,-1):
+			if slots[i]["value"]=="--" and slots[i]["label"] not in [">","<"]:
+				replacement=i;break
+		if replacement>=0:slots[replacement]=conversion
+		elif slots.size()<12:slots.append(conversion)
+		else:slots[-1]=conversion
+	if sample.get("relative_composition",false):
+		# No physical readings are available in a symbolic composition sample.
+		# The same ordinary two-column metric grid simply omits unavailable data.
+		slots=slots.filter(func(item):return str(item["label"]) in ["X","Swirl","Turnover"])
+		data["summary"]=str(sample.get("summary","Model composition"))
+		data["basis"]=str(sample.get("basis","Model fraction"))
 	data["slots"]=slots
 	# Keep one-line summaries readable with semantic icons on each quantity.
-	if kind in ["vessel","condenser"]:
+	if sample.get("relative_composition",false):
+		data["summary_items"]=[{"icon":"composition","text":"Model composition","hint":"Relative symbolic composition, not physical quantities"}]
+	elif kind in ["vessel","condenser"]:
 		data["summary_items"]=[{"icon":"volume","text":val(row,"liquid_ml","mL",2)+" liquid","hint":"Occupied liquid volume"},{"icon":"pressure","text":val(row,"pressure","kPa",2),"hint":"Gas pressure"}]
 	else:
 		data["summary_items"]=[{"icon":"phase_solid" if kind=="jetfoil" else ("connect" if kind=="link" else "phase_gas"),"text":data["summary"],"hint":data["summary"]}]

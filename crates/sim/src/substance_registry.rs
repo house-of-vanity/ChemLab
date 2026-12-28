@@ -23,6 +23,88 @@ pub struct Property {
     pub notes: Option<String>,
 }
 
+/// Structural descriptors are not reaction rates, compatibility or acid strengths.
+/// Atom indices refer to the exact canonical SMILES preserved in the record.
+#[derive(Clone, Debug, DeJson)]
+pub struct Site {
+    pub atom_index: u32,
+    pub element: String,
+    pub formal_charge: i32,
+    pub lone_pairs: Option<u32>,
+    pub availability: String,
+    pub roles: Vec<String>,
+}
+#[derive(Clone, Debug, DeJson)]
+pub struct FunctionalGroup {
+    pub id: String,
+    pub count: u32,
+    pub anchors: Vec<Vec<u32>>,
+}
+#[derive(Clone, Debug, DeJson)]
+pub struct MolecularClassification {
+    pub status: String,
+    pub source: String,
+    pub smiles: Option<String>,
+    pub formal_charge: Option<i32>,
+    pub atom_count: u32,
+    pub family: String,
+    pub groups: Vec<FunctionalGroup>,
+    pub sites: Vec<Site>,
+    pub material_roles: Vec<String>,
+    pub note: String,
+    pub rules_source: String,
+}
+impl MolecularClassification {
+    pub fn group_count(&self, id: &str) -> u32 {
+        self.groups.iter().find(|g| g.id==id).map_or(0, |g| g.count)
+    }
+    pub fn sites_with_role<'a>(&'a self, role: &'a str) -> impl Iterator<Item=&'a Site> {
+        self.sites.iter().filter(move |s| s.roles.iter().any(|r| r==role))
+    }
+    fn valid(&self) -> bool {
+        if self.source.trim().is_empty() || self.rules_source.trim().is_empty() || self.note.trim().is_empty()
+            || !self.material_roles.iter().all(|r| valid_id(r)) { return false; }
+        if self.status=="material-family" {
+            return self.atom_count==0 && self.smiles.is_none() && self.formal_charge.is_none() && self.groups.is_empty() && self.sites.is_empty();
+        }
+        if !matches!(self.status.as_str(),"verified-structure"|"verified-name"|"representation-reviewed")
+            || self.atom_count==0 || self.atom_count>10000 || self.formal_charge.is_none()
+            || self.smiles.as_ref().is_none_or(|x| x.is_empty()) { return false; }
+        let mut group_ids=BTreeSet::new();
+        let mut atom_ids=BTreeSet::new();
+        self.groups.iter().all(|g| valid_id(&g.id) && group_ids.insert(&g.id)
+            && g.count as usize==g.anchors.len() && g.count>0 && g.anchors.iter().all(|a| !a.is_empty() && a.iter().all(|i| *i<self.atom_count)))
+        && self.sites.iter().all(|s| s.atom_index<self.atom_count && atom_ids.insert(s.atom_index)
+            && !s.element.is_empty() && s.lone_pairs.is_none_or(|n| n<=4)
+            && matches!(s.availability.as_str(),"not-applicable"|"no-available-pair"|"context-dependent"|"resonance-modulated"|"delocalized-suppressed"|"covalently-bound"|"elemental-electronic-state")
+            && s.roles.iter().all(|r|valid_id(r))
+            && (!s.roles.iter().any(|r|r=="electron-pair-donor") || s.lone_pairs.is_some_and(|n|n>0)))
+    }
+}
+
+/// Literature measurement only. A solvent-scale value is not a bimolecular rate.
+#[derive(Clone, Debug, DeJson)]
+pub struct MayrReference {
+    pub scale: String,
+    pub site: String,
+    pub solvent: String,
+    pub temperature_k: f64,
+    pub n: Option<f64>,
+    pub s_n: Option<f64>,
+    pub e: Option<f64>,
+    pub source: String,
+}
+impl MayrReference {
+    fn valid(&self) -> bool {
+        !self.site.is_empty() && !self.solvent.is_empty() && positive(self.temperature_k)
+          && !self.source.is_empty() && match self.scale.as_str() {
+            "solvent-first-order" | "solute-second-order" => self.n.is_some_and(f64::is_finite)
+              && self.s_n.is_some_and(positive) && self.e.is_none(),
+            "electrophile" => self.e.is_some_and(f64::is_finite) && self.n.is_none() && self.s_n.is_none(),
+            _ => false,
+          }
+    }
+}
 #[derive(Clone, Debug, DeJson)]
 pub struct Substance {
     pub id: String,
@@ -32,6 +114,8 @@ pub struct Substance {
     pub phase: String,
     pub source: String,
     pub model_volume: Option<bool>,
+    pub classification: Option<MolecularClassification>,
+    pub mayr: Option<Vec<MayrReference>>,
     pub properties: BTreeMap<String, Property>,
 }
 
@@ -43,6 +127,7 @@ pub struct Interaction {
     pub status: String,
     pub source: String,
     pub notes: Option<String>,
+    pub illustrative_rate: Option<f64>,
     pub phases: Option<BTreeMap<String, String>>,
     pub temperature_min_k: Option<f64>,
     pub temperature_max_k: Option<f64>,
@@ -108,6 +193,11 @@ fn units_ok(key: &str, unit: &str) -> bool {
         "melting_point_k" | "boiling_point_k" => unit == "K",
         "henry_mol_kg_bar" => matches!(unit, "mol/(kg bar)" | "mol/(kg*bar)" | "mol/kg/bar"),
         "diffusivity_m2_s" => matches!(unit, "m2/s" | "m^2/s"),
+        "dynamic_viscosity_pa_s" => unit == "Pa s",
+        "thermal_conductivity_w_m_k" => unit == "W/(m K)",
+        "surface_tension_n_m" => unit == "N/m",
+        "enthalpy_vaporization_j_mol" => unit == "J/mol",
+        "refractive_index" => unit == "1",
         _ => false,
     }
 }
@@ -195,6 +285,8 @@ impl SubstanceRegistry {
             if ids.insert(s.id.clone(), i).is_some() || names.insert(s.name.clone(), i).is_some() {
                 return Err(format!("duplicate substance id/name: {}", s.id));
             }
+            if s.classification.as_ref().is_some_and(|c|!c.valid()){return Err(format!("invalid structural classification: {}",s.id));}
+            if s.mayr.as_ref().is_some_and(|r| r.is_empty() || r.iter().any(|m| !m.valid())) { return Err(format!("invalid Mayr reference: {}",s.id)); }
             for (key, p) in &s.properties {
                 if !p.valid(key) { return Err(format!("invalid property {} for {}", key, s.id)); }
             }
@@ -211,6 +303,7 @@ impl SubstanceRegistry {
                 || !matches!(link.kind.as_str(), "miscibility" | "solubility" | "inert_gas" | "equilibrium" | "reaction" | "other")
                 || !matches!(link.status.as_str(), "validated" | "approximate" | "not_modeled" | "unknown")
                 || (link.status != "unknown" && link.source.trim().is_empty())
+                || link.illustrative_rate.is_some_and(|x|!positive(x)||x>10.||link.status!="not_modeled")
                 || !valid_bounds(link.temperature_min_k, link.temperature_max_k)
                 || !valid_bounds(link.pressure_min_pa, link.pressure_max_pa) {
                 return Err(format!("invalid or duplicate interaction: {}", link.id));
@@ -280,7 +373,7 @@ impl SubstanceRegistry {
 /// detailed parser error remains available to tests via from_json().
 pub fn registry() -> Result<&'static SubstanceRegistry, &'static str> {
     static REGISTRY: OnceLock<Result<SubstanceRegistry, String>> = OnceLock::new();
-    REGISTRY.get_or_init(|| SubstanceRegistry::from_json(REGISTRY_JSON)).as_ref().map_err(|_| "invalid bundled substance registry")
+    REGISTRY.get_or_init(|| {let r=SubstanceRegistry::from_json(REGISTRY_JSON)?;if r.substances.iter().any(|s|s.classification.is_none()){return Err("missing bundled structural classification".into());}Ok(r)}).as_ref().map_err(|_| "invalid bundled substance registry")
 }
 
 #[cfg(test)]
@@ -297,7 +390,25 @@ mod tests {
       {"id":"test-other","participants":["water","tracer"],"kind":"other","status":"unknown","source":""}
     ]}"#;
 
-    #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 74); assert!(registry().is_ok()); }
+    #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 78); assert!(registry().is_ok()); }
+    #[test] fn classified_groups_and_sites_have_separate_roles() {
+        let r=registry().unwrap();
+        assert!(r.substances().iter().all(|s|s.classification.is_some()));
+        let water=r.by_name("Water").unwrap().classification.as_ref().unwrap();
+        assert_eq!(water.sites_with_role("electron-pair-donor").next().unwrap().lone_pairs,Some(2));
+        let a=r.by_name("Acetone").unwrap().classification.as_ref().unwrap();
+        assert_eq!(a.group_count("ketone"),1);
+        assert_eq!(a.sites_with_role("alpha-h-site").count(),2);
+        assert_eq!(a.sites_with_role("electrophile-candidate").next().unwrap().element,"C");
+        assert_eq!(a.sites_with_role("proton-acceptor-candidate").next().unwrap().element,"O");
+        let edta=r.by_name("EDTA").unwrap().classification.as_ref().unwrap();
+        assert_eq!(edta.group_count("carboxylic-acid"),4);
+        assert_eq!(edta.group_count("tertiary-amine"),2);
+        let ammonium=r.by_name("Ammonium").unwrap().classification.as_ref().unwrap();
+        assert_eq!(ammonium.sites_with_role("electron-pair-donor").count(),0);
+        let p=r.by_name("Silicone oil").unwrap().classification.as_ref().unwrap();
+        assert_eq!(p.status,"material-family");assert!(p.smiles.is_none());
+    }
     #[test] fn typed_properties_and_phase_volume() {
         let r = SubstanceRegistry::from_json(SAMPLE).unwrap();
         assert_eq!(r.by_name("Reference solid").unwrap().id, "sample");

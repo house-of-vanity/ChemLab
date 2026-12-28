@@ -1,0 +1,1652 @@
+{
+  "phenol": {
+    "name": "Phenol",
+    "existing_formula": "C6H6O",
+    "project_smiles": "Oc1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 996,
+        "MolecularFormula": "C6H6O",
+        "SMILES": "C1=CC=C(C=C1)O",
+        "InChIKey": "ISWSIDIOOBJBQZ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 996,
+        "MolecularFormula": "C6H6O",
+        "SMILES": "C1=CC=C(C=C1)O",
+        "InChIKey": "ISWSIDIOOBJBQZ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "phenolate": {
+    "name": "Phenolate",
+    "existing_formula": "C6H5O-",
+    "project_smiles": "[O-]c1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 119047,
+        "MolecularFormula": "C6H5O-",
+        "SMILES": "C1=CC=C(C=C1)[O-]",
+        "InChIKey": "ISWSIDIOOBJBQZ-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 119047,
+        "MolecularFormula": "C6H5O-",
+        "SMILES": "C1=CC=C(C=C1)[O-]",
+        "InChIKey": "ISWSIDIOOBJBQZ-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ]
+  },
+  "edta": {
+    "name": "EDTA",
+    "existing_formula": "C10H16N2O8",
+    "project_smiles": "O=C(O)CN(CCN(CC(=O)O)CC(=O)O)CC(=O)O",
+    "structure_matches": [
+      {
+        "CID": 6049,
+        "MolecularFormula": "C10H16N2O8",
+        "SMILES": "C(CN(CC(=O)O)CC(=O)O)N(CC(=O)O)CC(=O)O",
+        "InChIKey": "KCXVZYZYPLLWCC-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 6049,
+        "MolecularFormula": "C10H16N2O8",
+        "SMILES": "C(CN(CC(=O)O)CC(=O)O)N(CC(=O)O)CC(=O)O",
+        "InChIKey": "KCXVZYZYPLLWCC-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "acetone": {
+    "name": "Acetone",
+    "existing_formula": "C3H6O",
+    "project_smiles": "CC(C)=O",
+    "structure_matches": [
+      {
+        "CID": 180,
+        "MolecularFormula": "C3H6O",
+        "SMILES": "CC(=O)C",
+        "InChIKey": "CSCPPACGZOOCGX-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 180,
+        "MolecularFormula": "C3H6O",
+        "SMILES": "CC(=O)C",
+        "InChIKey": "CSCPPACGZOOCGX-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "acetone-enol": {
+    "name": "Acetone enol",
+    "existing_formula": "C3H6O",
+    "project_smiles": "C=C(C)O",
+    "structure_matches": [
+      {
+        "CID": 141483,
+        "MolecularFormula": "C3H6O",
+        "SMILES": "CC(=C)O",
+        "InChIKey": "NARVIWMVBMUEOG-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 141483,
+        "MolecularFormula": "C3H6O",
+        "SMILES": "CC(=C)O",
+        "InChIKey": "NARVIWMVBMUEOG-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "acetone-enolate": {
+    "name": "Acetone enolate",
+    "existing_formula": "C3H5O-",
+    "project_smiles": "C=C(C)[O-]",
+    "structure_matches": [
+      {
+        "CID": 12564590,
+        "MolecularFormula": "C3H5O-",
+        "SMILES": "CC(=C)[O-]",
+        "InChIKey": "NARVIWMVBMUEOG-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": []
+  },
+  "ethyl-acetoacetate": {
+    "name": "Ethyl acetoacetate",
+    "existing_formula": "C6H10O3",
+    "project_smiles": "CCOC(=O)CC(C)=O",
+    "structure_matches": [
+      {
+        "CID": 8868,
+        "MolecularFormula": "C6H10O3",
+        "SMILES": "CCOC(=O)CC(=O)C",
+        "InChIKey": "XYIBRDXRRQCHLP-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 8868,
+        "MolecularFormula": "C6H10O3",
+        "SMILES": "CCOC(=O)CC(=O)C",
+        "InChIKey": "XYIBRDXRRQCHLP-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "ethyl-acetoacetate-enol": {
+    "name": "Ethyl acetoacetate enol",
+    "existing_formula": "C6H10O3",
+    "project_smiles": "CCOC(=O)C=C(C)O",
+    "structure_matches": [
+      {
+        "CID": 54692957,
+        "MolecularFormula": "C6H10O3",
+        "SMILES": "CCOC(=O)C=C(C)O",
+        "InChIKey": "ROBJRQHNPKJRFH-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": []
+  },
+  "ethyl-acetoacetate-enolate": {
+    "name": "Ethyl acetoacetate enolate",
+    "existing_formula": "C6H9O3-",
+    "project_smiles": "CCOC(=O)C=C(C)[O-]",
+    "structure_matches": [
+      {
+        "CID": 76183227,
+        "MolecularFormula": "C6H9O3-",
+        "SMILES": "CCOC(=O)C=C(C)[O-]",
+        "InChIKey": "ROBJRQHNPKJRFH-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": []
+  },
+  "benzaldehyde": {
+    "name": "Benzaldehyde",
+    "existing_formula": "C7H6O",
+    "project_smiles": "O=Cc1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 240,
+        "MolecularFormula": "C7H6O",
+        "SMILES": "C1=CC=C(C=C1)C=O",
+        "InChIKey": "HUMNYLRZRPPJDN-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 240,
+        "MolecularFormula": "C7H6O",
+        "SMILES": "C1=CC=C(C=C1)C=O",
+        "InChIKey": "HUMNYLRZRPPJDN-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "glycine": {
+    "name": "Glycine",
+    "existing_formula": "C2H5NO2",
+    "project_smiles": "NCC(=O)O",
+    "structure_matches": [
+      {
+        "CID": 750,
+        "MolecularFormula": "C2H5NO2",
+        "SMILES": "C(C(=O)O)N",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 750,
+        "MolecularFormula": "C2H5NO2",
+        "SMILES": "C(C(=O)O)N",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "glycine-cation": {
+    "name": "Glycine cation",
+    "existing_formula": "C2H6NO2+",
+    "project_smiles": "[NH3+]CC(=O)O",
+    "structure_matches": [
+      {
+        "CID": 445457,
+        "MolecularFormula": "C2H6NO2+",
+        "SMILES": "C(C(=O)O)[NH3+]",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-O",
+        "Charge": 1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 445457,
+        "MolecularFormula": "C2H6NO2+",
+        "SMILES": "C(C(=O)O)[NH3+]",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-O",
+        "Charge": 1
+      }
+    ]
+  },
+  "glycine-zwitterion": {
+    "name": "Glycine zwitterion",
+    "existing_formula": "C2H5NO2",
+    "project_smiles": "[NH3+]CC(=O)[O-]",
+    "structure_matches": [
+      {
+        "CID": 5257127,
+        "MolecularFormula": "C2H5NO2",
+        "SMILES": "C(C(=O)[O-])[NH3+]",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 5257127,
+        "MolecularFormula": "C2H5NO2",
+        "SMILES": "C(C(=O)[O-])[NH3+]",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "glycine-anion": {
+    "name": "Glycine anion",
+    "existing_formula": "C2H4NO2-",
+    "project_smiles": "NCC(=O)[O-]",
+    "structure_matches": [
+      {
+        "CID": 26066,
+        "MolecularFormula": "C2H4NO2-",
+        "SMILES": "C(C(=O)[O-])N",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 26066,
+        "MolecularFormula": "C2H4NO2-",
+        "SMILES": "C(C(=O)[O-])N",
+        "InChIKey": "DHMQDGOQFOQNFH-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ]
+  },
+  "water": {
+    "name": "Water",
+    "existing_formula": "H2O",
+    "project_smiles": "O",
+    "structure_matches": [
+      {
+        "CID": 962,
+        "MolecularFormula": "H2O",
+        "SMILES": "O",
+        "InChIKey": "XLYOFNOQVPJJNP-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 962,
+        "MolecularFormula": "H2O",
+        "SMILES": "O",
+        "InChIKey": "XLYOFNOQVPJJNP-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "acetic-acid": {
+    "name": "Acetic acid",
+    "existing_formula": "C2H4O2",
+    "project_smiles": "CC(=O)O",
+    "structure_matches": [
+      {
+        "CID": 176,
+        "MolecularFormula": "C2H4O2",
+        "SMILES": "CC(=O)O",
+        "InChIKey": "QTBSBXVTEAMEQO-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 176,
+        "MolecularFormula": "C2H4O2",
+        "SMILES": "CC(=O)O",
+        "InChIKey": "QTBSBXVTEAMEQO-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "ethanol": {
+    "name": "Ethanol",
+    "existing_formula": "C2H6O",
+    "project_smiles": "CCO",
+    "structure_matches": [
+      {
+        "CID": 702,
+        "MolecularFormula": "C2H6O",
+        "SMILES": "CCO",
+        "InChIKey": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 702,
+        "MolecularFormula": "C2H6O",
+        "SMILES": "CCO",
+        "InChIKey": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "ethyl-acetate": {
+    "name": "Ethyl acetate",
+    "existing_formula": "C4H8O2",
+    "project_smiles": "CCOC(C)=O",
+    "structure_matches": [
+      {
+        "CID": 8857,
+        "MolecularFormula": "C4H8O2",
+        "SMILES": "CCOC(=O)C",
+        "InChIKey": "XEKOWRVHYACXOJ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 8857,
+        "MolecularFormula": "C4H8O2",
+        "SMILES": "CCOC(=O)C",
+        "InChIKey": "XEKOWRVHYACXOJ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "ammonia": {
+    "name": "Ammonia",
+    "existing_formula": "H3N",
+    "project_smiles": "N",
+    "structure_matches": [
+      {
+        "CID": 222,
+        "MolecularFormula": "H3N",
+        "SMILES": "N",
+        "InChIKey": "QGZKDVFQNNGYKY-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 222,
+        "MolecularFormula": "H3N",
+        "SMILES": "N",
+        "InChIKey": "QGZKDVFQNNGYKY-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "ammonium": {
+    "name": "Ammonium",
+    "existing_formula": "H4N+",
+    "project_smiles": "[NH4+]",
+    "structure_matches": [
+      {
+        "CID": 223,
+        "MolecularFormula": "H4N+",
+        "SMILES": "[NH4+]",
+        "InChIKey": "QGZKDVFQNNGYKY-UHFFFAOYSA-O",
+        "Charge": 1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 223,
+        "MolecularFormula": "H4N+",
+        "SMILES": "[NH4+]",
+        "InChIKey": "QGZKDVFQNNGYKY-UHFFFAOYSA-O",
+        "Charge": 1
+      }
+    ]
+  },
+  "carbon-dioxide": {
+    "name": "Carbon dioxide",
+    "existing_formula": "CO2",
+    "project_smiles": "O=C=O",
+    "structure_matches": [
+      {
+        "CID": 280,
+        "MolecularFormula": "CO2",
+        "SMILES": "C(=O)=O",
+        "InChIKey": "CURLTUGMZLYLDI-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 280,
+        "MolecularFormula": "CO2",
+        "SMILES": "C(=O)=O",
+        "InChIKey": "CURLTUGMZLYLDI-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "hydrochloric-acid": {
+    "name": "Hydrochloric acid",
+    "existing_formula": "HCl",
+    "project_smiles": "Cl",
+    "structure_matches": [
+      {
+        "CID": 313,
+        "MolecularFormula": "ClH",
+        "SMILES": "Cl",
+        "InChIKey": "VEXZGXHMUGYJMC-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 313,
+        "MolecularFormula": "ClH",
+        "SMILES": "Cl",
+        "InChIKey": "VEXZGXHMUGYJMC-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "chloride": {
+    "name": "Chloride",
+    "existing_formula": "Cl-",
+    "project_smiles": "[Cl-]",
+    "structure_matches": [
+      {
+        "CID": 312,
+        "MolecularFormula": "Cl-",
+        "SMILES": "[Cl-]",
+        "InChIKey": "VEXZGXHMUGYJMC-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 312,
+        "MolecularFormula": "Cl-",
+        "SMILES": "[Cl-]",
+        "InChIKey": "VEXZGXHMUGYJMC-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ]
+  },
+  "sodium-hydroxide": {
+    "name": "Sodium hydroxide",
+    "existing_formula": "HNaO",
+    "project_smiles": "[Na+].[OH-]",
+    "structure_matches": [
+      {
+        "CID": 14798,
+        "MolecularFormula": "HNaO",
+        "SMILES": "[OH-].[Na+]",
+        "InChIKey": "HEMHJVSKTPXQMS-UHFFFAOYSA-M",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 14798,
+        "MolecularFormula": "HNaO",
+        "SMILES": "[OH-].[Na+]",
+        "InChIKey": "HEMHJVSKTPXQMS-UHFFFAOYSA-M",
+        "Charge": 0
+      }
+    ]
+  },
+  "sulfate": {
+    "name": "Sulfate",
+    "existing_formula": "O4S-2",
+    "project_smiles": "O=S(=O)([O-])[O-]",
+    "structure_matches": [
+      {
+        "CID": 1117,
+        "MolecularFormula": "O4S-2",
+        "SMILES": "[O-]S(=O)(=O)[O-]",
+        "InChIKey": "QAOWNCQODCNURD-UHFFFAOYSA-L",
+        "Charge": -2
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 1117,
+        "MolecularFormula": "O4S-2",
+        "SMILES": "[O-]S(=O)(=O)[O-]",
+        "InChIKey": "QAOWNCQODCNURD-UHFFFAOYSA-L",
+        "Charge": -2
+      }
+    ]
+  },
+  "sodium-chloride": {
+    "name": "Sodium chloride",
+    "existing_formula": "ClNa",
+    "project_smiles": "[Cl-].[Na+]",
+    "structure_matches": [
+      {
+        "CID": 5234,
+        "MolecularFormula": "ClNa",
+        "SMILES": "[Na+].[Cl-]",
+        "InChIKey": "FAPWRFPIFSIZLT-UHFFFAOYSA-M",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 5234,
+        "MolecularFormula": "ClNa",
+        "SMILES": "[Na+].[Cl-]",
+        "InChIKey": "FAPWRFPIFSIZLT-UHFFFAOYSA-M",
+        "Charge": 0
+      }
+    ]
+  },
+  "sodium": {
+    "name": "Sodium",
+    "existing_formula": "Na+",
+    "project_smiles": "[Na+]",
+    "structure_matches": [
+      {
+        "CID": 923,
+        "MolecularFormula": "Na+",
+        "SMILES": "[Na+]",
+        "InChIKey": "FKNQFGJONOIPTF-UHFFFAOYSA-N",
+        "Charge": 1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 923,
+        "MolecularFormula": "Na+",
+        "SMILES": "[Na+]",
+        "InChIKey": "FKNQFGJONOIPTF-UHFFFAOYSA-N",
+        "Charge": 1
+      }
+    ]
+  },
+  "hydroxide": {
+    "name": "Hydroxide",
+    "existing_formula": "HO-",
+    "project_smiles": "[OH-]",
+    "structure_matches": [
+      {
+        "CID": 961,
+        "MolecularFormula": "HO-",
+        "SMILES": "[OH-]",
+        "InChIKey": "XLYOFNOQVPJJNP-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 961,
+        "MolecularFormula": "HO-",
+        "SMILES": "[OH-]",
+        "InChIKey": "XLYOFNOQVPJJNP-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ]
+  },
+  "oxygen": {
+    "name": "Oxygen",
+    "existing_formula": "O2",
+    "project_smiles": "O=O",
+    "structure_matches": [
+      {
+        "CID": 977,
+        "MolecularFormula": "O2",
+        "SMILES": "O=O",
+        "InChIKey": "MYMOFIZGZYHOMD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 977,
+        "MolecularFormula": "O2",
+        "SMILES": "O=O",
+        "InChIKey": "MYMOFIZGZYHOMD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "nitrogen": {
+    "name": "Nitrogen",
+    "existing_formula": "N2",
+    "project_smiles": "N#N",
+    "structure_matches": [
+      {
+        "CID": 947,
+        "MolecularFormula": "N2",
+        "SMILES": "N#N",
+        "InChIKey": "IJGRMHOSHXDMSA-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 947,
+        "MolecularFormula": "N2",
+        "SMILES": "N#N",
+        "InChIKey": "IJGRMHOSHXDMSA-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "iron": {
+    "name": "Iron",
+    "existing_formula": "Fe",
+    "project_smiles": "[Fe]",
+    "structure_matches": [
+      {
+        "CID": 23925,
+        "MolecularFormula": "Fe",
+        "SMILES": "[Fe]",
+        "InChIKey": "XEEYBQQBJWHFJM-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 23925,
+        "MolecularFormula": "Fe",
+        "SMILES": "[Fe]",
+        "InChIKey": "XEEYBQQBJWHFJM-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "magnesium": {
+    "name": "Magnesium",
+    "existing_formula": "Mg",
+    "project_smiles": "[Mg]",
+    "structure_matches": [
+      {
+        "CID": 5462224,
+        "MolecularFormula": "Mg",
+        "SMILES": "[Mg]",
+        "InChIKey": "FYYHWMGAXLPEAU-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 5462224,
+        "MolecularFormula": "Mg",
+        "SMILES": "[Mg]",
+        "InChIKey": "FYYHWMGAXLPEAU-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "iodine": {
+    "name": "Iodine",
+    "existing_formula": "I2",
+    "project_smiles": "II",
+    "structure_matches": [
+      {
+        "CID": 807,
+        "MolecularFormula": "I2",
+        "SMILES": "II",
+        "InChIKey": "PNDPGZBMCMUPRI-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 807,
+        "MolecularFormula": "I2",
+        "SMILES": "II",
+        "InChIKey": "PNDPGZBMCMUPRI-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "glycerol": {
+    "name": "Glycerol",
+    "existing_formula": "C3H8O3",
+    "project_smiles": "OCC(O)CO",
+    "structure_matches": [
+      {
+        "CID": 753,
+        "MolecularFormula": "C3H8O3",
+        "SMILES": "C(C(CO)O)O",
+        "InChIKey": "PEDCQBHIVMGVHV-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 753,
+        "MolecularFormula": "C3H8O3",
+        "SMILES": "C(C(CO)O)O",
+        "InChIKey": "PEDCQBHIVMGVHV-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "benzene": {
+    "name": "Benzene",
+    "existing_formula": "C6H6",
+    "project_smiles": "c1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 241,
+        "MolecularFormula": "C6H6",
+        "SMILES": "C1=CC=CC=C1",
+        "InChIKey": "UHOVQNZJYSORNB-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 241,
+        "MolecularFormula": "C6H6",
+        "SMILES": "C1=CC=CC=C1",
+        "InChIKey": "UHOVQNZJYSORNB-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "toluene": {
+    "name": "Toluene",
+    "existing_formula": "C7H8",
+    "project_smiles": "Cc1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 1140,
+        "MolecularFormula": "C7H8",
+        "SMILES": "CC1=CC=CC=C1",
+        "InChIKey": "YXFVVABEGXRONW-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 1140,
+        "MolecularFormula": "C7H8",
+        "SMILES": "CC1=CC=CC=C1",
+        "InChIKey": "YXFVVABEGXRONW-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "methyl-chloride": {
+    "name": "Methyl chloride",
+    "existing_formula": "CH3Cl",
+    "project_smiles": "CCl",
+    "structure_matches": [
+      {
+        "CID": 6327,
+        "MolecularFormula": "CH3Cl",
+        "SMILES": "CCl",
+        "InChIKey": "NEHMKBQYUWJMIP-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 6327,
+        "MolecularFormula": "CH3Cl",
+        "SMILES": "CCl",
+        "InChIKey": "NEHMKBQYUWJMIP-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "aluminium-chloride": {
+    "name": "Aluminium chloride",
+    "existing_formula": "AlCl3",
+    "project_smiles": "[Cl][Al]([Cl])[Cl]",
+    "structure_matches": [
+      {
+        "CID": 24012,
+        "MolecularFormula": "AlCl3",
+        "SMILES": "[Al](Cl)(Cl)Cl",
+        "InChIKey": "VSCWAEJMTAWNJL-UHFFFAOYSA-K",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 24012,
+        "MolecularFormula": "AlCl3",
+        "SMILES": "[Al](Cl)(Cl)Cl",
+        "InChIKey": "VSCWAEJMTAWNJL-UHFFFAOYSA-K",
+        "Charge": 0
+      }
+    ]
+  },
+  "bromobenzene": {
+    "name": "Bromobenzene",
+    "existing_formula": "C6H5Br",
+    "project_smiles": "Brc1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 7961,
+        "MolecularFormula": "C6H5Br",
+        "SMILES": "C1=CC=C(C=C1)Br",
+        "InChIKey": "QARVLSVVCXYDNA-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 7961,
+        "MolecularFormula": "C6H5Br",
+        "SMILES": "C1=CC=C(C=C1)Br",
+        "InChIKey": "QARVLSVVCXYDNA-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "bromoethane": {
+    "name": "Bromoethane",
+    "existing_formula": "C2H5Br",
+    "project_smiles": "CCBr",
+    "structure_matches": [
+      {
+        "CID": 6332,
+        "MolecularFormula": "C2H5Br",
+        "SMILES": "CCBr",
+        "InChIKey": "RDHPKYGYEGBMSE-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 6332,
+        "MolecularFormula": "C2H5Br",
+        "SMILES": "CCBr",
+        "InChIKey": "RDHPKYGYEGBMSE-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "allyl-bromide": {
+    "name": "Allyl bromide",
+    "existing_formula": "C3H5Br",
+    "project_smiles": "C=CCBr",
+    "structure_matches": [
+      {
+        "CID": 7841,
+        "MolecularFormula": "C3H5Br",
+        "SMILES": "C=CCBr",
+        "InChIKey": "BHELZAPQIKSEDF-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 7841,
+        "MolecularFormula": "C3H5Br",
+        "SMILES": "C=CCBr",
+        "InChIKey": "BHELZAPQIKSEDF-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "acetaldehyde": {
+    "name": "Acetaldehyde",
+    "existing_formula": "C2H4O",
+    "project_smiles": "CC=O",
+    "structure_matches": [
+      {
+        "CID": 177,
+        "MolecularFormula": "C2H4O",
+        "SMILES": "CC=O",
+        "InChIKey": "IKHGUXGNUITLKF-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 177,
+        "MolecularFormula": "C2H4O",
+        "SMILES": "CC=O",
+        "InChIKey": "IKHGUXGNUITLKF-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "thf": {
+    "name": "THF",
+    "existing_formula": "C4H8O",
+    "project_smiles": "C1CCOC1",
+    "structure_matches": [
+      {
+        "CID": 8028,
+        "MolecularFormula": "C4H8O",
+        "SMILES": "C1CCOC1",
+        "InChIKey": "WYURNTSHIVDZCO-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 8028,
+        "MolecularFormula": "C4H8O",
+        "SMILES": "C1CCOC1",
+        "InChIKey": "WYURNTSHIVDZCO-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "diethyl-ether": {
+    "name": "Diethyl ether",
+    "existing_formula": "C4H10O",
+    "project_smiles": "CCOCC",
+    "structure_matches": [
+      {
+        "CID": 3283,
+        "MolecularFormula": "C4H10O",
+        "SMILES": "CCOCC",
+        "InChIKey": "RTZKZFJDLAIYFH-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 3283,
+        "MolecularFormula": "C4H10O",
+        "SMILES": "CCOCC",
+        "InChIKey": "RTZKZFJDLAIYFH-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "benzalacetone": {
+    "name": "Benzalacetone",
+    "existing_formula": "C10H10O",
+    "project_smiles": "CC(=O)C=Cc1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 15909,
+        "MolecularFormula": "C10H10O",
+        "SMILES": "CC(=O)C=CC1=CC=CC=C1",
+        "InChIKey": "BWHOZHOGCMHOBV-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 637759,
+        "MolecularFormula": "C10H10O",
+        "SMILES": "CC(=O)/C=C/C1=CC=CC=C1",
+        "InChIKey": "BWHOZHOGCMHOBV-BQYQJAHWSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "dibenzalacetone": {
+    "name": "Dibenzalacetone",
+    "existing_formula": "C17H14O",
+    "project_smiles": "O=C(C=Cc1ccccc1)C=Cc1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 95417,
+        "MolecularFormula": "C17H14O",
+        "SMILES": "C1=CC=C(C=C1)C=CC(=O)C=CC2=CC=CC=C2",
+        "InChIKey": "WMKGGPCROCCUDY-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 640180,
+        "MolecularFormula": "C17H14O",
+        "SMILES": "C1=CC=C(C=C1)/C=C/C(=O)/C=C/C2=CC=CC=C2",
+        "InChIKey": "WMKGGPCROCCUDY-PHEQNACWSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "lactic-acid-stereo-a": {
+    "name": "Lactic acid (stereo A)",
+    "existing_formula": "C3H6O3",
+    "project_smiles": "C[C@H](O)C(=O)O",
+    "structure_matches": [
+      {
+        "CID": 107689,
+        "MolecularFormula": "C3H6O3",
+        "SMILES": "C[C@@H](C(=O)O)O",
+        "InChIKey": "JVTAAEKCZFNVCJ-REOHCLBHSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": []
+  },
+  "lactic-acid-stereo-b": {
+    "name": "Lactic acid (stereo B)",
+    "existing_formula": "C3H6O3",
+    "project_smiles": "C[C@@H](O)C(=O)O",
+    "structure_matches": [
+      {
+        "CID": 61503,
+        "MolecularFormula": "C3H6O3",
+        "SMILES": "C[C@H](C(=O)O)O",
+        "InChIKey": "JVTAAEKCZFNVCJ-UWTATZPHSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": []
+  },
+  "lactic-acid-unassigned": {
+    "name": "Lactic acid (unassigned)",
+    "existing_formula": "C3H6O3",
+    "project_smiles": "CC(O)C(=O)O",
+    "structure_matches": [
+      {
+        "CID": 612,
+        "MolecularFormula": "C3H6O3",
+        "SMILES": "CC(C(=O)O)O",
+        "InChIKey": "JVTAAEKCZFNVCJ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 612,
+        "MolecularFormula": "C3H6O3",
+        "SMILES": "CC(C(=O)O)O",
+        "InChIKey": "JVTAAEKCZFNVCJ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "citric-acid": {
+    "name": "Citric acid",
+    "existing_formula": "C6H8O7",
+    "project_smiles": "O=C(O)CC(O)(CC(=O)O)C(=O)O",
+    "structure_matches": [
+      {
+        "CID": 311,
+        "MolecularFormula": "C6H8O7",
+        "SMILES": "C(C(=O)O)C(CC(=O)O)(C(=O)O)O",
+        "InChIKey": "KRKNYBCHXYNGOX-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 311,
+        "MolecularFormula": "C6H8O7",
+        "SMILES": "C(C(=O)O)C(CC(=O)O)(C(=O)O)O",
+        "InChIKey": "KRKNYBCHXYNGOX-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "bicarbonate": {
+    "name": "Bicarbonate",
+    "existing_formula": "CHO3-",
+    "project_smiles": "O=C([O-])O",
+    "structure_matches": [
+      {
+        "CID": 769,
+        "MolecularFormula": "CHO3-",
+        "SMILES": "C(=O)(O)[O-]",
+        "InChIKey": "BVKZGUZCCUSVTD-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 769,
+        "MolecularFormula": "CHO3-",
+        "SMILES": "C(=O)(O)[O-]",
+        "InChIKey": "BVKZGUZCCUSVTD-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ]
+  },
+  "carbonate": {
+    "name": "Carbonate",
+    "existing_formula": "CO3-2",
+    "project_smiles": "O=C([O-])[O-]",
+    "structure_matches": [
+      {
+        "CID": 19660,
+        "MolecularFormula": "CO3-2",
+        "SMILES": "C(=O)([O-])[O-]",
+        "InChIKey": "BVKZGUZCCUSVTD-UHFFFAOYSA-L",
+        "Charge": -2
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 19660,
+        "MolecularFormula": "CO3-2",
+        "SMILES": "C(=O)([O-])[O-]",
+        "InChIKey": "BVKZGUZCCUSVTD-UHFFFAOYSA-L",
+        "Charge": -2
+      }
+    ]
+  },
+  "argon": {
+    "name": "Argon",
+    "existing_formula": "Ar",
+    "project_smiles": "[Ar]",
+    "structure_matches": [
+      {
+        "CID": 23968,
+        "MolecularFormula": "Ar",
+        "SMILES": "[Ar]",
+        "InChIKey": "XKRFYHLGVUSROY-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 23968,
+        "MolecularFormula": "Ar",
+        "SMILES": "[Ar]",
+        "InChIKey": "XKRFYHLGVUSROY-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "sulfuric-acid": {
+    "name": "Sulfuric acid",
+    "existing_formula": "H2O4S",
+    "project_smiles": "O=S(=O)(O)O",
+    "structure_matches": [
+      {
+        "CID": 1118,
+        "MolecularFormula": "H2O4S",
+        "SMILES": "OS(=O)(=O)O",
+        "InChIKey": "QAOWNCQODCNURD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 1118,
+        "MolecularFormula": "H2O4S",
+        "SMILES": "OS(=O)(=O)O",
+        "InChIKey": "QAOWNCQODCNURD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "bisulfate": {
+    "name": "Bisulfate",
+    "existing_formula": "HO4S-",
+    "project_smiles": "O=S(=O)([O-])O",
+    "structure_matches": [
+      {
+        "CID": 61778,
+        "MolecularFormula": "HO4S-",
+        "SMILES": "OS(=O)(=O)[O-]",
+        "InChIKey": "QAOWNCQODCNURD-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 61778,
+        "MolecularFormula": "HO4S-",
+        "SMILES": "OS(=O)(=O)[O-]",
+        "InChIKey": "QAOWNCQODCNURD-UHFFFAOYSA-M",
+        "Charge": -1
+      }
+    ]
+  },
+  "ethane": {
+    "name": "Ethane",
+    "existing_formula": "C2H6",
+    "project_smiles": "CC",
+    "structure_matches": [
+      {
+        "CID": 6324,
+        "MolecularFormula": "C2H6",
+        "SMILES": "CC",
+        "InChIKey": "OTMSDBZUPAUEDD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 6324,
+        "MolecularFormula": "C2H6",
+        "SMILES": "CC",
+        "InChIKey": "OTMSDBZUPAUEDD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "propene": {
+    "name": "Propene",
+    "existing_formula": "C3H6",
+    "project_smiles": "C=CC",
+    "structure_matches": [
+      {
+        "CID": 8252,
+        "MolecularFormula": "C3H6",
+        "SMILES": "CC=C",
+        "InChIKey": "QQONPFPTGQHPMA-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 8252,
+        "MolecularFormula": "C3H6",
+        "SMILES": "CC=C",
+        "InChIKey": "QQONPFPTGQHPMA-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "2-phenylpropan-2-ol": {
+    "name": "2-Phenylpropan-2-ol",
+    "existing_formula": "C9H12O",
+    "project_smiles": "CC(C)(O)c1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 12053,
+        "MolecularFormula": "C9H12O",
+        "SMILES": "CC(C)(C1=CC=CC=C1)O",
+        "InChIKey": "BDCFWIDZNLCTMF-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 12053,
+        "MolecularFormula": "C9H12O",
+        "SMILES": "CC(C)(C1=CC=CC=C1)O",
+        "InChIKey": "BDCFWIDZNLCTMF-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "1-phenylethanol": {
+    "name": "1-Phenylethanol",
+    "existing_formula": "C8H10O",
+    "project_smiles": "CC(O)c1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 7409,
+        "MolecularFormula": "C8H10O",
+        "SMILES": "CC(C1=CC=CC=C1)O",
+        "InChIKey": "WAPNOHKVXSQRPX-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 7409,
+        "MolecularFormula": "C8H10O",
+        "SMILES": "CC(C1=CC=CC=C1)O",
+        "InChIKey": "WAPNOHKVXSQRPX-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "diphenylmethanol": {
+    "name": "Diphenylmethanol",
+    "existing_formula": "C13H12O",
+    "project_smiles": "OC(c1ccccc1)c1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 7037,
+        "MolecularFormula": "C13H12O",
+        "SMILES": "C1=CC=C(C=C1)C(C2=CC=CC=C2)O",
+        "InChIKey": "QILSFLSDHQAZET-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 7037,
+        "MolecularFormula": "C13H12O",
+        "SMILES": "C1=CC=C(C=C1)C(C2=CC=CC=C2)O",
+        "InChIKey": "QILSFLSDHQAZET-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "2-methylbutan-2-ol": {
+    "name": "2-Methylbutan-2-ol",
+    "existing_formula": "C5H12O",
+    "project_smiles": "CCC(C)(C)O",
+    "structure_matches": [
+      {
+        "CID": 6405,
+        "MolecularFormula": "C5H12O",
+        "SMILES": "CCC(C)(C)O",
+        "InChIKey": "MSXVEPNJUHWQHW-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 6405,
+        "MolecularFormula": "C5H12O",
+        "SMILES": "CCC(C)(C)O",
+        "InChIKey": "MSXVEPNJUHWQHW-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "butan-2-ol": {
+    "name": "Butan-2-ol",
+    "existing_formula": "C4H10O",
+    "project_smiles": "CCC(C)O",
+    "structure_matches": [
+      {
+        "CID": 6568,
+        "MolecularFormula": "C4H10O",
+        "SMILES": "CCC(C)O",
+        "InChIKey": "BTANRVKWQNVYAZ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 6568,
+        "MolecularFormula": "C4H10O",
+        "SMILES": "CCC(C)O",
+        "InChIKey": "BTANRVKWQNVYAZ-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "1-phenylpropan-1-ol": {
+    "name": "1-Phenylpropan-1-ol",
+    "existing_formula": "C9H12O",
+    "project_smiles": "CCC(O)c1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 7147,
+        "MolecularFormula": "C9H12O",
+        "SMILES": "CCC(C1=CC=CC=C1)O",
+        "InChIKey": "DYUQAZSOFZSPHD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 7147,
+        "MolecularFormula": "C9H12O",
+        "SMILES": "CCC(C1=CC=CC=C1)O",
+        "InChIKey": "DYUQAZSOFZSPHD-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "2-methylpent-4-en-2-ol": {
+    "name": "2-Methylpent-4-en-2-ol",
+    "existing_formula": "C6H12O",
+    "project_smiles": "C=CCC(C)(C)O",
+    "structure_matches": [
+      {
+        "CID": 136440,
+        "MolecularFormula": "C6H12O",
+        "SMILES": "CC(C)(CC=C)O",
+        "InChIKey": "UYOPRNGQFQWYER-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 136440,
+        "MolecularFormula": "C6H12O",
+        "SMILES": "CC(C)(CC=C)O",
+        "InChIKey": "UYOPRNGQFQWYER-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "pent-4-en-2-ol": {
+    "name": "Pent-4-en-2-ol",
+    "existing_formula": "C5H10O",
+    "project_smiles": "C=CCC(C)O",
+    "structure_matches": [
+      {
+        "CID": 12247,
+        "MolecularFormula": "C5H10O",
+        "SMILES": "CC(CC=C)O",
+        "InChIKey": "ZHZCYWWNFQUZOR-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 12247,
+        "MolecularFormula": "C5H10O",
+        "SMILES": "CC(CC=C)O",
+        "InChIKey": "ZHZCYWWNFQUZOR-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "1-phenylbut-3-en-1-ol": {
+    "name": "1-Phenylbut-3-en-1-ol",
+    "existing_formula": "C10H12O",
+    "project_smiles": "C=CCC(O)c1ccccc1",
+    "structure_matches": [
+      {
+        "CID": 220119,
+        "MolecularFormula": "C10H12O",
+        "SMILES": "C=CCC(C1=CC=CC=C1)O",
+        "InChIKey": "RGKVZBXSJFAZRE-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": [
+      {
+        "CID": 220119,
+        "MolecularFormula": "C10H12O",
+        "SMILES": "C=CCC(C1=CC=CC=C1)O",
+        "InChIKey": "RGKVZBXSJFAZRE-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "silicone-oil": {
+    "name": "Silicone oil",
+    "existing_formula": "PDMS (variable)",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": []
+  },
+  "bromothymol-blue": {
+    "name": "Bromothymol blue",
+    "existing_formula": "C27H28Br2O5S",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 6450,
+        "MolecularFormula": "C27H28Br2O5S",
+        "SMILES": "CC1=C(C=C(C(=C1Br)O)C(C)C)C2(C3=CC=CC=C3S(=O)(=O)O2)C4=C(C(=C(C(=C4)C(C)C)O)Br)C",
+        "InChIKey": "NUHCTOLBWMJMLX-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "propylene-glycol": {
+    "name": "Propylene glycol",
+    "existing_formula": "C3H8O2",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 1030,
+        "MolecularFormula": "C3H8O2",
+        "SMILES": "CC(CO)O",
+        "InChIKey": "DNIAPMSPPWPWGF-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "triacetin": {
+    "name": "Triacetin",
+    "existing_formula": "C9H14O6",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 5541,
+        "MolecularFormula": "C9H14O6",
+        "SMILES": "CC(=O)OCC(COC(=O)C)OC(=O)C",
+        "InChIKey": "URAYPUMNDPQOKB-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "sucrose": {
+    "name": "Sucrose",
+    "existing_formula": "C12H22O11",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 5988,
+        "MolecularFormula": "C12H22O11",
+        "SMILES": "C([C@@H]1[C@H]([C@@H]([C@H]([C@H](O1)O[C@]2([C@H]([C@@H]([C@H](O2)CO)O)O)CO)O)O)O)O",
+        "InChIKey": "CZMRCDWAGMRECN-UGDNZRGBSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "calcium-carbonate": {
+    "name": "Calcium carbonate",
+    "existing_formula": "CaCO3",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 10112,
+        "MolecularFormula": "CCaO3",
+        "SMILES": "C(=O)([O-])[O-].[Ca+2]",
+        "InChIKey": "VTYYLEPIZMXCLO-UHFFFAOYSA-L",
+        "Charge": 0
+      }
+    ]
+  },
+  "helium": {
+    "name": "Helium",
+    "existing_formula": "He",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 23987,
+        "MolecularFormula": "He",
+        "SMILES": "[He]",
+        "InChIKey": "SWQJXJOGLNCZEY-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "neon": {
+    "name": "Neon",
+    "existing_formula": "Ne",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 23935,
+        "MolecularFormula": "Ne",
+        "SMILES": "[Ne]",
+        "InChIKey": "GKAOGPIIYCISHV-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "potassium-sulfate": {
+    "name": "Potassium sulfate",
+    "existing_formula": "K2SO4",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 24507,
+        "MolecularFormula": "K2O4S",
+        "SMILES": "[O-]S(=O)(=O)[O-].[K+].[K+]",
+        "InChIKey": "OTYBMLCTZGSZBG-UHFFFAOYSA-L",
+        "Charge": 0
+      }
+    ]
+  },
+  "acetyl-chloride": {
+    "name": "Acetyl chloride",
+    "existing_formula": "C2H3ClO",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 6367,
+        "MolecularFormula": "C2H3ClO",
+        "SMILES": "CC(=O)Cl",
+        "InChIKey": "WETWJCDKMRHUPV-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "diethylamine": {
+    "name": "Diethylamine",
+    "existing_formula": "C4H11N",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 8021,
+        "MolecularFormula": "C4H11N",
+        "SMILES": "CCNCC",
+        "InChIKey": "HPNMFZURTQLUMO-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "n-n-diethylacetamide": {
+    "name": "N,N-Diethylacetamide",
+    "existing_formula": "C6H13NO",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 12703,
+        "MolecularFormula": "C6H13NO",
+        "SMILES": "CCN(CC)C(=O)C",
+        "InChIKey": "AJFDBNQQDYLMJN-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ]
+  }
+}

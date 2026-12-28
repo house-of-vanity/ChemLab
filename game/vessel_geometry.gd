@@ -79,7 +79,36 @@ static func lathe_static(p:PackedVector2Array,cap_low=true,cap_high=true)->Array
 	var cached=ASSETS.lookup(key)
 	if cached!=null:return cached as ArrayMesh
 	return ASSETS.remember(key,lathe(p,cap_low,cap_high)) as ArrayMesh
-static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true)->ArrayMesh:
+# Parabolic free surface for a reduced forced vortex: z(r)-z(0) = omega^2 r^2/(2g).
+# The caller supplies bounded visual depth from the inertial swirl state. Find
+# the raised contact line such that the annular liquid volume stays constant.
+static func vortex_volume(p:PackedVector2Array,rim:float,dip:float)->float:
+	if dip<=.00001:return volume_until(p,rim)
+	var cap_radius=radius_at(p,rim);var center=rim-dip;var removed=0.
+	for i in 12:
+		var f=(float(i)+.5)/12.;var y=center+f*dip
+		removed+=PI*minf(pow(radius_at(p,y),2.),cap_radius*cap_radius*f)*dip/12.
+	return volume_until(p,rim)-removed
+
+static func vortex_shape(p:PackedVector2Array,y:float,requested:float)->Vector2:
+	var depth=clampf(requested,0.,minf((y-p[0].x)*.48,(p[-1].x-y)*.8))
+	if depth<.0005:return Vector2(y,0.)
+	var target=volume_until(p,y)
+	for attempt in 5:
+		var lo=y;var hi=minf(p[-1].x-.004,y+depth)
+		for i in 13:
+			var mid=(lo+hi)*.5
+			if vortex_volume(p,mid,depth)<target:lo=mid
+			else:hi=mid
+		var rim=(lo+hi)*.5;var r=radius_at(p,rim);var fits=true
+		for i in range(1,9):
+			var u=float(i)/8.;var at=rim-depth+depth*u*u
+			if r*u>radius_at(p,at)+.0001:fits=false;break
+		if fits:return Vector2(rim,depth)
+		depth*=.5
+	return Vector2(y,0.)
+
+static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true,dip:float=0.)->ArrayMesh:
 	var mesh=ArrayMesh.new()
 	if p.size()<2:return mesh
 	const sides=48
@@ -100,6 +129,21 @@ static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true)->ArrayMesh:
 		if (k==0 and not cap_low) or (k==1 and not cap_high):continue
 		var a=p[0] if k==0 else p[p.size()-1]
 		var normal=Vector3.DOWN if k==0 else Vector3.UP
+		if k==1 and dip>.00001:
+			# Tessellated parabolic free surface with analytic normals. Real
+			# geometry, so hardware ray tracing refracts against the same shape.
+			var center=vertices.size();vertices.append(Vector3(0.,a.x-dip,0.));normals.append(Vector3.UP)
+			const rings=8
+			for ring in range(1,rings+1):
+				var u=float(ring)/rings;var base=vertices.size();var radius=a.y*u
+				for j in sides:
+					var d=_circle[j];vertices.append(d*radius+Vector3.UP*(a.x-dip+dip*u*u));normals.append((Vector3.UP-d*(2.*dip*u/maxf(a.y,.001))).normalized())
+				for j in sides:
+					var v=base+j;var w=base+(j+1)%sides
+					if ring==1:indices.append_array(PackedInt32Array([center,v,w]))
+					else:
+						var iv=v-sides;var iw=w-sides;indices.append_array(PackedInt32Array([iv,v,w,iv,w,iw]))
+			continue
 		var base=vertices.size()
 		vertices.append(Vector3(0.,a.x,0.));normals.append(normal)
 		for j in sides:

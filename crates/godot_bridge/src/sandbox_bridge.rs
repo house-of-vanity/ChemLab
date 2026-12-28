@@ -20,7 +20,7 @@ fn directional_rates(rows:&mut FlowRows,rates:&std::collections::BTreeMap<String
  for (name,a) in rates{for (i,&q) in a.iter().enumerate(){rows.add(name,i as i32,q,if q>=0.{positive}else{negative});}}
 }
 fn rate_text(r:f64)->String{
- if r.abs()<0.001{format!("{:+.2} umol/s",r*1000.)}else{format!("{:+.3} mmol/s",r)}
+ if r.abs()<0.001{format!("{:+0.2} umol/s",r*1000.)}else{format!("{:+0.3} mmol/s",r)}
 }
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
@@ -97,8 +97,9 @@ impl SandboxWorld{
  #[func]fn transfer_limit(&self,a:i32,b:i32,sealed:bool)->f64{self.world.transfer_limit(a as u32,b as u32,sealed)}
  #[func]fn molar_volume(&self,name:GString)->f64{chemlab_sim::sandbox::liquid_volume(&name.to_string()).unwrap_or(0.)}
  #[func]fn equipment(&mut self,id:i32,heat:bool,temp:f64,stir:f64,react:bool)->bool{
- let max_temp=if self.jet_id==Some(id as u32)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{95.};
+ let jet=self.jet_id==Some(id as u32)&&self.jet_source_valid();
  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
+ let max_temp=if jet{chemlab_sim::jet_foil::SOURCE_TEMP}else{v.thermal_source_limit()};
  if !temp.is_finite()||!stir.is_finite(){return false;}let requested=temp.clamp(0.,200.);self.source_settings.insert(id as u32,requested);v.heat_target=(heat&&requested>0.).then_some(requested.clamp(5.,max_temp));v.stir=stir.clamp(0.,1.);v.chemistry=react;self.edited(true)
  }
  #[func]fn restore_source_setting(&mut self,id:i32,temp:f64)->bool{
@@ -162,7 +163,7 @@ impl SandboxWorld{
  for (i,l) in self.world.links.iter().enumerate(){
  let mut rows=FlowRows::default();
  directional_rates(&mut rows,&l.last_species,&format!("{}->{}",l.a+1,l.b+1),&format!("{}->{}",l.b+1,l.a+1));
- let summary=if !l.open{"Closed - no flow".to_string()}else if l.gas(){format!("Open | gas net {}",rate_text(l.last_gas_mmol_s))}else{format!("Open | liquid {:+.3} mL/s",l.last_liquid_ml_s)};
+ let summary=if !l.open{"Closed - no flow".to_string()}else if l.gas(){format!("Open | gas net {}",rate_text(l.last_gas_mmol_s))}else{format!("Open | liquid {:+0.3} mL/s",l.last_liquid_ml_s)};
  out.push(&rows.sample(&format!("{} line {}-{}",if l.gas(){"Gas"}else{"Liquid"},l.a+1,l.b+1),"mmol/s", &summary,"link",i as i32));
  }
  for v in self.world.vessels.values(){
@@ -177,7 +178,7 @@ impl SandboxWorld{
  if l.a==v.id{directional_rates(&mut rows,&l.last_species,"OUT","IN");}
  else if l.b==v.id{directional_rates(&mut rows,&l.last_species,"IN","OUT");}
  }
- for (name,q) in ["Water","Propylene glycol"].into_iter().zip(v.vapor_phase_rates){if q>0.{rows.add(name,0,q,"G->L");}else if q<0.{rows.add(name,2,q,"L->G");}}
+ for (name,&q) in &v.volatile_rates{if q>0.{rows.add(name,0,q,"G->L");}else if q<0.{rows.add(name,2,q,"L->G");}}
  out.push(&rows.sample(&format!("Condenser {} transit",v.id+1),"mmol/s",&format!("Net phase exchange {}",rate_text(v.condensing_mmol_s)),"condenser",v.id as i32));
  }
  }
@@ -198,7 +199,7 @@ impl SandboxWorld{
  if cell<0||cell as usize>=CELLS{return VarDictionary::new();}
  let mut rows=FlowRows::default();
  for (s,q) in v.nearfield.cell_reference_composition(cell as usize){rows.add(&s,2,q,"");}
- let x=v.nearfield.cell_excess(cell as usize);let summary=format!("Ref air + {:.3} mmol excess | vent {}",x,rate_text(v.ambient_flow_mmol_s));
+ let x=v.nearfield.cell_excess(cell as usize);let summary=format!("Ref air + {:0.3} mmol excess | vent {}",x,rate_text(v.ambient_flow_mmol_s));
  let mut sample=rows.sample(&format!("Near vent {} / cell {}",v.id+1,cell+1),"mmol, 25 C / 101.325 kPa reference; reduced local mixture proxy",&summary,"nearfield",id);
  let mut excess:Vec<_>=v.nearfield.excess.iter().filter(|(_,f)|f[cell as usize]>1e-12).collect();
  excess.sort_by(|a,b|b.1[cell as usize].total_cmp(&a.1[cell as usize]));
@@ -214,13 +215,57 @@ impl SandboxWorld{
  if let Some((name,f))=dominant{let vals:Vec<_>=f.iter().map(|q|*q as f32).collect();d.set("species_flux",&PackedFloat32Array::from(vals.as_slice()));d.set("species",name.as_str());}
  d
  }
+ #[func]fn init_acyl_lesson(&mut self,id:i32)->bool{
+  if self.world.links.iter().any(|l|l.a==id as u32||l.b==id as u32){return false;}
+  let Some(v)=self.world.vessels.get_mut(&(id as u32))else{return false;};
+  if v.inv.phase_total(Phase::Liquid)>0. || v.inv.phase_total(Phase::Solid)>0. {return false;}
+  v.acyl_lesson=Some(chemlab_sim::chemistry::reference_acyl::AcylLesson::new(&v.field.mask));true
+ }
+ #[func]fn start_acyl_lesson(&mut self,id:i32)->bool{
+  let Some(m)=self.world.vessels.get_mut(&(id as u32)).and_then(|v|v.acyl_lesson.as_mut())else{return false;};
+  let a=m.add_component(0);let b=m.add_component(1);a||b
+ }
+ #[func]fn dose_acyl_lesson(&mut self,id:i32,component:i32)->bool{
+  let Some(m)=self.world.vessels.get_mut(&(id as u32)).and_then(|v|v.acyl_lesson.as_mut())else{return false;};
+  if component<0{return false;}
+  m.add_component(component as usize)
+ }
  #[func]fn field(&self,id:i32)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.field_preview().as_slice()))}
  #[func]fn snapshots(&self)->Array<VarDictionary>{
  let mut rows=Array::new();
  for v in self.world.vessels.values(){
  let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));
- d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{95.});d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
- d.set("ph",v.ph.unwrap_or(-1.));d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("source_target",self.source_settings.get(&v.id).copied().unwrap_or(v.heat_target.unwrap_or(25.)));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("nearfield_active",v.nearfield.active());d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
+ d.set("jet_source",self.jet_id==Some(v.id)&&self.jet_source_valid());d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{v.thermal_source_limit()});d.set("boiling_visual",v.boiling_visual());d.set("liquid_viscosity_pa_s",v.liquid_viscosity_pa_s().unwrap_or(-1.));if let Some((t,y))=v.bubble_diagnostic(){d.set("bubble_point_c",t);if let Some(y)=y{d.set("vapor_ethanol_pct",y);}}d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
+ let mut born=PackedStringArray::new();
+ for name in &v.reaction_products{if v.inv.total(name)>1e-10{born.push(name.as_str());}}
+ d.set("generated_species",&born);
+ d.set("ph",v.ph.unwrap_or(-1.));if let Some(m)=&v.acyl_lesson{
+  d.set("acyl_model",true);d.set("model_fill",0.15*(m.added.iter().filter(|&&b|b).count() as f64));d.set("model_progress",m.progress()*100.);d.set("model_contact",m.contact*100.);d.set("model_started",m.started);
+  d.set("model_rate",m.illustrative_rate);d.set("model_acid_eq",m.acid_equivalent());
+  if let Some(delta)=m.delta_x{d.set("model_delta_x",delta);}
+  // Reference metadata; a scale identity check is not a prediction for the
+  // requested pair. No E/k is asserted unless there is independent evidence.
+  if let Ok(reg)=chemlab_sim::substance_registry::registry(){
+   if let Some(r)=reg.by_name("Diethylamine").and_then(|x|x.mayr.as_ref())
+       .and_then(|rs|rs.iter().find(|x|x.solvent=="Acetonitrile" && x.scale=="solute-second-order")){
+    if let (Some(n),Some(sn))=(r.n,r.s_n){d.set("mayr_n",n);d.set("mayr_sn",sn);
+      d.set("mayr_scale_check",10_f64.powf(sn*(n-n)));
+    }
+   }
+  }
+  // The generic inspector reads this optional composition snapshot. No
+  // symbolic amount becomes physical inventory.
+  let p=m.progress();
+  let labels=PackedStringArray::from(&[GString::from("Acetyl chloride"),GString::from("Diethylamine"),GString::from("N,N-diethylacetamide"),GString::from("HCl (formal equivalent)")]);
+  let keys=PackedStringArray::from(&[GString::from("Acetyl chloride"),GString::from("Diethylamine"),GString::from("N,N-Diethylacetamide"),GString::from("Hydrochloric acid")]);
+  let amounts=PackedFloat32Array::from(&m.shares());
+  let mut generated=PackedStringArray::new();
+  if p>1e-9{generated.push("N,N-Diethylacetamide");generated.push("Hydrochloric acid");}
+  let mut reaction=VarDictionary::new();reaction.set("conversion",p);reaction.set("reactant","Acetyl chloride");
+  let mut comp=VarDictionary::new();comp.set("names",&labels);comp.set("keys",&keys);comp.set("amounts",&amounts);comp.set("phases",&PackedInt32Array::new());comp.set("relative_composition",true);comp.set("basis","Model fraction");
+  comp.set("summary",&GString::from(&format!("X {:.1}% | {}",p*100.,if m.started{"Running"}else if m.added.iter().any(|&a|a){"One component"}else{"Empty"})));comp.set("generated_species",&generated);comp.set("reaction_metrics",&reaction);
+  d.set("inspection_composition",&comp);
+ }if let Some((acetate,contact))=v.acetate_contact(){d.set("local_acetate_mmol",acetate);d.set("acid_base_contact_mmol",contact);}let (gas_ph,gas_direction)=v.wet_gas_probe();d.set("gas_wet_ph",gas_ph.unwrap_or(-1.));d.set("gas_wet_direction",gas_direction);d.set("ph_outside",v.ph_outside);d.set("indicator",v.indicator);d.set("heat",v.heat_target.is_some());d.set("target",v.heat_target.unwrap_or(v.temperature));d.set("source_target",self.source_settings.get(&v.id).copied().unwrap_or(v.heat_target.unwrap_or(25.)));d.set("stir",v.stir);d.set("swirl",v.motion.swirl);d.set("turnover",v.motion.turnover);d.set("ambient_flow",v.ambient_flow_mmol_s);d.set("condensing",v.condensing_mmol_s);d.set("condensing_ml_s",v.condensing_ml_s());d.set("nearfield_active",v.nearfield.active());d.set("react",v.chemistry);d.set("notice",&GString::from(v.notice.as_str()));
  if v.kind==VesselKind::Column{
   let bands:Vec<_>=v.thermal.temperatures.into_iter().map(|t|t as f32).collect();
   d.set("column_bands",&PackedFloat32Array::from(bands.as_slice()));
@@ -261,6 +306,9 @@ impl SandboxWorld{
  let mut grains=PackedFloat32Array::new();
  for (i,&m) in v.salt.masses().iter().enumerate(){if m>0.{let s=v.salt.dimension_m(m);for x in [i as f32,s[0] as f32,s[1] as f32,s[2] as f32]{grains.push(x);}}}
  d.set("grains",&grains);
+ let mut extra=VarDictionary::new();
+ for (name,pop) in &v.extra_crystals{let mut grain=PackedFloat32Array::new();for(i,&m)in pop.masses().iter().enumerate(){if m>0.{let size=pop.dimension_m(m);for x in [i as f32,size[0]as f32,size[1]as f32,size[2]as f32]{grain.push(x);}}}extra.set(name.as_str(),&grain);}
+ d.set("extra_grains",&extra);
  rows.push(&d);
  }
  rows
