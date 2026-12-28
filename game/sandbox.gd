@@ -184,6 +184,7 @@ var gesture_help:Label
 var pump_rate
 var notice:Label
 var feedback:Label
+var feedback_until_ms:int=0
 var play_button:Button
 var legend:Label
 var selected_material="Water"
@@ -1122,8 +1123,10 @@ func build_ui():
 	reset_button=button(tools,"",reset_lab);reset_button.icon=ICON.icon("reset");reset_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;reset_button.custom_minimum_size=Vector2(38.,35.);reset_button.tooltip_text="Restore this experiment to its starting state"
 	tool_cancel=button(tools,"×",func():set_tool(0));tool_cancel.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;tool_cancel.custom_minimum_size=Vector2(32.,35.);tool_cancel.tooltip_text="Cancel current tool";tool_cancel.hide()
 	build_layer_rail(canvas)
-	var status=PanelContainer.new();footer_panel=status;canvas.add_child(status);status.anchor_left=1.;status.anchor_right=1.;status.anchor_top=1.;status.anchor_bottom=1.;status.offset_left=-265.;status.offset_right=-8.;status.offset_top=-148.;status.offset_bottom=-82.;LabShell.style_technical_hud(status)
-	var footer=VBoxContainer.new();status.add_child(footer);feedback=label(footer,"",10,GREEN);legend=label(footer,"",10,Color("b6cada"))
+	# Brief, non-interactive action feedback; no permanent bottom-right HUD.
+	var status=PanelContainer.new();footer_panel=status;canvas.add_child(status);status.anchor_left=.5;status.anchor_right=.5;status.anchor_top=0.;status.anchor_bottom=0.;status.offset_left=-160.;status.offset_right=160.;status.offset_top=57.;status.offset_bottom=87.;status.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var toast_style=LabShell.panel_style(4.);toast_style.bg_color=Color(.035,.06,.095,.85);status.add_theme_stylebox_override("panel",toast_style)
+	var footer=VBoxContainer.new();footer.mouse_filter=Control.MOUSE_FILTER_IGNORE;status.add_child(footer);feedback=label(footer,"",11,GREEN);feedback.mouse_filter=Control.MOUSE_FILTER_IGNORE;legend=label(footer,"",10,Color("b6cada"));legend.hide();status.hide()
 	mobile_dock=PanelContainer.new();canvas.add_child(mobile_dock);mobile_dock.anchor_right=1.;mobile_dock.anchor_top=1.;mobile_dock.anchor_bottom=1.;mobile_dock.offset_left=8.;mobile_dock.offset_right=-8.;mobile_dock.offset_top=-55.;mobile_dock.offset_bottom=-7.;mobile_dock.add_theme_stylebox_override("panel",LabShell.panel_style(4.))
 	var dock=HBoxContainer.new();mobile_dock.add_child(dock)
 	for i in range(2):
@@ -1355,8 +1358,16 @@ func set_rate(value:float):
 	rate=next
 	animation_rate=minf(animation_rate,rate)
 	if is_instance_valid(rate_box):rate_box.set_value_no_signal(rate)
+func position_feedback():
+	if not is_instance_valid(footer_panel):return
+	var dims=get_viewport().get_visible_rect().size;var half=minf(165.,maxf(100.,(dims.x-110.)*.5))
+	footer_panel.offset_left=-half;footer_panel.offset_right=half
+	footer_panel.offset_top=105. if LabShell.compact_layout else 57.;footer_panel.offset_bottom=footer_panel.offset_top+30.
+
 func message(t:String):
-	if feedback!=null:feedback.text=t
+	if feedback!=null:
+		feedback.text=t;feedback_until_ms=Time.get_ticks_msec()+2600
+		position_feedback();footer_panel.visible=not t.is_empty()
 func build_layer_rail(_canvas:Control):
 	var hud=CanvasLayer.new();hud.layer=21;add_child(hud)
 	# The old left-panel selector is now the sole direct experiment dropdown.
@@ -1428,7 +1439,7 @@ func set_layer(i:int):
 	view_layer=clampi(i,0,LAYERS.size()-1)
 	for j in layer_rows.size():layer_rows[j].set_pressed_no_signal(j==view_layer)
 	if legend!=null:
-		legend.visible=not LabShell.compact_layout or view_layer in [1,2,3,4,6,SURFACE.LAYER]
+		legend.hide()
 		legend.text=["Physical appearance","Main liquid tracer: 0x blue / 1x teal / 3x+ amber (vs mean)","pH: red acid, green neutral, blue base | purple reagent flux","Temperature: blue cold, red hot | amber heat flux (water-equivalent)","Gas pressure log kPa | red inlet / blue outlet","Red motion estimate, blue condensate, amber near-port excess (diagnostic)","Gas amber · liquid cyan · solid ivory (representative grains)","Surface estimates: blue 5°C · cyan 25°C · yellow 50°C · red 80°C · magenta 120°C · pale 200°C"][view_layer]
 	refresh_world(false)
 	if not batch_preset:update_hose_motion(0.)
@@ -1798,6 +1809,7 @@ func advance_model(delta:float,budget_us:int=STEP_BUDGET_US)->float:
 	return float(steps)*MODEL_STEP
 
 func _process(delta:float):
+	if is_instance_valid(footer_panel) and footer_panel.visible and Time.get_ticks_msec()>feedback_until_ms:footer_panel.hide()
 	if world==null:return
 	if gestures.touches.size()>=2:handle_gesture(gestures.flush_multi())
 	if scenario_ui!=null:scenario_ui.tick(delta)
@@ -3077,7 +3089,7 @@ func world_area(pos:Vector2)->bool:
 	if is_instance_valid(chem_info_dialog) and chem_info_dialog.visible:return false
 	if transfer_dialog!=null and transfer_dialog.visible:return false
 	if is_instance_valid(preset_select) and preset_select.get_popup().visible:return false
-	for p in [left_panel,right_panel,toolbar_panel,layer_rail,footer_panel,mobile_dock,workbench_toggle,note_add_button,preset_select,save_button]:
+	for p in [left_panel,right_panel,toolbar_panel,layer_rail,mobile_dock,workbench_toggle,note_add_button,preset_select,save_button]:
 		if p is Control and p.visible and p.get_global_rect().has_point(pos):return false
 	return true
 func catalog_at(pos:Vector2)->bool:
@@ -3294,14 +3306,14 @@ func show_drawer(which:int):
 		if opening and which==1:left_scroll.ensure_control_visible.call_deferred(chem_panel)
 	right_panel.visible=which==2
 	if which==2:refresh_selection(true)
-	footer_panel.visible=which<0 or not compact
+	if which>=0:footer_panel.hide()
 	LabShell.set_debug_suspended(compact and opening)
 	for i in drawer_buttons.size():drawer_buttons[i].set_pressed_no_signal(i==which)
 	position_mode_rail.call_deferred()
 func apply_compact(on:bool):
 	if left_panel==null:return
 	if is_instance_valid(drawer_tween):drawer_tween.kill()
-	mobile_dock.visible=on;workbench_toggle.visible=not on;workbench_header_close.visible=on;footer_panel.show()
+	mobile_dock.visible=on;workbench_toggle.visible=not on;workbench_header_close.visible=on;position_feedback()
 	if parts_panel.get_parent()!=desktop_sections:
 		parts_panel.reparent(desktop_sections);chem_panel.reparent(desktop_sections)
 	desktop_sections.show();palette_tabs.hide()
@@ -3314,8 +3326,7 @@ func apply_compact(on:bool):
 		if get_viewport().get_visible_rect().size.x>=650.:
 			right_panel.anchor_left=1.;right_panel.offset_left=-304.;right_panel.anchor_top=0.;right_panel.offset_top=115.
 		toolbar_panel.anchor_left=0.;toolbar_panel.anchor_right=1.;toolbar_panel.offset_left=8.;toolbar_panel.offset_right=-8.;toolbar_panel.offset_top=55.;toolbar_panel.offset_bottom=98.
-		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-minf(250.,maxf(88.,get_viewport().get_visible_rect().size.x-254.));footer_panel.offset_right=-8.;footer_panel.offset_top=-118.;footer_panel.offset_bottom=-64.
-		legend.visible=view_layer in [1,2,3,4,6,SURFACE.LAYER]
+		legend.hide()
 		show_drawer(mobile_drawer)
 	else:
 		workspace_open=false;left_panel.hide()
@@ -3323,8 +3334,7 @@ func apply_compact(on:bool):
 		workbench_toggle.position=Vector2(0.,66.);workbench_toggle.text=">"
 		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.anchor_top=0.;right_panel.anchor_bottom=0.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=118.;right_panel.offset_bottom=540.
 		toolbar_panel.anchor_left=.5;toolbar_panel.anchor_right=.5;toolbar_panel.offset_left=-114.;toolbar_panel.offset_right=114.;toolbar_panel.offset_top=9.;toolbar_panel.offset_bottom=51.
-		footer_panel.anchor_left=1.;footer_panel.anchor_right=1.;footer_panel.offset_left=-265.;footer_panel.offset_right=-8.;footer_panel.offset_top=-74.;footer_panel.offset_bottom=-8.
-		legend.show();show_drawer(-1)
+		legend.hide();show_drawer(-1)
 
 
 func reset_view():
