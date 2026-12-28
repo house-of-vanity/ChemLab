@@ -301,6 +301,7 @@ func _ready():
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
 	elif "--sandbox-throughput-smoke" in args:throughput_smoke.call_deferred()
+	elif "--sandbox-throughput-preview" in args:throughput_preview.call_deferred()
 	elif "--sandbox-startup-smoke" in args:startup_smoke.call_deferred()
 	elif "--sandbox-source-setting-smoke" in args:source_setting_smoke.call_deferred()
 	elif "--sandbox-solid-smoke" in args:solid_smoke.call_deferred()
@@ -3991,21 +3992,27 @@ func throughput_smoke():
 	load_preset(0)
 	var a=place_vessel(1,Vector3(-2,0,0));var b=place_vessel(1,Vector3(2,0,0))
 	world.dose(a,"Nitrogen",2,3.);world.dose(a,"Oxygen",2,1.);world.connect_ports(a,1,b,0);refresh_world(true)
-	var key="h:%d:1-%d:0"%[a,b];var idle=throughput_overlay.cards[key].get_child(0).text
+	var key="h:%d:1-%d:0"%[a,b];var idle=throughput_overlay.card_text(key)
 	world.step(.1);refresh_world(false)
 	var p=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
-	var text_before=throughput_overlay.cards[key].get_child(0).text
-	var ok=idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
+	var text_before=throughput_overlay.card_text(key)
+	var far_size=int(throughput_overlay.font_sizes.get(key,0));var old_zoom=zoom
+	zoom*=.55;update_camera();throughput_overlay.layout(camera)
+	var near_size=int(throughput_overlay.font_sizes.get(key,0));zoom=old_zoom;update_camera();throughput_overlay.layout(camera)
+	var ok=near_size>far_size and not text_before.contains("\n") and idle.contains("Idle") and THROUGHPUT.total(p["forward"])>0. and THROUGHPUT.total(p["reverse"])==0.
 	ok=ok and absf(float(p["all"]["Nitrogen"])/THROUGHPUT.total(p["all"])-.75)<.00001 and text_before.contains("75") and text_before.contains("25") and text_before.contains("mol%")
-	set_rate(60.);refresh_world(false);ok=ok and throughput_overlay.cards[key].get_child(0).text==text_before
-	paused=true;refresh_world(false);ok=ok and throughput_overlay.cards[key].get_child(0).text=="Paused"
-	paused=false;world.set_valve(0,false);refresh_world(false);ok=ok and throughput_overlay.cards[key].get_child(0).text.contains("Closed")
+	set_rate(60.);refresh_world(false);ok=ok and throughput_overlay.card_text(key)==text_before
+	paused=true;refresh_world(false);ok=ok and throughput_overlay.card_text(key)=="Paused"
+	paused=false;world.set_valve(0,false);refresh_world(false);ok=ok and throughput_overlay.card_text(key).contains("Closed")
 	world.set_valve(0,true);world.dose(b,"Oxygen",2,5.);world.step(.1);refresh_world(false)
 	var rev=THROUGHPUT.breakdown(world.transit_snapshots()[0],"1->2","2->1")
 	ok=ok and THROUGHPUT.total(rev["reverse"])>0.
+	var counter=THROUGHPUT.breakdown({"keys":["Nitrogen","Oxygen"],"amounts":[2.,1.],"directions":["1->2","2->1"]},"1->2","2->1")
+	var segments=THROUGHPUT.pipe_segments(counter,"1->2","2->1",true,false)
+	ok=ok and segments.size()==2 and segments[0]["tint"]!=segments[1]["tint"] and str(segments[0]["text"]).contains("2.000 mmol/s") and str(segments[1]["text"]).contains("1.000 mmol/s")
 	var payload:Dictionary=JSON.parse_string(JSON.stringify(capture_experiment_scene(),"",true,true))
 	ok=ok and restore_experiment_scene(payload).is_empty();refresh_world(true)
-	ok=ok and throughput_overlay.cards[key].get_child(0).text.contains("Idle")
+	ok=ok and throughput_overlay.card_text(key).contains("Idle")
 	load_preset(PRESETS.SHOWCASE);refresh_world(true)
 	await get_tree().process_frame
 	throughput_overlay.layout(camera)
@@ -4016,7 +4023,7 @@ func throughput_smoke():
 		for other in visible_rects:ok=ok and not rect.intersects(other)
 		visible_rects.append(rect)
 	ok=ok and throughput_overlay.cards.size()>=9 and visible_rects.size()>=5
-	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," labels=",visible_rects.size()," viewport=",get_viewport().get_visible_rect().size)
+	print("SANDBOX_THROUGHPUT ",ok," mixture=",text_before.replace("\n"," | ")," zoom fonts=",far_size,"/",near_size," labels=",visible_rects.size()," viewport=",get_viewport().get_visible_rect().size)
 	get_tree().quit(0 if ok else 2)
 
 func equipment_hit_smoke():
@@ -4076,3 +4083,17 @@ func equipment_hit_smoke():
 	ok=ok and float(world.jet_snapshot()["power"])>.95 and pivot==center
 	print("EQUIPMENT_HIT_SMOKE ",ok)
 	get_tree().quit(0 if ok else 2)
+
+func throughput_preview():
+	set_process(false);LabShell.set_process(false)
+	var portrait="--throughput-portrait" in OS.get_cmdline_user_args()
+	LabShell.compact_layout=portrait
+	get_tree().root.content_scale_size=Vector2i(430,850) if portrait else Vector2i(1280,720)
+	await get_tree().process_frame
+	load_preset(PRESETS.CONNECTED)
+	for i in 550:world.step(.25)
+	refresh_world(true);update_hose_motion(.2);throughput_overlay.layout(camera)
+	await get_tree().process_frame;await RenderingServer.frame_post_draw
+	var path=ProjectSettings.globalize_path("res://../throughput-portrait.png" if portrait else "res://../throughput-desktop.png")
+	print("THROUGHPUT_PREVIEW ",path," error=",get_viewport().get_texture().get_image().save_png(path))
+	get_tree().quit(0)
