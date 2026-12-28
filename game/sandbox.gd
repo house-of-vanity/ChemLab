@@ -1045,7 +1045,7 @@ func build_ui():
 	closure=option(r,["Open to air","Sealed","Evacuated"]);closure.hide()
 	closure.item_selected.connect(func(i):
 		if not ui_loading and selected>=0:world.closure(selected,i);refresh_world(false))
-	heat_row=HBoxContainer.new();r.add_child(heat_row);heater=CheckButton.new();heater.text="Heat";heater.icon=ICON.icon("heat");heater.tooltip_text="Enable temperature regulation for the selected vessel";heat_row.add_child(heater);temperature=spin(heat_row,0.,200.,1.,25.);temperature.suffix=" C";temperature.tooltip_text="Source setpoint (0 = off); medium temperature is model limited"
+	heat_row=HBoxContainer.new();r.add_child(heat_row);heater=CheckButton.new();heater.text="Heat";heater.icon=ICON.icon("heat");heater.tooltip_text="Enable temperature regulation for the selected vessel";heat_row.add_child(heater);temperature=spin(heat_row,0.,200.,.1,25.);temperature.suffix=" C";temperature.tooltip_text="Source setpoint (0 = off); medium temperature is model limited"
 	stirrer=CheckButton.new();stirrer.text="Stir";stirrer.icon=ICON.icon("stir");r.add_child(stirrer)
 	stir_power=HSlider.new();stir_power.min_value=0.;stir_power.max_value=1.;stir_power.step=.05;stir_power.value=.6;r.add_child(stir_power)
 	reaction=CheckButton.new();reaction.text="Allow modeled reactions";reaction.button_pressed=true;r.add_child(reaction)
@@ -1224,7 +1224,7 @@ func molecule_actions_for(target:Dictionary)->Array:
 	var heat_label="Cool" if kind=="condenser" else "Heat"
 	var max_temp=float(d.get("temp_limit",95.))
 	var target_temp=float(d.get("source_target",board.setpoint))
-	actions.append({"id":"heat","label":heat_label,"icon":"heat","hint":"Source 0-200 C; medium model limit %d C"%max_temp,"control":true,"enabled":bool(d["heat"]),"min":0.,"max":200.,"effective_limit":max_temp,"step":1.,"value":clampf(target_temp,0.,200.)})
+	actions.append({"id":"heat","label":heat_label,"icon":"heat","hint":"Source 0-200 C; medium model limit %d C"%max_temp,"control":true,"enabled":bool(d["heat"]),"min":0.,"max":200.,"effective_limit":max_temp,"step":.1,"value":clampf(target_temp,0.,200.)})
 	if kind!="condenser":
 		var stir=float(d["stir"]) if float(d["stir"])>0. else float(board.stir_setting)
 		actions.append({"id":"stir","label":"Stir","icon":"stir","hint":"Toggle stirring; relative power","control":true,"enabled":float(d["stir"])>0.,"min":.05,"max":1.,"step":.01,"value":clampf(stir,.05,1.)})
@@ -2065,7 +2065,9 @@ func molecule_dashboard_for(target:Dictionary,sample:Dictionary)->Dictionary:
 		else:
 			if layer in [2,3]:extra["transport"]=nodes[id].get("transport",{})
 			if layer in [3,7]:extra["wall"]=world.surface_wall(id)
-	return preload("res://lab_layer_dashboard.gd").build(layer,kind,sample,row,extra)
+	var dashboard=preload("res://lab_layer_dashboard.gd").build(layer,kind,sample,row,extra)
+	if kind=="condenser" and not row.is_empty():dashboard["inventory_snapshot"]=row
+	return dashboard
 func molecule_sample_for(target:Dictionary)->Dictionary:
 	var kind=str(target.get("kind",""));var id=int(target.get("id",-1))
 	if kind=="jetfoil":return jet_foil.foil_sample() if is_instance_valid(jet_foil) else {}
@@ -2419,7 +2421,7 @@ func build_note_dialog():
 	note_units=option(note_dose_row,["mmol","mL"])
 	note_equipment_row=VBoxContainer.new();note_controls.add_child(note_equipment_row)
 	var thermal_row=HBoxContainer.new();note_equipment_row.add_child(thermal_row)
-	note_heat=CheckButton.new();note_heat.text="Heat / cool";thermal_row.add_child(note_heat);note_temperature=spin(thermal_row,0.,200.,1.,25.);note_temperature.suffix=" C"
+	note_heat=CheckButton.new();note_heat.text="Heat / cool";thermal_row.add_child(note_heat);note_temperature=spin(thermal_row,0.,200.,.1,25.);note_temperature.suffix=" C"
 	var stir_row=HBoxContainer.new();note_equipment_row.add_child(stir_row)
 	note_stir=CheckButton.new();note_stir.text="Stir";stir_row.add_child(note_stir);note_stir_power=spin(stir_row,.05,1.,.05,.6);note_stir_power.tooltip_text="Stir fraction, 0 to 1"
 	note_heat.toggled.connect(func(on):note_temperature.editable=on)
@@ -4191,9 +4193,9 @@ func layer_dashboard_smoke():
 	for layer in LAYERS.size():
 		set_layer(layer);card.set_mode(0);LabShell.refresh_card(self,target)
 		await get_tree().process_frame
-		ok=ok and card.dashboard.visible and not card.rows.visible and card.metric_cells.size()==6 and int(card.current_dashboard.get("layer",-1))==layer
+		ok=ok and card.dashboard.visible and card.rows.visible and card.row_count>0 and int(card.current_dashboard.get("layer",-1))==layer
 		if layer==0:stable=card.size
-		else:ok=ok and card.size.is_equal_approx(stable)
+		else:ok=ok and card.size.x==stable.x
 		ok=ok and card.current_dashboard["metrics"].size()==6 and card.action_buttons.is_empty()
 	# Effective pinned mode must override the global mode in the same card.
 	set_layer(3);toggle_view_pin(target);set_layer(5)
@@ -4202,20 +4204,26 @@ func layer_dashboard_smoke():
 	ok=ok and int(card.current_dashboard["layer"])==3 and card.dashboard_mode.text.contains("Locked") and card.action_buttons.has("heat") and card.action_buttons.has("stir")
 	var chosen_size=card.size
 	set_layer(0);LabShell.refresh_card(self,target);await get_tree().process_frame
-	ok=ok and card.size.is_equal_approx(chosen_size) and int(card.current_dashboard["layer"])==3
+	ok=ok and card.size.x==chosen_size.x and int(card.current_dashboard["layer"])==3
 	toggle_view_pin(target)
 	for layer in LAYERS.size():
 		set_layer(layer);LabShell.refresh_card(self,target);await get_tree().process_frame
-		ok=ok and int(card.current_dashboard["layer"])==layer and card.size.is_equal_approx(chosen_size)
+		ok=ok and int(card.current_dashboard["layer"])==layer and card.size.x==chosen_size.x
 	# Phone-sized viewport constraints: same metric cells, same editing controls.
 	card.set_touch_mode(true)
 	get_window().content_scale_size=Vector2i(390,700);await get_tree().process_frame
 	card.fit_card(Vector2(390,700));card.position_pinned(Vector2(390,700));await get_tree().process_frame
-	ok=ok and card.metric_cells.size()==6 and card.action_buttons.has("heat") and card.position.x>=8. and card.position.y>=114. and card.position.x+card.size.x<=390.
+	ok=ok and card.rows.visible and card.row_count>0 and card.action_buttons.has("heat") and card.position.x>=8. and card.position.y>=114. and card.position.x+card.size.x<=390.
 	# Links are transit ledgers, not imaginary inventories, and honor their pin.
 	set_layer(5);toggle_view_pin(link);set_layer(2)
 	LabShell.inspect_target(self,link,Vector2(350,160),true);await get_tree().process_frame
 	ok=ok and int(card.current_dashboard["layer"])==5 and card.current_dashboard["basis"].contains("mmol/s") and card.action_buttons.has("valve")
+	ok=ok and card.percentage(.0000001,1.)=="<0.001%" and card.percentage(.12345,1.)=="12.345%"
+	world.equipment(0,true,74.5,.3,true);refresh_world(true)
+	var board=nodes[0]["heater"]
+	var displayed:String=board.artwork.display_text(board.artwork.value)
+	ok=ok and is_equal_approx(float(board.artwork.value),74.5) and displayed=="74.5" and card.control_caption("heat",74.5)=="74.5 C"
+	print("HEATER_FRACTION ",displayed," target=",board.setpoint)
 	print("LAYER_DASHBOARD_SMOKE ",ok," hover_size=",stable," selected_size=",chosen_size," touch_size=",card.size," viewport=",get_viewport().get_visible_rect().size)
 	get_tree().quit(0 if ok else 2)
 

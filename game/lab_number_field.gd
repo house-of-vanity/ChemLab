@@ -32,8 +32,8 @@ func _ready():
 	panel=Panel.new();panel.mouse_filter=Control.MOUSE_FILTER_IGNORE;add_child(panel);panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var style=StyleBoxFlat.new();style.bg_color=Color(.035,.065,.09,.90);style.border_color=Color(.32,.49,.55,.68);style.set_border_width_all(1);style.set_corner_radius_all(4)
 	panel.add_theme_stylebox_override("panel",style)
-	display=Label.new();display.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;display.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;display.mouse_filter=Control.MOUSE_FILTER_IGNORE;add_child(display);display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	entry=LineEdit.new();entry.alignment=HORIZONTAL_ALIGNMENT_CENTER;entry.select_all_on_focus=true;entry.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL;entry.max_length=24
+	display=Label.new();display.add_theme_font_override("font",ThemeDB.fallback_font);display.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;display.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;display.mouse_filter=Control.MOUSE_FILTER_IGNORE;add_child(display);display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	entry=LineEdit.new();entry.add_theme_font_override("font",ThemeDB.fallback_font);entry.alignment=HORIZONTAL_ALIGNMENT_CENTER;entry.select_all_on_focus=true;entry.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL;entry.max_length=24
 	add_child(entry);entry.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);entry.hide()
 	entry.text_submitted.connect(func(_text):finish_edit(true))
 	entry.focus_exited.connect(func():finish_edit(true))
@@ -48,7 +48,7 @@ func _process(_delta):
 	if is_instance_valid(display) and is_visible_in_tree() and not editing:refresh_text()
 
 func formatted()->String:
-	var number=str(snappedf(value,0.00000001))
+	var number=String.num(value,8)
 	if absf(step-roundf(step))<.0000001:number="%.0f"%value
 	return number+suffix
 

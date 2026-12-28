@@ -38,7 +38,7 @@ var built=false
 
 class FaceArtwork extends Control:
 	const DIGITS=[63,6,91,79,102,109,125,7,127,111]
-	var value=25
+	var value=25.
 	var active=false
 	var stirring=false
 	func _draw():
@@ -46,21 +46,23 @@ class FaceArtwork extends Control:
 		draw_rect(Rect2(1,1,358,124),Color("677075"),false,1.)
 		var font=PAPER.handwriting()
 		sticker(Rect2(5,2,70,23),"HEAT",font)
-		sticker(Rect2(89,2,92,23),"SET °C",font)
+		sticker(Rect2(89,2,92,23),"SET C",font)
 		sticker(Rect2(188,2,65,23),"STIR",font)
 		sticker(Rect2(261,2,93,23),"SPEED",font)
 		# A deliberately simple old-style segmented display: setpoint, not a
 		# measured temperature. Dim digits remain readable while power is off.
 		draw_rect(Rect2(85,30,92,47),Color("101c1b"))
 		draw_rect(Rect2(85,30,92,47),Color("83949a"),false,2.)
-		if value>=100:
-			for i in 3:
-				digit(Vector2(90+i*27,35),int(value/pow(10,2-i))%10,active)
-		else:
-			var tens=int(value/10);var ones=value%10
-			for i in 2:
-				digit(Vector2(94+i*29,35),tens if i==0 else ones,active)
-			draw_string(ThemeDB.fallback_font,Vector2(151,46),"°C",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("a7c7b1"))
+		var text=display_text(value)
+		var scale_digit=.70
+		var width=(text.length()-1)*21.+6.
+		var digit_x=131.-width*.5
+		for ch in text:
+			if ch==".":
+				draw_rect(Rect2(digit_x+1.,62.,4.,4.),Color("82efbc") if active else Color("6caa91"));digit_x+=6.
+			else:
+				digit(Vector2(digit_x,39.),int(ch),active,scale_digit);digit_x+=21.
+
 		for i in 2:
 			var x=12+i*184
 			draw_rect(Rect2(x,96,60,21),Color("253139"))
@@ -75,10 +77,13 @@ class FaceArtwork extends Control:
 		draw_rect(Rect2(l+Vector2(0,5),Vector2(7,r.size.y-7)),Color(.80,.73,.53,.78))
 		draw_rect(Rect2(Vector2(rr.x-8,l.y+3),Vector2(9,r.size.y-7)),Color(.80,.73,.53,.78))
 		draw_string(font,l+Vector2(13,17),title,HORIZONTAL_ALIGNMENT_LEFT,-1,16,Color("2d3f48"))
-	func digit(origin:Vector2,n:int,on:bool):
+	static func display_text(v:float)->String:
+		var tenths=roundi(v*10.)
+		return "%d.%d"%[tenths/10,tenths%10]
+	func digit(origin:Vector2,n:int,on:bool,s:float=1.):
 		var segs=[Rect2(4,0,18,4),Rect2(21,4,4,13),Rect2(21,21,4,13),Rect2(4,34,18,4),Rect2(0,21,4,13),Rect2(0,4,4,13),Rect2(4,17,18,4)]
 		for i in 7:
-			var r:Rect2=segs[i];r.position+=origin
+			var r:Rect2=segs[i];r.position=r.position*s+origin;r.size*=s
 			var c=Color("82efbc") if on else Color("6caa91")
 			if not DIGITS[n]&(1<<i):c=Color("203a34")
 			draw_rect(r,c)
@@ -153,7 +158,7 @@ func slider_value(kind:int,camera:Camera3D,screen:Vector2)->float:
 	var p=ray_point(camera,screen)
 	if not is_finite(p.x):return setpoint if kind==TEMP_SLIDER else stir_setting
 	var t=clampf((p.x-(88. if kind==TEMP_SLIDER else 264.))/82.,0.,1.)
-	return roundf(temp_max*t) if kind==TEMP_SLIDER else maxf(.05,snappedf(t,.05))
+	return snappedf(temp_max*t,.1) if kind==TEMP_SLIDER else maxf(.05,snappedf(t,.05))
 func sync_state(heat:bool,target:float,stir:float):
 	var old=[heat_on,stir_on,setpoint,stir_setting]
 	heat_on=heat;stir_on=stir>0.
@@ -168,5 +173,5 @@ func update_visuals():
 	stir_light.emission_energy_multiplier=.7 if stir_on else 0.
 	heat_knob.position=pixel_to_local(Vector2(88.+82.*setpoint/temp_max,103.),.042)
 	stir_knob.position=pixel_to_local(Vector2(264.+82.*stir_setting,103.),.042)
-	artwork.value=int(roundf(setpoint));artwork.active=heat_on;artwork.stirring=stir_on;artwork.queue_redraw()
+	artwork.value=setpoint;artwork.active=heat_on;artwork.stirring=stir_on;artwork.queue_redraw()
 	display.render_target_update_mode=SubViewport.UPDATE_ONCE

@@ -7,7 +7,7 @@ const ICON=preload("res://sandbox_icons.gd")
 const SUB_CODES=[8320,8321,8322,8323,8324,8325,8326,8327,8328,8329]
 const SUP_CODES=[8304,185,178,179,8308,8309,8310,8311,8312,8313]
 const WIDTH=284.
-const ROW_HEIGHT=32.
+const ROW_HEIGHT=18.
 var heading:Label
 var meta:Label
 var dashboard:VBoxContainer
@@ -15,6 +15,7 @@ var dashboard_summary:Label
 var dashboard_basis:Label
 var dashboard_mode:Label
 var metric_cells:Array=[]
+var compact_metrics:Label
 var current_dashboard:Dictionary={}
 var rows:VBoxContainer
 var scroll:ScrollContainer
@@ -64,16 +65,12 @@ func _ready():
 	equipment_rows=VBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",1);body.add_child(equipment_rows);equipment_rows.hide()
 	meta=tip_label(body,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
 	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);body.add_child(rows)
-	dashboard=VBoxContainer.new();dashboard.mouse_filter=Control.MOUSE_FILTER_IGNORE;dashboard.add_theme_constant_override("separation",3);body.add_child(dashboard);body.move_child(dashboard,0)
+	dashboard=VBoxContainer.new();dashboard.mouse_filter=Control.MOUSE_FILTER_IGNORE;dashboard.add_theme_constant_override("separation",1);body.add_child(dashboard);body.move_child(dashboard,0)
 	dashboard_summary=tip_label(dashboard,12,Color("dce9ec"))
 	dashboard_basis=tip_label(dashboard,10,Color("a9c6d5"))
 	dashboard_mode=tip_label(dashboard,11,Color("80c5df"))
-	var grid=GridContainer.new();grid.columns=2;grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;grid.add_theme_constant_override("h_separation",4);grid.add_theme_constant_override("v_separation",4);dashboard.add_child(grid)
-	for i in 6:
-		var panel=PanelContainer.new();panel.mouse_filter=Control.MOUSE_FILTER_IGNORE;panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL;panel.custom_minimum_size=Vector2(0,37)
-		var style=StyleBoxFlat.new();style.bg_color=Color(.13,.22,.28,.8);style.corner_radius_top_left=4;style.corner_radius_top_right=4;style.corner_radius_bottom_left=4;style.corner_radius_bottom_right=4;style.content_margin_left=6;style.content_margin_right=6;style.content_margin_top=3;style.content_margin_bottom=3;panel.add_theme_stylebox_override("panel",style);grid.add_child(panel)
-		var cell=VBoxContainer.new();cell.mouse_filter=Control.MOUSE_FILTER_IGNORE;cell.add_theme_constant_override("separation",0);panel.add_child(cell)
-		metric_cells.append([tip_label(cell,10,Color("9fb5bd")),tip_label(cell,12,Color("eef8f9"))])
+	compact_metrics=tip_label(dashboard,10,Color("c7dce2"));compact_metrics.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;compact_metrics.clip_text=false;compact_metrics.text_overrun_behavior=TextServer.OVERRUN_NO_TRIMMING
+
 	dashboard.hide()
 	set_mode(0)
 	hide()
@@ -134,7 +131,7 @@ func control_caption(id:String,v:float)->String:
 	if id=="heat":
 		if v<=0.:return "OFF"
 		var limit=float(control_specs.get(id,{}).get("effective_limit",200.))
-		return "%.0f→%.0f%sC"%[v,limit,char(176)] if v>limit else "%.0f%sC"%[v,char(176)]
+		return "%.1f>%.0f C"%[v,limit] if v>limit else "%.1f C"%v
 	return "%.0f%%"%(v*100.)
 func set_actions(actions:Array):
 	if action_grid==null:return
@@ -196,12 +193,12 @@ static func formula_for(key:String)->String:
 func set_text(l:Label,value:String):
 	if l.text!=value:l.text=value
 func create_row(key:String)->Dictionary:
-	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.custom_minimum_size.y=ROW_HEIGHT;row.add_theme_constant_override("separation",8);rows.add_child(row)
-	var formula=tip_label(row,14,Color("b8dce8"));formula.custom_minimum_size.x=96.;formula.text=formula_for(key);formula.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;formula.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
+	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.custom_minimum_size.y=ROW_HEIGHT;row.add_theme_constant_override("separation",4);rows.add_child(row)
+	var formula=tip_label(row,11,Color("b8dce8"));formula.custom_minimum_size.x=72.;formula.text=formula_for(key);formula.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;formula.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
 	var info=CATALOG.info(key)
 	formula.tooltip_text=key+("\nFormula: "+str(info.get("formula","")) if not info.is_empty() else "\nFormula unavailable")
-	var col=VBoxContainer.new();col.mouse_filter=Control.MOUSE_FILTER_IGNORE;col.size_flags_horizontal=Control.SIZE_EXPAND_FILL;col.add_theme_constant_override("separation",0);row.add_child(col)
-	var name=tip_label(col,12,Color("e1edf0"));var qty=tip_label(col,11,Color("a9c6d5"));builds+=1
+	var name=tip_label(row,11,Color("e1edf0"));name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;name.clip_text=false;name.text_overrun_behavior=TextServer.OVERRUN_NO_TRIMMING
+	var qty=tip_label(row,11,Color("a9c6d5"));qty.custom_minimum_size.x=64.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;builds+=1
 	return {"row":row,"formula":formula,"name":name,"qty":qty}
 func direction_icon(d:String)->Texture2D:
 	if direction_icons.has(d):return direction_icons[d]
@@ -215,23 +212,41 @@ func make_section_header(d:String)->Dictionary:
 	if icon.visible:icon.texture=direction_icon(d)
 	var text=tip_label(root,11,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	return {"root":root,"text":text,"icon":icon}
+static func percentage(q:float,total:float)->String:
+	if total<=0.:return "--"
+	var percent=maxf(0.,q/total*100.)
+	if q>0. and percent<.001:return "<0.001%"
+	return "%.3f%%"%percent
+
 func set_sample(s:Dictionary,stats:Dictionary={}):
 	updates+=1;current_sample=s;current_dashboard=stats
-	dashboard.visible=not stats.is_empty();meta.visible=stats.is_empty();rows.visible=stats.is_empty()
+	dashboard.visible=not stats.is_empty();meta.visible=stats.is_empty();rows.visible=true
 	if not stats.is_empty():
-		set_text(heading,str(s.get("title","Sample")));heading.tooltip_text=heading.text
 		set_text(dashboard_summary,str(stats.get("summary","")));set_text(dashboard_basis,str(stats.get("basis","")));set_text(dashboard_mode,str(stats.get("mode","")))
-		dashboard_summary.tooltip_text=dashboard_summary.text;dashboard_basis.tooltip_text=dashboard_basis.text
-		var metrics:Array=stats.get("metrics",[])
-		for i in metric_cells.size():
-			var pair:Array=metrics[i] if i<metrics.size() else ["—","—"]
-			set_text(metric_cells[i][0],str(pair[0]));set_text(metric_cells[i][1],str(pair[1]));metric_cells[i][1].tooltip_text=str(pair[1])
-		row_count=0;fit_card(get_viewport().get_visible_rect().size);show();return
-	var sections=SUMMARY.sections(s);var needed={};var needed_phases={};var order=0;row_count=0
+		dashboard_summary.visible=not dashboard_summary.text.is_empty();dashboard_basis.visible=SUMMARY.is_rate(s)
+		var diagnostics:Array[String]=[]
+		for pair in stats.get("metrics",[]):
+			var k=str(pair[0]);var v=str(pair[1])
+			if k in ["-","Main liquid","Main gas","Main solid","Liquid volume","Liquid mol share"] or v in ["-","Not modeled","Not applicable","Unavailable","None","Rates unavailable"]:continue
+			if k=="Pressure" and dashboard_summary.text.contains("kPa"):continue
+			diagnostics.append(k+": "+v)
+		set_text(compact_metrics,"  |  ".join(diagnostics));compact_metrics.visible=not compact_metrics.text.is_empty()
+	var sections=SUMMARY.sections(s)
+	if stats.has("inventory_snapshot"):
+		sections=SUMMARY.sections(stats["inventory_snapshot"])+sections
+	# Inventories first; actual rate ledgers stay separate and never mix units.
+	sections=sections.filter(func(x):return str(x["key"]).begins_with("inventory/"))+sections.filter(func(x):return not str(x["key"]).begins_with("inventory/"))
+	var needed={};var needed_phases={};var order=0;row_count=0
 	for section in sections:
 		var section_key=str(section["key"]);needed_phases[section_key]=true;var direction=str(section["direction"]);var tint:Color=section["tint"]
 		if not phase_headers.has(section_key):phase_headers[section_key]=make_section_header(direction)
-		var h=phase_headers[section_key];set_text(h["text"],str(section["title"]));h["text"].add_theme_color_override("font_color",tint);h["icon"].modulate=tint
+		var h=phase_headers[section_key];var header_text=str(section["title"])
+		if not section["ids"].is_empty():
+			var section_basis=str(section["sample"].get("basis","Model equivalents"))
+			if section_basis.begins_with("mmol"):header_text+=" | mol%"
+			elif section_basis.begins_with("g"):header_text+=" | mass%"
+			else:header_text+=" | share%"
+		set_text(h["text"],header_text);h["text"].add_theme_color_override("font_color",tint);h["icon"].modulate=tint
 		if h["root"].get_index()!=order:rows.move_child(h["root"],order)
 		order+=1
 		if section["ids"].is_empty():continue
@@ -248,7 +263,7 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 			var caption=SUMMARY.display_name(sample,i,not rate or direction=="UNKNOWN")
 			if rate:caption=SUMMARY.phase_short(phase)+" | "+caption
 			set_text(e["name"],caption);e["name"].tooltip_text=caption
-			set_text(e["qty"],SUMMARY.amount(float(amounts[i]),basis)+" "+char(183)+" "+SUMMARY.share(float(amounts[i]),float(section["total"])))
+			set_text(e["qty"],percentage(float(amounts[i]),float(section["total"])));e["qty"].tooltip_text=SUMMARY.amount(float(amounts[i]),basis)
 			e["qty"].add_theme_color_override("font_color",tint.lerp(Color.WHITE,.24) if rate else Color("a9c6d5"))
 			if e["row"].get_index()!=order:rows.move_child(e["row"],order)
 			order+=1;row_count+=1
@@ -272,7 +287,7 @@ func fit_card(dims:Vector2):
 	# landscape phones. Long inventories/fluxes stay accessible by scrolling.
 	var available=maxf(100.,dims.y-114.-bottom_reserve(dims))
 	var limit=maxf(24.,minf(dims.y*.65,available-(50. if touch_mode else 40.)))
-	var content_height=180. if dashboard.visible else (30.+row_count*ROW_HEIGHT+phase_headers.size()*18.+maxi(0,row_count+phase_headers.size()-1))
+	var content_height=float(row_count*ROW_HEIGHT+phase_headers.size()*17+maxi(0,row_count+phase_headers.size()-1))+ (84. if dashboard.visible else 24.)
 	var height=minf(limit,content_height+action_height)
 	if width==last_width and height==last_height:return
 	last_width=width;last_height=height
