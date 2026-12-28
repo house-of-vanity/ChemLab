@@ -71,8 +71,8 @@ static func pipe_segments(parts:Dictionary,forward:String,reverse:String,opened:
 	if paused:return [segment("Paused",MUTED)]
 	var result:Array=[]
 	var limit=1 if total(parts["forward"])>EPS and total(parts["reverse"])>EPS else 2
-	if total(parts["forward"])>EPS:result.append(flow_segment(forward.replace("->","→"),parts["forward"],FLOW_IN,limit))
-	if total(parts["reverse"])>EPS:result.append(flow_segment(reverse.replace("->","→"),parts["reverse"],FLOW_OUT,limit))
+	if total(parts["forward"])>EPS:result.append(flow_segment(forward.replace("->",">"),parts["forward"],FLOW_IN,limit))
+	if total(parts["reverse"])>EPS:result.append(flow_segment(reverse.replace("->",">"),parts["reverse"],FLOW_OUT,limit))
 	if result.is_empty():result.append(segment("Idle",MUTED))
 	return result
 
