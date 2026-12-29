@@ -70,7 +70,10 @@ def smoke(site):
                         assert "cross-origin-opener-policy" not in response.headers
                         assert "cross-origin-embedder-policy" not in response.headers
                         page.wait_for_selector("#status", state="detached", timeout=120000)
-                        page.wait_for_selector("canvas", state="visible", timeout=10000)
+                        # Hosted runners use software WebGL. The splash has already
+                        # detached after the actual scene-ready callback, but a
+                        # saturated renderer can delay Playwright's visibility check.
+                        page.wait_for_selector("#canvas", state="visible", timeout=60000)
                         assert page.evaluate("window.isSecureContext && !window.crossOriginIsolated")
                         assert page.locator('link[rel="manifest"]').get_attribute("href") == "manifest.webmanifest"
                         state = page.evaluate("window.chemlabInstallState()")

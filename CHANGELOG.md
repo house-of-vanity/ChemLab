@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.0-rc10
+
+- Replace the mobile Registry Explorer with a true full-viewport browse/detail overlay, searchable categories and evidence filters, paged results and vertically scrolling expandable field cards. The desktop explorer is unchanged.
+- Give hosted software-WebGL smoke checks sufficient time to confirm a visible canvas after the actual scene-ready callback; all validation remains required.
+
 ## v0.1.0-rc9
 
 - Full-screen Registry Explorer on narrow screens, with separate browse/details navigation; Android home-screen installation from Settings and desktop-client placeholder.

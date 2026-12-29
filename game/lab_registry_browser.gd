@@ -51,14 +51,35 @@ var touch_start:Dictionary={}
 var mouse_start:Dictionary={}
 var last_touch_ms=-1000
 var resizing=false
+# A real root-viewport overlay on phones/tablets, not an embedded desktop
+# Window. No window DPI scaling, splitters, indented trees or column minima.
+var mobile_root:Control
+var mobile_header:Label
+var mobile_back:Button
+var mobile_search:LineEdit
+var mobile_category:OptionButton
+var mobile_filter:OptionButton
+var mobile_browse:VBoxContainer
+var mobile_detail_scroll:ScrollContainer
+var mobile_list_scroll:ScrollContainer
+var mobile_list:VBoxContainer
+var mobile_record:VBoxContainer
+var mobile_count:Label
+var mobile_search_timer:Timer
+var mobile_results:Array=[]
+var mobile_buttons:Dictionary={}
+var mobile_rendered=0
+const MOBILE_PAGE=80
+const MOBILE_CATEGORIES=["","Overview","Substances","Interactions / reactions","Optical / material data","Phase equilibrium","Model coverage","Sources","Field definitions"]
 
 func _ready():
 	title="ChemLab · Registry Explorer"
 	transient=true;exclusive=true;unresizable=false
 	min_size=Vector2i(640,390)
-	close_requested.connect(hide)
+	close_requested.connect(close_registry)
 	visibility_changed.connect(func():if visible:grab_focus())
 	build_ui()
+	build_mobile_ui()
 	hide()
 
 func style(bg:Color,border:Color=Color("#304553"),pad:float=8.)->StyleBoxFlat:
@@ -95,7 +116,7 @@ func build_ui():
 	header_title=title_label("REGISTRY EXPLORER",20,TEAL);header.add_child(header_title)
 	var filler=Control.new();filler.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(filler)
 	read_only_label=title_label("READ ONLY · EVIDENCE / MODEL DATA",12,MUTED);header.add_child(read_only_label)
-	close_button=small_button("x","Close registry");close_button.pressed.connect(hide);header.add_child(close_button)
+	close_button=small_button("x","Close registry");close_button.pressed.connect(close_registry);header.add_child(close_button)
 	toolbar=HBoxContainer.new();toolbar.add_theme_constant_override("separation",6);outer.add_child(toolbar)
 	back_button=small_button("‹","Back (Alt+Left)");back_button.pressed.connect(go_back);toolbar.add_child(back_button)
 	browse_button=small_button("Browse","Return to registry tree");browse_button.pressed.connect(_show_browse);toolbar.add_child(browse_button);browse_button.hide()
@@ -141,116 +162,213 @@ func build_ui():
 	get_parent().get_viewport().size_changed.connect(_root_resized)
 	LabShell.compact_layout_changed.connect(_on_compact_changed)
 	built=true
+func build_mobile_ui():
+	# Parent is LabShell (the root CanvasLayer); this control follows its
+	# viewport logical pixels in portrait/landscape and browser zoom.
+	mobile_root=Control.new();get_parent().add_child.call_deferred(mobile_root)
+	# _ready executes while the parent's child list is still being constructed.
+	_finish_mobile_ui.call_deferred()
+func _finish_mobile_ui():
+	if not is_instance_valid(mobile_root) or not mobile_root.is_inside_tree():return
+	mobile_root.name="MobileRegistry";mobile_root.theme=theme;mobile_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mobile_root.z_index=100;mobile_root.clip_contents=true;mobile_root.mouse_filter=Control.MOUSE_FILTER_STOP;mobile_root.hide()
+	var backdrop=PanelContainer.new();mobile_root.add_child(backdrop);backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.add_theme_stylebox_override("panel",style(Color("#101b26"),Color("#304553"),5))
+	var stack=VBoxContainer.new();stack.add_theme_constant_override("separation",5);backdrop.add_child(stack)
+	var top=HBoxContainer.new();top.add_theme_constant_override("separation",5);stack.add_child(top)
+	mobile_back=small_button("‹ List","Return to search and list");mobile_back.custom_minimum_size=Vector2(58,42);mobile_back.pressed.connect(_show_browse);top.add_child(mobile_back);mobile_back.hide()
+	mobile_header=title_label("Registry",19,TEAL);mobile_header.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_header.clip_text=true;top.add_child(mobile_header)
+	var close=small_button("Close","Close registry");close.custom_minimum_size=Vector2(60,42);close.pressed.connect(close_registry);top.add_child(close)
+	mobile_browse=VBoxContainer.new();mobile_browse.size_flags_vertical=Control.SIZE_EXPAND_FILL;mobile_browse.add_theme_constant_override("separation",4);stack.add_child(mobile_browse)
+	mobile_search=LineEdit.new();mobile_search.placeholder_text="Search registry";mobile_search.clear_button_enabled=true;mobile_search.custom_minimum_size.y=40;mobile_search.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_browse.add_child(mobile_search)
+	var filters=HBoxContainer.new();filters.add_theme_constant_override("separation",5);mobile_browse.add_child(filters)
+	mobile_category=OptionButton.new();mobile_category.fit_to_longest_item=false;mobile_category.clip_text=true;mobile_category.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_category.custom_minimum_size.y=38
+	for label in ["All categories","Overview","Substances","Interactions","Optics / materials","Phase equilibrium","Coverage","Sources","Field definitions"]:mobile_category.add_item(label)
+	filters.add_child(mobile_category)
+	mobile_filter=OptionButton.new();mobile_filter.fit_to_longest_item=false;mobile_filter.clip_text=true;mobile_filter.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_filter.custom_minimum_size.y=38
+	for label in ["All evidence","Missing","Not modeled","Catalog"]:mobile_filter.add_item(label)
+	filters.add_child(mobile_filter)
+	mobile_count=title_label("",11,MUTED);mobile_count.clip_text=true;mobile_browse.add_child(mobile_count)
+	mobile_list_scroll=ScrollContainer.new();mobile_list_scroll.scroll_deadzone=12;mobile_list_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;mobile_list_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;mobile_list_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;mobile_browse.add_child(mobile_list_scroll)
+	mobile_list=VBoxContainer.new();mobile_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_list.add_theme_constant_override("separation",4);mobile_list_scroll.add_child(mobile_list)
+	mobile_detail_scroll=ScrollContainer.new();mobile_detail_scroll.scroll_deadzone=12;mobile_detail_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;mobile_detail_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;mobile_detail_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;stack.add_child(mobile_detail_scroll);mobile_detail_scroll.hide()
+	mobile_record=VBoxContainer.new();mobile_record.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_record.add_theme_constant_override("separation",5);mobile_detail_scroll.add_child(mobile_record)
+	mobile_search_timer=Timer.new();mobile_search_timer.wait_time=.13;mobile_search_timer.one_shot=true;mobile_root.add_child(mobile_search_timer)
+	mobile_search.text_changed.connect(func(_v):mobile_search_timer.start())
+	mobile_search_timer.timeout.connect(_populate_mobile_list)
+	mobile_search.text_submitted.connect(func(_v):_populate_mobile_list();mobile_search.release_focus())
+	mobile_category.item_selected.connect(func(_i):_populate_mobile_list())
+	mobile_filter.item_selected.connect(func(_i):_populate_mobile_list())
+
+func _mobile_wanted()->bool:
+	var vp=get_parent().get_viewport().get_visible_rect().size
+	if LabShell.compact_layout or vp.x<940. or vp.y<590.:return true
+	# Some Android desktop-site UAs still report touch and a phone-size CSS screen.
+	if OS.has_feature("web"):
+		return bool(JavaScriptBridge.eval("/Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && Math.min(screen.width,screen.height)<=900)"))
+	return OS.has_feature("mobile")
+func is_open()->bool:
+	return visible or (is_instance_valid(mobile_root) and mobile_root.visible)
+func close_registry():
+	hide()
+	if is_instance_valid(mobile_root):mobile_root.hide()
+	if is_instance_valid(mobile_search):mobile_search.release_focus()
+func mobile_escape():
+	if not mobile_mode or not is_open():return
+	if mobile_details:_show_browse()
+	else:close_registry()
 func _on_compact_changed(_on:bool):
-	if visible:_root_resized.call_deferred()
-
+	if is_open():_root_resized.call_deferred()
 func _root_resized():
-	if not visible or resizing:return
-	var was_mobile=mobile_mode
-	_set_mobile(LabShell.compact_layout)
-	if mobile_mode:_fit_mobile()
-	elif was_mobile:popup_centered(_desktop_size())
-	_responsive()
-
+	if not is_open() or resizing:return
+	var want=_mobile_wanted()
+	if want==mobile_mode:
+		if not want:_responsive()
+		return
+	resizing=true;close_registry();mobile_mode=want
+	if want:
+		mobile_root.show();_populate_mobile_list()
+		if not current.is_empty() and current!="overview":_render_mobile_record(index.records[current]);_show_details()
+		else:_show_browse()
+	else:
+		_populate_navigation();navigate(current if not current.is_empty() else "overview",false);popup_centered(_desktop_size());_responsive()
+	resizing=false
 func _desktop_size()->Vector2i:
 	var vp=get_parent().get_viewport().get_visible_rect().size
 	return Vector2i(mini(1120,maxi(640,int(vp.x)-40)),mini(690,maxi(390,int(vp.y)-76)))
-
-func _fit_mobile():
-	# Embedded window size uses root canvas logical pixels.
-	var vp=Vector2i(get_parent().get_viewport().get_visible_rect().size)
-	if vp.x<=0 or vp.y<=0:return
-	resizing=true
-	if not visible:popup(Rect2i(Vector2i.ZERO,vp))
-	position=Vector2i.ZERO
-	if size!=vp:size=vp
-	resizing=false
-
-func _set_mobile(on:bool):
-	if mobile_mode==on:return
-	mobile_mode=on
-	borderless=on;unresizable=on
-	min_size=Vector2i(1,1) if on else Vector2i(640,390)
-	header_title.text="Registry" if on else "REGISTRY EXPLORER"
-	close_button.text="Close" if on else "x"
-	close_button.reparent(toolbar if on else header)
-	header.visible=not on
-	close_button.custom_minimum_size=Vector2(60,44) if on else Vector2(0,30)
-	for b in [back_button,forward_button,browse_button,open_button]:
-		b.custom_minimum_size=Vector2(44,40) if on else Vector2(0,30)
-	quick_filter.custom_minimum_size.y=40 if on else 0
-	search.custom_minimum_size.y=40 if on else 0
-	var search_parent=search_row if on else toolbar
-	quick_filter.reparent(search_parent);search.reparent(search_parent)
-	search.size_flags_horizontal=Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
-	left.custom_minimum_size.x=0 if on else 205
-	right.custom_minimum_size.x=0 if on else 280
-	split.dragger_visibility=SplitContainer.DRAGGER_HIDDEN_COLLAPSED if on else SplitContainer.DRAGGER_VISIBLE
-	split.split_offset=0 if on else 225
-	for tree in [navigation,details]:
-		tree.add_theme_constant_override("v_separation",8 if on else 5)
-		tree.add_theme_font_size_override("font_size",14 if on else 13)
-	status_label.reparent(header_status_row if on else selected_title.get_parent())
-	status_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
-	header_status_row.visible=on
-	read_only_label.visible=not on and size.x>=920
-	if index.loaded:_populate_navigation()
-	if on:_show_browse()
-	else:
-		left.show();right.show();search_row.hide();browse_button.hide();footer.show()
-	_responsive()
-
 func _show_browse():
-	if not mobile_mode:return
-	mobile_details=false
-	left.show();right.hide()
-	search_row.show();browse_button.hide()
-	breadcrumb.text="Registry / Browse";footer.text="Tap a record to open.";footer.show()
-	_responsive()
-
+	if not mobile_mode or not is_instance_valid(mobile_browse):return
+	mobile_details=false;mobile_browse.show();mobile_detail_scroll.hide();mobile_back.hide();mobile_header.text="Registry"
 func _show_details():
-	if not mobile_mode:return
-	mobile_details=true
-	left.hide();right.show()
-	search_row.hide();browse_button.show();footer.hide()
-	_responsive();search.release_focus()
-
+	if not mobile_mode or not is_instance_valid(mobile_browse):return
+	mobile_details=true;mobile_browse.hide();mobile_detail_scroll.show();mobile_back.show();mobile_header.text="Registry entry"
+	mobile_search.release_focus();mobile_detail_scroll.scroll_vertical=0
 func _responsive():
-	if not built:return
-	var mobile_short=mobile_mode and size.y<500
-	var narrow=size.x<820
-	var wanted=2 if mobile_mode and size.x<700 else (3 if narrow or mobile_mode else 5)
-	search.custom_minimum_size.x=0 if mobile_mode else (120 if narrow else 220)
-	read_only_label.visible=not mobile_mode and size.x>=920
-	if mobile_mode:
-		inspect.custom_minimum_size.y=58 if mobile_short else 90
-		selected_info.custom_minimum_size.y=30 if mobile_short else 55
-		chemical_image.custom_minimum_size=Vector2(42,28) if mobile_short else Vector2(60,42)
-		if not mobile_details:breadcrumb.text="Registry / Browse"
-	else:
-		inspect.custom_minimum_size.y=88;selected_info.custom_minimum_size.y=55
-		chemical_image.custom_minimum_size=Vector2(60,42)
+	if not built or mobile_mode:return
+	var narrow=size.x<820;var wanted=3 if narrow else 5
+	search.custom_minimum_size.x=120 if narrow else 220
+	read_only_label.visible=size.x>=920
 	narrow_columns=wanted<5
 	if detail_columns!=wanted:
 		detail_columns=wanted;details.columns=wanted
-		var names=["Field","Value / status"] if wanted==2 else (["Field","Value / reference","Evidence / status"] if wanted==3 else ["Field","Value / reference","Type · unit","Evidence / status","Source"])
-		var widths=[96,98] if wanted==2 else ([132,130,100] if wanted==3 else [180,135,102,108,74])
+		var names=["Field","Value / reference","Evidence / status"] if wanted==3 else ["Field","Value / reference","Type · unit","Evidence / status","Source"]
+		var widths=[132,130,100] if wanted==3 else [180,135,102,108,74]
 		for i in details.columns:
 			details.set_column_title(i,names[i]);details.set_column_custom_minimum_width(i,widths[i]);details.set_column_expand(i,true)
 		if index.records.has(current):_render_record(index.records[current])
-
 func open_registry():
-	_set_mobile(LabShell.compact_layout)
+	mobile_mode=_mobile_wanted()
 	if not index.load_data():
 		footer.text="The compiled registry is unavailable in this build."
-	else:
-		if current.is_empty():
-			_populate_navigation();navigate("overview")
-		if current.is_empty():navigate("overview")
+	if current.is_empty():current="overview";history=["overview"];history_position=0
 	if mobile_mode:
-		_show_browse();_fit_mobile()
-	else:popup_centered(_desktop_size())
-	_responsive()
+		hide();mobile_root.show();_populate_mobile_list();_show_browse()
+	else:
+		mobile_root.hide();_populate_navigation();navigate(current,false)
+		popup_centered(_desktop_size());_responsive()
+
+func _clear_children(parent:Node):
+	for child in parent.get_children():parent.remove_child(child);child.queue_free()
+func _mobile_match(id:String)->bool:
+	var r:Dictionary=index.records[id]
+	var cat:String=MOBILE_CATEGORIES[mobile_category.selected]
+	if not cat.is_empty() and r.category!=cat:return false
+	var st=str(r.status).to_lower()
+	match mobile_filter.selected:
+		1:return int(r.data.get("expected_missing_count",0))>0 or "missing" in st or "uncharacterized" in st
+		2:return "not modeled" in st or "not_modeled" in st or "unsupported" in st
+		3:return "catalog" in st
+	return true
+func _populate_mobile_list():
+	if not is_instance_valid(mobile_list):return
+	_clear_children(mobile_list);mobile_buttons.clear();mobile_rendered=0
+	if not index.loaded or index.registry.is_empty():
+		mobile_count.text="Compiled registry unavailable";return
+	mobile_results=index.matching(mobile_search.text,index.records.size()).filter(_mobile_match)
+	mobile_results.sort_custom(func(a,b):
+		var ra:Dictionary=index.records[a];var rb:Dictionary=index.records[b]
+		var ca=MOBILE_CATEGORIES.find(ra.category);var cb=MOBILE_CATEGORIES.find(rb.category)
+		return ca<cb if ca!=cb else str(ra.title).to_lower()<str(rb.title).to_lower())
+	mobile_list_scroll.scroll_vertical=0
+	_mobile_more()
+func _mobile_more():
+	var prev=mobile_list.get_node_or_null("More")
+	if prev!=null:mobile_list.remove_child(prev);prev.queue_free()
+	var stop=mini(mobile_results.size(),mobile_rendered+MOBILE_PAGE)
+	var last_cat="" if mobile_rendered==0 else str(index.records[mobile_results[mobile_rendered-1]].category)
+	for n in range(mobile_rendered,stop):
+		var id:String=mobile_results[n];var r:Dictionary=index.records[id]
+		if r.category!=last_cat:
+			last_cat=str(r.category);var section=title_label(last_cat,12,TEAL);section.clip_text=true;mobile_list.add_child(section)
+		var b=small_button(str(r.title),str(r.category)+" / "+str(r.status));b.custom_minimum_size.y=42
+		b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.clip_text=true;b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.pressed.connect(navigate.bind(id));mobile_list.add_child(b);mobile_buttons[id]=b
+	mobile_rendered=stop
+	mobile_count.text="%d / %d records"%[mobile_rendered,mobile_results.size()]
+	if mobile_rendered<mobile_results.size():
+		var more=small_button("Show more","Load the next records");more.name="More";more.custom_minimum_size.y=42;more.pressed.connect(_mobile_more);mobile_list.add_child(more)
+	elif mobile_rendered==0:
+		mobile_list.add_child(_mobile_text("No matching records.",14,MUTED))
+func _mobile_text(value:String,px:int,color:Color=TEXT)->Label:
+	var l=Label.new();l.text=value;l.add_theme_font_size_override("font_size",px);l.add_theme_color_override("font_color",color)
+	l.autowrap_mode=TextServer.AUTOWRAP_ARBITRARY;l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;l.clip_text=true
+	return l
+func _mobile_ref(parent:Control,text_value:String,id:String):
+	if id.is_empty() or id==current or not index.records.has(id):return
+	var b=small_button(text_value,"Open "+str(index.records[id].title));b.clip_text=true;b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;b.custom_minimum_size.y=35;b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.pressed.connect(navigate.bind(id));parent.add_child(b)
+func _render_mobile_record(r:Dictionary):
+	if not is_instance_valid(mobile_record):return
+	_clear_children(mobile_record)
+	mobile_record.add_child(_mobile_text(str(r.title),19,TEXT))
+	mobile_record.add_child(_mobile_text(str(r.category)+" / "+str(r.id),11,MUTED))
+	if not str(r.status).is_empty():mobile_record.add_child(_mobile_text(str(r.status).replace("_"," "),12,_status_color(str(r.status))))
+	if str(r.id).begins_with("substance:"):
+		var icon=CAT.texture(str(r.title))
+		if icon!=null:
+			var image=TextureRect.new();image.texture=icon;image.custom_minimum_size=Vector2(0,72);image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;mobile_record.add_child(image)
+	var keys:Array=r.data.keys()
+	var priority=["formula","phase","model_coverage_status","expected_missing_count","related_interactions","expected_missing_or_external_fields","properties","optical_references","phase_equilibrium_reference","coverage","classification","mayr","pair_coverage_index","kind","status","participants","products","phases","notes","visual_result","source"]
+	for key in priority:
+		if keys.has(key):_mobile_field(mobile_record,key,r.data[key],0);keys.erase(key)
+	for key in keys:_mobile_field(mobile_record,str(key),r.data[key],0)
+	mobile_detail_scroll.scroll_vertical=0
+func _mobile_field(parent:VBoxContainer,key:String,v:Variant,depth:int):
+	var card=PanelContainer.new();card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel",style(Color("#142631"),Color("#304c5a"),4));parent.add_child(card)
+	var rows=VBoxContainer.new();rows.add_theme_constant_override("separation",3);card.add_child(rows)
+	rows.add_child(_mobile_text(DATA.label(key) if not key.begins_with("[") else key,13,TEAL))
+	var value=v;var status="";var source="";var unit=""
+	if v is Dictionary:
+		if v.has("value"):value=v.value
+		elif v.has("entry"):value=str(v.get("name",v.entry))
+		status=str(v.get("evidence",v.get("status","")));source=str(v.get("source",""));unit=str(v.get("unit",""))
+	if DATA.is_empty_value(value) or (value is String and value=="No data"):
+		if status.is_empty():status="No data"
+	rows.add_child(_mobile_text(DATA.short(value),13,RED if DATA.is_empty_value(value) else TEXT))
+	var type_text=_type_unit(key,value,unit)
+	rows.add_child(_mobile_text(type_text+((" · "+status.replace("_"," ")) if not status.is_empty() else ""),11,_status_color(status) if not status.is_empty() else MUTED))
+	if not source.is_empty():rows.add_child(_mobile_text("Source: "+source,11,MUTED))
+	var ref=index.resolve(v.entry if v is Dictionary and v.has("entry") else value)
+	_mobile_ref(rows,"Open linked record ›",ref)
+	_mobile_ref(rows,"Evidence source ›",index.resolve(source))
+	_mobile_ref(rows,"Field definition ›",index.field_link(key))
+	# Lazy recursive sections preserve all original fields (including new schema
+	# extensions) without generating thousands of controls before users need them.
+	if v is Dictionary or v is Array:
+		var count=v.size()
+		if count==0:return
+		var expand=small_button("Show %d fields / entries ›"%count,"Expand nested data");expand.clip_text=true;expand.custom_minimum_size.y=36;expand.alignment=HORIZONTAL_ALIGNMENT_LEFT;rows.add_child(expand)
+		var children=VBoxContainer.new();children.size_flags_horizontal=Control.SIZE_EXPAND_FILL;children.add_theme_constant_override("separation",3);rows.add_child(children);children.hide()
+		expand.pressed.connect(func():
+			if children.visible:children.hide();expand.text="Show %d fields / entries ›"%count;return
+			if children.get_child_count()==0:
+				if v is Dictionary:
+					for child in v:_mobile_field(children,str(child),v[child],depth+1)
+				else:
+					for i in v.size():
+						var caption=str(v[i].get("name","[%d]"%(i+1))) if v[i] is Dictionary else "[%d]"%(i+1)
+						_mobile_field(children,caption,v[i],depth+1)
+			children.show();expand.text="Hide nested data")
 
 # Switch pages only on a completed tap. A drag scrolls the Tree without
 # navigating from the item selected at the beginning of a swipe.
@@ -380,10 +498,11 @@ func navigate(id:String,remember:bool=true):
 		if history_position+1<history.size():history.resize(history_position+1)
 		history.append(id);history_position=history.size()-1
 	current=id
+	if mobile_mode:
+		_render_mobile_record(index.records[id]);_show_details();return
 	ignore_nav=true;_select_tree(id);ignore_nav=false
 	_render_record(index.records[id])
 	_update_history()
-	if mobile_mode:_show_details()
 func go_back():
 	if history_position<=0:return
 	history_position-=1;navigate(history[history_position],false)

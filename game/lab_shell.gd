@@ -217,66 +217,50 @@ func build_registry_button(canvas:Control):
 	position_debug_hud()
 
 func registry_mobile_smoke():
-	# Simulates actual CSS-sized compact root viewport, while invoking the
-	# same button and tree tap handlers as the Android/Web UI.
 	set_process(false)
 	var scene=get_tree().current_scene
 	if is_instance_valid(scene):scene.set_process(false)
-	var root=get_window()
-	var rb=registry_browser
-	var ok=true
-	for dims in [Vector2i(390,844),Vector2i(844,390)]:
-		root.content_scale_size=dims;root.size=dims
-		compact_layout=true
+	var root=get_window();var rb=registry_browser;var ok=true
+	for dims in [Vector2i(390,844),Vector2i(844,390),Vector2i(320,480)]:
+		root.content_scale_size=dims;root.size=dims;compact_layout=true
 		await get_tree().process_frame
 		registry_button.pressed.emit()
 		await get_tree().process_frame
 		await get_tree().process_frame
-		var want=Vector2i(get_viewport().get_visible_rect().size)
-		var fits=rb.size==want and rb.position==Vector2i.ZERO
-		ok=ok and fits and rb.mobile_mode and rb.left.visible and not rb.right.visible and rb.search_row.visible
-		print("REGISTRY_MOBILE_BROWSE ",dims," viewport=",want," window=",rb.size," fits=",fits," tree=",rb.navigation.size)
-		if "--registry-mobile-visual-check" in OS.get_cmdline_user_args():
-			await RenderingServer.frame_post_draw
-			rb.get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/registry-mobile-browse-%d.png"%dims.x))
-		rb.search.text="potassium";rb._populate_navigation()
-		var potassium=rb.records_items.get("substance:potassium-metal")
-		ok=ok and potassium!=null
-		if potassium!=null:
-			rb.navigation.scroll_to_item(potassium)
-			await get_tree().process_frame
-			var at=rb.navigation.get_item_area_rect(potassium,0).get_center()+rb.navigation.global_position
-			var press=InputEventScreenTouch.new();press.index=0;press.position=at;press.pressed=true
-			rb.push_input(press,true)
-			var release=InputEventScreenTouch.new();release.index=0;release.position=at;release.pressed=false
-			rb.push_input(release,true)
-			await get_tree().process_frame
-			await get_tree().process_frame
-			ok=ok and rb.current=="substance:potassium-metal"
-		ok=ok and rb.mobile_details and not rb.left.visible and rb.right.visible and not rb.search_row.visible
-		ok=ok and rb.details.columns==(2 if dims.x<700 else 3)
+		var expected=get_viewport().get_visible_rect().size
+		var fits=rb.mobile_root.size.is_equal_approx(expected) and rb.mobile_root.position.is_equal_approx(Vector2.ZERO)
+		ok=ok and fits and rb.mobile_mode and rb.mobile_browse.visible and not rb.mobile_detail_scroll.visible and not rb.visible
+		ok=ok and rb.mobile_list_scroll.horizontal_scroll_mode==ScrollContainer.SCROLL_MODE_DISABLED and rb.mobile_list.size.x<=rb.mobile_list_scroll.size.x+.1
+		rb.mobile_search.text="potassium";rb._populate_mobile_list()
+		ok=ok and rb.mobile_buttons.has("substance:potassium-metal")
+		if rb.mobile_buttons.has("substance:potassium-metal"):rb.mobile_buttons["substance:potassium-metal"].pressed.emit()
 		await get_tree().process_frame
-		var table_fit=rb.details.size.x<=rb.size.x and rb.details.size.y<=rb.size.y and rb.details.size.y>70
-		ok=ok and table_fit
-		print("REGISTRY_MOBILE_DETAILS ",dims," columns=",rb.details.columns," table=",rb.details.size," fits=",table_fit," selected=",rb.current)
-		if "--registry-mobile-visual-check" in OS.get_cmdline_user_args():
-			await RenderingServer.frame_post_draw
-			rb.get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/registry-mobile-details-%d.png"%dims.x))
-		# Rotation while the details page is already open must not require
-		# closing Registry; and the selected record survives resizing.
-		if dims.x==390:
-			root.content_scale_size=Vector2i(844,390);root.size=Vector2i(844,390)
+		ok=ok and rb.current=="substance:potassium-metal" and rb.mobile_detail_scroll.visible and not rb.mobile_browse.visible and rb.mobile_back.visible
+		ok=ok and rb.mobile_detail_scroll.horizontal_scroll_mode==ScrollContainer.SCROLL_MODE_DISABLED
+		ok=ok and rb.mobile_record.get_child_count()>4 and rb.mobile_record.size.x<=rb.mobile_detail_scroll.size.x+.1
+		# Expand interactions lazily, follow one actual registry reference.
+		var related:Array=rb.index.records[rb.current].data.related_interactions
+		if not related.is_empty():
+			for card in rb.mobile_record.get_children():
+				if not card is PanelContainer:continue
+				var content=card.get_child(0)
+				if content.get_child(0).text!="Interactions":continue
+				for control in content.get_children():
+					if control is Button and control.text.begins_with("Show "):control.pressed.emit();break
+				var nested=content.get_child(content.get_child_count()-1)
+				if nested is VBoxContainer and nested.get_child_count()>0:
+					var child_rows=nested.get_child(0).get_child(0)
+					for control in child_rows.get_children():
+						if control is Button and control.text.begins_with("Open linked"):
+							control.pressed.emit();break
+				break
 			await get_tree().process_frame
-			await get_tree().process_frame
-			ok=ok and rb.size==Vector2i(get_viewport().get_visible_rect().size) and rb.mobile_details and rb.current=="substance:potassium-metal"
-			root.content_scale_size=dims;root.size=dims
-			await get_tree().process_frame
-			await get_tree().process_frame
-			ok=ok and rb.size==Vector2i(get_viewport().get_visible_rect().size) and rb.details.columns==2
-		rb.browse_button.pressed.emit()
-		await get_tree().process_frame
-		ok=ok and rb.left.visible and not rb.right.visible and rb.search.text=="potassium"
-		rb.search.text="";rb._populate_navigation();rb.hide()
+			ok=ok and rb.current==str(related[0].entry) and rb.mobile_record.size.x<=rb.mobile_detail_scroll.size.x+.1
+		else:ok=false
+		print("REGISTRY_MOBILE ",dims," viewport=",expected," overlay=",rb.mobile_root.size," detail=",rb.mobile_detail_scroll.size," fits=",fits," ok=",ok)
+		rb.mobile_back.pressed.emit();ok=ok and rb.mobile_browse.visible and not rb.mobile_detail_scroll.visible
+		rb.close_registry();ok=ok and not rb.is_open()
+		rb.mobile_search.text=""
 	print("REGISTRY_MOBILE_SMOKE ",ok)
 	get_tree().quit(0 if ok else 2)
 
@@ -782,7 +766,7 @@ func update_layout_for_device():
 	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
 	compact_layout_changed.emit(on)
 func pointer_over_shell(p:Vector2)->bool:
-	if is_instance_valid(registry_browser) and registry_browser.visible:return true
+	if is_instance_valid(registry_browser) and registry_browser.is_open():return true
 	if molecule_inspector!=null and molecule_inspector.visible:return true
 	if is_instance_valid(solver_settings_dialog) and solver_settings_dialog.visible:return true
 	for c in [nav_bar,registry_button,solver_settings_button,molecule_inspector,molecule_hover if inspector_mode>0 else null]:
@@ -808,6 +792,8 @@ func open_touch_details():
 	if slot>=0 and slot<molecule_inspector.records.size():
 		molecule_inspector.selected=slot;molecule_inspector.scope.select(slot);molecule_inspector.refresh_cards()
 func _input(event):
+	if is_instance_valid(registry_browser) and registry_browser.mobile_mode and registry_browser.is_open() and event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		registry_browser.mobile_escape();get_viewport().set_input_as_handled();return
 	var scene=get_tree().current_scene
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.pressed:
