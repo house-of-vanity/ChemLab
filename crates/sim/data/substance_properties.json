@@ -507,13 +507,16 @@
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
       "properties": {
         "density_kg_m3": {
-          "value": 790.2,
+          "value": 785.47,
           "unit": "kg/m3",
-          "temperature_k": null,
-          "pressure_pa": null,
-          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
-          "evidence": "approximate",
-          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+          "temperature_k": 298.15,
+          "pressure_pa": 100800,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050010l.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.23 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 0.23,
+          "uncertainty_kind": "reported_expanded"
         },
         "heat_capacity_j_kg_k": {
           "value": 2131.543,
@@ -532,6 +535,42 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.000302,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 100800,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050010l.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000003 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 3e-06,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.35605,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050010l.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.00031 1.",
+          "provenance": "measured",
+          "uncertainty": 0.00031,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.02401,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0341763.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.00026 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.00026,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -771,6 +810,54 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141979&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "density_kg_m3": {
+          "value": 1023.45,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050170x.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.46 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 0.46,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.001581,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050170x.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000022 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 2.2e-05,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.0323,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050170x.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.0004 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.0004,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.41658,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050170x.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.00035 1.",
+          "provenance": "measured",
+          "uncertainty": 0.00035,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -1139,6 +1226,50 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C100527&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "density_kg_m3": {
+          "value": 1041.7,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": 100000,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/acs.jced.7b00335.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±1 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 1.0,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.00141,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 100000,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/acs.jced.7b00335.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.00006 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 6e-05,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.04004,
+          "unit": "N/m",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://cdn.standards.iteh.ai/samples/4238/8680974cb7e54a66a5709bcb4249c11d/ISO-304-1985.pdf#page=9",
+          "evidence": "validated",
+          "notes": "ISO 304:1985 Annex A pure-liquid/air reference at 20 C.",
+          "provenance": "reference"
+        },
+        "refractive_index": {
+          "value": 1.54,
+          "unit": "1",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "https://www.tcichemicals.com/JP/en/p/B2379",
+          "evidence": "approximate",
+          "notes": "TCI representative product reference; wavelength and temperature unspecified.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -1688,7 +1819,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C7732185",
           "evidence": "validated",
-          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law.",
+          "provenance": "derived"
         },
         "heat_capacity_j_kg_k": {
           "value": 4181.404385234527,
@@ -1706,7 +1838,8 @@
           "pressure_pa": null,
           "source": "https://iapws.org/technical-guidance/release/Surf-H2O",
           "evidence": "validated",
-          "notes": "IAPWS R1-76(2014) pure water/vapor saturation reference at 25 C; geometry uses its temperature correlation as a dilute water/air approximation. Contact angle is a separate wall/interface property."
+          "notes": "IAPWS R1-76(2014) pure water/vapor saturation reference at 25 C; geometry uses its temperature correlation as a dilute water/air approximation. Contact angle is a separate wall/interface property.",
+          "provenance": "reference"
         },
         "boiling_point_k": {
           "value": 373.124,
@@ -1723,7 +1856,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C7732185",
           "evidence": "validated",
-          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law.",
+          "provenance": "derived"
         },
         "thermal_conductivity_w_m_k": {
           "value": 0.60652,
@@ -1742,6 +1876,16 @@
           "source": "https://doi.org/10.6028/NIST.IR.5078",
           "evidence": "validated",
           "notes": "Table 1 saturated liquid-vapor enthalpy difference at 100 C; model interpolates additional tabulated values only in ordinary temperature domain."
+        },
+        "refractive_index": {
+          "value": 1.333,
+          "unit": "1",
+          "temperature_k": 294.65,
+          "pressure_pa": null,
+          "source": "https://refractiveindex.info/?book=H2O&page=Daimon-21.5C&shelf=main",
+          "evidence": "validated",
+          "notes": "Daimon and Masumura (2007), 589 nm reference rounded.",
+          "provenance": "measured"
         }
       },
       "classification": {
@@ -1805,13 +1949,16 @@
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
       "properties": {
         "density_kg_m3": {
-          "value": 1048.03,
+          "value": 1043.65,
           "unit": "kg/m3",
-          "temperature_k": null,
-          "pressure_pa": null,
-          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
-          "evidence": "approximate",
-          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+          "temperature_k": 298.15,
+          "pressure_pa": 101300,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0342825.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.56 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 0.56,
+          "uncertainty_kind": "reported_expanded"
         },
         "heat_capacity_j_kg_k": {
           "value": 2049.89,
@@ -1839,6 +1986,42 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Mask=58#Henry",
           "evidence": "approximate",
           "notes": "Selected NIST compiled dilute Henry coefficient for neutral species; virtual wet-gas indicator at 25 C only, not finite absorption kinetics."
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.001115,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 101300,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0342825.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000015 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 1.5e-05,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.02708,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je060084c.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.0003 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.0003,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.36969,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je060084c.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.00068 1.",
+          "provenance": "measured",
+          "uncertainty": 0.00068,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -1920,13 +2103,16 @@
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64175&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
       "properties": {
         "density_kg_m3": {
-          "value": 788.85,
+          "value": 785.17,
           "unit": "kg/m3",
-          "temperature_k": null,
-          "pressure_pa": null,
-          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
-          "evidence": "approximate",
-          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+          "temperature_k": 298.15,
+          "pressure_pa": 100800,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050010l.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.23 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 0.23,
+          "uncertainty_kind": "reported_expanded"
         },
         "heat_capacity_j_kg_k": {
           "value": 2438.299,
@@ -1945,6 +2131,42 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64175&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.001084,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 100800,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050010l.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000009 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 9e-06,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.02225,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1016/j.jct.2010.03.022.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.00034 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.00034,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.35924,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je050010l.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.00031 1.",
+          "provenance": "measured",
+          "uncertainty": 0.00031,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -2008,13 +2230,16 @@
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141786&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
       "properties": {
         "density_kg_m3": {
-          "value": 900.88,
+          "value": 894.43,
           "unit": "kg/m3",
-          "temperature_k": null,
-          "pressure_pa": null,
-          "source": "Repository crates/sim/src/sandbox.rs: rounded pure-phase volume; not independently validated",
-          "evidence": "approximate",
-          "notes": "Derived from legacy mL/mmol constant; temperature and pressure unspecified. Metadata only."
+          "temperature_k": 298.15,
+          "pressure_pa": 101300,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0342825.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.31 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 0.31,
+          "uncertainty_kind": "reported_expanded"
         },
         "heat_capacity_j_kg_k": {
           "value": 1924.954,
@@ -2033,6 +2258,42 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141786&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.000426,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 101300,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0342825.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000006 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 6e-06,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.0237,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je049955d.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.0004 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.0004,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.3713,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je049609w.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.0024 1.",
+          "provenance": "measured",
+          "uncertainty": 0.0024,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -3003,7 +3264,8 @@
           "pressure_pa": null,
           "source": "https://www.cleaninginstitute.org/sites/default/files/research-pdfs/Physical_properties_of_glycerine_and_its_solutions.pdf",
           "evidence": "approximate",
-          "notes": "GPA pure glycerine density table at 20 C, rounded; project docs/materials.md already verifies density model against this source."
+          "notes": "GPA pure glycerine density table at 20 C, rounded; project docs/materials.md already verifies density model against this source.",
+          "provenance": "reference"
         },
         "heat_capacity_j_kg_k": {
           "value": 2376.919,
@@ -3022,6 +3284,36 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "surface_tension_n_m": {
+          "value": 0.0634,
+          "unit": "N/m",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://cdn.standards.iteh.ai/samples/4238/8680974cb7e54a66a5709bcb4249c11d/ISO-304-1985.pdf#page=9",
+          "evidence": "validated",
+          "notes": "ISO 304:1985 Annex A.",
+          "provenance": "reference"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.90568,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://doi.org/10.1021/ie071349z",
+          "evidence": "approximate",
+          "notes": "Cheng (2008) pure-glycerol correlation at 25 C; solver retains temperature/composition-dependent model.",
+          "provenance": "derived"
+        },
+        "refractive_index": {
+          "value": 1.472,
+          "unit": "1",
+          "temperature_k": 298,
+          "pressure_pa": null,
+          "source": "https://refractiveindex.info/?book=glycerol&page=Rheims&shelf=organic",
+          "evidence": "validated",
+          "notes": "Rheims et al. (1997), rounded 589 nm reference.",
+          "provenance": "measured"
         }
       },
       "classification": {
@@ -3126,7 +3418,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C71432",
           "evidence": "validated",
-          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law.",
+          "provenance": "derived"
         },
         "heat_capacity_j_kg_k": {
           "value": 1733.6200937091942,
@@ -3144,7 +3437,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C71432",
           "evidence": "validated",
-          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law.",
+          "provenance": "derived"
         },
         "thermal_conductivity_w_m_k": {
           "value": 0.14127,
@@ -3154,6 +3448,30 @@
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C71432",
           "evidence": "validated",
           "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+        },
+        "surface_tension_n_m": {
+          "value": 0.02873,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1016/j.jct.2008.10.009.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.00045 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.00045,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.498,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je700564c.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.0004 1.",
+          "provenance": "measured",
+          "uncertainty": 0.0004,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -3272,7 +3590,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C108883",
           "evidence": "validated",
-          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law.",
+          "provenance": "derived"
         },
         "heat_capacity_j_kg_k": {
           "value": 1701.0885490715316,
@@ -3290,7 +3609,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C108883",
           "evidence": "validated",
-          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+          "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law.",
+          "provenance": "derived"
         },
         "thermal_conductivity_w_m_k": {
           "value": 0.1304,
@@ -3300,6 +3620,30 @@
           "source": "https://webbook.nist.gov/cgi/fluid.cgi?Action=Page&ID=C108883",
           "evidence": "validated",
           "notes": "NIST pure liquid EOS reference at 298.15 K and 101.325 kPa; metadata, not mixture law."
+        },
+        "surface_tension_n_m": {
+          "value": 0.02844,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1016/j.jct.2008.10.009.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.00045 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.00045,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.4942,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je700564c.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.0004 1.",
+          "provenance": "measured",
+          "uncertainty": 0.0004,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -3532,6 +3876,52 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108861&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "density_kg_m3": {
+          "value": 1489,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": 101300,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0201828.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±1.8 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 1.8,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.00108,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 101300,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0201828.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000014 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 1.4e-05,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.5577,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je0201828.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.0007 1.",
+          "provenance": "measured",
+          "uncertainty": 0.0007,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.0365,
+          "unit": "N/m",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://cdn.standards.iteh.ai/samples/4238/8680974cb7e54a66a5709bcb4249c11d/ISO-304-1985.pdf#page=9",
+          "evidence": "validated",
+          "notes": "Pure liquid against air, ISO 304 Annex A.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -3658,6 +4048,46 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C74964&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "density_kg_m3": {
+          "value": 1451,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://publications.gc.ca/collections/collection_2021/aac-aafc/A54-8-1991-5-eng.pdf#page=13",
+          "evidence": "approximate",
+          "notes": "Government of Canada report Table 1, historical reference; uncertainty unspecified. Specific gravity 25/4 C converted to kg/m3, rounded.",
+          "provenance": "derived"
+        },
+        "refractive_index": {
+          "value": 1.421,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://publications.gc.ca/collections/collection_2021/aac-aafc/A54-8-1991-5-eng.pdf#page=13",
+          "evidence": "approximate",
+          "notes": "Government of Canada report Table 1, historical reference; uncertainty unspecified. Great Lakes Chemical Corp. 1981 sodium D-line reference.",
+          "provenance": "reference"
+        },
+        "surface_tension_n_m": {
+          "value": 0.02345,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://publications.gc.ca/collections/collection_2021/aac-aafc/A54-8-1991-5-eng.pdf#page=13",
+          "evidence": "approximate",
+          "notes": "Government of Canada report Table 1, historical reference; uncertainty unspecified. Mumford & Phillips (1950), liquid surface tension.",
+          "provenance": "reference"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.000379,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://publications.gc.ca/collections/collection_2021/aac-aafc/A54-8-1991-5-eng.pdf#page=13",
+          "evidence": "approximate",
+          "notes": "Government of Canada report Table 1, historical reference; uncertainty unspecified. Mumford & Phillips (1950), dynamic viscosity.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -3720,6 +4150,46 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C106956&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "density_kg_m3": {
+          "value": 1416.1,
+          "unit": "kg/m3",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://cameochemicals.noaa.gov/chris/ABR.pdf",
+          "evidence": "approximate",
+          "notes": "USCG CHRIS 9.7, specific gravity converted using 1000 kg/m3 water reference; pressure and uncertainty unspecified.",
+          "provenance": "derived"
+        },
+        "surface_tension_n_m": {
+          "value": 0.0269,
+          "unit": "N/m",
+          "temperature_k": 293.15,
+          "pressure_pa": null,
+          "source": "https://cameochemicals.noaa.gov/chris/ABR.pdf",
+          "evidence": "approximate",
+          "notes": "USCG CHRIS 9.8; liquid-air reference.",
+          "provenance": "reference"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.000476,
+          "unit": "Pa s",
+          "temperature_k": 297.0388889,
+          "pressure_pa": null,
+          "source": "https://cameochemicals.noaa.gov/chris/ABR.pdf",
+          "evidence": "approximate",
+          "notes": "USCG CHRIS 9.23, 75 F, centipoise converted to Pa s.",
+          "provenance": "reference"
+        },
+        "refractive_index": {
+          "value": 1.47,
+          "unit": "1",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "https://www.tcichemicals.com/JP/en/p/B0643",
+          "evidence": "approximate",
+          "notes": "TCI product reference; wavelength and temperature unspecified.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -3877,6 +4347,54 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C109999&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "density_kg_m3": {
+          "value": 882.37,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": 100800,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je700626v.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.35 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 0.35,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.00047,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": 101300,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je700626v.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000013 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 1.3e-05,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.02698,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je700626v.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.0004 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.0004,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.40487,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": 101325,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je700626v.html",
+          "evidence": "validated",
+          "notes": "Pure liquid; sodium D-line refractometry. Reported expanded uncertainty ±0.00033 1.",
+          "provenance": "measured",
+          "uncertainty": 0.00033,
+          "uncertainty_kind": "reported_expanded"
         }
       },
       "classification": {
@@ -3934,6 +4452,52 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C60297&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "density_kg_m3": {
+          "value": 714.517,
+          "unit": "kg/m3",
+          "temperature_k": 293.15,
+          "pressure_pa": 100000,
+          "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2008.06.014.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±2.87 kg/m3.",
+          "provenance": "measured",
+          "uncertainty": 2.87,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.000235,
+          "unit": "Pa s",
+          "temperature_k": 293.15,
+          "pressure_pa": 100000,
+          "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2008.06.014.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000009 Pa s.",
+          "provenance": "measured",
+          "uncertainty": 9e-06,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "surface_tension_n_m": {
+          "value": 0.016578,
+          "unit": "N/m",
+          "temperature_k": 298.1,
+          "pressure_pa": null,
+          "source": "https://trc.nist.gov/ThermoML/10.1021/je900665a.html",
+          "evidence": "validated",
+          "notes": "Pure liquid reference point, not a temperature or mixture law. Reported expanded uncertainty ±0.000406 N/m.",
+          "provenance": "measured",
+          "uncertainty": 0.000406,
+          "uncertainty_kind": "reported_expanded"
+        },
+        "refractive_index": {
+          "value": 1.35,
+          "unit": "1",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "https://www.tcichemicals.com/JP/en/p/D3479",
+          "evidence": "approximate",
+          "notes": "TCI reference for anhydrous stabilized grade; wavelength and temperature unspecified.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -5115,7 +5679,28 @@
       "molar_mass_g_mol": 98.079,
       "phase": "liquid",
       "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram; concentration-dependent aqueous boiling behavior and high-temperature decomposition are not represented.",
-      "properties": {},
+      "properties": {
+        "density_kg_m3": {
+          "value": 1840,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.sigmaaldrich.com/GB/en/product/sigald/320501",
+          "evidence": "approximate",
+          "notes": "Representative 95–98 wt% ACS reagent, not neat H2SO4 and not a universal solution density; metadata only.",
+          "provenance": "reference"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.0238,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://wiki.anton-paar.com/kr-kr/sulfuric-acid/",
+          "evidence": "approximate",
+          "notes": "100% acid reference table, not a solution model. Current simulator uses sulfuric acid as solute, not a bulk-volume liquid.",
+          "provenance": "reference"
+        }
+      },
       "classification": {
         "status": "verified-structure",
         "source": "https://pubchem.ncbi.nlm.nih.gov/compound/1118",
@@ -6333,7 +6918,48 @@
       "molar_mass_g_mol": null,
       "phase": "liquid",
       "source": "Repository game/sandbox.gd solvent palette; grade/molecular distribution unspecified; molecular mass, density and viscosity deliberately not assigned without grade; no single normal boiling point for unspecified polymer mixture.",
-      "properties": {},
+      "properties": {
+        "density_kg_m3": {
+          "value": 950,
+          "unit": "kg/m3",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://doi.org/10.1017/jfm.2022.248",
+          "evidence": "approximate",
+          "notes": "Representative 20 cSt grade, JFM Table 2 (existing wetting reference); not universal PDMS property.",
+          "provenance": "reference"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.019,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://doi.org/10.1017/jfm.2022.248",
+          "evidence": "approximate",
+          "notes": "Representative 20 cSt grade: dynamic viscosity = kinematic viscosity × density 950 kg/m3; not all silicone oils.",
+          "provenance": "derived"
+        },
+        "surface_tension_n_m": {
+          "value": 0.021,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://doi.org/10.1017/jfm.2022.248",
+          "evidence": "approximate",
+          "notes": "Representative 20 cSt grade; JFM Table 2.",
+          "provenance": "reference"
+        },
+        "refractive_index": {
+          "value": 1.4009,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.dow.com/documents/95/95-0/95-515-xiameter-pmx-200-si-fluid.pdf",
+          "evidence": "approximate",
+          "notes": "XIAMETER PMX-200 20 cSt, typical producer data; grade matches the representative wetting reference.",
+          "provenance": "reference"
+        }
+      },
       "classification": {
         "status": "material-family",
         "source": "https://pubchem.ncbi.nlm.nih.gov/compound/Polydimethylsiloxanes; https://technical.gelest.com/brochures/silicone-fluids/conventional-silicone-fluids/",
@@ -6719,7 +7345,8 @@
           "temperature_k": 293.15,
           "pressure_pa": null,
           "source": "https://www.ema.europa.eu/en/documents/report/background-review-excipient-propylene-glycol-context-revision-guideline-excipients-label-and-package-leaflet-medicinal-products-human-use-draft-report_en.pdf#page=5",
-          "evidence": "validated"
+          "evidence": "validated",
+          "provenance": "reference"
         },
         "heat_capacity_j_kg_k": {
           "value": 2495.584,
@@ -6737,6 +7364,36 @@
           "pressure_pa": 101325,
           "source": "https://doccenter.dow.com/content/dam/internal/documents/117/117-20803-pg-usp-ep-german-technical-data-sheet.pdf#page=1",
           "evidence": "validated"
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.0486,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.dow.com/documents/117/117-01682-01-a-guide-to-glycols.pdf",
+          "evidence": "approximate",
+          "notes": "Dow pure-compound/product table, representative at 25 C; uncertainty unspecified.",
+          "provenance": "reference"
+        },
+        "surface_tension_n_m": {
+          "value": 0.036,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.dow.com/documents/117/117-01682-01-a-guide-to-glycols.pdf",
+          "evidence": "approximate",
+          "notes": "Dow pure-compound/product table, representative at 25 C; uncertainty unspecified.",
+          "provenance": "reference"
+        },
+        "refractive_index": {
+          "value": 1.431,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.dow.com/documents/117/117-01682-01-a-guide-to-glycols.pdf",
+          "evidence": "approximate",
+          "notes": "Dow pure-compound/product table, representative at 25 C; wavelength/uncertainty unspecified.",
+          "provenance": "reference"
         }
       },
       "model_volume": true,
@@ -6816,7 +7473,8 @@
           "temperature_k": 293.15,
           "pressure_pa": null,
           "source": "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162",
-          "evidence": "validated"
+          "evidence": "validated",
+          "provenance": "reference"
         },
         "heat_capacity_j_kg_k": {
           "value": 1782.736,
@@ -6844,6 +7502,38 @@
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Type=TBOIL",
           "evidence": "validated",
           "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+        },
+        "dynamic_viscosity_pa_s": {
+          "value": 0.0174,
+          "unit": "Pa s",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162",
+          "evidence": "approximate",
+          "notes": "Typical average-lot food-grade value; uncertainty unspecified.",
+          "provenance": "reference"
+        },
+        "refractive_index": {
+          "value": 1.43,
+          "unit": "1",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162",
+          "evidence": "approximate",
+          "notes": "Typical average-lot food-grade value; uncertainty unspecified.",
+          "provenance": "reference"
+        },
+        "surface_tension_n_m": {
+          "value": 0.03455,
+          "unit": "N/m",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://www.sciencedirect.com/science/article/am/pii/S0021979721012728",
+          "evidence": "validated",
+          "notes": "The role of Laplace pressure in the maximal weight of pendant drops, §2.2, 99% material, 25.0±0.2 C; reported ±0.25 mN/m.",
+          "provenance": "measured",
+          "uncertainty": 0.00025,
+          "uncertainty_kind": "reported_plus_minus"
         }
       },
       "model_volume": true,
@@ -8320,7 +9010,14 @@
       "kind": "miscibility",
       "status": "approximate",
       "source": "https://doi.org/10.1007/s00348-018-2527-y",
-      "notes": "Existing binary models for density and viscosity under restricted temperature domains; mixture heat capacity approximate."
+      "notes": "Existing binary models for density and viscosity under restricted temperature domains; mixture heat capacity approximate.",
+      "provenance": "derived",
+      "derivation_method": "Published density and viscosity correlations; reduced binary implementation.",
+      "derivation_domain": "Calibrated water/glycerol binary; see docs/materials.md for model-specific temperature ranges.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://doi.org/10.1007/s00348-018-2527-y"
+      ]
     },
     {
       "id": "sodium-chloride-water-solubility",
@@ -8331,7 +9028,14 @@
       "kind": "solubility",
       "status": "approximate",
       "source": "https://srdata.nist.gov/solubility/IUPAC/SDS-47/SDS-47.pdf",
-      "notes": "Existing reduced dissolution/crystallization model; not arbitrary electrolyte activity."
+      "notes": "Existing reduced dissolution/crystallization model; not arbitrary electrolyte activity.",
+      "provenance": "derived",
+      "derivation_method": "Evaluated water-solubility curve, reduced finite phase transfer.",
+      "derivation_domain": "Binary aqueous saturation within the documented table; no activity correction.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://srdata.nist.gov/solubility/IUPAC/SDS-47/SDS-47.pdf"
+      ]
     },
     {
       "id": "carbon-dioxide-water-equilibrium",
@@ -8342,7 +9046,14 @@
       "kind": "equilibrium",
       "status": "approximate",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C124389&Mask=10&Units=SI",
-      "notes": "Existing dilute pure-water exchange model; see docs/gas_exchange.md; not arbitrary aqueous electrolyte environment."
+      "notes": "Existing dilute pure-water exchange model; see docs/gas_exchange.md; not arbitrary aqueous electrolyte environment.",
+      "provenance": "derived",
+      "derivation_method": "Evaluated Henry coefficient plus ideal carbonate charge balance and finite transfer.",
+      "derivation_domain": "Dilute aqueous conditions and documented temperature domain; no general mixed-solvent or electrolyte prediction.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C124389&Mask=10&Units=SI"
+      ]
     },
     {
       "id": "bromothymol-blue-water-equilibrium",
@@ -8353,7 +9064,14 @@
       "kind": "equilibrium",
       "status": "approximate",
       "source": "https://doi.org/10.1016/j.saa.2017.05.040",
-      "notes": "Existing dilute ideal two-form indicator readout, not complete optical spectrum."
+      "notes": "Existing dilute ideal two-form indicator readout, not complete optical spectrum.",
+      "provenance": "derived",
+      "derivation_method": "Two-form ideal acid-base indicator equilibrium from reference pKa.",
+      "derivation_domain": "Dilute aqueous indicator; visual RGB approximation.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://doi.org/10.1016/j.saa.2017.05.040"
+      ]
     },
     {
       "id": "propylene-glycol-water-miscibility",
@@ -8364,7 +9082,14 @@
       "kind": "miscibility",
       "status": "not_modeled",
       "source": "https://www.ema.europa.eu/en/documents/report/background-review-excipient-propylene-glycol-context-revision-guideline-excipients-label-and-package-leaflet-medicinal-products-human-use-draft-report_en.pdf#page=5",
-      "notes": "Miscible with water; no new general binary phase-equilibrium model claimed."
+      "notes": "Miscible with water; no new general binary phase-equilibrium model claimed.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.ema.europa.eu/en/documents/report/background-review-excipient-propylene-glycol-context-revision-guideline-excipients-label-and-package-leaflet-medicinal-products-human-use-draft-report_en.pdf#page=5"
+      ]
     },
     {
       "id": "triacetin-water-solubility",
@@ -8375,7 +9100,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162",
-      "notes": "Limited water solubility; basis unspecified; no arbitrary partition model claimed."
+      "notes": "Limited water solubility; basis unspecified; no arbitrary partition model claimed.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://productcatalog.eastman.com/tds/ProdDatasheet.aspx?pn=Triacetin+-+Food+Grade&product=71001162"
+      ]
     },
     {
       "id": "sucrose-water-solubility",
@@ -8386,7 +9118,14 @@
       "kind": "solubility",
       "status": "approximate",
       "source": "https://www.icumsa.org/methods/icumsa-specification-and-standard-sps-2-1998/",
-      "notes": "Binary reference saturation with illustrative finite rate in 20-50 C; dilute known backgrounds only; no mixed-solvent activities."
+      "notes": "Binary reference saturation with illustrative finite rate in 20-50 C; dilute known backgrounds only; no mixed-solvent activities.",
+      "provenance": "derived",
+      "derivation_method": "Bounded interpolation of the binary saturation table; finite relaxation illustrative.",
+      "derivation_domain": "Water/sucrose 20–50 °C, known dilute backgrounds only.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.icumsa.org/methods/icumsa-specification-and-standard-sps-2-1998/"
+      ]
     },
     {
       "id": "calcium-carbonate-water-solubility",
@@ -8397,7 +9136,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-075.pdf",
-      "notes": "Sparingly soluble; actual dissolution depends on pH and dissolved carbon dioxide. No fixed scalar asserted."
+      "notes": "Sparingly soluble; actual dissolution depends on pH and dissolved carbon dioxide. No fixed scalar asserted.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-075.pdf"
+      ]
     },
     {
       "id": "helium-water-solubility",
@@ -8408,7 +9154,14 @@
       "kind": "solubility",
       "status": "approximate",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=10&Units=SI",
-      "notes": "Dilute aqueous Henry partition with illustrative finite transfer rate and temperature correction in 15-35 C model range; no arbitrary mixture or elevated pressure extrapolation."
+      "notes": "Dilute aqueous Henry partition with illustrative finite transfer rate and temperature correction in 15-35 C model range; no arbitrary mixture or elevated pressure extrapolation.",
+      "provenance": "derived",
+      "derivation_method": "Evaluated Henry reference plus tabulated temperature correction and bounded relaxation.",
+      "derivation_domain": "Dilute near-ambient aqueous solution, 15–35 °C.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=10&Units=SI"
+      ]
     },
     {
       "id": "argon-helium-inert-gas",
@@ -8419,7 +9172,14 @@
       "kind": "inert_gas",
       "status": "not_modeled",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=1&Units=SI",
-      "notes": "Monatomic gases; ordinary ideal-mixture behavior, not a reactive transformation."
+      "notes": "Monatomic gases; ordinary ideal-mixture behavior, not a reactive transformation.",
+      "provenance": "reference",
+      "derivation_method": "Evaluated monatomic gas identity; ordinary neutral mixture, no modeled chemical transformation.",
+      "derivation_domain": "Ordinary non-ionized neutral gases in the teaching sandbox; not plasma, ionizing or extreme conditions.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440597&Mask=1&Units=SI"
+      ]
     },
     {
       "id": "neon-water-solubility",
@@ -8430,7 +9190,14 @@
       "kind": "solubility",
       "status": "approximate",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=10&Units=SI",
-      "notes": "Dilute aqueous Henry partition with illustrative finite transfer rate and temperature correction in 15-35 C model range; no arbitrary mixture or elevated pressure extrapolation."
+      "notes": "Dilute aqueous Henry partition with illustrative finite transfer rate and temperature correction in 15-35 C model range; no arbitrary mixture or elevated pressure extrapolation.",
+      "provenance": "derived",
+      "derivation_method": "Evaluated Henry reference plus tabulated temperature correction and bounded relaxation.",
+      "derivation_domain": "Dilute near-ambient aqueous solution, 15–35 °C.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=10&Units=SI"
+      ]
     },
     {
       "id": "argon-neon-inert-gas",
@@ -8441,7 +9208,14 @@
       "kind": "inert_gas",
       "status": "not_modeled",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI",
-      "notes": "Monatomic gases; ordinary ideal-mixture behavior, not a reactive transformation."
+      "notes": "Monatomic gases; ordinary ideal-mixture behavior, not a reactive transformation.",
+      "provenance": "reference",
+      "derivation_method": "Evaluated monatomic gas identity; ordinary neutral mixture, no modeled chemical transformation.",
+      "derivation_domain": "Ordinary non-ionized neutral gases in the teaching sandbox; not plasma, ionizing or extreme conditions.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI"
+      ]
     },
     {
       "id": "helium-neon-inert-gas",
@@ -8452,7 +9226,14 @@
       "kind": "inert_gas",
       "status": "not_modeled",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI",
-      "notes": "Neutral monatomic gases at ordinary conditions; no reactive transformation represented."
+      "notes": "Neutral monatomic gases at ordinary conditions; no reactive transformation represented.",
+      "provenance": "reference",
+      "derivation_method": "Evaluated monatomic gas identity; ordinary neutral mixture, no modeled chemical transformation.",
+      "derivation_domain": "Ordinary non-ionized neutral gases in the teaching sandbox; not plasma, ionizing or extreme conditions.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440019&Mask=1&Units=SI"
+      ]
     },
     {
       "id": "ethanol-glycerol-miscibility",
@@ -8463,7 +9244,14 @@
       "kind": "miscibility",
       "status": "not_modeled",
       "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-211.pdf#page=1",
-      "notes": "JECFA describes miscibility; temperature-specific quantitative activity not supplied."
+      "notes": "JECFA describes miscibility; temperature-specific quantitative activity not supplied.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-211.pdf#page=1"
+      ]
     },
     {
       "id": "ethyl-acetate-water-solubility",
@@ -8474,7 +9262,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/312/",
-      "notes": "Limited solubility in water; not a fixed multicomponent partition."
+      "notes": "Limited solubility in water; not a fixed multicomponent partition.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/312/"
+      ]
     },
     {
       "id": "ethyl-acetoacetate-water-solubility",
@@ -8485,7 +9280,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/472/",
-      "notes": "JECFA reports finite water solubility; conditions and basis not sufficient for general model."
+      "notes": "JECFA reports finite water solubility; conditions and basis not sufficient for general model.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/472/"
+      ]
     },
     {
       "id": "citric-acid-water-solubility",
@@ -8496,7 +9298,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph16/additive-135-m16.pdf#page=1",
-      "notes": "JECFA very soluble in water; qualitative only."
+      "notes": "JECFA very soluble in water; qualitative only.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph16/additive-135-m16.pdf#page=1"
+      ]
     },
     {
       "id": "citric-acid-ethanol-solubility",
@@ -8507,7 +9316,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph16/additive-135-m16.pdf#page=1",
-      "notes": "JECFA freely soluble in ethanol; qualitative only."
+      "notes": "JECFA freely soluble in ethanol; qualitative only.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph16/additive-135-m16.pdf#page=1"
+      ]
     },
     {
       "id": "water-propylene-glycol-vle-ideal",
@@ -8521,7 +9337,14 @@
       "notes": "Measured total vapor pressure and nonideal correlation. Sandbox uses ideal finite Raoult phase split, pure-component curves, and labeled low-temperature PG continuation; not the calibrated NRTL model or measured atmospheric VLE. Linked stage temperatures are externally bounded.",
       "temperature_min_k": 295.15,
       "temperature_max_k": 460.15,
-      "pressure_max_pa": 34529
+      "pressure_max_pa": 34529,
+      "provenance": "illustrative_estimate",
+      "derivation_method": "Bounded ideal Raoult model using pure-component curves; measured nonideal dataset is contextual evidence, not a fit.",
+      "derivation_domain": "Registered binary domain, explicitly approximate continuation. Not a calibrated atmospheric VLE model.",
+      "derivation_uncertainty": "Uncalibrated educational approximation; quantitative prediction error not established.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1021/je4009014.html"
+      ]
     },
     {
       "id": "ethanol-propylene-glycol-miscibility",
@@ -8532,7 +9355,14 @@
       "kind": "miscibility",
       "status": "not_modeled",
       "source": "https://www.fao.org/4/w6355e/w6355e0t.htm",
-      "notes": "JECFA describes miscibility or solubility in alcohol; not quantitative activity or solvent-specific kinetics."
+      "notes": "JECFA describes miscibility or solubility in alcohol; not quantitative activity or solvent-specific kinetics.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/4/w6355e/w6355e0t.htm"
+      ]
     },
     {
       "id": "glycine-water-solubility",
@@ -8543,7 +9373,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://www.merckmillipore.com/CL/en/product/mm/103669",
-      "notes": "Manufacturer reports water solubility; speciation depends on pH; no general solubility model asserted."
+      "notes": "Manufacturer reports water solubility; speciation depends on pH; no general solubility model asserted.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.merckmillipore.com/CL/en/product/mm/103669"
+      ]
     },
     {
       "id": "benzaldehyde-water-solubility",
@@ -8554,7 +9391,14 @@
       "kind": "solubility",
       "status": "not_modeled",
       "source": "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/321/",
-      "notes": "Very slightly soluble, according to JECFA specification; not quantitative partition."
+      "notes": "Very slightly soluble, according to JECFA specification; not quantitative partition.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/food/food-safety-quality/scientific-advice/jecfa/jecfa-flav/details/en/c/321/"
+      ]
     },
     {
       "id": "ethanol-water-miscibility",
@@ -8565,7 +9409,14 @@
       "kind": "miscibility",
       "status": "not_modeled",
       "source": "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-177.pdf#page=1",
-      "notes": "Ethanol-water solutions are miscible; no general activity or volume contraction model asserted."
+      "notes": "Ethanol-water solutions are miscible; no general activity or volume contraction model asserted.",
+      "provenance": "reference",
+      "derivation_method": "Literature or specification evidence, not an implemented solver.",
+      "derivation_domain": "Source-specific conditions only; unreported numerical bounds remain unspecified.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/Monograph1/Additive-177.pdf#page=1"
+      ]
     },
     {
       "id": "classroom-carbonate-citrate-wet-contact",
@@ -8582,7 +9433,14 @@
         "calcium-carbonate": "solid",
         "citric-acid": "solid",
         "water": "liquid"
-      }
+      },
+      "provenance": "illustrative_estimate",
+      "derivation_method": "Formal symbolic educational ledger; no measured reaction rate.",
+      "derivation_domain": "Virtual open, wet-contact classroom setting only.",
+      "derivation_uncertainty": "Uncalibrated educational approximation; quantitative prediction error not established.",
+      "references": [
+        "https://www.exploratorium.edu/snacks/shell-shifts (qualitative carbonate/acid behavior); docs/connected-demo.md (virtual balanced ledger; not measured kinetics)"
+      ]
     },
     {
       "id": "ethanol-water-nrtl-vle",
@@ -8597,7 +9455,15 @@
       "temperature_min_k": 307.44,
       "temperature_max_k": 373.15,
       "pressure_min_pa": 13150,
-      "pressure_max_pa": 101300
+      "pressure_max_pa": 101300,
+      "provenance": "derived",
+      "derivation_method": "Temperature-dependent NRTL fit to two measured datasets; finite phase split.",
+      "derivation_domain": "Documented measured T/P range and separate bounded continuation; no general multi-component fit.",
+      "derivation_uncertainty": "Held-out relative pressure RMSE 0.65%; vapor mole fraction RMSE 0.72 percentage points (fit performance, not universal experimental uncertainty).",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.jct.2013.08.020.html",
+        "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2011.06.009.html"
+      ]
     },
     {
       "id": "potassium-sulfate-water-solubility",
@@ -8610,7 +9476,14 @@
       "source": "https://pubs.usgs.gov/publication/70162702",
       "notes": "Measured binary solubility curve; representative crystal geometry and finite relaxation.",
       "temperature_min_k": 298.99,
-      "temperature_max_k": 365.7
+      "temperature_max_k": 365.7,
+      "provenance": "derived",
+      "derivation_method": "Bounded measured solubility curve interpolation; illustrative finite transfer and geometry.",
+      "derivation_domain": "Binary water/potassium sulfate, measured range only.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://pubs.usgs.gov/publication/70162702"
+      ]
     },
     {
       "id": "acetone-ethanol-binary-vle",
@@ -8625,7 +9498,14 @@
       "temperature_min_k": 329.26,
       "temperature_max_k": 351.44,
       "pressure_min_pa": 101320.0,
-      "pressure_max_pa": 101320.0
+      "pressure_max_pa": 101320.0,
+      "provenance": "derived",
+      "derivation_method": "Constant NRTL regression fitted to measured atmospheric VLE; held-out validation.",
+      "derivation_domain": "Measured atmospheric T/P bounds in phase_equilibria.json; limited cold continuation.",
+      "derivation_uncertainty": "Held-out relative pressure RMSE 0.00331, vapor fraction RMSE 0.01178 (model fit).",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.01.007.html"
+      ]
     },
     {
       "id": "ethyl-acetate-ethanol-binary-vle",
@@ -8640,7 +9520,14 @@
       "temperature_min_k": 345.19,
       "temperature_max_k": 350.77,
       "pressure_min_pa": 101325.0,
-      "pressure_max_pa": 101325.0
+      "pressure_max_pa": 101325.0,
+      "provenance": "derived",
+      "derivation_method": "Constant NRTL regression fitted to measured atmospheric VLE; held-out validation.",
+      "derivation_domain": "Measured atmospheric T/P bounds in phase_equilibria.json; limited cold continuation.",
+      "derivation_uncertainty": "Held-out relative pressure RMSE 0.00530, vapor fraction RMSE 0.00490 (model fit).",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html"
+      ]
     },
     {
       "id": "water-acetic-acid-vle-evidence",
@@ -8651,7 +9538,14 @@
       "kind": "equilibrium",
       "status": "not_modeled",
       "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html",
-      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution."
+      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution.",
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary phase-equilibrium dataset; not yet fitted in ChemLab.",
+      "derivation_domain": "Source-specific measured composition and T/P range only; no executable model.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html"
+      ]
     },
     {
       "id": "ethyl-acetate-acetic-acid-vle-evidence",
@@ -8662,7 +9556,14 @@
       "kind": "equilibrium",
       "status": "not_modeled",
       "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html",
-      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution."
+      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution.",
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary phase-equilibrium dataset; not yet fitted in ChemLab.",
+      "derivation_domain": "Source-specific measured composition and T/P range only; no executable model.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html"
+      ]
     },
     {
       "id": "ethanol-acetic-acid-vle-evidence",
@@ -8673,7 +9574,14 @@
       "kind": "equilibrium",
       "status": "not_modeled",
       "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2009.10.002.html",
-      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution."
+      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution.",
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary phase-equilibrium dataset; not yet fitted in ChemLab.",
+      "derivation_domain": "Source-specific measured composition and T/P range only; no executable model.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2009.10.002.html"
+      ]
     },
     {
       "id": "thf-propylene-glycol-vle-evidence",
@@ -8684,7 +9592,14 @@
       "kind": "equilibrium",
       "status": "not_modeled",
       "source": "https://trc.nist.gov/ThermoML/10.1021/je4004993.html",
-      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution."
+      "notes": "Experimental evidence indexed; no applicable activity model fitted. No ideal substitution.",
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary phase-equilibrium dataset; not yet fitted in ChemLab.",
+      "derivation_domain": "Source-specific measured composition and T/P range only; no executable model.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1021/je4004993.html"
+      ]
     },
     {
       "id": "ammonia-water-wet-gas-probe",
@@ -8697,7 +9612,14 @@
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7664417&Mask=58#Henry",
       "notes": "Virtual dilute aqueous indicator at reference temperature; not a gas-phase pH or a finite inventory reaction.",
       "temperature_min_k": 298.15,
-      "temperature_max_k": 298.15
+      "temperature_max_k": 298.15,
+      "provenance": "derived",
+      "derivation_method": "Evaluated Henry reference used in reduced virtual dilute wet probe.",
+      "derivation_domain": "Reference-temperature aqueous probe; not gas-phase pH or bulk reaction kinetics.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C7664417&Mask=58#Henry"
+      ]
     },
     {
       "id": "acetic-acid-water-wet-gas-probe",
@@ -8710,7 +9632,14 @@
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Mask=58#Henry",
       "notes": "Virtual dilute aqueous indicator at reference temperature; not a gas-phase pH or a finite inventory reaction.",
       "temperature_min_k": 298.15,
-      "temperature_max_k": 298.15
+      "temperature_max_k": 298.15,
+      "provenance": "derived",
+      "derivation_method": "Evaluated Henry reference used in reduced virtual dilute wet probe.",
+      "derivation_domain": "Reference-temperature aqueous probe; not gas-phase pH or bulk reaction kinetics.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Mask=58#Henry"
+      ]
     },
     {
       "id": "acetyl-chloride-diethylamine",
@@ -8724,7 +9653,14 @@
       "status": "not_modeled",
       "source": "https://openstax.org/books/organic-chemistry/pages/21-4-chemistry-of-acid-halides",
       "notes": "Known formal reaction class; no validated rate for this pair and solvent in this registry. Acid byproduct can associate with the remaining amine; aqueous pH is not transferable to a nonaqueous medium. No automatic reaction or dosing support. Fixed dimensionless classroom progression coefficient (illustrative_rate), not a physical rate constant or a measured Mayr E.",
-      "illustrative_rate": 1.5
+      "illustrative_rate": 1.5,
+      "provenance": "reference",
+      "derivation_method": "Documented general reaction class only; existing classroom caption is illustrative and non-executable.",
+      "derivation_domain": "No validated mixed-solvent model, no quantitative kinetic domain.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://openstax.org/books/organic-chemistry/pages/21-4-chemistry-of-acid-halides"
+      ]
     },
     {
       "id": "potassium-water",
@@ -8765,6 +9701,13 @@
           "phase": "gas",
           "coefficient": 1.0
         }
+      ],
+      "provenance": "illustrative_estimate",
+      "derivation_method": "Formal balanced bookkeeping; not calibrated physical kinetics.",
+      "derivation_domain": "Virtual isolated symbolic aqueous sample only; no real-vessel prediction.",
+      "derivation_uncertainty": "Uncalibrated educational approximation; quantitative prediction error not established.",
+      "references": [
+        "https://edu.rsc.org/download?ac=512063"
       ]
     },
     {
@@ -8806,6 +9749,13 @@
           "phase": "gas",
           "coefficient": 1.0
         }
+      ],
+      "provenance": "illustrative_estimate",
+      "derivation_method": "Formal balanced bookkeeping; not calibrated physical kinetics.",
+      "derivation_domain": "Virtual isolated symbolic aqueous sample only; no real-vessel prediction.",
+      "derivation_uncertainty": "Uncalibrated educational approximation; quantitative prediction error not established.",
+      "references": [
+        "https://www.chem.indiana.edu/faculty-research/faculty-resources/chemistry-demos/demo/alkali-metal-properties/"
       ]
     },
     {
@@ -8820,7 +9770,256 @@
       "source": "https://doi.org/10.1002/jps.2600630615",
       "notes": "Reversible local protonation (Q, QH+, QH2^2+) changes relative fluorescence. The conserved analytical total is Quinine; forms are computed from local charge balance, not additional inventory. UV excites the existing species, not a bulk chemical reaction. Rendering response is approximate.",
       "model_kind": "fluorescence-speciation",
-      "visual_result": "Acidic regions form a brighter protonated population with blue UV-excited emission; no absolute calibrated fluorescence."
+      "visual_result": "Acidic regions form a brighter protonated population with blue UV-excited emission; no absolute calibrated fluorescence.",
+      "provenance": "derived",
+      "derivation_method": "Reference aqueous protonation equilibria plus reduced fluorescence display.",
+      "derivation_domain": "Local ideal aqueous speciation; not absolute emission calibration.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://doi.org/10.1002/jps.2600630615"
+      ]
+    },
+    {
+      "id": "glycine-water-aqueous-speciation",
+      "participants": [
+        "glycine",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://www.cost-nectar.eu/docs/guidelines/WG2_Guidelines_for_potentiometric_determination_of_equilibrium_constants_of_polydentate_ligands_and_their_metal_ion_complexes.pdf",
+      "notes": "Protonation fractions of dissolved glycine; existing reference pKa inputs and normalized family weights. This is not glycine solubility.",
+      "model_kind": "aqueous-speciation",
+      "phases": {
+        "glycine": "liquid",
+        "water": "liquid"
+      },
+      "provenance": "derived",
+      "derivation_method": "Published reference equilibria mapped to normalized log-space family fractions in crates/sim/src/chemistry/organic.rs.",
+      "derivation_domain": "Dissolved aqueous analytical totals; reference 25 °C, approximate ideal pH 2.5–12, educational high-pH continuation to 14. No dissolution, mixed-solvent, reaction kinetics or activity model.",
+      "derivation_uncertainty": "Rounded literature reference values; no calibrated mixture activity error.",
+      "references": [
+        "https://www.cost-nectar.eu/docs/guidelines/WG2_Guidelines_for_potentiometric_determination_of_equilibrium_constants_of_polydentate_ligands_and_their_metal_ion_complexes.pdf"
+      ]
+    },
+    {
+      "id": "edta-water-aqueous-speciation",
+      "participants": [
+        "edta",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://www.cost-nectar.eu/docs/guidelines/WG2_Guidelines_for_potentiometric_determination_of_equilibrium_constants_of_polydentate_ligands_and_their_metal_ion_complexes.pdf",
+      "notes": "Free dissolved ligand protonation only, using existing macrostate weights. Metal binding not predicted by this entry.",
+      "model_kind": "aqueous-speciation",
+      "phases": {
+        "edta": "liquid",
+        "water": "liquid"
+      },
+      "provenance": "derived",
+      "derivation_method": "Published reference equilibria mapped to normalized log-space family fractions in crates/sim/src/chemistry/organic.rs.",
+      "derivation_domain": "Dissolved aqueous analytical totals; reference 25 °C, approximate ideal pH 2.5–12, educational high-pH continuation to 14. No dissolution, mixed-solvent, reaction kinetics or activity model.",
+      "derivation_uncertainty": "Fifth protonation constant approximate; lowest-pH form omitted. No independent model uncertainty.",
+      "references": [
+        "https://www.cost-nectar.eu/docs/guidelines/WG2_Guidelines_for_potentiometric_determination_of_equilibrium_constants_of_polydentate_ligands_and_their_metal_ion_complexes.pdf"
+      ]
+    },
+    {
+      "id": "phenol-water-aqueous-speciation",
+      "participants": [
+        "phenol",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://doi.org/10.1039/D4CP02212B",
+      "notes": "Bulk dissolved phenol/phenolate acid-base fraction; not surface pKa, dissolution or synthesis.",
+      "model_kind": "aqueous-speciation",
+      "phases": {
+        "phenol": "liquid",
+        "water": "liquid"
+      },
+      "provenance": "derived",
+      "derivation_method": "Published reference equilibria mapped to normalized log-space family fractions in crates/sim/src/chemistry/organic.rs.",
+      "derivation_domain": "Dissolved aqueous analytical totals; reference 25 °C, approximate ideal pH 2.5–12, educational high-pH continuation to 14. No dissolution, mixed-solvent, reaction kinetics or activity model.",
+      "derivation_uncertainty": "Bulk reference, interface deviation not modeled; no model uncertainty quantified.",
+      "references": [
+        "https://doi.org/10.1039/D4CP02212B"
+      ]
+    },
+    {
+      "id": "acetone-water-aqueous-speciation",
+      "participants": [
+        "acetone",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://publications.iupac.org/publications/pac/1991/pdf/6302x0213.pdf",
+      "notes": "Dissolved aqueous keto/enol/ion family fractions; no reaction with another reactant, no synthesis prediction.",
+      "model_kind": "aqueous-speciation",
+      "phases": {
+        "acetone": "liquid",
+        "water": "liquid"
+      },
+      "provenance": "derived",
+      "derivation_method": "Published reference equilibria mapped to normalized log-space family fractions in crates/sim/src/chemistry/organic.rs.",
+      "derivation_domain": "Dissolved aqueous analytical totals; reference 25 °C, approximate ideal pH 2.5–12, educational high-pH continuation to 14. No dissolution, mixed-solvent, reaction kinetics or activity model.",
+      "derivation_uncertainty": "Reference concentration quotients at 25 °C and ionic strength 0.10 M; sandbox ideal approximation.",
+      "references": [
+        "https://publications.iupac.org/publications/pac/1991/pdf/6302x0213.pdf"
+      ]
+    },
+    {
+      "id": "ethyl-acetoacetate-water-aqueous-speciation",
+      "participants": [
+        "ethyl-acetoacetate",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "approximate",
+      "source": "https://pubs.acs.org/jacsat/article/115/25/11705/720261/Acidity-and-tautomerism-of-beta-keto-esters-and",
+      "notes": "Existing dissolved keto/enol/ion family; no hydrolysis or independent rates.",
+      "model_kind": "aqueous-speciation",
+      "phases": {
+        "ethyl-acetoacetate": "liquid",
+        "water": "liquid"
+      },
+      "provenance": "derived",
+      "derivation_method": "Published reference equilibria mapped to normalized log-space family fractions in crates/sim/src/chemistry/organic.rs.",
+      "derivation_domain": "Dissolved aqueous analytical totals; reference 25 °C, approximate ideal pH 2.5–12, educational high-pH continuation to 14. No dissolution, mixed-solvent, reaction kinetics or activity model.",
+      "derivation_uncertainty": "Published equilibrium references differ; model is not an independently calibrated mixture prediction.",
+      "references": [
+        "https://pubs.acs.org/jacsat/article/115/25/11705/720261/Acidity-and-tautomerism-of-beta-keto-esters-and"
+      ]
+    },
+    {
+      "id": "acetone-water-volumetry-evidence",
+      "participants": [
+        "acetone",
+        "water"
+      ],
+      "kind": "miscibility",
+      "status": "not_modeled",
+      "source": "https://trc.nist.gov/ThermoML/10.1021/je030102f.html",
+      "notes": "Density over full liquid composition range; evidence for homogenous binary. No VLE/volume-contraction solver added.",
+      "temperature_min_k": 283.15,
+      "temperature_max_k": 323.15,
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary dataset; no executable mixture law added.",
+      "derivation_domain": "Measured liquid composition range at atmospheric pressure, 283.15–323.15 K.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1021/je030102f.html"
+      ]
+    },
+    {
+      "id": "glycerol-propylene-glycol-volumetry-evidence",
+      "participants": [
+        "glycerol",
+        "propylene-glycol"
+      ],
+      "kind": "other",
+      "status": "not_modeled",
+      "source": "https://trc.nist.gov/ThermoML/10.1021/je060496l.html",
+      "notes": "Experimental binary density and derived excess molar volume. No calibrated transport or activity model.",
+      "temperature_min_k": 298.15,
+      "temperature_max_k": 333.15,
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary dataset; no executable mixture law added.",
+      "derivation_domain": "Measured liquid mixtures, 298.15–333.15 K.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1021/je060496l.html"
+      ]
+    },
+    {
+      "id": "water-propylene-glycol-transport-evidence",
+      "participants": [
+        "water",
+        "propylene-glycol"
+      ],
+      "kind": "other",
+      "status": "not_modeled",
+      "source": "https://trc.nist.gov/ThermoML/10.1021/je0340755.html",
+      "notes": "Full-composition density and dynamic viscosity measurements; evidence separate from approximate VLE.",
+      "temperature_min_k": 298.15,
+      "temperature_max_k": 338.15,
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary dataset; no executable mixture law added.",
+      "derivation_domain": "Measured liquid mixtures, 298.15–338.15 K.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1021/je0340755.html"
+      ]
+    },
+    {
+      "id": "ethanol-glycerol-volumetry-evidence",
+      "participants": [
+        "ethanol",
+        "glycerol"
+      ],
+      "kind": "other",
+      "status": "not_modeled",
+      "source": "https://trc.nist.gov/ThermoML/10.1016/j.jct.2017.01.011.html",
+      "notes": "Full-composition binary density and sound speed data, with derived excess molar volume. Not a VLE model.",
+      "temperature_min_k": 283.15,
+      "temperature_max_k": 313.15,
+      "provenance": "measured",
+      "derivation_method": "Published experimental binary dataset; no executable mixture law added.",
+      "derivation_domain": "Measured liquid compositions at atmospheric pressure, 283.15–313.15 K.",
+      "derivation_uncertainty": "Quantitative uncertainty not reported here; limitations are stated separately. Do not extrapolate.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.jct.2017.01.011.html"
+      ]
+    },
+    {
+      "id": "silicone-oil-water-dispersion",
+      "participants": [
+        "silicone-oil",
+        "water"
+      ],
+      "kind": "miscibility",
+      "status": "approximate",
+      "source": "https://doi.org/10.1016/j.colsurfa.2013.03.010",
+      "notes": "PDMS representative 20 cSt and water are immiscible; bounded two-phase parcel exchange and emulsion transport-scattering, not an equilibrium solubility prediction. 0.038 N/m is the reference estimate discussed by Peters & Arabali, not a measurement quoted from their figure.",
+      "provenance": "derived",
+      "derivation_method": "Reference interfacial estimate, Hinze-type breakup, Stokes creaming, measured pure densities, and an illustrative stirred parcel closure.",
+      "derivation_domain": "20-30 C, low-pressure educational water/PDMS 20 cSt surrogate. No surfactants calibrated.",
+      "derivation_uncertainty": "Drop sizes, power scale, mixing time, scattering efficiency and coalescence are reduced-model estimates; no universal calibration.",
+      "references": [
+        "https://doi.org/10.1016/j.colsurfa.2013.03.010",
+        "https://doi.org/10.1002/aic.690010303",
+        "https://doi.org/10.1119/1.2772287"
+      ],
+      "interfacial_tension_n_m": 0.038,
+      "model_kind": "liquid-dispersion",
+      "temperature_min_k": 293.15,
+      "temperature_max_k": 303.15
+    },
+    {
+      "id": "silicone-oil-glycerol-dispersion",
+      "participants": [
+        "silicone-oil",
+        "glycerol"
+      ],
+      "kind": "miscibility",
+      "status": "approximate",
+      "source": "https://www.shinetsusilicone-global.com/catalog/pdf/kf96_e.pdf",
+      "notes": "PDMS/glycerin immiscibility listed in producer compatibility table. Scope uses bounded dispersion of aqueous glycerol against the representative oil. No interfacial tension measurement assigned for pure glycerol.",
+      "provenance": "reference",
+      "derivation_method": "Producer compatibility plus aqueous glycerol property and buoyancy closures; water-PDMS reference interfacial estimate used only as an illustrative breakup scale of the shared aqueous phase.",
+      "derivation_domain": "20-30 C classroom surrogate; only water/glycerol/PDMS system supported.",
+      "derivation_uncertainty": "Interfacial tension changes with composition and oil chain length; no claim of predicted ternary equilibrium.",
+      "references": [
+        "https://www.shinetsusilicone-global.com/catalog/pdf/kf96_e.pdf",
+        "https://doi.org/10.1016/j.colsurfa.2013.03.010",
+        "https://doi.org/10.1002/aic.690010303"
+      ],
+      "model_kind": "liquid-dispersion",
+      "temperature_min_k": 293.15,
+      "temperature_max_k": 303.15
     }
   ]
 }

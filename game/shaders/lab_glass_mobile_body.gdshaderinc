@@ -58,7 +58,10 @@ void fragment(){
  vec2 shift=vec2(t.x+v.x,-t.y-v.y)*refraction_strength*(1.+form.w);
  float air=smoothstep(liquid_level+.015,liquid_level+.105,glass_world_y);
  float transmission=air*(1.-f);
- vec3 bg=texture(opaque_scene,clamp(SCREEN_UV+shift,vec2(.002),vec2(.998))).rgb;
+ // Below the fill line transmission is zero. Avoid a full-screen sample
+ // on that glass interface, where it cannot contribute to the image.
+ vec3 bg=vec3(0.);
+ if(transmission>.002) bg=texture(opaque_scene,clamp(SCREEN_UV+shift,vec2(.002),vec2(.998))).rgb;
  vec3 highlight=vec3(1.,.96,.88)*key*.52+vec3(.80,.90,1.)*strip*.48;
  ALBEDO=glass_tint*.05;
  // Refraction remains independent. Fresnel apportions real reflected
@@ -71,14 +74,10 @@ void fragment(){
  ROUGHNESS=max(.075,glass_roughness+.05+.07*(1.-reflection_scale));
 #endif
  if(condensation>.002){
-  ALBEDO=mix(ALBEDO,vec3(.76,.83,.85),w.x*.55);
-  // A subtle darker core and a narrow highlight distinguish moving water
-  // from stationary reflection bands, even over bright bench backgrounds.
-  float edge_light=clamp(.5+wet_slope.x*.8,0.,1.);
-  EMISSION*=1.-w.y*.23;
-  EMISSION+=vec3(.15,.19,.20)*w.x+vec3(.82,.92,1.)*w.y*(.24+.42*edge_light)+vec3(.58,.68,.73)*w.z*.36;
-  ROUGHNESS=mix(ROUGHNESS,.43,w.x);
-  ALPHA=clamp(ALPHA+w.x*.28+w.y*.23+w.z*.12,0.,.91);
+  ALBEDO=mix(ALBEDO,vec3(.68),w.x*.22);
+  EMISSION=EMISSION*(1.-w.x*.35)+vec3(.08)*w.x;
+  ROUGHNESS=mix(ROUGHNESS,.48,w.x*.85);
+  ALPHA=clamp(ALPHA+w.x*.24,0.,.88);
  }
  // Back faces are a weaker secondary optical interface, not another full exposed wall.
  ALPHA*=FRONT_FACING?1.:.48;

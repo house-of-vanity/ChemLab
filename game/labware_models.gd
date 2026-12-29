@@ -8,7 +8,7 @@ const PATHS=[] # The former low-poly imported shells are no longer preloaded.
 static func has_asset(kind:int)->bool:return kind>=0 and kind<4
 static func segments()->int:return 48 if OS.has_feature("web") or OS.has_feature("mobile") else 80
 static func thickness(kind:int,r:float)->float:return clampf(r*.045,.024,.044) if kind!=5 else .035
-static func rim_radius(kind:int,r:float)->float:return r*[1.015,.365,1.04,.415,1.,1.][kind]
+static func rim_radius(kind:int,r:float)->float:return r*[1.015,.365,1.04,.415,1.,1.,1.,1.015][kind]
 static func rim_seat(_kind:int,h:float)->float:return h
 
 # Shape-preserving Hermite interpolation: no overshoot at the bulb, shoulder,
@@ -32,7 +32,7 @@ static func smooth_curve(controls:PackedVector2Array,step:float=.045)->PackedVec
 static func outer_profile(kind:int,r:float,h:float)->PackedVector2Array:
 	var p=PackedVector2Array();var lip=h-.018;var rr=rim_radius(kind,r)
 	match kind:
-		0:
+		0,7:
 			p=PackedVector2Array([Vector2(.16,r*.84),Vector2(.18,r*.91),Vector2(.22,r*.97),Vector2(.30,r*.99),Vector2(.40,r),Vector2(h-.20,r),Vector2(h-.07,r*.995),Vector2(lip,rr)])
 		1:
 			# True, almost spherical round-bottom bulb with a smooth flame-worked neck.

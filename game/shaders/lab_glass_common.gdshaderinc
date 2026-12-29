@@ -24,6 +24,9 @@ uniform float bulk_floor=-100.;
 uniform vec4 surface_wake=vec4(0.);
 uniform vec3 wet_cold=vec3(.65);
 uniform float wet_extent=2.;
+uniform sampler2D wet_field : filter_linear, repeat_enable;
+uniform bool wet_field_ready=false;
+uniform float wet_film_clear=0.;
 varying vec3 glass_local;
 varying vec3 glass_axis_x;
 varying vec3 glass_axis_y;
@@ -40,60 +43,17 @@ vec4 glass_form(vec3 p){
  return vec4(slope*glass_irregularity,.025*(sin(a)*.70+sin(b)*.23+sin(c)*.07));
 }
 
-float wet_hash(float x){return fract(sin(x*127.1+31.7)*43758.5453);}
-vec3 wet_rivulets(vec3 p,float wet,float runoff,float t,float axis,float extent,vec3 cold_values,out vec2 wet_slope){
- wet_slope=vec2(0.);
- float height=clamp(p.y/max(extent,.1)+(axis<0.? .5:0.),0.,1.);
- float cold=height<.5?mix(cold_values.x,cold_values.y,height*2.):mix(cold_values.y,cold_values.z,height*2.-1.);
- float moisture=clamp(wet*cold,0.,1.);
- float flux=clamp(runoff*cold,0.,1.);
- float lon=(atan(p.z,p.x)+3.14159265)/6.2831853*15.;
- float lane=floor(lon);
- float seed=wet_hash(lane);
- float h=wet_hash(lane+39.7);
- float depth=axis*p.y;
- float descent=1.-height;
- if(axis<0.)descent=height;
- float curve=.12*sin(depth*mix(3.,7.,h)+seed*31.)+.065*sin(depth*13.+h*23.);
- float join=smoothstep(.22,.85,descent+.14*sin(depth*3.+seed*21.));
- float center=.5+curve+.032*sin(t*.4+seed*35.+depth*8.);
- float separation=mix(.24,.015,join);
- float total=0.;float cleared=0.;
- for(int i=0;i<2;i++){
-  float side=float(i)*2.-1.;
-  float k=wet_hash(lane*13.9+float(i)*8.71);
-  float phase=depth*mix(2.5,5.4,h)+t*mix(.36,.79,seed)+seed*9.3+mix(k*.67,0.,join);
-  float rel=fract(phase)-mix(.22,.40,wet_hash(lane*13.9+floor(phase)*4.37));
-  float event=wet_hash(lane*23.9+floor(phase)*4.37);
-  float x=fract(lon)-center-side*separation;
-  float width=mix(.027,.104,pow(flux,.7))*mix(.65,1.35,event)*(1.+join*.35);
-  float run=flux*mix(.75,1.0,seed);
-  float enabled=smoothstep(k-.07,k+.07,run*.85)*smoothstep(event-.13,event+.13,clamp(run+.26,0.,1.));
-  vec2 head_pos=vec2(x/max(width,.001),rel/mix(.071,.17,flux));
-  float head=1.-smoothstep(.34,1.,length(head_pos));
-  wet_slope+=head_pos*head*enabled*.72;
-  float tail=(1.-smoothstep(width*.18,width*.50,abs(x)))*smoothstep(.01,.07,rel)*(1.-smoothstep(.12,mix(.17,.36,flux),rel));
-  wet_slope.x+=clamp(x/max(width*.5,.001),-1.,1.)*tail*enabled*.30;
-  float continuous=smoothstep(.72,.99,flux)*(1.-smoothstep(width*.15,width*.65,abs(x)))*(.7+.3*sin(phase*6.2831853));
-  float drop=max(enabled*max(head,tail*.48),continuous*.72);
-  total=1.-(1.-total)*(1.-drop);
-  float trail=enabled*(1.-smoothstep(width*.65,width*1.35,abs(x)))*smoothstep(.0,.08,rel)*(1.-smoothstep(.16,.67,rel));
-  cleared=max(cleared,max(trail,continuous*.75));
- }
- float grow=1.-cleared;
- vec2 grid=vec2(lon*17.,p.y*37.);
- vec2 cell=floor(grid);
- float bead_seed=wet_hash(cell.x*13.7+cell.y*7.9);
- vec2 bead_center=vec2(wet_hash(bead_seed*41.),wet_hash(bead_seed*71.))*.44+.28;
- vec2 local=fract(grid)-bead_center;
- float mass=clamp(moisture*grow,0.,1.);
- float size=mix(.045,.27,mass)*mix(.65,1.3,bead_seed)*sqrt(grow);
- float bead=(1.-smoothstep(size*.68,size+.035,length(local)))*smoothstep(bead_seed-.08,bead_seed+.08,mass);
- wet_slope+=local/max(size,.01)*bead*.42;
- return vec3(moisture*grow*(.32+.14*bead),total,bead);
-}
+// Quantized cumulative wetness; texture is a tiny 8×8 film map. No
+// high-contrast procedural beads or periodic long tails.
 vec3 wet_pattern(vec3 p,float amount,out vec2 wet_slope){
- return wet_rivulets(p,amount,wet_runoff,effect_clock,wet_axis,wet_extent,wet_cold,wet_slope);
+ float height=clamp(p.y/max(wet_extent,.1)+(wet_axis<0.? .5:0.),0.,1.);
+ float lon=(atan(p.z,p.x)+3.14159265)/6.2831853;
+ float cold=height<.5?mix(wet_cold.x,wet_cold.y,height*2.):mix(wet_cold.y,wet_cold.z,height*2.-1.);
+ float fog=wet_field_ready?texture(wet_field,vec2(lon,clamp(height,.0625,.9375))).r:amount*cold;
+ float grain=sin(p.x*83.+p.y*112.+sin(p.z*74.))*sin(p.y*93.-p.z*87.);
+ // Fine optical slope only: no visible dots, no cyan emission.
+ wet_slope=vec2(grain,sin(p.z*79.+p.y*81.))*fog*.065;
+ return vec3(clamp(fog*(.94+.06*grain)*(1.-wet_film_clear*.78),0.,1.),0.,0.);
 }
 
 void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;glass_axis_x=normalize(MODELVIEW_MATRIX[0].xyz);glass_axis_y=normalize(MODELVIEW_MATRIX[1].xyz);glass_axis_z=normalize(MODELVIEW_MATRIX[2].xyz);}

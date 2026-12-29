@@ -33,7 +33,8 @@ static func reference_properties(liquid:String)->Dictionary:
   var bulk:Dictionary=CATALOG.registry_info("Water").get("properties",{})
   return {"density_kg_m3":float(bulk.get("density_kg_m3",{}).get("value",997.05)),"surface_tension_n_m":float(bulk.get("surface_tension_n_m",{}).get("value",water_tension(298.15))),"density_source":WATER_DENSITY_SOURCE,"surface_tension_source":IAPWS}
  if liquid=="silicone-oil":
-  return {"density_kg_m3":OIL_GRADE["density_kg_m3"],"surface_tension_n_m":OIL_GRADE["surface_tension_n_m"],"density_source":JFM,"surface_tension_source":JFM}
+  var bulk:Dictionary=CATALOG.registry_info("Silicone oil").get("properties",{})
+  return {"density_kg_m3":float(bulk.get("density_kg_m3",{}).get("value",OIL_GRADE["density_kg_m3"])),"surface_tension_n_m":float(bulk.get("surface_tension_n_m",{}).get("value",OIL_GRADE["surface_tension_n_m"])),"density_source":JFM,"surface_tension_source":JFM}
  return {}
 static func registry_record(id:String)->Dictionary:
  if not PAIRS.has(id):return {}

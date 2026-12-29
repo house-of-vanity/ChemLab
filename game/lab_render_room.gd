@@ -2,6 +2,7 @@ extends Node3D
 ## Static render-only laboratory. Its meshes never enter vessel picking,
 ## placement, volume or flow calculations.
 const VIS=preload("res://lab_visuals.gd")
+const AUTHORED=preload("res://lab_authored_materials.gd")
 const GLASS_DESKTOP=preload("res://shaders/lab_glass_refractive.gdshader")
 const GLASS_HYBRID=preload("res://shaders/lab_glass_hybrid.gdshader")
 const GLASS_MOBILE=preload("res://shaders/lab_glass_mobile.gdshader")
@@ -106,7 +107,7 @@ static func metal(tint:Color=Color("#b9c3c6"),roughness:float=.30)->StandardMate
 	if _palette.has(key):return _palette[key]
 	var m=StandardMaterial3D.new()
 	m.albedo_color=tint;m.roughness=roughness;m.metallic=.86
-	m.normal_enabled=true;m.normal_texture=finish_normal(true);m.normal_scale=.35;m.uv1_scale=Vector3(3.,3.,3.);m.set_meta("rt_finish","brushed")
+	m.normal_enabled=true;m.normal_texture=finish_normal(true);m.normal_scale=.35;m.uv1_scale=Vector3(3.,3.,3.);m.set_meta("rt_finish","brushed");AUTHORED.apply_standard(m,"brushed_metal",2.0,.35)
 	_palette[key]=m
 	return m
 
@@ -130,7 +131,7 @@ static func _emit(tint:Color,energy:float=.5)->StandardMaterial3D:
 
 static func _bench_material()->ShaderMaterial:
 	if _palette.has("epoxy-procedural"):return _palette["epoxy-procedural"]
-	var m=ShaderMaterial.new();m.shader=BENCH_SHADER;m.set_shader_parameter("bench_color",Vector3(.26,.32,.34));m.set_meta("rt_bench",true)
+	var m=ShaderMaterial.new();m.shader=BENCH_SHADER;m.set_shader_parameter("bench_color",Vector3(.26,.32,.34));m.set_meta("rt_bench",true);AUTHORED.apply_shader(m,"bench_epoxy",.82,.28)
 	_palette["epoxy-procedural"]=m
 	return m
 
@@ -249,7 +250,7 @@ func _shelf(parent:Node3D,x:float,y:float,width:float,kind:int):
 	for px in [x-width*.42,x+width*.42]:
 		_box(parent,Vector3(.075,.47,.055),Vector3(px,y-.28,-5.29),powder)
 		var brace=_box(parent,Vector3(.075,.055,.54),Vector3(px,y-.11,-5.05),powder);brace.rotation.x=-.50
-	var cap=solid(Color("#343c37"),.53);cap.set_meta("rt_rubber",true)
+	var cap=solid(Color("#343c37"),.53);cap.set_meta("rt_rubber",true);AUTHORED.apply_standard(cap,"rubber_plastic",2.5,.30)
 	var warm_cap=metal(Color("#b28a5d"),.46)
 	var colors=[Color(.73,.31,.12,.52),Color(.16,.53,.34,.49),Color(.27,.47,.77,.48),Color(.60,.25,.54,.49),Color(.86,.65,.17,.50),Color(.81,.90,.94,.25)]
 	if kind==1:
@@ -285,7 +286,7 @@ func _lab_details(parent:Node3D):
 	# Only render-room props: all remain behind the active experiment area.
 	var steel=metal(Color("#9ca9aa"),.33)
 	var enamel=solid(Color("#d4d7cd"),.56)
-	var rubber=solid(Color("#414a49"),.68);rubber.set_meta("rt_rubber",true)
+	var rubber=solid(Color("#414a49"),.68);rubber.set_meta("rt_rubber",true);AUTHORED.apply_standard(rubber,"rubber_plastic",2.5,.30)
 	var dark=solid(Color("#4b6162"),.55)
 	var accent=solid(Color("#a37c48"),.47)
 	var clear=glass(Color(.98,.99,1.,.026),.52)
@@ -392,8 +393,10 @@ func build(environment:Environment):
 	# Same lamp and room primitives in web and RTX; web retains its cheap light.
 	if not forward_quality:
 		desk_lamp.lamp_energy=1.80 if hybrid_optics() else 1.25;desk_lamp.set_power(true);desk_lamp.light.shadow_enabled=hybrid_optics();desk_lamp.uv_light.shadow_enabled=hybrid_optics()
-	var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,7.4,7.0);fill.omni_range=22.;fill.omni_attenuation=.9;fill.light_energy=.86 if forward_quality else (.66 if hybrid_optics() else .54);fill.light_color=Color("ffe6c8");fill.light_size=.28;add_child(fill)
-	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=.32 if forward_quality else (.13 if hybrid_optics() else .43);window.shadow_enabled=not forward_quality;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70;add_child(window)
+	var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,7.4,7.0);fill.omni_range=22.;fill.omni_attenuation=.9;fill.light_energy=.86 if forward_quality else (.66 if hybrid_optics() else .54);fill.light_color=Color("ffe6c8");fill.light_size=.82 if forward_quality else .28;add_child(fill)
+	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=.32 if forward_quality else (.13 if hybrid_optics() else .43);window.shadow_enabled=not forward_quality;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70
+	if forward_quality:window.light_angular_distance=6.0
+	add_child(window)
 	environment.ambient_light_color=Color("f3e9da") if hybrid_optics() else Color("dfdfd3");environment.ambient_light_energy=.29 if forward_quality else (.32 if hybrid_optics() else .30)
 
 	var bench=_bench_material()
@@ -412,7 +415,7 @@ func build(environment:Environment):
 	rear=Node3D.new();rear.name="Rear laboratory backdrop";add_child(rear)
 	side=Node3D.new();side.name="Side laboratory backdrop";add_child(side)
 	var wall=_finish(Color("#a8aa97"),2.,.88)
-	var tile=ShaderMaterial.new();tile.shader=TILE_SHADER
+	var tile=ShaderMaterial.new();tile.shader=TILE_SHADER;AUTHORED.apply_shader(tile,"wall_ceramic",1.,.22)
 	_plane(rear,Vector2(20.,7.5),Vector3(0.,2.55,-5.47),Vector3(90.,0.,0.),wall)
 	_plane(rear,Vector2(20.,3.1),Vector3(0.,1.40,-5.445),Vector3(90.,0.,0.),tile)
 	_plane(side,Vector2(7.5,12.),Vector3(-8.78,2.55,0.),Vector3(0.,0.,-90.),wall)

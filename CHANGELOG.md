@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.0-rc11
+
+- Shared interactive platforms with fitted placement, stacking, movable supported apparatus, elevated hose connections and side-mounted notebook stickers. Save/reload retains the platform and sticker relationships.
+- Consolidated bubbles, boiling, condensation, wetting and layered-liquid/emulsion comparisons into one visualization group with a selectable tall-column variant. Eight thematic groups plus Free Lab remain visible.
+- Solver-driven bottom nucleation, growing and coalescing bubbles, material-dependent rise, surface drainage and finite rupture, with shared Web/RTX cap geometry and thin-film interference. A bounded condensation film tracks available vapor and wall-temperature bands; larger drops drain and clear tracks.
+- Provenance-aware material and reaction registry, physical-property references shared across optical rendering, explicit data gaps and audited interaction/coverage evidence. Layered transport and emulsion behavior remain tied to the common simulation.
+- Improved RTX direct lighting, dielectric transmission, finite-area highlights and contact shadows; bounded caustic visibility cue. Correct packed wetness/temperature diagnostic separation and platform outline depth behavior.
+- Responsive bottom inspector preview/edit interaction, common camera/long-hold lamp controls, more responsive mobile and desktop pan with safe rear bounds, and adaptive browser rendering budget.
+
 ## v0.1.0-rc10
 
 - Replace the mobile Registry Explorer with a true full-viewport browse/detail overlay, searchable categories and evidence filters, paged results and vertically scrolling expandable field cards. The desktop explorer is unchanged.

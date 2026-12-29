@@ -2,9 +2,12 @@ extends RefCounted
 ## Compact deterministic material maps, original artwork. Shared by raster and
 ## RT: RGB normal, alpha roughness in one 128x128 texture (plus albedo).
 const SIZE=128
+const AUTHORED=preload("res://lab_authored_materials.gd")
 static var cache:Dictionary={}
 static func maps(kind:String)->Array:
 	if cache.has(kind):return cache[kind]
+	var authored=AUTHORED.maps("heater_ceramic" if kind=="ceramic" else "brushed_metal")
+	if not authored.is_empty():cache[kind]=authored;return authored
 	var ceramic=kind=="ceramic"
 	var rng=RandomNumberGenerator.new();rng.seed=2477 if ceramic else 9171
 	var scratches:Array=[]

@@ -46,7 +46,7 @@ fn decode_scenario(data:&VarDictionary)->Option<ScenarioState>{
   if let Some(value)=d.get("formal_released"){let released=value.try_to::<VarDictionary>().ok()?;if released.len()>256{return None;}for(k,v)in released.iter_shared(){let name=k.try_to::<GString>().ok()?.to_string();inv.formal_released.insert(name,scenario_num(&v)?);}}
   let closure=match scenario_int(&d.get("closure")?)?{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return None};
   let heat=d.get("heat")?;let heat_target=if heat.is_nil(){None}else{Some(scenario_num(&heat)?)};
-  result.vessels.push(ScenarioVessel{id:scenario_int(&d.get("id")?)?,kind:VesselKind::from_index(scenario_int(&d.get("kind")?)? as usize)?,closure,inv,temperature:scenario_num(&d.get("temperature")?)?,slabs:scenario_fixed::<8>(&d.get("slabs")?)?,heat_target,stir:scenario_num(&d.get("stir")?)?,chemistry:d.get("react")?.try_to::<bool>().ok()?});
+  result.vessels.push(ScenarioVessel{id:scenario_int(&d.get("id")?)?,kind:VesselKind::from_index(scenario_int(&d.get("kind")?)? as usize)?,closure,inv,temperature:scenario_num(&d.get("temperature")?)?,slabs:scenario_fixed::<8>(&d.get("slabs")?)?,heat_target,stir:scenario_num(&d.get("stir")?)?,chemistry:d.get("react")?.try_to::<bool>().ok()?,layered:if let Some(value)=d.get("layered"){let a=value.try_to::<VarArray>().ok()?;if a.len()!=3+chemlab_sim::layered_liquid::N*5{return None;}Some(a.iter_shared().map(|v|scenario_num(&v)).collect::<Option<Vec<_>>>()?)}else{None}});
  }
  for value in links.iter_shared(){let d=value.try_to::<VarDictionary>().ok()?;result.links.push(ScenarioLink{a:scenario_int(&d.get("a")?)?,port_a:u8::try_from(scenario_int(&d.get("pa")?)?).ok()?,b:scenario_int(&d.get("b")?)?,port_b:u8::try_from(scenario_int(&d.get("pb")?)?).ok()?,pump_ml_s:scenario_num(&d.get("pump")?)?,open:d.get("open")?.try_to::<bool>().ok()?});}
  Some(result)
@@ -83,7 +83,7 @@ impl SandboxWorld{
   for v in state.vessels{let mut d=VarDictionary::new();let mut inv=VarDictionary::new();for(name,a)in v.inv.species{if a.iter().any(|q|*q>0.){inv.set(name.as_str(),&scenario_array(&a));}}
    let mut generated=VarDictionary::new();for(name,a)in v.inv.generated{if a.iter().any(|q|*q>0.){generated.set(name.as_str(),&scenario_array(&a));}}d.set("generated",&generated);
    let mut released=VarDictionary::new();for(name,q)in v.inv.formal_released{released.set(name.as_str(),q);}d.set("formal_released",&released);
-   d.set("id",v.id as i64);d.set("kind",v.kind as i32);d.set("closure",v.closure as i32);d.set("inventory",&inv);d.set("temperature",v.temperature);d.set("slabs",&scenario_array(&v.slabs));d.set("heat",&v.heat_target.map(|v|v.to_variant()).unwrap_or(Variant::nil()));d.set("stir",v.stir);d.set("react",v.chemistry);vessels.push(&d.to_variant());}
+   d.set("id",v.id as i64);d.set("kind",v.kind as i32);d.set("closure",v.closure as i32);d.set("inventory",&inv);d.set("temperature",v.temperature);d.set("slabs",&scenario_array(&v.slabs));d.set("heat",&v.heat_target.map(|v|v.to_variant()).unwrap_or(Variant::nil()));d.set("stir",v.stir);d.set("react",v.chemistry);if let Some(layered)=v.layered{d.set("layered",&scenario_array(&layered));}vessels.push(&d.to_variant());}
   for l in state.links{let mut d=VarDictionary::new();d.set("a",l.a as i64);d.set("pa",l.port_a as i64);d.set("b",l.b as i64);d.set("pb",l.port_b as i64);d.set("pump",l.pump_ml_s);d.set("open",l.open);links.push(&d.to_variant());}
   result.set("time",state.time);result.set("vessels",&vessels);result.set("links",&links);result
  }
@@ -337,6 +337,7 @@ impl SandboxWorld{
  }
  }
  if let Some(ph)=v.ph{for (name,p) in chemlab_sim::chemistry::fluorescence::registered_profiles(){if p.pka.is_some()&&v.inv.get(name,Phase::Liquid)>0.{let f=p.forms(ph);let mut q=VarDictionary::new();let labels=if *name=="Quinine"{["Q","QH+","QH2++"]}else{["Neutral","Monoprotonated","Diprotonated"]};for(i,label) in labels.iter().enumerate(){q.set(*label,f[i]);}forms.set(*name,&q);}}}
+ if let Some(m)=&v.layered{let (mix,sep,dispersed)=m.metrics();let bins=m.visual(v.temperature);d.set("liquid_layers",&PackedFloat32Array::from(bins.as_slice()));d.set("aqueous_mix_pct",mix*100.);d.set("oil_separation_pct",sep*100.);d.set("dispersed_pct",dispersed*100.);d.set("mixing_time",m.time);d.set("mixing_t95",m.t95.unwrap_or(-1.));}
  d.set("forms",&forms);
  d.set("names",&names);d.set("keys",&keys);d.set("amounts",&amounts);d.set("phases",&phases);d.set("basis","mmol, all phases");d.set("generated_fraction",&origin);
  let mut grains=PackedFloat32Array::new();

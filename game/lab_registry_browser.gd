@@ -327,7 +327,7 @@ func _render_mobile_record(r:Dictionary):
 		if icon!=null:
 			var image=TextureRect.new();image.texture=icon;image.custom_minimum_size=Vector2(0,72);image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;mobile_record.add_child(image)
 	var keys:Array=r.data.keys()
-	var priority=["formula","phase","model_coverage_status","expected_missing_count","related_interactions","expected_missing_or_external_fields","properties","optical_references","phase_equilibrium_reference","coverage","classification","mayr","pair_coverage_index","kind","status","participants","products","phases","notes","visual_result","source"]
+	var priority=["formula","phase","model_coverage_status","expected_missing_count","related_interactions","expected_missing_or_external_fields","properties","optical_references","phase_equilibrium_reference","coverage","classification","mayr","pair_coverage_index","kind","status","participants","products","phases","provenance","derivation_method","derivation_domain","derivation_uncertainty","references","notes","visual_result","source"]
 	for key in priority:
 		if keys.has(key):_mobile_field(mobile_record,key,r.data[key],0);keys.erase(key)
 	for key in keys:_mobile_field(mobile_record,str(key),r.data[key],0)
@@ -342,6 +342,8 @@ func _mobile_field(parent:VBoxContainer,key:String,v:Variant,depth:int):
 		if v.has("value"):value=v.value
 		elif v.has("entry"):value=str(v.get("name",v.entry))
 		status=str(v.get("evidence",v.get("status","")));source=str(v.get("source",""));unit=str(v.get("unit",""))
+		var provenance=str(v.get("provenance",""))
+		if not provenance.is_empty():status=(status+" / " if not status.is_empty() else "")+provenance
 	if DATA.is_empty_value(value) or (value is String and value=="No data"):
 		if status.is_empty():status="No data"
 	rows.add_child(_mobile_text(DATA.short(value),13,RED if DATA.is_empty_value(value) else TEXT))
@@ -524,7 +526,7 @@ func _render_record(r:Dictionary):
 		chemical_formula.custom_minimum_size.x=48 if mobile_mode else 0
 		priority=["formula","phase","model_coverage_status","expected_missing_count","related_interactions","expected_missing_or_external_fields","properties","optical_references","phase_equilibrium_reference","coverage","classification","mayr","pair_coverage_index"]
 	elif str(r.id).begins_with("interaction:"):
-		priority=["kind","status","participants","products","phases","notes","visual_result","source"]
+		priority=["kind","status","participants","products","phases","provenance","derivation_method","derivation_domain","derivation_uncertainty","references","notes","visual_result","source"]
 	for key in priority:
 		if r.data.has(key):_row(root,key,r.data[key],0)
 	for key in r.data:
@@ -542,6 +544,8 @@ func _row(parent:TreeItem,key:String,v:Variant,depth:int):
 	var value=v;var status="";var source="";var unit="";var is_value_record=false
 	if v is Dictionary and v.has("value"):
 		is_value_record=true;value=v.value;status=str(v.get("evidence",v.get("status","")));source=str(v.get("source",""));unit=str(v.get("unit",""))
+		var provenance=str(v.get("provenance",""))
+		if not provenance.is_empty():status=(status+" / " if not status.is_empty() else "")+provenance
 	elif v is Dictionary:
 		status=str(v.get("status",v.get("evidence","")));source=str(v.get("source",""))
 		if v.has("entry"):value=str(v.get("name",v.entry))

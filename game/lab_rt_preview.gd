@@ -283,7 +283,7 @@ func apply_quality(index:int):
 	effect.samples_per_frame=[2,4,6,8][quality_index]
 	effect.max_reflection_bounces=[8,10,12,12][quality_index]
 	effect.live_shadow_samples=2 if quality_index==3 else 1
-	effect.glossy_reflections=quality_index>=2
+	effect.glossy_reflections=quality_index>=2;effect.frosted_glass=quality_index>=2
 	effect.soft_shadow_radius=[.055,.075,.08,.085][quality_index]
 	effect.denoiser_strength=[.64,.62,.65,.68][quality_index]
 	if is_instance_valid(quality_description):quality_description.text=["Fast: crisp optics, lowest ray cost.","Balanced: clear glass, soft shadows, stable motion.","High: rough reflections and softer shadows.","Ultra: sixteen key-light shadow samples; expensive close-up."][quality_index]

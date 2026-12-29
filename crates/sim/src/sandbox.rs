@@ -13,12 +13,12 @@ pub const AIR:[&str;4]=crate::atmosphere::AIR_COMPONENT_NAMES;
 pub enum Phase {Liquid=0,Solid=1,Gas=2}
 impl Phase {pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Liquid),1=>Some(Self::Solid),2=>Some(Self::Gas),_=>None}}}
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
-pub enum VesselKind {Beaker,Flask,Tube,Receiver,Condenser,Column}
+pub enum VesselKind {Beaker,Flask,Tube,Receiver,Condenser,Column,TallMixer=7}
 impl VesselKind {
  pub fn cooled(self)->bool{matches!(self,Self::Condenser|Self::Column)}
- pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),4=>Some(Self::Condenser),5=>Some(Self::Column),_=>None}}
- pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.,Self::Condenser=>80.,Self::Column=>110.}}
- pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver",Self::Condenser=>"Condenser",Self::Column=>"Staged column"}}
+ pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),4=>Some(Self::Condenser),5=>Some(Self::Column),7=>Some(Self::TallMixer),_=>None}}
+ pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.,Self::Condenser=>80.,Self::Column=>110.,Self::TallMixer=>350.}}
+ pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver",Self::Condenser=>"Condenser",Self::Column=>"Staged column",Self::TallMixer=>"Tall mixing vessel"}}
 }
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Closure{Open,Sealed,Vacuum}
@@ -144,7 +144,7 @@ fn charge_ph(get:impl Fn(&str)->f64,ml:f64,temp:f64)->(Option<f64>,bool){
 pub struct Vessel{
  pub id:u32,pub kind:VesselKind,pub closure:Closure,pub inv:Inventory,
  pub acyl_lesson:Option<crate::chemistry::reference_acyl::AcylLesson>,
- pub temperature:f64,pub thermal:crate::sandbox_thermal::ThermalColumn,pub heat_target:Option<f64>,pub stir:f64,pub motion:LiquidMotion,
+ pub temperature:f64,pub thermal:crate::sandbox_thermal::ThermalColumn,pub heat_target:Option<f64>,pub stir:f64,pub motion:LiquidMotion,pub layered:Option<crate::layered_liquid::LayeredLiquid>,
  pub salt:CrystalPopulation,pub extra_crystals:BTreeMap<String,CrystalPopulation>,pub field:VesselField,pub ph:Option<f64>,pub ph_outside:bool,
  pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub vapor_phase_rates:[f64;2],pub volatile_rates:BTreeMap<String,f64>,pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub boiling_memory:f64,pub boiling_latent_j:f64,pub nearfield:crate::nearfield::NearField,
 }
@@ -154,7 +154,7 @@ impl Vessel{
  pub fn wall_material_id(&self)->&'static str{crate::wall_materials::LAB_GLASS_ID}
  pub fn wall_contacts(&self)->Vec<crate::wall_materials::WallContact<'_>>{crate::wall_materials::potential_contacts(&self.inv)}
  fn new(id:u32,kind:VesselKind)->Self{
- let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,nearfield:Default::default()};
+ let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),layered:None,salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,nearfield:Default::default()};
  v
  }
  pub fn volume(&self)->f64{
@@ -202,7 +202,7 @@ impl Vessel{
  /// Reduced surface-transfer geometry, in square metres.
  /// Approximate vessel radii; no calibrated hydrodynamic mass transfer.
  fn air_liquid_area(&self)->f64 {
- let r:f64=match self.kind{VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,VesselKind::Condenser=>0.015,VesselKind::Column=>0.025};
+ let r:f64=match self.kind{VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,VesselKind::Condenser=>0.015,VesselKind::Column=>0.025,VesselKind::TallMixer=>0.02};
  let mut area=std::f64::consts::PI*r*r;
  if self.kind==VesselKind::Flask{
  let f=(self.liquid_ml()/self.kind.capacity()).clamp(0.,1.);let mut lo=0.;let mut hi=2.;
@@ -361,6 +361,11 @@ impl Vessel{
  result.extend([(x as f32+0.5)/n as f32*2.-1.,(y as f32+0.5)/n as f32,(z as f32+0.5)/n as f32*2.-1.,ph.unwrap_or(-1.) as f32,contrast as f32]);
  }
  result
+ }
+ /// Track compatible liquid parcels in the existing inventory, never a second ledger.
+ pub fn sync_layered(&mut self){
+  if !crate::layered_liquid::eligible(&self.inv,self.kind,self.temperature){self.layered=None;return;}
+  self.layered.get_or_insert_with(Default::default).sync(&self.inv,self.kind);
  }
  fn resize_thermal(&mut self,volume:f64,temperature:f64){
   if self.kind==VesselKind::Column{self.thermal.volume_ml=volume;}else{self.thermal.resize(volume,temperature);}
@@ -623,6 +628,7 @@ impl Vessel{
  if self.chemistry{self.grignard(dt);}
  self.field.sync(&self.inv,false);
  self.field.advance(self.volume(),dt,self.motion.swirl.max(self.motion.turnover));
+ self.sync_layered();if let Some(m)=&mut self.layered{m.advance(dt,self.stir,self.kind,self.temperature);}
  self.resize_thermal(self.liquid_ml(),self.temperature);
  self.update_ph();
  }
@@ -674,7 +680,7 @@ pub struct Sandbox{
 #[derive(Clone, Debug)]
 pub struct ScenarioVessel {
  pub id:u32,pub kind:VesselKind,pub closure:Closure,pub inv:Inventory,
- pub temperature:f64,pub slabs:[f64;crate::sandbox_thermal::N],pub heat_target:Option<f64>,pub stir:f64,pub chemistry:bool,
+ pub temperature:f64,pub slabs:[f64;crate::sandbox_thermal::N],pub heat_target:Option<f64>,pub stir:f64,pub chemistry:bool,pub layered:Option<Vec<f64>>,
 }
 #[derive(Clone, Debug)]
 pub struct ScenarioLink { pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool }
@@ -683,7 +689,7 @@ pub struct ScenarioState { pub vessels:Vec<ScenarioVessel>,pub links:Vec<Scenari
 impl Sandbox{
  pub fn scenario_state(&self)->ScenarioState{
   ScenarioState{time:self.time,vessels:self.vessels.values().map(|v|ScenarioVessel{id:v.id,kind:v.kind,closure:v.closure,
-   inv:v.inv.clone(),temperature:v.temperature,slabs:v.thermal.temperatures,heat_target:v.heat_target,stir:v.stir,chemistry:v.chemistry}).collect(),
+   inv:v.inv.clone(),temperature:v.temperature,slabs:v.thermal.temperatures,heat_target:v.heat_target,stir:v.stir,chemistry:v.chemistry,layered:v.layered.as_ref().map(|l|l.state())}).collect(),
    links:self.links.iter().map(|l|ScenarioLink{a:l.a,port_a:l.port_a,b:l.b,port_b:l.port_b,pump_ml_s:l.pump_ml_s,open:l.open}).collect()}
  }
  /// Construct transactionally. Do not replay doses or evacuation operations;
@@ -708,7 +714,8 @@ impl Sandbox{
    v.closure=saved.closure;v.inv=saved.inv;v.temperature=saved.temperature;v.heat_target=saved.heat_target;v.stir=saved.stir;v.chemistry=saved.chemistry;
    if !v.volume().is_finite()||v.volume()< -0.001||v.volume()>v.kind.capacity()*0.92||!v.gas_pressure().is_finite()||v.gas_pressure()>1e5{return Err("Invalid vessel inventory volume or pressure");}
    v.resize_thermal(v.liquid_ml(),v.temperature);v.thermal.temperatures=saved.slabs;
-   v.field.initialize_uniform(&v.inv);v.salt.sync(v.crystal_mass_g()/1000.,0.);v.update_ph();
+   v.field.initialize_uniform(&v.inv);v.sync_layered();if let Some(data)=saved.layered{if !crate::layered_liquid::eligible(&v.inv,v.kind,v.temperature){return Err("Incompatible liquid layer state");}v.layered=Some(crate::layered_liquid::LayeredLiquid::restore(&data,&v.inv,v.kind).ok_or("Invalid liquid layer state")?);}
+   v.salt.sync(v.crystal_mass_g()/1000.,0.);v.update_ph();
    for(s,a)in &v.inv.species{*result.boundary.entry(s.clone()).or_default()-=a.iter().sum::<f64>();}
    result.next_id=result.next_id.max(v.id+1);result.vessels.insert(v.id,v);
   }
@@ -758,7 +765,7 @@ impl Sandbox{
  }
  if accepted<=0.{return 0.;}
  v.inv.add(s,p,accepted);
- if p==Phase::Liquid{v.resize_thermal(v.liquid_ml(),v.temperature);}
+ if p==Phase::Liquid{v.resize_thermal(v.liquid_ml(),v.temperature);v.sync_layered();}
  if p==Phase::Liquid{v.field.sync(&v.inv,true);if let Some(f)=factor{v.motion.turnover=v.motion.turnover.max(0.45*(accepted*f/v.liquid_ml().max(1e-12)).clamp(0.,1.).sqrt());}}
  if s=="Sodium chloride"&&p==Phase::Solid{v.salt.add_solid(accepted*0.00005844277);}
  if p==Phase::Solid{if let Some((material,molar))=crate::crystallization::extra_crystal_material(s){v.extra_crystals.entry(s.into()).or_insert_with(||CrystalPopulation::new(material)).add_solid(accepted*molar/1000.);}}
@@ -768,7 +775,7 @@ impl Sandbox{
  pub fn take(&mut self,id:u32,s:&str,p:Phase,n:f64)->f64{
  if !n.is_finite()||n<=0.{return 0.;}
  let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
- let q=n.min(v.inv.get(s,p));v.inv.add(s,p,-q);v.resize_thermal(v.liquid_ml(),v.temperature);v.field.sync(&v.inv,false);
+ let q=n.min(v.inv.get(s,p));v.inv.add(s,p,-q);v.resize_thermal(v.liquid_ml(),v.temperature);v.field.sync(&v.inv,false);v.sync_layered();
  if s=="Sodium chloride"&&p==Phase::Solid{v.salt.sync(v.crystal_mass_g()/1000.,0.);}
  if p==Phase::Solid{if let Some((_,molar))=crate::crystallization::extra_crystal_material(s){let solid=v.inv.get(s,Phase::Solid);if let Some(pop)=v.extra_crystals.get_mut(s){pop.sync(solid*molar/1000.,1.);}}}
  *self.boundary.entry(s.into()).or_default()+=q;v.update_ph();q
@@ -839,8 +846,8 @@ impl Sandbox{
  let gas_moves:Vec<_>=if sweep{let frac=(n/src.headspace()).min(1.);src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*frac)).collect()}else{Vec::new()};
  for (s,q) in gas_moves{self.move_species(a,b,&s,Phase::Gas,q);}
  for(s,q)in items{self.move_species(a,b,&s,Phase::Liquid,q);}
- let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.resize_thermal(dst_liquid,dst.temperature);dst.resize_thermal(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
- let src=self.vessels.get_mut(&a).unwrap();src.resize_thermal(src.liquid_ml(),src.temperature);src.field.sync(&src.inv,false);src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
+ let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.sync_layered();dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.resize_thermal(dst_liquid,dst.temperature);dst.resize_thermal(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
+ let src=self.vessels.get_mut(&a).unwrap();src.resize_thermal(src.liquid_ml(),src.temperature);src.field.sync(&src.inv,false);src.sync_layered();src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
  }
  fn advance_surface(&mut self,dt:f64){
   let mut incoming:BTreeMap<u32,(f64,f64,bool)>=BTreeMap::new();

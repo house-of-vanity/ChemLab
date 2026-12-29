@@ -20,6 +20,12 @@ pub struct Property {
     pub pressure_max_pa: Option<f64>,
     pub source: String,
     pub evidence: String,
+    /// Measurement, derived model value, representative reference, or
+    /// illustrative estimate. Legacy records without this field remain valid.
+    pub provenance: Option<String>,
+    /// Reported uncertainty in the same unit as value, not a model error.
+    pub uncertainty: Option<f64>,
+    pub uncertainty_kind: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -134,8 +140,18 @@ pub struct Interaction {
     pub status: String,
     pub source: String,
     pub notes: Option<String>,
+    /// Origin of the evidence/model, independent of runtime coverage status.
+    pub provenance: Option<String>,
+    pub derivation_method: Option<String>,
+    pub derivation_domain: Option<String>,
+    /// A qualitative limitation or a stated error metric, not a rate.
+    pub derivation_uncertainty: Option<String>,
+    pub references: Option<Vec<String>>,
     pub illustrative_rate: Option<f64>,
     pub model_kind: Option<String>,
+    pub interfacial_tension_n_m: Option<f64>,
+    /// Optional stabilized dispersion parameter, only for evidenced liquid pairs.
+    pub emulsion_stability: Option<f64>,
     pub formal_reactants: Option<Vec<FormalTerm>>,
     pub formal_products: Option<Vec<FormalTerm>>,
     /// Qualitative educational caption, never an inventory or kinetic model.
@@ -209,17 +225,21 @@ fn units_ok(key: &str, unit: &str) -> bool {
         "thermal_conductivity_w_m_k" => unit == "W/(m K)",
         "surface_tension_n_m" => unit == "N/m",
         "enthalpy_vaporization_j_mol" => unit == "J/mol",
-        "refractive_index" | "fluorescence_pka" | "fluorescence_pka_upper" | "fluorescence_yield" | "fluorescence_dim_relative_yield" => unit == "1",
+        "refractive_index" | "film_stability" | "fluorescence_pka" | "fluorescence_pka_upper" | "fluorescence_yield" | "fluorescence_dim_relative_yield" => unit == "1",
         "fluorescence_excitation_nm" | "fluorescence_emission_nm" | "fluorescence_excitation_width_nm" => unit == "nm",
         _ => false,
     }
 }
 impl Property {
     fn valid(&self, key: &str) -> bool {
-        self.value.is_finite() && (self.value > 0. || (key == "water_solubility_g_l" && self.value == 0.))
+        self.value.is_finite() && (self.value > 0. || (matches!(key, "water_solubility_g_l" | "film_stability") && self.value == 0.))
             && units_ok(key, &self.unit) && !self.source.trim().is_empty()
-            && (!matches!(key, "fluorescence_yield" | "fluorescence_dim_relative_yield") || self.value <= 1.)
+            && (!matches!(key, "fluorescence_yield" | "fluorescence_dim_relative_yield" | "film_stability") || self.value <= 1.)
             && matches!(self.evidence.as_str(), "validated" | "approximate")
+            && self.provenance.as_deref().is_none_or(|p| matches!(p, "measured" | "derived" | "reference" | "illustrative_estimate"))
+            && self.uncertainty.is_none_or(|x| x.is_finite() && x >= 0.)
+            && (self.uncertainty.is_some() == self.uncertainty_kind.is_some())
+            && self.uncertainty_kind.as_deref().is_none_or(|k| !k.is_empty())
             && optional_positive(self.temperature_k) && optional_positive(self.pressure_pa)
             && valid_bounds(self.temperature_min_k, self.temperature_max_k)
             && valid_bounds(self.pressure_min_pa, self.pressure_max_pa)
@@ -314,11 +334,29 @@ impl SubstanceRegistry {
         let mut interaction_ids = BTreeSet::new();
         let mut by_participant: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (i, link) in parsed.interactions.iter().enumerate() {
+            // Legacy externally loaded records may omit the entire block; partial
+            // or contradictory provenance is invalid, and builtin data are audited.
+            let has_provenance = link.provenance.is_some() || link.derivation_method.is_some()
+                || link.derivation_domain.is_some() || link.derivation_uncertainty.is_some()
+                || link.references.is_some();
+            if has_provenance && (
+                !link.provenance.as_deref().is_some_and(|p| matches!(p,"measured"|"derived"|"reference"|"illustrative_estimate"))
+                || (link.provenance.as_deref()==Some("illustrative_estimate") && link.status=="validated")
+                || !link.derivation_method.as_deref().is_some_and(|v| !v.trim().is_empty())
+                || !link.derivation_domain.as_deref().is_some_and(|v| !v.trim().is_empty())
+                || !link.derivation_uncertainty.as_deref().is_some_and(|v| !v.trim().is_empty())
+                || !link.references.as_ref().is_some_and(|r| !r.is_empty() && r.iter().all(|v| !v.trim().is_empty()))
+            ) { return Err(format!("invalid interaction evidence provenance: {}",link.id)); }
+            if link.model_kind.as_deref()==Some("aqueous-speciation") && (link.kind!="equilibrium" || link.status!="approximate") {
+                return Err(format!("invalid dissolved-family speciation record: {}",link.id));
+            }
             if !valid_id(&link.id) || !interaction_ids.insert(link.id.clone())
                 || link.participants.is_empty() || link.participants.len() > 16
                 || !matches!(link.kind.as_str(), "miscibility" | "solubility" | "inert_gas" | "equilibrium" | "reaction" | "other")
                 || !matches!(link.status.as_str(), "validated" | "approximate" | "not_modeled" | "unknown")
                 || (link.status != "unknown" && link.source.trim().is_empty())
+                || link.interfacial_tension_n_m.is_some_and(|x| !positive(x)||x>1.||link.model_kind.as_deref()!=Some("liquid-dispersion"))
+                || link.emulsion_stability.is_some_and(|x| !x.is_finite()||!(0. ..=1.).contains(&x)||link.model_kind.as_deref()!=Some("liquid-dispersion"))
                 || link.illustrative_rate.is_some_and(|x|!positive(x)||x>10.||link.status!="not_modeled")
                 || !valid_bounds(link.temperature_min_k, link.temperature_max_k)
                 || !valid_bounds(link.pressure_min_pa, link.pressure_max_pa) {
@@ -415,6 +453,26 @@ mod tests {
     ]}"#;
 
     #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 83); assert!(registry().is_ok()); }
+    #[test] fn liquid_film_reference_coverage() {
+        let r=registry().unwrap();
+        for name in ["Acetone","Ethyl acetoacetate","Benzaldehyde","Water","Acetic acid","Ethanol","Ethyl acetate","Glycerol","Benzene","Toluene","Bromobenzene","Bromoethane","Allyl bromide","THF","Diethyl ether","Silicone oil","Propylene glycol","Triacetin"] {
+            for k in ["density_kg_m3","dynamic_viscosity_pa_s","surface_tension_n_m","refractive_index"] {
+                let p=r.property(name,k).unwrap_or_else(||panic!("{name}: {k}"));
+                assert!(p.valid(k) && p.provenance.is_some(),"{name}: {k}");
+            }
+            assert!(r.property(name,"film_stability").is_none(),"Unknown foam stability must not be invented");
+        }
+        let oil=r.property("Silicone oil","dynamic_viscosity_pa_s").unwrap();
+        assert!((oil.value-0.019).abs()<1e-9);
+        assert_eq!(oil.provenance.as_deref(),Some("derived"));
+        assert!(!oil.applies_at(350.,101325.)); // no extrapolation into solver
+        let acetone=r.property("Acetone","surface_tension_n_m").unwrap();
+        assert_eq!(acetone.provenance.as_deref(),Some("measured"));
+        assert!(acetone.uncertainty.is_some());
+        assert!(r.property("Sulfuric acid","dynamic_viscosity_pa_s").is_some());
+        assert!(r.property("Sulfuric acid","surface_tension_n_m").is_none());
+        assert!(crate::sandbox::liquid_volume("Sulfuric acid").is_none());
+    }
     #[test] fn potassium_formal_model_only() {
         let r=registry().unwrap();let k=r.by_name("Potassium").unwrap();assert_eq!(k.formula.as_deref(),Some("K"));
         assert_eq!(k.model_volume,Some(false));assert!(r.property("Potassium","density_kg_m3").unwrap().value<1000.);
@@ -441,6 +499,22 @@ mod tests {
         assert_eq!(ammonium.sites_with_role("electron-pair-donor").count(),0);
         let p=r.by_name("Silicone oil").unwrap().classification.as_ref().unwrap();
         assert_eq!(p.status,"material-family");assert!(p.smiles.is_none());
+    }
+    #[test] fn explicit_interaction_archive_provenance() {
+        let r=registry().unwrap();
+        assert!(r.interactions().iter().all(|i| i.provenance.is_some()
+            && i.derivation_method.is_some() && i.derivation_domain.is_some()
+            && i.derivation_uncertainty.is_some() && i.references.as_ref().is_some_and(|v| !v.is_empty())));
+        let glycine = r.applicable_candidates(&[("Glycine",Phase::Liquid),("Water",Phase::Liquid)],298.15,101325.);
+        assert!(glycine.iter().any(|c| c.interaction.id=="glycine-water-aqueous-speciation"
+            && c.interaction.model_kind.as_deref()==Some("aqueous-speciation")));
+        let pure_solid = r.applicable_candidates(&[("Glycine",Phase::Solid),("Water",Phase::Liquid)],298.15,101325.);
+        assert!(!pure_solid.iter().any(|c| c.interaction.id=="glycine-water-aqueous-speciation"));
+        assert!(r.interactions().iter().any(|i| i.id=="glycerol-propylene-glycol-volumetry-evidence"
+            && i.status=="not_modeled" && i.model_kind.is_none()));
+        let partial=SAMPLE.replacen(r#""kind":"solubility""#,r#""provenance":"derived","kind":"solubility""#,1);
+        assert_ne!(partial,SAMPLE);
+        assert!(SubstanceRegistry::from_json(&partial).is_err());
     }
     #[test] fn typed_properties_and_phase_volume() {
         let r = SubstanceRegistry::from_json(SAMPLE).unwrap();

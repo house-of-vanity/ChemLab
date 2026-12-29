@@ -28,8 +28,11 @@ const AMBIENT_SHOWCASE=29
 const ACID_SHOWCASE=30
 const ORGANIC_SHOWCASE=31
 const TRANSFER_SHOWCASE=32
-const VISIBLE=[0,SURFACE_ACTIVITY,FLUID_SHOWCASE,THERMAL_SHOWCASE,AMBIENT_SHOWCASE,ACID_SHOWCASE,4,ORGANIC_SHOWCASE,TRANSFER_SHOWCASE]
-const VISIBLE_TITLES={0:"Free lab",SURFACE_ACTIVITY:"Surface motion & optics",FLUID_SHOWCASE:"Fluid motion & wetting",THERMAL_SHOWCASE:"Heat, vapor & separation",AMBIENT_SHOWCASE:"Air, gases & pH",ACID_SHOWCASE:"Acid/base & diffusion",4:"Solubility & crystals",ORGANIC_SHOWCASE:"Organic / reaction origin",TRANSFER_SHOWCASE:"Transfer & wall stress (game)"}
+const BUBBLE_SHOWCASE=33
+const CONDENSATION_SHOWCASE=34
+const LAYERED_SHOWCASE=35
+const VISIBLE=[0,SURFACE_ACTIVITY,THERMAL_SHOWCASE,AMBIENT_SHOWCASE,ACID_SHOWCASE,4,ORGANIC_SHOWCASE,TRANSFER_SHOWCASE,BUBBLE_SHOWCASE]
+const VISIBLE_TITLES={0:"Free lab",SURFACE_ACTIVITY:"Surface motion & optics",FLUID_SHOWCASE:"Fluid motion & wetting",THERMAL_SHOWCASE:"Heat, vapor & separation",AMBIENT_SHOWCASE:"Air, gases & pH",ACID_SHOWCASE:"Acid/base & diffusion",4:"Solubility & crystals",ORGANIC_SHOWCASE:"Organic / reaction origin",TRANSFER_SHOWCASE:"Transfer & wall stress (game)",BUBBLE_SHOWCASE:"Bubbles, condensation & wetting",CONDENSATION_SHOWCASE:"Condensation & wet glass"}
 static func visible_name(index:int, fallback:String)->String:
 	return str(VISIBLE_TITLES.get(index,fallback))
 static func all()->Array:
@@ -72,6 +75,9 @@ static func all()->Array:
 	items.append(acid_showcase())
 	items.append(organic_showcase())
 	items.append(transfer_showcase(items[WALL_GAME]))
+	items.append(bubble_showcase())
+	items.append(condensation_showcase())
+	items.append(layered_showcase())
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -181,6 +187,63 @@ static func surface_activity_demo()->Dictionary:
 		note("Compare two symbolic samples. No mixed-reaction prediction.",4.1,2.2,"Compare both",{"kind":10,"target":4,"samples":["Potassium","Sodium metal"]}),
 		note("Fine chalk scatters light. Compare transparent water.",6.8,2.2,"Add chalk",dose(5,"Calcium carbonate",1,1.))]}
 
+# Explicit initial simulated thermal states, not a scripted boiling cue.
+# The ordinary pressure/saturation/energy solver evaluates boiling after
+# loading. Silicone oil is a pumped gas comparison, not claimed to boil.
+static func bubble_showcase()->Dictionary:
+	var still=vessel(0,-6.0,135.);still["initial_temperature"]=101.;still["initial_bottom"]=106.
+	var stirred=vessel(0,-3.0,135.);stirred["initial_temperature"]=101.;stirred["initial_bottom"]=106.
+	var ethanol=vessel(0,0.,0.);ethanol["initial_temperature"]=79.;ethanol["initial_bottom"]=84.
+	var oil=vessel(0,3.,0.);oil["aerator"]=true;oil["aerator_start"]=true
+	var foam=vessel(0,6.,135.);foam["aerator"]=true;foam["aerator_start"]=true;foam["film_proxy"]=true
+	var warm=vessel(1,-6.,145.,-3.65);warm["initial_temperature"]=76.;warm["initial_bottom"]=82.
+	var coated=vessel(0,-2.,120.,-3.65);coated["wall_wetting"]="hydrophobic-coated-glass";coated["wall_feed_start"]="Water"
+	var glycerol=vessel(0,2.,0.,-3.65);glycerol["wall_feed_start"]="Glycerol"
+	var oil_run=vessel(0,6.,0.,-3.65);oil_run["wall_feed_start"]="Silicone oil"
+	for v in [still,stirred,ethanol,oil,foam]:v["pos"].z=1.0
+	for v in [warm,coated,glycerol,oil_run]:v["pos"].y=1.55
+	var rear_notes=[
+		note("Warm sealed water: condensation fog, growing drops and runoff. Compare clear tracks.",-6.,-1.0,"Stop warming",equipment(5,false,25.,0.)),
+		note("Water on coated glass: rounder drops, different contact angle and meniscus.",-2.,-1.0,"Run water",{"kind":13,"target":6,"material":"Water","amount_ml":.28}),
+		note("Glycerol: viscous wall flow and slower drop movement. Compare water and oil.",2.,-1.0,"Run glycerol",{"kind":13,"target":7,"material":"Glycerol","amount_ml":.28}),
+		note("Silicone oil on clean glass: spreading film and a flatter contact profile.",6.,-1.0,"Run oil",{"kind":13,"target":8,"material":"Silicone oil","amount_ml":.28})]
+	for n in rear_notes:n["attachment"]={"platform":0,"face":0,"u":n["pos"].x,"v":.80}
+	return {"name":"Bubbles, condensation & wetting","platforms":[{"pos":Vector3(0.,0.,-2.95),"size":Vector2(14.8,3.9),"height":1.55}],"vessels":[still,stirred,ethanol,oil,foam,warm,coated,glycerol,oil_run],"warmup_steps":45,"setup":[
+		air(0,0),air(1,0),air(2,0),air(3,0),air(4,0),dose(2,"Ethanol",0,2150.),dose(3,"Silicone oil",0,1200.),
+		equipment(0,true,107.,0.),equipment(1,true,107.,.55),equipment(2,true,86.,0.),air(5,1),dose(5,"Water",2,4.),equipment(5,true,80.,0.),air(6,0),air(7,0),air(8,0),dose(7,"Glycerol",0,1600.),dose(8,"Silicone oil",0,1200.)],
+		"notes":[
+		note("Still water: watch bubbles grow at the heated bottom, rise and rupture. Stop heat to compare.",-6.,2.1,"Stop heat",equipment(0,false,25.,0.)),
+		note("Stirred water: compare circulation, coalescence and short-lived surface bubbles with still water.",-3.,2.1,"Stop stir",equipment(1,true,107.,0.)),
+		note("Ethanol: lower saturation temperature and short-lived surface bubbles. Compare with water.",0.,2.1,"Stop heat",equipment(2,false,25.,0.)),
+		note("Silicone oil: the air pump releases bubbles that rise more slowly through the viscous liquid.",3.,2.1,"Restart air",{"kind":12,"target":3,"film_proxy":false}),
+		note("Film-stabilized aqueous solution: watch air bubbles gather, drain, change color and rupture.",6.,2.1,"Restart air",{"kind":12,"target":4,"film_proxy":true}),
+		note("Compare liquid layers, light, stirring and emulsions.",0.,3.3,"Layers & emulsion",{"kind":14,"preset":LAYERED_SHOWCASE}),
+		]+rear_notes}
+# Same public Sandbox operations, no preset-specific phase calculations.
+static func layered_showcase()->Dictionary:
+	var seq=["Water","Silicone oil","Glycerol","Water","Silicone oil","Glycerol","Water"]
+	# Reference ml/mmol from the common sandbox volume ledger. Each staged 32 mL
+	# band is ~2.5 cm in the 4 cm inner-diameter vessel. Water/glycerol will mix.
+	var mv={"Water":18.01528/1000.,"Silicone oil":.100,"Glycerol":.0730}
+	var setup=[air(0,1),air(1,1)]
+	for name in seq:setup.append(dose(0,name,0,32./float(mv[name])))
+	setup.append(dose(1,"Water",0,70./float(mv["Water"])))
+	setup.append(dose(1,"Silicone oil",0,70./float(mv["Silicone oil"])))
+	return {"name":"Layers & emulsion","vessels":[vessel(7,-1.8,0.),vessel(0,2.0,0.)],"setup":setup,
+		"notes":[
+		note("Tall vessel: staged water, glycerol and silicone oil. Start the model and watch the layers change.",-1.8,1.7,"Start stirring",equipment(0,false,25.,1.)),
+		note("Aqueous mixing {{1.aqueous_mix:0}}% · oil separation {{1.oil_sep:0}}% · t95 {{1.t95:1}} s",-1.8,3.0,"Stop stirring",equipment(0,false,25.,0.)),
+		note("Same engine in a normal beaker: oil + water. Dispersed {{2.dispersed:0}}%. Stir, then stop and watch the oil rise.",2.0,1.6,"Start stirring",equipment(1,false,25.,1.)),
+		note("Water/glycerol mix; silicone oil remains a separate phase. Use simulated speed to watch separation.",2.0,3.0,"Stop stirring",equipment(1,false,25.,0.)),
+		note("Return to bubbles, condensation and wetting.",0.,3.8,"Bubbles & wetting",{"kind":14,"preset":BUBBLE_SHOWCASE})]}
+static func condensation_showcase()->Dictionary:
+	var warm=vessel(1,-2.1,145.);warm["initial_temperature"]=76.;warm["initial_bottom"]=82.
+	var cool=vessel(1,2.1,145.)
+	return {"name":"Condensation & wet glass","vessels":[warm,cool],"warmup_steps":50,
+		"setup":[air(0,1),air(1,1),dose(0,"Water",2,4.),equipment(0,true,80.,0.)],
+		"notes":[
+		note("Warm water / sealed glass: compare the cloudy film, growing drops and cleared trails. Observe the pressure.",-2.1,2.2,"Stop warming",equipment(0,false,25.,0.)),
+		note("Room-temperature water: compare clear glass with the warmer vessel. Both vessels use the same simulation.",2.1,2.2,"Warm water",equipment(1,true,80.,0.))]}
 static func turbidity_demo()->Dictionary:
 	return {"name":"Suspension / turbidity (optical model)","vessels":[vessel(0,-1.6,120.),vessel(0,1.6,120.)],"setup":[equipment(0,false,25.,.85),equipment(1,false,25.,.85)],"notes":[note("Add fine chalk; compare the clear reference.",-1.6,2.1,"Add chalk",dose(0,"Calcium carbonate",1,1.)),note("Clear water reference. Dilute or stop stirring to explore the visual model.",1.6,2.1),note("Optional: existing citrate reaction consumes calcite; product optics unmodeled.",-1.6,-2.1,"Add citric acid",dose(0,"Citric acid",1,.67))]}
 

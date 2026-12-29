@@ -20,6 +20,7 @@ static func icon(key:String)->Texture2D:
 	"pressure":'<path d="M7 36a20 20 0 1 1 34 0zM24 27l11-12m-25 6 4 2m10-15v5m14 8-4 2"/><circle cx="24" cy="27" r="3"/>',
 	"motion":'<path d="M4 14h37m-9-8 9 8-9 8M44 34H7m9-8-9 8 9 8"/>',
 	"phases":'<path d="M5 8h38v32H5zM5 19q9-5 19 0t19 0M5 31h38M12 35h5m8 0h5m7 0h3"/>',
+	"platform":'<path d="M5 12h38v7H5zM9 19v23m30-23v23M10 35h28M5 42h8m22 0h8"/>',
 	"beaker":'<path d="M10 7v27q0 4 4 4h20q4 0 4-4V7M7 7h33M11 26h26M32 12h5m-5 6h5"/>',
 	"flask":'<path d="M20 5h8v10c1 3 10 6 10 16a14 14 0 0 1-28 0c0-10 9-13 10-16zM18 5h12M13 31q11 5 22 0"/>',
 	"tube":'<path d="M18 5h12v29a6 6 0 0 1-12 0zM16 5h16M18 26h12"/>',

@@ -68,3 +68,11 @@ virtual individual dosing.
 Unknown or out-of-model cases must remain transparent about limitations.
 Do not add real-world hazardous reaction procedures or fabricate quantitative
 parameters to fill gaps.
+
+## Evidence origin and continuous review
+
+Interaction provenance is stored independently of execution status. `provenance` is `measured` (published experimental dataset), `derived` (calculation, interpolation or fit from reference data), `reference` (evaluated/literature or qualitative evidence), or `illustrative_estimate` (explicit uncalibrated educational approximation). Each authored interaction includes `derivation_method`, `derivation_domain`, `derivation_uncertainty` and `references`. This block is metadata, not an additional reaction mechanism; a fit error is not a measurement uncertainty. The UI exposes these fields in Registry Explorer only.
+
+Review existing gaps continuously. `python tools/audit_physics_coverage.py --check` detects stale evidence and classifies direct modeled links, evidence-only links, scoped nonreactivity references and unknowns separately from multi-participant context. Liquid miscibility or density data do not establish a VLE fit. Search primary sources for the exact participants/phase/domain; retain evidence-only records if the shared solver is not capable of using the data. Never treat missing/unknown as nonreactivity or assume arbitrary pairs react. See AGENTS.md for the standing gate.
+
+The dissolved-family speciation links for glycine, EDTA, phenol, acetone and ethyl acetoacetate point to the **existing** aqueous equilibrium implementation (docs/organic.md); they do not assert dissolution or execute synthesis. Four independent ThermoML binary datasets (water/acetone volumetry, glycerol/propylene glycol volumetry, water/propylene glycol transport, ethanol/glycerol volumetry) are indexed as measured evidence only.

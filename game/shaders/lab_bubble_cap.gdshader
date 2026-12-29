@@ -1,0 +1,32 @@
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+// Original inexpensive RGB approximation to air/liquid/air thin-film
+// reflection; wavelengths in nm. See KHR_materials_iridescence and
+// Belcour & Barla 2017 for the full spectral BRDF (not copied).
+uniform bool ring_mode=false;
+uniform float film_ior=1.333;
+varying vec4 state;
+varying vec3 cap_local;
+void vertex(){state=INSTANCE_CUSTOM;cap_local=VERTEX;}
+void fragment(){
+ if(ring_mode){
+  float r=length(UV*2.-1.);
+  ALBEDO=vec3(.80,.93,.96);
+  ALPHA=(1.-state.a)*(1.-smoothstep(.025,.10,abs(r-.78)))*.27;
+ }else{
+  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
+  float ct=sqrt(max(0.,1.-(1.-nv*nv)/(film_ior*film_ior)));
+  // Drainage creates curved isothickness bands, not a rainbow color ramp.
+  float thick=mix(490.,28.,pow(state.r,.72))*(.70+.30*cap_local.y)+30.*sin(cap_local.x*5.+cap_local.y*5.+state.g*6.28+state.r*2.);
+  vec3 phase=12.56637*film_ior*max(thick,3.)*ct/vec3(650.,550.,450.);
+  vec3 color=clamp(vec3(.5)-.5*cos(phase),0.,1.);
+  float rim=pow(1.-nv,2.7);
+  float spec=pow(max(0.,dot(normalize(NORMAL),normalize(vec3(-.43,.68,.59)))),35.);
+  float film=state.b*(1.-smoothstep(.80,1.,state.r));
+  // Transparent central area, narrow bright highlights and thin-film fringes.
+  ALBEDO=mix(vec3(.70,.85,.89),mix(vec3(.82,.91,.95),color,.82),film);
+  ALBEDO=mix(ALBEDO,vec3(1.),spec*.7);
+  float tear=smoothstep(state.a*.9,state.a*.9+.08,fract(atan(cap_local.z,cap_local.x)/6.283+state.g+.7));
+  ALPHA=(.012+rim*.56+spec*.55+film*max(max(color.r,color.g),color.b)*.12)*(1.-smoothstep(.82,1.,state.r)*.75)*mix(1.,tear,smoothstep(0.,.35,state.a));
+ }
+}

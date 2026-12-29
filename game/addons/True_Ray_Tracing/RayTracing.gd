@@ -312,12 +312,17 @@ vec3 sample_cosine_hemisphere(vec3 N, inout uint rng) {
 	return normalize(tangent * (cos(phi) * sin_theta) + bitangent * (sin(phi) * sin_theta) + N * cos_theta);
 }
 
-vec3 trace_shadow_transmittance(vec3 origin, vec3 dir, float max_dist) {
+vec3 trace_shadow_transmittance_focused(vec3 origin, vec3 dir, float max_dist, bool focus_enabled) {
 	vec3 transmittance = vec3(1.0);
 	vec3 s_origin = origin;
 	float s_rem = max_dist;
 	float shadow_haze = 0.0;
-
+	float first_boundary=10000.0;
+	float focus=0.;
+	float path_length=0.;
+	float interface_count=0.;
+	vec3 prev_normal=vec3(0.);
+	float medium_ior=1.;
 	for (int s_step = 0; s_step < 12; s_step++) {
 		payload.hit = false;
 		traceRayEXT(
@@ -368,24 +373,79 @@ vec3 trace_shadow_transmittance(vec3 origin, vec3 dir, float max_dist) {
 			return vec3(0.0);
 		}
 
-		if (abs(payload.ior-1.002)>.0002 && abs(payload.ior-1.003)>.0002)
-			shadow_haze = max(payload.haze, 0.0);
-		float edge_fresnel = pow(1.0 - clamp(abs(dot(dir, payload.normal)), 0.0, 1.0), 3.0);
-		vec3 glass_filter = mix(vec3(0.95), payload.albedo, clamp(payload.alpha + 0.15, 0.0, 1.0));
-		transmittance *= glass_filter * (1.0 - edge_fresnel * 0.6);
+		bool internal_layer=payload.scatter < -3.5;
+		bool bubble=!internal_layer && (abs(payload.ior-1.002)<.0002 || abs(payload.ior-1.003)<.0002);
+		if (!bubble) shadow_haze=max(payload.haze,0.);
+		float n=bubble?clamp(payload.haze,1.01,2.5):(payload.ior>1.000005?payload.ior:1.5);
+		float c=clamp(abs(dot(dir,payload.normal)),0.,1.);
+		float eta_ratio=internal_layer?n:(payload.front_face?n/max(1.,medium_ior):max(n,medium_ior));
+		// Schlick interface transmission; haze is integrated separately along
+		// the actual ray segment, tint is not multiplied as an opaque shadow.
+		float r0=pow((eta_ratio-1.)/max(eta_ratio+1.,.001),2.);
+		float F=r0+(1.-r0)*pow(1.-c,5.);
+		if(bubble) F*=.72;
+		if(!bubble && !internal_layer)medium_ior=payload.front_face?n:1.;
+		vec3 glass_filter=bubble?vec3(1.):mix(vec3(1.),clamp(payload.albedo,0.,1.),clamp(payload.alpha*.65+.035,0.,.55));
+		float scatter_loss=1.-clamp(max(payload.scatter,0.)*.65,0.,.6);
+		transmittance*=glass_filter*(1.-F)*scatter_loss;
+		// Bounded caustic visibility shaping along this existing shadow
+		// march. A clear, curved two-boundary path can concentrate nearby
+		// light; a planar pair has no curvature term. This is not photon
+		// mapping or a solved specular-diffuse path.
+		path_length+=payload.dist;
+		if(focus_enabled && !bubble && !internal_layer && n>1.05 && payload.roughness<.25 && payload.haze<.4){
+			if(interface_count==0.)first_boundary=path_length;
+			else{
+				float bend=length(cross(prev_normal,payload.normal));
+				float curvature=smoothstep(.025,.20,bend)*(1.-smoothstep(.48,.86,bend));
+				float openness=(1.-smoothstep(.05,.25,payload.roughness))*(1.-clamp(payload.scatter,0.,.8));
+				focus=max(focus,curvature*openness*(1.-smoothstep(.30,2.5,first_boundary))*smoothstep(.08,.45,1.-c));
+			}
+			prev_normal=payload.normal;interface_count+=1.;
+		}
 
 		if (!any(greaterThan(transmittance, vec3(0.01)))) {
 			return vec3(0.0);
 		}
 
-		s_origin = payload.position + dir * 0.002;
-		s_rem -= (payload.dist + 0.002);
+		s_origin = payload.position + dir * 0.0009;
+		s_rem -= (payload.dist + 0.0009);
 		if (s_rem <= 0.001) {
 			break;
 		}
 	}
 
-	return transmittance;
+	if(focus_enabled && interface_count>=2.)transmittance*=clamp(.975+.145*focus,.95,1.12);
+	// A caustic approximation must never exceed unoccluded direct energy.
+	return clamp(transmittance,0.,1.);
+}
+vec3 trace_shadow_transmittance(vec3 origin,vec3 dir,float max_dist){
+	return trace_shadow_transmittance_focused(origin,dir,max_dist,false);
+}
+
+// One short deterministic probe for the primary horizontal diffuse surface.
+// This shades ambient/fill near actual contacts without adding a full GI ray.
+float near_contact_visibility(vec3 P,vec3 N){
+	vec3 D=normalize(N+vec3(.26,0.,.18));
+	payload.hit=false;
+	traceRayEXT(tlas,gl_RayFlagsOpaqueEXT,0xFF,0,0,0,P+N*.0008,.0005,D,.55,0);
+	if(!payload.hit)return 1.;
+	float softness=smoothstep(.015,.55,payload.dist);
+	bool dielectric=payload.ior>1.01 || (payload.ior>=-.001 && payload.alpha<.98);
+	return dielectric?mix(.66,1.,softness):mix(.22,1.,softness);
+}
+
+// GGX microfacet lobe with a conservative finite emitter width and bounded
+// peak energy. Direct light uses the actual dielectric F0 at glass hits.
+float ggx_direct(vec3 N,vec3 V,vec3 L,float rough,float cone){
+	vec3 H=normalize(L+V);
+	float nv=max(dot(N,V),.002),nl=max(dot(N,L),.002),nh=max(dot(N,H),0.);
+	float a=max(.035,max(rough*rough,sin(cone)*.55));float a2=a*a;
+	float q=nh*nh*(a2-1.)+1.;
+	float D=a2/max(3.14159265*q*q,.0001);
+	float k=pow(sqrt(a)+1.,2.)*.125;
+	float G=(nv/(nv*(1.-k)+k))*(nl/(nl*(1.-k)+k));
+	return min(2.5,3.14159265*D*G/max(4.*nv,.008));
 }
 
 vec3 eval_direct_lighting(
@@ -400,17 +460,22 @@ vec3 eval_direct_lighting(
 	float soft_radius,
 	float diffuse_scale,
 	bool trace_shadows,
+	bool contact_shadows,
+	float dielectric_f0,
 	inout uint rng,
 	out vec3 out_F,
 	out float out_lit_ratio
 ) {
 	float NdotV = max(dot(hit_normal, V), 0.0);
-	vec3 F0 = mix(vec3(0.04), hit_albedo, hit_metallic);
+	vec3 F0 = mix(vec3(clamp(dielectric_f0,.00001,.20)), hit_albedo, hit_metallic);
 	out_F = F0 + (1.0 - F0) * pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
 	vec3 kd = (1.0 - out_F) * (1.0 - hit_metallic);
 
 	vec3 sky_amb = eval_sky(hit_normal);
-	vec3 direct = kd * hit_albedo * sky_amb * ambient * diffuse_scale;
+	float contact=1.;
+	if(contact_shadows && trace_shadows && hit_normal.y>.48 && hit_roughness>.32 && hit_metallic<.25)
+		contact=near_contact_visibility(hit_pos,hit_normal);
+	vec3 direct = kd * hit_albedo * sky_amb * ambient * diffuse_scale*mix(.52,1.,contact);
 	float total_weight = 0.0;
 	float lit_weight = 0.0;
 
@@ -430,7 +495,7 @@ vec3 eval_direct_lighting(
 		if (l_type == 0) {
 			L = normalize(-light.pos_type.xyz);
 			max_shadow_dist = 10000.0;
-			shadow_cone = soft_radius * 0.08;
+			shadow_cone = max(soft_radius * 0.08,light.params.w>.5?max(0.,light.params.w-1.):max(0.,-light.params.w));
 		} else {
 			vec3 to_light = light.pos_type.xyz - hit_pos;
 			float dist = length(to_light);
@@ -445,6 +510,9 @@ vec3 eval_direct_lighting(
 
 			float atten_exp = max(light.params.x, 0.01);
 			attenuation = pow(clamp(1.0 - dist / range, 0.0, 1.0), atten_exp);
+			float ref_dist=range*.35;
+			float finite_falloff=clamp((ref_dist*ref_dist+1.)/(dist*dist+1.),.25,1.65);
+			attenuation*=mix(1.,finite_falloff,.48);
 
 			if (l_type == 2) {
 				float cos_theta = dot(-L, normalize(light.dir_range.xyz));
@@ -481,18 +549,21 @@ vec3 eval_direct_lighting(
     float k=float(live_sample_index*n+j);
     vec3 sd=cone_from_uv(L,shadow_cone,(k+.5)/float(live_sample_count*n),fract(k*.618034+float(li)*.414214));
     if(dot(sd,hit_normal)<=.001)sd=L;
-    shadow_trans+=trace_shadow_transmittance(hit_pos+hit_normal*.002,sd,max_shadow_dist)/float(n);
+    shadow_trans+=trace_shadow_transmittance_focused(hit_pos+hit_normal*.0009,sd,max_shadow_dist,contact_shadows)/float(n);
    }
-  }else shadow_trans=trace_shadow_transmittance(hit_pos+hit_normal*.002,shadow_dir,max_shadow_dist);
+  }else shadow_trans=trace_shadow_transmittance_focused(hit_pos+hit_normal*.0009,shadow_dir,max_shadow_dist,contact_shadows);
  }
 		if (any(greaterThan(shadow_trans, vec3(0.001)))) {
 			float trans_lum = dot(shadow_trans, vec3(0.299, 0.587, 0.114));
 			lit_weight += w * trans_lum;
 
-			vec3 H = normalize(L + V);
-			float shininess = mix(256.0, 4.0, hit_roughness * hit_roughness);
-			float spec = pow(max(dot(hit_normal, H), 0.0), shininess) * mix(1.0, 0.15, hit_roughness);
-			direct += (kd * hit_albedo * NdotL * diffuse_scale + out_F * spec) * light.color_energy.rgb * light_energy * attenuation * shadow_trans;
+			vec3 H=normalize(L+V);
+			float vh=clamp(dot(V,H),0.,1.);
+			vec3 F_l=F0+(1.-F0)*pow(1.-vh,5.);
+			vec3 diffuse=(1.-F_l)*(1.-hit_metallic)*hit_albedo*NdotL*diffuse_scale;
+			float spec=ggx_direct(hit_normal,V,L,hit_roughness,shadow_cone);
+			float fill_contact=l_type==1?mix(.76,1.,contact):1.;
+			direct+=(diffuse+F_l*spec)*light.color_energy.rgb*light_energy*attenuation*shadow_trans*fill_contact;
 		}
 	}
 
@@ -1040,9 +1111,9 @@ void main() {
 			}
 
 			if (is_glass && debug_mode != 3) {
-				bool air_bubble=abs(hit_ior-1.002)<.0002;
-				bool dome_bubble=abs(hit_ior-1.003)<.0002;
-				float ior = (air_bubble||dome_bubble) ? 1.333 : (hit_ior > 1.01 ? hit_ior : 1.5);
+				bool air_bubble=surface_scatter>-3.5 && abs(hit_ior-1.002)<.0002;
+				bool dome_bubble=surface_scatter>-3.5 && abs(hit_ior-1.003)<.0002;
+				float ior = (air_bubble||dome_bubble) ? clamp(surface_haze,1.01,2.5) : (hit_ior > 1.000005 ? hit_ior : 1.5);
 				float eta = air_bubble ? (front_face ? ior : 1.0/ior) : (front_face ? 1.0/ior : ior);
 				float cos_theta = clamp(dot(V, hit_normal), 0.0, 1.0);
 				float r0 = (1.0 - ior) / (1.0 + ior);
@@ -1050,6 +1121,20 @@ void main() {
 				float fresnel = r0 + (1.0 - r0) * pow(1.0 - cos_theta, 5.0);
 				bool water_floor=abs(hit_ior-1.333)<.002 && hit_roughness>.095;
 				if(water_floor) fresnel*=.65;
+				vec3 film_reflectance=vec3(fresnel);
+				if(dome_bubble){
+					// Per-instance RGB payload is film age, strength and seed,
+					// not pigment. Original three-band Airy approximation.
+					float age=clamp(hit_albedo.r,0.,1.);
+					float stability=clamp(hit_albedo.g,0.,1.);
+					float ct=sqrt(max(0.,1.-(1.-cos_theta*cos_theta)/(ior*ior)));
+					float thickness=max(3.,mix(490.,28.,pow(age,.72))*(.70+.30*abs(hit_normal.y))+30.*sin(hit_normal.x*5.+hit_normal.y*5.+hit_albedo.b*6.28+age*2.));
+					vec3 phase=12.56637*ior*thickness*ct/vec3(650.,550.,450.);
+					vec3 airy=(2.*r0*(1.-cos(phase)))/max(vec3(.001),1.+r0*r0-2.*r0*cos(phase));
+					float drain=stability*(1.-smoothstep(.80,1.,age));
+					film_reflectance=clamp(mix(vec3(fresnel),airy+(1.-airy)*pow(1.-cos_theta,5.),drain),0.,1.);
+					fresnel=max(film_reflectance.r,max(film_reflectance.g,film_reflectance.b));
+				}
 
 				// Direct specular from the lights + a light surface tint on the glass
 				if (front_face) {
@@ -1057,8 +1142,8 @@ void main() {
 					float g_lit;
 					float glass_rough = max(.035,hit_roughness);
 					sample_col += throughput * ((surface_scatter<-.5?vec3(0.):hit_emission) + eval_direct_lighting(
-						hit_pos, hit_normal, hit_albedo, glass_rough, 0.0,
-						V, ambient * 0.25, light_count, 0.0, hit_alpha * 0.25, false, rng, g_F, g_lit
+						hit_pos, hit_normal, dome_bubble?vec3(1.):hit_albedo, glass_rough, 0.0,
+						V, ambient * 0.25, light_count, 0.0, hit_alpha * 0.25, false, false, r0, rng, g_F, g_lit
 					));
 				}
 
@@ -1094,9 +1179,9 @@ void main() {
 						vec3 r_emi = payload.emission;
 						float r_rough = clamp(payload.roughness, 0.02, 1.0);
 						float r_met = clamp(payload.metallic, 0.0, 1.0);
-						refl_col = r_emi + eval_direct_lighting(r_pos, r_norm, r_alb, r_rough, r_met, -refl_dir, ambient, light_count, 0.0, 1.0, false, rng, r_F, r_lit);
+						refl_col = r_emi + eval_direct_lighting(r_pos, r_norm, r_alb, r_rough, r_met, -refl_dir, ambient, light_count, 0.0, 1.0, false, false, .04, rng, r_F, r_lit);
 					}
-					sample_col += throughput * fresnel * refl_col;
+					sample_col += throughput * (dome_bubble?film_reflectance:vec3(fresnel)) * refl_col;
 				}
 
 				vec3 refracted = refract(ray_dir, hit_normal, eta);
@@ -1112,13 +1197,13 @@ void main() {
 					ray_origin = hit_pos + refr_dir * .00035;
 					ray_dir = refr_dir;
 					// Liquid/air segments enter or leave their medium on a transmitted hit.
-					if(!air_bubble && !dome_bubble) {path_haze = surface_haze;path_fluorescence=surface_scatter<-.5 && front_face?hit_emission:vec3(0.);}
+					if(!air_bubble && !dome_bubble) {path_haze = surface_haze;path_fluorescence=surface_scatter<-.5 && surface_scatter>-3.5 && front_face?hit_emission:vec3(0.);}
 					if (surface_scatter > .001) {
 						sample_col += throughput * surface_scatter * vec3(.57,.61,.64);
 						throughput *= 1.0-surface_scatter;
 					}
-					vec3 glass_tint = mix(vec3(1.0), hit_albedo, clamp(hit_alpha + 0.15, 0.0, 1.0));
-					throughput *= glass_tint * (1.0 - (front_face ? fresnel : 0.0));
+					vec3 glass_tint = dome_bubble?vec3(1.):mix(vec3(1.0), hit_albedo, clamp(hit_alpha + 0.15, 0.0, 1.0));
+					throughput *= glass_tint * (vec3(1.) - (dome_bubble?film_reflectance:vec3(fresnel)));
 				}
 
 				if (!any(greaterThan(throughput, vec3(0.002)))) {
@@ -1132,7 +1217,7 @@ void main() {
 			float local_ambient = use_gi ? (i == 0 ? ambient * 0.25 : 0.0) : ambient;
 			if (debug_mode != 4 || i > 0) {
 				sample_col += throughput * hit_emission;
-				vec3 direct = eval_direct_lighting(hit_pos, hit_normal, hit_albedo, hit_roughness, hit_metallic, V, local_ambient, light_count, soft_radius, 1.0, true, rng, F, lit_ratio);
+				vec3 direct = eval_direct_lighting(hit_pos, hit_normal, hit_albedo, hit_roughness, hit_metallic, V, local_ambient, light_count, soft_radius, 1.0, true, i==0, .04, rng, F, lit_ratio);
 				sample_col += throughput * direct;
 			}
 
@@ -1319,56 +1404,26 @@ layout(set = 0, binding = 5, std430) readonly buffer IndexBuffer {
 layout(set = 0, binding = 7) uniform sampler2DArray albedo_textures;
 
 float wet_hash(float x){return fract(sin(x*127.1+31.7)*43758.5453);}
-vec3 wet_rivulets(vec3 p,float wet,float runoff,float t,float axis,float extent,vec3 cold_values,out vec2 wet_slope){
- wet_slope=vec2(0.);
- float height=clamp(p.y/max(extent,.1)+(axis<0.? .5:0.),0.,1.);
- float cold=height<.5?mix(cold_values.x,cold_values.y,height*2.):mix(cold_values.y,cold_values.z,height*2.-1.);
- float moisture=clamp(wet*cold,0.,1.);
- float flux=clamp(runoff*cold,0.,1.);
- float lon=(atan(p.z,p.x)+3.14159265)/6.2831853*15.;
- float lane=floor(lon);
- float seed=wet_hash(lane);
- float h=wet_hash(lane+39.7);
- float depth=axis*p.y;
- float descent=1.-height;
- if(axis<0.)descent=height;
- float curve=.12*sin(depth*mix(3.,7.,h)+seed*31.)+.065*sin(depth*13.+h*23.);
- float join=smoothstep(.22,.85,descent+.14*sin(depth*3.+seed*21.));
- float center=.5+curve+.032*sin(t*.4+seed*35.+depth*8.);
- float separation=mix(.24,.015,join);
- float total=0.;float cleared=0.;
- for(int i=0;i<2;i++){
-  float side=float(i)*2.-1.;
-  float k=wet_hash(lane*13.9+float(i)*8.71);
-  float phase=depth*mix(2.5,5.4,h)+t*mix(.36,.79,seed)+seed*9.3+mix(k*.67,0.,join);
-  float rel=fract(phase)-mix(.22,.40,wet_hash(lane*13.9+floor(phase)*4.37));
-  float event=wet_hash(lane*23.9+floor(phase)*4.37);
-  float x=fract(lon)-center-side*separation;
-  float width=mix(.027,.104,pow(flux,.7))*mix(.65,1.35,event)*(1.+join*.35);
-  float run=flux*mix(.75,1.0,seed);
-  float enabled=smoothstep(k-.07,k+.07,run*.85)*smoothstep(event-.13,event+.13,clamp(run+.26,0.,1.));
-  vec2 head_pos=vec2(x/max(width,.001),rel/mix(.071,.17,flux));
-  float head=1.-smoothstep(.34,1.,length(head_pos));
-  wet_slope+=head_pos*head*enabled*.72;
-  float tail=(1.-smoothstep(width*.18,width*.50,abs(x)))*smoothstep(.01,.07,rel)*(1.-smoothstep(.12,mix(.17,.36,flux),rel));
-  wet_slope.x+=clamp(x/max(width*.5,.001),-1.,1.)*tail*enabled*.30;
-  float continuous=smoothstep(.72,.99,flux)*(1.-smoothstep(width*.15,width*.65,abs(x)))*(.7+.3*sin(phase*6.2831853));
-  float drop=max(enabled*max(head,tail*.48),continuous*.72);
-  total=1.-(1.-total)*(1.-drop);
-  float trail=enabled*(1.-smoothstep(width*.65,width*1.35,abs(x)))*smoothstep(.0,.08,rel)*(1.-smoothstep(.16,.67,rel));
-  cleared=max(cleared,max(trail,continuous*.75));
- }
- float grow=1.-cleared;
- vec2 grid=vec2(lon*17.,p.y*37.);
- vec2 cell=floor(grid);
- float bead_seed=wet_hash(cell.x*13.7+cell.y*7.9);
- vec2 bead_center=vec2(wet_hash(bead_seed*41.),wet_hash(bead_seed*71.))*.44+.28;
- vec2 local=fract(grid)-bead_center;
- float mass=clamp(moisture*grow,0.,1.);
- float size=mix(.045,.27,mass)*mix(.65,1.3,bead_seed)*sqrt(grow);
- float bead=(1.-smoothstep(size*.68,size+.035,length(local)))*smoothstep(bead_seed-.08,bead_seed+.08,mass);
- wet_slope+=local/max(size,.01)*bead*.42;
- return vec3(moisture*grow*(.32+.14*bead),total,bead);
+float wet_cell(float words[16],ivec2 c){
+ c.x=(c.x+8)%8;c.y=clamp(c.y,0,7);
+ int i=c.y*8+c.x;uint word=uint(words[i/4]);
+ return float((word>>uint((i%4)*6))&63u)/63.;
+}
+vec3 wet_film(vec3 p,float wet,float axis,float extent,vec3 cold,float words[16],bool mapped,out vec2 slope){
+ float h=clamp(p.y/max(extent,.1)+(axis<0.? .5:0.),0.,1.);
+ float lon=(atan(p.z,p.x)+3.14159265)/6.2831853;
+ float f=h<.5?mix(cold.x,cold.y,h*2.):mix(cold.y,cold.z,h*2.-1.);
+ if(mapped){
+  vec2 xy=vec2(lon,clamp(h,.0625,.9375))*8.-.5;
+  ivec2 c=ivec2(floor(xy));vec2 b=fract(xy);
+  f=mix(mix(wet_cell(words,c),wet_cell(words,c+ivec2(1,0)),b.x),mix(wet_cell(words,c+ivec2(0,1)),wet_cell(words,c+ivec2(1,1)),b.x),b.y);
+ }else f*=wet;
+ float grain=sin(p.x*83.+p.y*112.+sin(p.z*74.))*sin(p.y*93.-p.z*87.);
+ slope=vec2(grain,sin(p.z*79.+p.y*81.))*f*.065;
+ return vec3(clamp(f*(.94+.06*grain),0.,1.),0.,0.);
+}
+vec3 normal_atlas_raw(vec3 encoded){
+	return mix(encoded*12.92,1.055*pow(max(encoded,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),encoded));
 }
 float bench_hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float bench_noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(bench_hash(i),bench_hash(i+vec2(1.,0.)),f.x),mix(bench_hash(i+vec2(0.,1.)),bench_hash(i+vec2(1.)),f.x),f.y);}
@@ -1411,7 +1466,10 @@ void main() {
 	vec3 fluorescent_emission=vec3(0.);
 	vec3 lp=gl_ObjectRayOriginEXT+gl_ObjectRayDirectionEXT*gl_HitTEXT;
 	float ior=inst.emission.w;
-	bool diagnostic=inst.diag3.w>.5;
+	// Only an opaque surface-temperature descriptor is diagnostic.
+	// Condensation and fluorescence reuse this instance word for packed
+	// optical data; its positive numerical value is NOT a mode marker.
+	bool diagnostic=ior<=.001 && (abs(inst.diag3.w-1.)<.01 || abs(inst.diag3.w-2.)<.01);
 	if(diagnostic){
 		vec3 wp=gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT;
 		vec2 uv=uv0*bary.x+uv1*bary.y+uv2*bary.z;
@@ -1426,7 +1484,11 @@ void main() {
 		else c=mix(vec3(.88,.16,.80),vec3(1.,.86,.95),clamp((t-120.)/80.,0.,1.));
 		base_albedo=vec4(c*(.85+.15*abs(dot(world_normal,gl_WorldRayDirectionEXT))),1.);
 		optic_rough=.95;
-	} else if(inst.diag3.w < -2.5) {
+	} else if(inst.diag3.w < -3.5) {
+        // One shared interface oriented toward its lower-index medium.
+        // Entering from either side switches to the corresponding next haze.
+        haze=front_face ? inst.diag0.x : inst.diag0.y;scatter=-4.;
+    } else if(inst.diag3.w < -2.5) {
 		// Stream geometry already follows gravity and actual visual fill; animate
 		// only small travelling normal disturbances along the cached path.
 		vec2 uv=uv0*bary.x+uv1*bary.y+uv2*bary.z;
@@ -1554,15 +1616,17 @@ void main() {
 		if (inside && world_y>floor_y && wet>.005) {
 			float axis=uintBitsToFloat(inst.geometry_info.w);
 			float extent=max(.1,uintBitsToFloat(inst.geometry_info.z));
-			vec2 wet_slope;vec3 w=wet_rivulets(lp,wet,inst.diag0.x,t,axis,extent,inst.emission.rgb,wet_slope);
+			float words[16]=float[16](inst.diag0.w,inst.diag1.x,inst.diag1.y,inst.diag1.z,inst.diag1.w,inst.diag2.x,inst.diag2.y,inst.diag2.z,inst.diag2.w,inst.diag3.x,inst.diag3.y,inst.diag3.z,inst.diag3.w,inst.emission.r,inst.emission.g,inst.emission.b);
+			vec2 wet_slope;vec3 w=wet_film(lp,wet,axis,extent,inst.emission.rgb,words,inst.diag0.x<-.5,wet_slope);
+			w.x*=1.-clamp(-inst.diag0.x-1.,0.,1.)*.78;
 			vec3 tangent=vec3(-lp.z,0.,lp.x)/max(.001,length(lp.xz));
 			vec3 up=normalize(cross(local_normal,tangent));
 			vec3 tilt=tangent*wet_slope.x+up*wet_slope.y;
 			vec3 ln=normalize(formed+tilt);
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			world_normal=front_face ? wn : -wn;
-			scatter=clamp(w.x*.52+w.z*.19+w.y*.12,0.,.36);
-			optic_rough=.045+w.x*.23+w.z*.035+w.y*.015;
+			scatter=clamp(w.x*.32,0.,.36);
+			optic_rough=.045+w.x*.30;
 		}
 		// Back face of the inner wall transmits into headspace.
 		if (inside && !front_face && world_y>floor_y)
@@ -1594,10 +1658,17 @@ void main() {
 		vec2 edge_dist=min(q,1.-q)*vec2(1.20,.69);
 		vec2 slope=sign(q-.5)*(1.-smoothstep(.020,.043,dist))*.16;
 		if(edge_dist.x<edge_dist.y) slope.y=0.; else slope.x=0.;
-		slope+=vec2(glaze*.022,grain*.009)*(1.-grout);
+		vec3 face_color=base_albedo.rgb*(.91+.13*tone)*(.86+.14*bevel)*(1.+glaze*.025+grain*.009);
+		float face_rough=.31+glaze*.045+grain*.018;
+		if(inst.diag0.z>.5 && inst.material_params.w>=0. && inst.diag0.x>=0.){
+			vec2 uv=q*inst.uv_transform.x;
+			vec4 detail=textureLod(albedo_textures,vec3(uv,inst.diag0.x),0.);
+			face_color=mix(face_color,textureLod(albedo_textures,vec3(uv,inst.material_params.w),0.).rgb*(.93+.10*tone),.78);
+			face_rough=clamp(detail.a,.12,.9);slope+=(normal_atlas_raw(detail.rgb).rg*2.-1.)*inst.diag0.y*(1.-grout);
+		}else slope+=vec2(glaze*.022,grain*.009)*(1.-grout);
 		world_normal=normalize(world_normal+(abs(world_normal.z)>.5?vec3(slope,0.):vec3(0.,slope.y,slope.x)));
-		base_albedo.rgb=mix(base_albedo.rgb*(.91+.13*tone)*(.86+.14*bevel)*(1.+glaze*.025+grain*.009),vec3(.39,.43,.41)*(.95+grain*.075),grout);
-		optic_rough=mix(.31+glaze*.045+grain*.018,.85,grout);
+		base_albedo.rgb=mix(face_color,vec3(.39,.43,.41)*(.95+grain*.075),grout);
+		optic_rough=mix(face_rough,.85,grout);
 	} else if (abs(inst.uv_transform.z+83.)<.1 || abs(inst.uv_transform.z+84.)<.1) {
         bool brushed=abs(inst.uv_transform.z+83.)<.1;
         vec3 wp=gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT;
@@ -1640,8 +1711,16 @@ void main() {
         optic_rough=.44+.16*broad+.08*fine+.055*grain;
         vec3 bump=vec3(((fine-.5)*.8+(grain-.5)*.2)*.035,0.,(bench_noise(wp.xz*40.+17.)-.5)*.026);
         world_normal=normalize(world_normal+bump);
+		if(inst.diag0.z>.5 && inst.material_params.w>=0. && inst.diag0.x>=0.){
+			vec2 uv=wp.xz*inst.uv_transform.x;vec4 detail=textureLod(albedo_textures,vec3(uv,inst.diag0.x),0.);
+			base_albedo.rgb=mix(vec3(.26,.32,.34)*.88,textureLod(albedo_textures,vec3(uv,inst.material_params.w),0.).rgb,.78);
+			optic_rough=clamp(detail.a,.12,.92);
+			vec2 n=normal_atlas_raw(detail.rgb).rg*2.-1.;
+			world_normal=normalize(world_normal+vec3(n.x,0.,n.y)*inst.diag0.y);
+		}
 	}
-	if (inst.material_params.w >= 0.0) {
+	bool authored_room=inst.diag0.z>.5 && (abs(inst.uv_transform.z+81.)<.1 || abs(inst.uv_transform.z+82.)<.1);
+	if (inst.material_params.w >= 0.0 && !authored_room) {
 		vec2 uv = (uv0 * bary.x + uv1 * bary.y + uv2 * bary.z) * inst.uv_transform.xy + inst.uv_transform.zw;
 		if (abs(inst.uv_transform.z+81.)<.1) {
 			vec3 wp=gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT;
@@ -1657,7 +1736,7 @@ void main() {
 			uv=uv*inst.uv_transform.xy+vec2(.5);
 			if(inst.diag0.x>=0.){
 				vec4 detail=textureLod(albedo_textures,vec3(uv,inst.diag0.x),0.);
-				vec3 slope=detail.rgb*2.-1.;
+				vec3 slope=normal_atlas_raw(detail.rgb)*2.-1.;
 				vec3 perturb=normalize(ln+(t*slope.x+b*slope.y)*inst.diag0.y);
 				vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*perturb);
 				world_normal=front_face?wn:-wn;
@@ -1679,6 +1758,9 @@ void main() {
 	payload.alpha = base_albedo.a;
 	payload.emission = scatter<-.5?fluorescent_emission:inst.emission.rgb * inst.material_params.z;
 	payload.roughness = optic_rough;
+	// For bubble-tagged instances haze is unused by path/shadow haze;
+	// carry actual surrounding-liquid/film IOR through this existing slot.
+	if(scatter>-3.5 && (abs(ior-1.002)<.0002 || abs(ior-1.003)<.0002)) haze=clamp(inst.diag0.x,1.01,2.5);
 	payload.haze=haze;
 	payload.scatter=scatter;
 	payload.diagnostic=diagnostic;
@@ -2425,6 +2507,13 @@ func _collect_mesh_surfaces(
 				diag0.x=rt_float(sm,"wet_runoff",0.)
 				diag0.y=rt_float(sm,"glass_irregularity",.010)
 				diag0.z=rt_float(sm,"glass_seed",0.)
+				var packed_wet:Variant=sm.get_meta("rt_condensation_grid",PackedFloat32Array())
+				if packed_wet is PackedFloat32Array and packed_wet.size()==16:
+					diag0.x=-1.-float(sm.get_meta("rt_clear_film",0.));diag0.w=packed_wet[0]
+					diag1=Vector4(packed_wet[1],packed_wet[2],packed_wet[3],packed_wet[4])
+					diag2=Vector4(packed_wet[5],packed_wet[6],packed_wet[7],packed_wet[8])
+					diag3=Vector4(packed_wet[9],packed_wet[10],packed_wet[11],packed_wet[12])
+					emission=Color(packed_wet[13],packed_wet[14],packed_wet[15],1.)
 				wet_extent=rt_float(sm,"wet_extent",2.0)
 				wet_axis=rt_float(sm,"wet_axis",1.0)
 				if bool(sm.get_meta("rt_tube",false)):
@@ -2455,6 +2544,8 @@ func _collect_mesh_surfaces(
 				diag3.x=rt_float(sm,"surface_micro_frequency",2.15)
 				diag1.w=rt_float(sm,"surface_micro_edge",.12)
 				wet_extent=rt_float(sm,"fill_top",1.)
+				if sm.has_meta("rt_layer_boundary"):
+					var pair:Vector2=sm.get_meta("rt_layer_boundary");diag0=Vector4(pair.x,pair.y,0.,0.);diag3.w=-4.
 				if sm.has_meta("rt_fluorescence"):
 					var f:Dictionary=sm.get_meta("rt_fluorescence");var packed:PackedFloat32Array=f["packed"];var c:Vector3=f["color"]
 					if packed.size()==16:
@@ -2483,16 +2574,27 @@ func _collect_mesh_surfaces(
 			else:
 				continue
 
+		if mat is ShaderMaterial and mat.has_meta("rt_authored_albedo") and mat.has_meta("rt_authored_detail"):
+			var at:Texture2D=mat.get_meta("rt_authored_albedo");var nt:Texture2D=mat.get_meta("rt_authored_detail")
+			for texture in [at,nt]:
+				var tid=texture.get_rid().get_id()
+				if not _known_texture_ids.has(tid):
+					var data=_extract_texture_bytes(texture)
+					if not data.is_empty():_known_texture_ids[tid]=true;new_textures.append({"tex_id":tid,"bytes":data})
+			if _known_texture_ids.has(at.get_rid().get_id()) and _known_texture_ids.has(nt.get_rid().get_id()):
+				tex_id=at.get_rid().get_id();wear_id=nt.get_rid().get_id();diag0.z=1.;diag0.y=float(mat.get_meta("rt_authored_strength",.25))
+				uv_scale=Vector2.ONE*float(mat.get_meta("rt_authored_scale",1.))
 		if mat!=null and bool(mat.get_meta("rt_gas_diagnostic",false)):
 			ior=1.006;roughness=1.
 		if mat!=null and mat.has_meta("rt_crystal_ior"):
 			ior=float(mat.get_meta("rt_crystal_ior"));roughness=maxf(.075,roughness)
 		if mat!=null and (bool(mat.get_meta("rt_bubble",false)) or bool(mat.get_meta("rt_bubble_dome",false))):
 			ior=1.002 if bool(mat.get_meta("rt_bubble",false)) else 1.003
-			albedo=Color(.99,1.,1.,.02)
+			diag0.x=clampf(float(mat.get_meta("rt_bubble_ior",1.333)),1.01,2.5)
+			albedo=Color(1.,1.,1.,.02) if bool(mat.get_meta("rt_bubble_dome",false)) else Color(.99,1.,1.,.02)
 		if mat!=null and tex_id<0 and ior<=0. and mat.has_meta("rt_finish"):
 			uv_offset=Vector2(-83. if str(mat.get_meta("rt_finish"))=="brushed" else -84.,0.)
-		if mat is BaseMaterial3D and bool(mat.get_meta("rt_worn_hotplate",false)) and mat.normal_texture!=null:
+		if mat is BaseMaterial3D and (bool(mat.get_meta("rt_worn_hotplate",false)) or bool(mat.get_meta("rt_authored_triplanar",false))) and mat.normal_texture!=null:
 			var wear:Texture2D=mat.normal_texture
 			var wid=wear.get_rid().get_id()
 			if not _known_texture_ids.has(wid):
@@ -2503,7 +2605,7 @@ func _collect_mesh_surfaces(
 				wear_id=wid;uv_offset=Vector2(-89.,0.);diag0.y=mat.normal_scale
 		if mat!=null and bool(mat.get_meta("rt_bench",false)):
 			uv_offset=Vector2(-81.,0.)
-		if mat!=null and bool(mat.get_meta("rt_rubber",false)):
+		if mat!=null and bool(mat.get_meta("rt_rubber",false)) and not bool(mat.get_meta("rt_authored_triplanar",false)):
 			uv_offset=Vector2(-91.,0.)
 		albedo *= extra_tint
 
@@ -3435,7 +3537,7 @@ func _pack_step(job: Dictionary, budget_usec: int) -> bool:
 		inst_bytes.encode_float(off + 76, uv_o.y)
 		for j in 4:
 			var diag:Vector4=item.get("diag%d"%j,Vector4.ZERO)
-			if j==0 and absf(uv_o.x+89.)<.1:diag.x=float(_tex_id_to_layer.get(item.get("wear_id",-1),-1))
+			if j==0 and (absf(uv_o.x+89.)<.1 or (diag.z>.5 and (absf(uv_o.x+81.)<.1 or absf(uv_o.x+82.)<.1))):diag.x=float(_tex_id_to_layer.get(item.get("wear_id",-1),-1))
 			for k in 4:inst_bytes.encode_float(off+80+j*16+k*4,diag[k])
 		idx += 1
 	job["idx"] = idx
@@ -3570,6 +3672,7 @@ func _light_entry(node: Node3D, bubble: Vector4) -> Dictionary:
 		return {
 			"type": 0,
 			"rt_shadow": not dl.shadow_enabled,
+			"size": deg_to_rad(dl.light_angular_distance*.5),
 			"pos_or_dir": (-dl.global_transform.basis.z).normalized(),
 			"spot_dir": Vector3.ZERO,
 			"range": 10000.0,

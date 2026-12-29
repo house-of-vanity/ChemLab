@@ -5,6 +5,7 @@ const ASSETS=preload("res://lab_assets.gd")
 const VIS=preload("res://lab_visuals.gd")
 const LABWARE=preload("res://labware_models.gd")
 const RENDER_SCALE=preload("res://lab_render_scale.gd")
+var web_render_budget=RENDER_SCALE.new()
 const REGISTRY_BROWSER=preload("res://lab_registry_browser.gd")
 var registry_browser:Window
 var registry_button:Button
@@ -16,6 +17,7 @@ var inspector_target:Dictionary={}
 var hover_target:Dictionary={}
 var dismissed_target:Dictionary={}
 var inspector_mode=0
+var inspector_tap_ms=-10000
 var inspector_actions_open=false
 var hover_tick=0.
 var sample_tick=0.
@@ -29,6 +31,7 @@ var prefetching=false
 var sandbox_world
 var sandbox_initialized=false
 var sandbox_positions:Dictionary={}
+var sandbox_platforms:Array=[]
 var sandbox_notes:Array=[]
 var sandbox_preset=0
 var sandbox_vessel_pins:Dictionary={}
@@ -90,7 +93,7 @@ var debug_refresh_clock:int=0
 
 
 func _ready():
-	RENDER_SCALE.apply(get_window())
+	web_render_budget.configure(get_window())
 	layer=20
 	var canvas=full_canvas(self)
 	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.offset_left=0.;bar.offset_top=0.;bar.offset_right=116.;bar.offset_bottom=51.;bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -165,12 +168,13 @@ func build_compute_overlay(canvas:Control):
 			var render_label=Label.new();render_label.text="3D resolution";settings.add_child(render_label)
 			var render_choice=OptionButton.new();settings.add_child(render_choice)
 			var output_pct=roundi(get_window().scaling_3d_scale*100.)
-			for pct in [50,65,80,100,125,150]:
+			if web_render_budget.mobile:render_choice.add_item("Auto (Android)",0)
+			for pct in [50,65,72,80,90,100,125,150]:
 				render_choice.add_item(str(pct)+"%",pct)
 				if pct==output_pct:render_choice.select(render_choice.item_count-1)
+			if web_render_budget.auto_scale:render_choice.select(0)
 			render_choice.item_selected.connect(func(index:int):
-				get_window().scaling_3d_mode=Viewport.SCALING_3D_MODE_BILINEAR
-				get_window().scaling_3d_scale=float(render_choice.get_item_id(index))*.01)
+				web_render_budget.select_scale(get_window(),render_choice.get_item_id(index)))
 			var sample_label=Label.new();sample_label.text="Volume optics samples";settings.add_child(sample_label)
 			var sample_choice=OptionButton.new();settings.add_child(sample_choice)
 			for samples in [24,40,64]:sample_choice.add_item("%d (%s)"%[samples,"Standard" if samples==24 else ("High" if samples==40 else "Ultra")],samples)
@@ -180,11 +184,16 @@ func build_compute_overlay(canvas:Control):
 				if is_instance_valid(scene) and scene.has_method("set_web_volume_samples"):scene.call("set_web_volume_samples",web_volume_samples))
 			var reflection_label=Label.new();reflection_label.text="Screen-space reflections";settings.add_child(reflection_label)
 			var reflection_choice=OptionButton.new();settings.add_child(reflection_choice)
-			for steps in [0,8,16,24]:
-				reflection_choice.add_item("Off (analytic)" if steps==0 else "%d steps (%s)"%[steps,"Low" if steps==8 else ("Medium" if steps==16 else "High")],steps)
-			reflection_choice.select(3)
+			# OptionButton supports only non-negative item IDs; a separate ID
+			# represents automatic budgeting, while zero remains real SSR off.
+			if web_render_budget.mobile:reflection_choice.add_item("Auto (Android)",100)
+			for steps in [0,8,12,16,24]:
+				reflection_choice.add_item("Off (analytic)" if steps==0 else "%d steps"%steps,steps)
+				if steps==web_render_budget.reflection_steps:reflection_choice.select(reflection_choice.item_count-1)
+			if web_render_budget.auto_reflection:reflection_choice.select(0)
 			reflection_choice.item_selected.connect(func(index:int):
-				RenderingServer.global_shader_parameter_set("lab_reflection_steps",reflection_choice.get_item_id(index)))
+				var id=reflection_choice.get_item_id(index)
+				web_render_budget.select_reflections(get_window(),-1 if id==100 else id))
 			settings.add_child(preload("res://lab_web_install.gd").new())
 		elif compute_device_available:add_compute_setting(settings)
 		solver_settings_button.pressed.connect(func():solver_settings_dialog.popup_centered())
@@ -480,6 +489,7 @@ func refresh_solver_overlay(append_history=true):
 	solver_title.add_theme_color_override("font_color",Color("f1d7a4") if solver_cap else Color("b8dce8"))
 
 func _process(delta):
+	web_render_budget.update(get_window(),delta)
 	update_diagnostic_hold()
 	update_inspector(delta)
 	var now=Time.get_ticks_msec()
@@ -624,7 +634,7 @@ func refresh_card(scene:Node,target:Dictionary):
 		return
 	var dashboard:Dictionary=scene.call("molecule_dashboard_for",target,s) if scene.has_method("molecule_dashboard_for") else {}
 	molecule_hover.set_sample(s,dashboard)
-	var actions:Array=scene.call("molecule_actions_for",target) if inspector_mode>0 and scene.has_method("molecule_actions_for") else []
+	var actions:Array=scene.call("molecule_actions_for",target) if molecule_hover.is_interactive() and scene.has_method("molecule_actions_for") else []
 	molecule_hover.set_actions(actions)
 	molecule_hover.set_view_pin(scene.call("view_pin_state",target) if scene.has_method("view_pin_state") else {})
 func toggle_inspector_actions():
@@ -668,19 +678,7 @@ func update_inspector(delta:float):
 	if inspector_mode>0:
 		if touch_owner==null or touch_owner.get_ref()!=scene:hide_touch_summary();return
 		if sample_tick>=SAMPLE_INTERVAL:sample_tick=0.;refresh_card(scene,inspector_target)
-		if inspector_mode==2:
-			var anchor:Variant=world_anchor(scene,inspector_target)
-			var camera=get_viewport().get_camera_3d()
-			if anchor==null or camera==null:hide_touch_summary();return
-			if camera.is_position_behind(anchor):molecule_hover.hide();return
-			var projected=camera.unproject_position(anchor)
-			if not Rect2(Vector2.ZERO,dims).grow(28.).has_point(projected):molecule_hover.hide();return
-			var unit=camera.unproject_position(anchor+camera.global_transform.basis.y).distance_to(projected)
-			molecule_hover.position_world(projected,unit);molecule_hover.show();avoid_scene_overlay(scene)
-		else:
-			# Frozen screen position never follows the mouse; only clamp on resize.
-			molecule_hover.fit_card(dims)
-			molecule_hover.keep_screen_visible(dims);avoid_scene_overlay(scene)
+		molecule_hover.position_pinned(dims)
 		return
 	if hover_tick>=PICK_INTERVAL:
 		hover_tick=0.
@@ -694,7 +692,7 @@ func update_inspector(delta:float):
 	if not hover_target.is_empty() and sample_tick>=SAMPLE_INTERVAL:
 		sample_tick=0.;refresh_card(scene,hover_target)
 	# Only the presentation transform follows the mouse, at frame rate.
-	if molecule_hover.visible:molecule_hover.position_near(cursor,dims);avoid_scene_overlay(scene)
+	if molecule_hover.visible:molecule_hover.position_pinned(dims)
 func avoid_scene_overlay(scene:Node):
 	if scene.has_method("inspector_exclusion_rect"):molecule_hover.avoid_overlay(scene.call("inspector_exclusion_rect"))
 func world_anchor(scene:Node,target:Dictionary)->Variant:
@@ -706,18 +704,25 @@ func toggle_world_inspector():
 	if inspector_mode==2:inspector_mode=1;molecule_hover.set_mode(1);return
 	if world_anchor(scene,inspector_target)==null:return
 	inspector_mode=2;molecule_hover.set_mode(2)
-func inspect_target(owner:Node,target:Dictionary,point:Vector2,editing=false):
-	if inspector_mode==2 and not editing:return # anchored card survives other world clicks
-	if target.is_empty() or (not editing and inspector_mode==1 and inspector_target==target and touch_owner!=null and touch_owner.get_ref()==owner):
+func inspect_target(owner:Node,target:Dictionary,point:Vector2,editing=false,touch_input=false):
+	if inspector_mode==2 and not editing:return # pinned card survives other world clicks
+	if target.is_empty():
+		hide_touch_summary();return
+	var mobile=touch_input or mobile_inspector_device()
+	var same=inspector_target==target and touch_owner!=null and touch_owner.get_ref()==owner
+	var now=Time.get_ticks_msec()
+	if mobile and not editing:
+		editing=same and inspector_mode==3 and now-inspector_tap_ms<=430
+		inspector_tap_ms=now
+		if same and inspector_mode==1:
+			hide_touch_summary();return
+	elif not editing and same and inspector_mode==1:
 		hide_touch_summary();return
 	dismissed_target.clear()
-	var preserve=molecule_hover.visible and hover_target==target
-	inspector_mode=1;inspector_actions_open=true;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(1)
+	inspector_mode=3 if mobile and not editing else 1
+	inspector_actions_open=inspector_mode==1;inspector_target=target.duplicate();touch_owner=weakref(owner);touch_slot=int(target.get("slot",-1));molecule_hover.set_mode(inspector_mode)
 	sample_tick=0.;refresh_card(owner,inspector_target)
-	if not preserve:
-		if compact_layout:molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
-		else:molecule_hover.position_near(point,get_viewport().get_visible_rect().size)
-	avoid_scene_overlay(owner)
+	molecule_hover.position_pinned(get_viewport().get_visible_rect().size)
 func inspect_at(owner:Node,point:Vector2):
 	if not is_instance_valid(owner) or owner!=get_tree().current_scene:return
 	var target=pick_target(owner,point)
@@ -740,6 +745,9 @@ func place_text_tip(panel:PanelContainer,cursor:Vector2):
 
 # Scale the UI in CSS/display-independent logical pixels on small screens.
 # Desktop keeps the original 1280x800 canvas.
+func mobile_inspector_device()->bool:
+	if OS.has_feature("web"):return bool(JavaScriptBridge.eval("/Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && Math.min(screen.width,screen.height)<=900)"))
+	return OS.has_feature("mobile")
 func update_layout_for_device():
 	var physical=DisplayServer.window_get_size()
 	var logical=Vector2(physical)
@@ -749,11 +757,14 @@ func update_layout_for_device():
 		var dpi=clampf(float(DisplayServer.screen_get_dpi())/160.,1.,4.)
 		logical/=dpi
 	var on=logical.x<940. or logical.y<590.
+	var touch_inspector=mobile_inspector_device()
+	if molecule_hover!=null and molecule_hover.touch_mode!=touch_inspector:molecule_hover.set_touch_mode(touch_inspector)
 	var window=get_window()
 	var target=Vector2i(maxi(320,roundi(logical.x)),maxi(260,roundi(logical.y))) if on else Vector2i(1280,800)
 	var resized=window.content_scale_size!=target
 	if resized:window.content_scale_size=target
 	if resized:position_debug_hud()
+	if molecule_hover!=null and (resized or molecule_hover.safe_area_dims!=Vector2(target)):molecule_hover.update_safe_area(Vector2(target))
 	if compact_layout==on:
 		if resized and on:
 			compact_layout_changed.emit(on)
@@ -761,7 +772,7 @@ func update_layout_for_device():
 		return
 	compact_layout=on
 	hide_touch_summary()
-	if molecule_hover!=null:molecule_hover.set_touch_mode(on)
+	if molecule_hover!=null:molecule_hover.set_touch_mode(touch_inspector)
 	position_debug_hud()
 	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
 	compact_layout_changed.emit(on)
@@ -769,7 +780,7 @@ func pointer_over_shell(p:Vector2)->bool:
 	if is_instance_valid(registry_browser) and registry_browser.is_open():return true
 	if molecule_inspector!=null and molecule_inspector.visible:return true
 	if is_instance_valid(solver_settings_dialog) and solver_settings_dialog.visible:return true
-	for c in [nav_bar,registry_button,solver_settings_button,molecule_inspector,molecule_hover if inspector_mode>0 else null]:
+	for c in [nav_bar,registry_button,solver_settings_button,molecule_inspector,molecule_hover if molecule_hover!=null and molecule_hover.is_interactive() else null]:
 		if c!=null and c.visible and c.get_global_rect().has_point(p):return true
 	return false
 
@@ -798,7 +809,7 @@ func _input(event):
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.pressed:
 			mouse_inspect_press.clear()
-			if inspector_mode>0 and molecule_hover.visible and molecule_hover.get_global_rect().has_point(event.position):return
+			if molecule_hover.is_interactive() and molecule_hover.visible and molecule_hover.get_global_rect().has_point(event.position):return
 			if scene==null:return
 			var world_ok=not pointer_over_shell(event.position)
 			if scene.has_method("world_area"):world_ok=world_ok and scene.call("world_area",event.position)

@@ -30,6 +30,7 @@ var mask_proxies:Array[MeshInstance3D]=[]
 var mask_pose=Transform3D.IDENTITY
 var mask_projection=[]
 var mask_has_frame=false
+var last_depth_ribbon=false
 
 
 func _ready():
@@ -189,7 +190,7 @@ func clear_group():
 func show_target(target:MeshInstance3D,camera:Camera3D,selected:bool=false):
 	if not is_instance_valid(target):clear_group();return
 	show_group([target],target,camera,selected)
-func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false,width:float=DEFAULT_WIDTH,tint_override:Variant=null):
+func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false,width:float=DEFAULT_WIDTH,tint_override:Variant=null,force_depth_ribbon=false):
 	if not is_instance_valid(root) or not is_instance_valid(camera):clear_group();return
 	var members:Array=[];var transforms:Array=[];var signature:Array=[]
 	var inv=root.global_transform.affine_inverse()
@@ -204,7 +205,8 @@ func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false,widt
 		members.append(candidate);transforms.append(relative)
 		signature.append([candidate.get_instance_id(),candidate.mesh.get_instance_id(),relative])
 	if members.is_empty():clear_group();return
-	var changed=group_root!=root or signature.size()!=geometry_signature.size()
+	var changed=group_root!=root or signature.size()!=geometry_signature.size() or force_depth_ribbon!=last_depth_ribbon
+	last_depth_ribbon=force_depth_ribbon
 	if not changed:
 		for i in signature.size():
 			if signature[i][0]!=geometry_signature[i][0] or signature[i][1]!=geometry_signature[i][1] or not signature[i][2].is_equal_approx(geometry_signature[i][2]):
@@ -212,7 +214,7 @@ func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false,widt
 	if changed:
 		group_root=root;sources=members;source=members[0];geometry_signature=signature;eye_last=Vector3(INF,INF,INF)
 		last_update_msec=0
-	if mask_view!=null:
+	if mask_view!=null and not force_depth_ribbon:
 		set_width(width);mask_mat.set_shader_parameter("width_px",width)
 		set_tint(tint_override if tint_override is Color else (SELECTED if selected else HOVER))
 		visible=true;edge_count=members.size();sync_union_mask(members,camera,changed);return
@@ -240,3 +242,7 @@ func show_group(parts:Array,root:Node3D,camera:Camera3D,selected:bool=false,widt
 	set_width(width)
 	set_tint(tint_override if tint_override is Color else (SELECTED if selected else HOVER))
 	visible=edge_count>0
+	# Large support equipment uses the actual depth-tested ribbon, not a
+	# fullscreen mask that could silhouette through every foreground vessel.
+	if force_depth_ribbon and mask_rect!=null:
+		mask_rect.hide();mask_view.render_target_update_mode=SubViewport.UPDATE_DISABLED;mask_has_frame=false

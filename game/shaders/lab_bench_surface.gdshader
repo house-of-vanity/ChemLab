@@ -1,5 +1,10 @@
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+uniform bool authored_ready=false;
+uniform sampler2D authored_albedo : source_color,filter_linear_mipmap,repeat_enable;
+uniform sampler2D authored_detail : filter_linear_mipmap,repeat_enable;
+uniform float authored_scale=.82;
+uniform float authored_normal_strength=.28;
 uniform vec3 bench_color : source_color=vec3(.26,.32,.34);
 varying vec3 wp;
 varying vec3 wx;
@@ -14,4 +19,10 @@ vec3 coat(vec2 p){
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;wx=normalize(VIEW_MATRIX[0].xyz);wz=normalize(VIEW_MATRIX[2].xyz);}
 #include "res://shaders/lab_camera_fade.gdshaderinc"
 void fragment(){
- lab_camera_clip(VERTEX,FRAGCOORD.xy);vec3 v=coat(wp.xz);ALBEDO=bench_color*v.x;ROUGHNESS=v.y;SPECULAR=.43;METALLIC=0.;NORMAL=normalize(NORMAL+wx*v.z*.035+wz*(noise2(wp.xz*40.+17.)-.5)*.026);}
+ lab_camera_clip(VERTEX,FRAGCOORD.xy);
+ if(authored_ready){
+  vec2 uv=wp.xz*authored_scale;vec4 detail=texture(authored_detail,uv);
+  ALBEDO=mix(bench_color*.88,texture(authored_albedo,uv).rgb,.78);
+  ROUGHNESS=clamp(detail.a,.12,.92);NORMAL=normalize(NORMAL+(wx*(detail.r*2.-1.)+wz*(detail.g*2.-1.))*authored_normal_strength);
+ }else{vec3 v=coat(wp.xz);ALBEDO=bench_color*v.x;ROUGHNESS=v.y;NORMAL=normalize(NORMAL+wx*v.z*.035+wz*(noise2(wp.xz*40.+17.)-.5)*.026);}
+ SPECULAR=.43;METALLIC=0.;}

@@ -1,7 +1,8 @@
 extends RefCounted
-## Room-temperature reference IOR at 589 nm, rendering only.
-## No new chemical property or mixture model. Unresolved mixtures keep
-## the preexisting generic material; do not silently claim measured optics.
+## Registry-backed pure-liquid appearance. Reference values are display
+## proxies when a calibrated solver value is unavailable; no new chemical
+## property/mixture law is inferred. REFERENCE is legacy compatibility only.
+const CATALOG=preload("res://molecule_catalog.gd")
 const REFERENCE={
 	"Water": {"ior":1.333,"temperature_k":294.65,"source":"Daimon and Masumura 2007; https://refractiveindex.info/?book=H2O&page=Daimon-21.5C&shelf=main"},
 	"Ethanol":{"ior":1.361,"temperature_k":293.,"source":"Kozma et al. 2005; https://refractiveindex.info/?book=ethanol&page=Kozma&shelf=organic"},
@@ -32,13 +33,60 @@ static func scene_scattering(d:Dictionary, geometric_volume:float)->float:
 	# Convert the simulated liquid volume to graphical vessel length units.
 	var metres_per_unit=pow(maxf(0.,float(d.get("liquid_ml",0.))*1e-6)/maxf(1e-8,geometric_volume),1./3.)
 	return clampf(scattering_per_m(d)*metres_per_unit,0.,20.)
-static func pure_reference(d:Dictionary)->Dictionary:
+# Resolve only one actual liquid-phase species. A gas/solid appearance or
+# a solution is not a pure-liquid reference even if it includes a liquid
+# catalog identity. Unknown mixtures retain the conservative render defaults.
+static func pure_liquid_name(d:Dictionary)->String:
 	var names=d.get("keys",[]);var phases=d.get("phases",[]);var amounts=d.get("amounts",[])
 	var name=""
 	for i in mini(names.size(),mini(phases.size(),amounts.size())):
 		if int(phases[i])!=0 or float(amounts[i])<=.000001:continue
-		if not name.is_empty() and name!=str(names[i]):return {}
+		if not name.is_empty() and name!=str(names[i]):return ""
 		name=str(names[i])
+	return name
+
+# Open vessels can acquire trace ambient humidity. Preserve the fixed
+# dominant-liquid reference if only atmospheric species are present below
+# 0.01 mol%, not for genuine liquid mixtures or arbitrary solutes.
+static func atmospheric_trace_reference_name(d:Dictionary)->String:
+	var exact=pure_liquid_name(d)
+	if not exact.is_empty():return exact
+	var names=d.get("keys",[]);var phases=d.get("phases",[]);var amounts=d.get("amounts",[])
+	var main="";var main_q=0.;var total=0.
+	for i in mini(names.size(),mini(phases.size(),amounts.size())):
+		if int(phases[i])!=0:continue
+		var q=maxf(0.,float(amounts[i]));total+=q
+		if q>main_q:main_q=q;main=str(names[i])
+	if main_q<=0. or total-main_q>main_q*.0001:return ""
+	for i in mini(names.size(),mini(phases.size(),amounts.size())):
+		if int(phases[i])!=0 or float(amounts[i])<=.000001 or str(names[i])==main:continue
+		if str(names[i]) not in ["Water","Oxygen","Nitrogen","Argon","Carbon dioxide"]:return ""
+	return main
+
+static func bulk_reference(d:Dictionary)->Dictionary:
+	var name=atmospheric_trace_reference_name(d)
+	if name.is_empty():return {}
+	var record=CATALOG.registry_info(name)
+	if str(record.get("phase",""))!="liquid":return {}
+	var props:Dictionary=record.get("properties",{})
+	var result:Dictionary={"name":name,"reference_only":true}
+	for field in ["density_kg_m3","dynamic_viscosity_pa_s","surface_tension_n_m","refractive_index","film_stability"]:
+		var p:Dictionary=props.get(field,{})
+		var value=float(p.get("value",-1.))
+		if not is_finite(value) or (value<0. or (value==0. and field!="film_stability")):continue
+		result[field]=value
+	# Use a solver-evaluated viscosity preferentially in the caller.
+	# These references remain fixed display proxies outside measured T/P.
+	return result
+
+static func pure_reference(d:Dictionary)->Dictionary:
+	var name=atmospheric_trace_reference_name(d)
+	if name.is_empty():return {}
+	var record=CATALOG.registry_info(name)
+	if str(record.get("phase",""))!="liquid":return {}
+	var property:Dictionary=record.get("properties",{}).get("refractive_index",{})
+	var ior=float(property.get("value",0.))
+	if ior>1. and ior<2.5:return {"ior":ior,"temperature_k":property.get("temperature_k"),"source":property.get("source",""),"reference_only":true}
 	return REFERENCE.get(name,{})
 
 ## Shared optical transmission descriptor, independent from raster display tint.

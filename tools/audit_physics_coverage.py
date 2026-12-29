@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic evidence/coverage inventory. Does not manufacture missing constants."""
 import argparse
+from collections import Counter
 import itertools
 import json
 from pathlib import Path
@@ -8,6 +9,17 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "crates/sim/data"
 registry = json.loads((DATA / "substance_properties.json").read_text(encoding="utf-8"))
 phase = json.loads((DATA / "phase_equilibria.json").read_text(encoding="utf-8"))
+# Evidence origin and solver implementation are independent. Reject partial or
+# unsourced interaction provenance rather than letting a new record blend in.
+provenances = {"measured", "derived", "reference", "illustrative_estimate"}
+for i in registry["interactions"]:
+    if (i.get("provenance") not in provenances or
+        any(not isinstance(i.get(k), str) or not i[k].strip() for k in ("derivation_method", "derivation_domain", "derivation_uncertainty")) or
+        not isinstance(i.get("references"), list) or not i["references"] or
+        any(not isinstance(ref, str) or not ref.strip() for ref in i["references"]) or
+        (i["provenance"] == "illustrative_estimate" and i["status"] == "validated")):
+        raise SystemExit(f"Interaction evidence provenance incomplete or invalid: {i.get('id')}")
+interaction_by_id = {i["id"]: i for i in registry["interactions"]}
 by_name = {s["name"]: s for s in registry["substances"]}
 pure = {s["id"]: s for s in phase["pure"]}
 models = {tuple(sorted(by_name[n]["id"] for n in p["components"])): p for p in phase["pairs"]}
@@ -33,14 +45,23 @@ pairs = []
 for pair in itertools.combinations(liquids,2):
     evidence = [i["id"] for i in registry["interactions"] if sorted(i["participants"])==list(pair)]
     model = models.get(pair)
-    pairs.append({"participants":pair,"vle":model["method"] if model else "evidence_only" if evidence else "missing", "interactions":evidence})
+    # A solubility or density measurement does not establish VLE.
+    vle_evidence = [i for i in evidence if interaction_by_id[i]["kind"]=="equilibrium" and "-vle-" in i]
+    pairs.append({"participants":pair,"vle":model["method"] if model else "evidence_only" if vle_evidence else "missing", "interactions":evidence, "vle_interactions":vle_evidence})
 identity_pairs = []
 by_id = {s["id"]: s for s in registry["substances"]}
 for pair in itertools.combinations(sorted(by_id), 2):
     evidence = [i["id"] for i in registry["interactions"] if sorted(i["participants"]) == list(pair)]
     cooccurrence = [i["id"] for i in registry["interactions"] if len(i["participants"]) > 2 and all(x in i["participants"] for x in pair)]
-    identity_pairs.append({"participants":pair,"status":"registered" if evidence else "multi_participant_context_only" if cooccurrence else "catalog_context" if any(by_id[x]["phase"]=="unknown" for x in pair) else "uncharacterized", "interactions":evidence,"multi_participant_context":cooccurrence})
+    direct = [interaction_by_id[i] for i in evidence]
+    direct_status = ("modeled" if any(i["status"] in ("validated", "approximate") for i in direct)
+        else "nonreactivity_reference" if any(i["kind"]=="inert_gas" and i["status"]!="unknown" for i in direct)
+        else "evidence_only" if any(i["status"]!="unknown" for i in direct) else "unknown")
+    identity_pairs.append({"participants":pair,"status":"registered" if evidence else "multi_participant_context_only" if cooccurrence else "catalog_context" if any(by_id[x]["phase"]=="unknown" for x in pair) else "uncharacterized", "interactions":evidence,"multi_participant_context":cooccurrence,"direct_evidence_status":direct_status})
 summary={"identity_pairs":len(identity_pairs),"substances":len(items),"liquids":len(liquids),"pure_curves":sum(s["method"]!="unavailable" for s in pure.values()),"liquid_pairs":len(pairs),"active_pairs":sum(p["vle"] in ("nrtl","ideal") for p in pairs),"evidence_only_pairs":sum(p["vle"]=="evidence_only" for p in pairs),"missing_pairs":sum(p["vle"]=="missing" for p in pairs),"catalog_only":sum(s["coverage"]=="catalog_only" for s in items)}
+summary["direct_pair_evidence"] = dict(sorted(Counter(p["direct_evidence_status"] for p in identity_pairs).items()))
+summary["interaction_status"] = dict(sorted(Counter(i["status"] for i in registry["interactions"]).items()))
+summary["interaction_provenance"] = dict(sorted(Counter(i["provenance"] for i in registry["interactions"]).items()))
 out=json.dumps({"schema_version":1,"summary":summary,"substances":items,"liquid_binary_pairs":pairs,"identity_pairs":identity_pairs},indent=2)+"\n"
 parser=argparse.ArgumentParser();parser.add_argument("--check",action="store_true");args=parser.parse_args();path=DATA/"physics_coverage.json"
 if args.check:

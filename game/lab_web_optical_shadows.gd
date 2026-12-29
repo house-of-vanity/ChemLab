@@ -87,7 +87,7 @@ func sync_transmission_casters():
 		var opacity=material_opacity(source)
 		if opacity<0.:continue
 		var id=source.get_instance_id();keep[id]=true
-		var proxy:MeshInstance3D=shadow_proxies.get(id)
+		var proxy=shadow_proxies.get(id)
 		if not is_instance_valid(proxy):
 			proxy=MeshInstance3D.new();proxy.name="Optical shadow caster";proxy.set_meta("optical_shadow_proxy",true)
 			proxy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
@@ -98,7 +98,7 @@ func sync_transmission_casters():
 		if proxy.material_override!=material:proxy.material_override=material
 		proxy.show()
 	for id in shadow_proxies.keys():
-		var proxy:MeshInstance3D=shadow_proxies[id]
+		var proxy=shadow_proxies[id]
 		if not is_instance_valid(proxy):shadow_proxies.erase(id)
 		elif not keep.has(id):proxy.hide()
 

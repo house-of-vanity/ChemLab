@@ -121,18 +121,59 @@ func hit(camera:Camera3D,pos:Vector2)->Dictionary:
 	if is_finite(b) and b<h:return {"part":1,"distance":b}
 	if is_finite(h):return {"part":2,"distance":h}
 	return {}
-func begin_head_drag(camera:Camera3D,pos:Vector2):
-	drag=1;drag_plane=Plane(camera.global_basis.z,head.global_position)
-	var point=drag_plane.intersects_ray(camera.project_ray_origin(pos),camera.project_ray_normal(pos))
-	grab_offset=head.global_position-point if point is Vector3 else Vector3.ZERO
-func move_head_drag(camera:Camera3D,pos:Vector2):
-	var point=drag_plane.intersects_ray(camera.project_ray_origin(pos),camera.project_ray_normal(pos))
-	if point is Vector3:
-		var p=to_local(point+grab_offset);p.y=clampf(p.y,1.55,4.7);p.x=clampf(p.x,-.75,3.6);p.z=clampf(p.z,-1.7,2.1)
-		head.position=BASE_TOP+(p-BASE_TOP).limit_length(4.55)
+# One continuous held gesture: decisive vertical travel adjusts elevation;
+# a pause or lateral stroke permits aiming. Pointer deltas stay relative so
+# switching modes never teleports the head or beam.
+var hold_mode=0 # 0 undecided, 1 elevation, 2 aim
+var hold_last=Vector2.ZERO
+var hold_last_ms=0
+var hold_evidence=Vector2.ZERO
+const HOLD_PAUSE_MS=170
+const HOLD_DEADZONE=10.
+func begin_head_drag(_camera:Camera3D,pos:Vector2,now:int=-1):
+	drag=1;hold_mode=0;hold_last=pos;hold_last_ms=Time.get_ticks_msec() if now<0 else now;hold_evidence=Vector2.ZERO
+func move_head_drag(camera:Camera3D,pos:Vector2,now:int=-1):
+	if drag!=1:return
+	if now<0:now=Time.get_ticks_msec()
+	var delta=pos-hold_last;hold_last=pos
+	var elapsed=maxi(1,now-hold_last_ms)
+	if delta.length()<.6:return
+	var paused=elapsed>=HOLD_PAUSE_MS
+	hold_last_ms=now
+	if paused:hold_evidence=Vector2.ZERO
+	# Normalize evidence by viewport height so touch and mouse use equal
+	# intentional screen travel on small and large displays.
+	var scale=maxf(320.,camera.get_viewport().get_visible_rect().size.y)/720.
+	var d=delta/scale
+	if hold_evidence.dot(d)<0.:hold_evidence=Vector2.ZERO
+	hold_evidence+=d
+	var vertical=absf(hold_evidence.y)>absf(hold_evidence.x)*1.85 and absf(hold_evidence.y)>=HOLD_DEADZONE
+	var lateral=absf(hold_evidence.x)>absf(hold_evidence.y)*1.3 and absf(hold_evidence.x)>=HOLD_DEADZONE
+	var speed=d.length()*1000./float(elapsed)
+	var next=hold_mode
+	if vertical and (speed>130. or absf(hold_evidence.y)>=22.):next=1
+	elif hold_mode==0 and hold_evidence.length()>=HOLD_DEADZONE:next=2
+	elif hold_mode==1 and (lateral or (paused and speed<130.)):next=2
+	# During a questionable cross-axis stroke, do not alter the old mode.
+	if next!=hold_mode:
+		hold_mode=next;delta=hold_evidence*scale;hold_evidence=Vector2.ZERO
+	elif hold_mode==0:return
+	elif hold_mode==1 and absf(d.x)>absf(d.y)*1.3:return
+	elif hold_mode==2 and absf(d.y)>absf(d.x)*1.85 and speed>130.:return
+	else:hold_evidence=Vector2.ZERO
+	if hold_mode==1:
+		var meters_per_pixel=2.*camera.global_position.distance_to(head.global_position)*tan(deg_to_rad(camera.fov)*.5)/maxf(320.,camera.get_viewport().get_visible_rect().size.y)
+		var p=head.position
+		var horizontal=Vector2(p.x-BASE_TOP.x,p.z-BASE_TOP.z).length()
+		var cap=BASE_TOP.y+sqrt(maxf(0.,4.55*4.55-horizontal*horizontal))
+		p.y=clampf(p.y-delta.y*meters_per_pixel,1.55,minf(4.7,cap));head.position=p
+	else:
+		var azimuth=atan2(desired_aim.x,desired_aim.z)-delta.x/scale*.007
+		var elevation=clampf(asin(clampf(desired_aim.y,-1.,1.))-delta.y/scale*.007,-1.46,1.46)
+		desired_aim=Vector3(sin(azimuth)*cos(elevation),sin(elevation),cos(azimuth)*cos(elevation))
 	set_pose()
 func end_head_drag():
-	if drag==1:drag=0;set_pose()
+	if drag==1:drag=0;hold_mode=0;hold_evidence=Vector2.ZERO;set_pose()
 func handle_mouse(event:InputEvent,camera:Camera3D,allowed:bool,occlusion:float)->bool:
 	if event is InputEventMouseButton:
 		if event.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:return false

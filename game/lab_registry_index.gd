@@ -62,7 +62,7 @@ func _scan(v:Variant,context:String,key:String="")->void:
 			_scan(v[k],context,n)
 	elif v is Array:
 		for child in v:_scan(child,context,key)
-	elif v is String and key in ["source","rules_source"] and not v.is_empty():
+	elif v is String and key in ["source","rules_source","references"] and not v.is_empty():
 		if not source_refs.has(v):source_refs[v]=[]
 		var refs:Array=source_refs[v]
 		if not refs.has(context):refs.append(context)
@@ -97,6 +97,7 @@ func load_data()->bool:
 		var item:Dictionary=records[r]
 		if i.get("model_kind","")=="formal-stoichiometry":item.status="Modeled - formal stoichiometry"
 		elif i.get("model_kind","")=="fluorescence-speciation":item.status="Modeled - equilibrium + fluorescence"
+		elif i.get("model_kind","")=="aqueous-speciation":item.status="Modeled - dissolved aqueous speciation"
 		elif str(i.get("status",""))=="not_modeled" and i.has("visual_result"):item.status="Not modeled · visual only"
 		elif str(i.get("status",""))=="not_modeled":item.status="Not modeled"
 		elif str(i.get("notes","")).contains("symbolic educational model"):item.status="Illustrative ledger"
@@ -116,8 +117,14 @@ func load_data()->bool:
 		wetting_by_id[species].append(wet_id)
 	# Per-species render records are linked independently of physical evidence.
 	var optical_by_name={}
+	var registered_optics=OPTICAL.REFERENCE.duplicate(true)
+	for s in registry.get("substances",[]):
+		if str(s.get("phase",""))!="liquid":continue
+		var p:Dictionary=s.get("properties",{}).get("refractive_index",{})
+		if p.is_empty():continue
+		registered_optics[str(s.get("name",""))]={"ior":p["value"],"temperature_k":p.get("temperature_k"),"source":p.get("source",""),"provenance":p.get("provenance","reference"),"evidence":p.get("evidence","approximate"),"notes":p.get("notes","")}
 	for kind in ["Reference liquids","Particulate optics"]:
-		var table:Dictionary=OPTICAL.REFERENCE if kind=="Reference liquids" else OPTICAL.PARTICULATE
+		var table:Dictionary=registered_optics if kind=="Reference liquids" else OPTICAL.PARTICULATE
 		for name in table:
 			var id="optical:"+kind+":"+str(name);var payload:Dictionary=table[name].duplicate(true)
 			payload["substance"]=name
@@ -191,12 +198,15 @@ func load_data()->bool:
 			elif field=="water_partition_evidence" and audit=="registered":
 				expected[field]={"value":"Registered; see interactions","status":"Registered"}
 			elif field=="refractive_index" and optical_by_name.has(name):
-				var optical=OPTICAL.REFERENCE.get(name,{})
+				var optical=registered_optics.get(name,{})
 				expected[field]={"value":optical.get("ior","No data"),"entry":optical_by_name[name][0],"status":"Render only; physical missing","physical_missing":true,"source":optical.get("source","")}
 			else:
 				expected[field]={"value":"No data","status":audit if not audit.is_empty() else "Missing"}
 		if not expected.is_empty():row["expected_missing_or_external_fields"]=expected
 		if phase=="unknown":row["applicability"]="Unknown phase / catalog context; physical requirements are not assumed."
+		if phase=="liquid":
+			row["bubble_material_model"]={"applicability":"Actual pure bulk liquid only; solvent mixtures use supported solver models or illustrative defaults.","viscosity_precedence":"Solver value at current temperature, then frozen room-temperature reference for appearance only.","foam_stability":actual.get("film_stability",{"value":"Not established","provenance":"illustrative_estimate","status":"Unknown; no stabilization inferred","notes":"Transient bare films may occur; no sustained foam parameter is invented."}),"wetting":"Only known liquid / wall pairs affect capillary attraction; missing angle is neutral.","missing_reference_fallback":{"surface_tension_n_m":{"value":.05,"unit":"N/m","provenance":"illustrative_estimate","status":"Render fallback, not physical data"},"density_kg_m3":{"value":997.,"unit":"kg/m3","provenance":"illustrative_estimate","status":"Render fallback, not physical data"},"refractive_index":{"value":1.333,"unit":"1","provenance":"illustrative_estimate","status":"Render fallback, not physical data"}}}
+		elif phase in ["gas","solid"]:row["bubble_material_model"]={"applicability":"Not a bulk liquid; no liquid-film property inferred."}
 		row["related_interactions"]=_reference_entries(inverse.get(id,[]))
 		if ambient_by_id.has(id):row["ambient_reference"]=_reference_entries([ambient_by_id[id]])
 		if wetting_by_id.has(id):row["wetting_references"]=_reference_entries(wetting_by_id[id])

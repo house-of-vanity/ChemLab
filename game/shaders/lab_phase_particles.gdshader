@@ -9,6 +9,8 @@ uniform float phase_top=1.;
 uniform float activity=0.;
 uniform float effect_clock=0.;
 uniform bool mist_mode=false;
+uniform bool stateful_bulk=false;
+uniform bool stateful_plume=false;
 uniform bool ring_mode=false;
 uniform float cycle_clock=0.;
 uniform float bubble_size_factor=1.;
@@ -25,6 +27,7 @@ float profile_radius(float y){return texture(profile_tex,vec2(clamp((y-profile_b
 void vertex(){
  vec4 s=INSTANCE_CUSTOM;
  seed=s.r;
+ if(stateful_plume){bubble_stage=s.b;bubble_local_y=VERTEX.y;particle_activity=s.a;fade=smoothstep(0.,.12,s.b)*(1.-smoothstep(.3,1.,s.b));} else if(stateful_bulk){bubble_stage=s.b;bubble_local_y=VERTEX.y;particle_activity=s.a;fade=1.;} else {
  float a=s.g*6.2831853;
  float t=mist_mode?fract(s.b+effect_clock*.15*mix(.78,1.22,s.a)):s.b;
  particle_activity=mist_mode?activity:s.a;
@@ -68,6 +71,7 @@ void vertex(){
   vec3 shape=t>=.78?vec3(1.,.72,1.):vec3(inversesqrt(flattening),flattening,inversesqrt(flattening));
   VERTEX=p+VERTEX*diam*shape;
  }
+ }
 }
 void fragment(){
  if(ring_mode){
@@ -81,7 +85,7 @@ void fragment(){
   ALBEDO=vec3(.86,.92,.94);
   ALPHA=clamp(cloud*fade*activity*.25,0.,.26);
  }else{
-  if(bubble_stage>=.94 || (bubble_stage>=.78 && bubble_local_y<0.))discard;
+  if(bubble_stage>=.78125)discard;
   float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
   float edge=pow(1.-nv,1.6);
   float spec=pow(max(0.,dot(normalize(NORMAL),normalize(vec3(-.43,.68,.59)))),18.);

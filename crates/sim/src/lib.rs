@@ -19,6 +19,7 @@ pub mod wall_gameplay;
 pub mod mixture;
 pub mod optics;
 pub mod layers;
+pub mod layered_liquid;
 pub const NX: usize = 24;
 pub const NY: usize = 20;
 pub const NZ: usize = 24;

@@ -41,9 +41,9 @@ var pin_button:Button
 var view_pin_button:Button
 var detail_button:Button
 var body:VBoxContainer
-var action_grid:HBoxContainer
+var action_grid:HFlowContainer
 var action_scroll:ScrollContainer
-var equipment_rows:HBoxContainer
+var equipment_rows:BoxContainer
 var header_actions:HBoxContainer
 var header_help:Label
 var header_press:Dictionary={}
@@ -60,19 +60,22 @@ var section_columns:Dictionary={}
 var flow_pair:HBoxContainer
 var badge_press:Dictionary={}
 var current_sample:Dictionary={}
-var mode=0 # 0 hover, 1 frozen screen, 2 anchored world billboard
+var mode=0 # 0 hover, 1 edit, 2 pinned edit, 3 passive selected preview
+func is_interactive()->bool:return mode==1 or mode==2
 var row_count=0
 var builds=0
 var updates=0
 var last_height=-1.
 var last_width=-1.
+var safe_area_dims=Vector2.ZERO
+var safe_insets=Vector3.ZERO
 func _ready():
 	mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_theme_stylebox_override("panel",LabShell.panel_style(6.))
 	var c=VBoxContainer.new();c.mouse_filter=Control.MOUSE_FILTER_IGNORE;c.add_theme_constant_override("separation",3);add_child(c)
 	var top=HBoxContainer.new();top.mouse_filter=Control.MOUSE_FILTER_IGNORE;top.add_theme_constant_override("separation",2);c.add_child(top)
 	heading=tip_label(top,13,Color("bdd9e4"));heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL;heading.clip_text=true
-	header_actions=HBoxContainer.new();header_actions.add_theme_constant_override("separation",1);header_actions.hide();top.add_child(header_actions)
+	header_actions=HBoxContainer.new();header_actions.mouse_filter=Control.MOUSE_FILTER_IGNORE;header_actions.add_theme_constant_override("separation",1);header_actions.hide();top.add_child(header_actions)
 	# Short independent header controls never alter row layout when pinning.
 	pin_button=header_button(top,"","Attach to object",func():LabShell.toggle_world_inspector())
 	var pin_img=Image.new();pin_img.load_svg_from_string('<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M6 2h7v2h-1v4l2 2H8l-1 1-3 3 3-4H3l2-2V4H4V2z" fill="#b8dce8"/></svg>');pin_button.icon=ImageTexture.create_from_image(pin_img)
@@ -85,8 +88,8 @@ func _ready():
 	# Actions always appear between the title and statistics in a locked/pinned card.
 	# Sharing the bounded scroll body keeps even a short phone's close control reachable.
 	action_scroll=ScrollContainer.new();action_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;action_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;action_scroll.mouse_force_pass_scroll_events=false;action_scroll.mouse_filter=Control.MOUSE_FILTER_STOP;body.add_child(action_scroll);action_scroll.hide()
-	action_grid=HBoxContainer.new();action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("separation",3);action_scroll.add_child(action_grid)
-	equipment_rows=HBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",3);body.add_child(equipment_rows);equipment_rows.hide()
+	action_grid=HFlowContainer.new();action_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("h_separation",3);action_grid.add_theme_constant_override("v_separation",3);action_scroll.add_child(action_grid)
+	equipment_rows=BoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",3);body.add_child(equipment_rows);equipment_rows.hide()
 	meta=tip_label(body,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
 	qualitative_result=tip_label(body,10,Color("98d6a5"));qualitative_result.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;qualitative_result.hide()
 	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);body.add_child(rows)
@@ -100,7 +103,7 @@ func _ready():
 	dashboard_basis=tip_label(dashboard,10,Color("a9c6d5"))
 	dashboard_mode=tip_label(dashboard,11,Color("80c5df"))
 	compact_metrics=tip_label(dashboard,10,Color("c7dce2"));compact_metrics.hide()
-	metric_grid=GridContainer.new();metric_grid.columns=2;metric_grid.add_theme_constant_override("h_separation",3);metric_grid.add_theme_constant_override("v_separation",1);dashboard.add_child(metric_grid)
+	metric_grid=GridContainer.new();metric_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;metric_grid.columns=2;metric_grid.add_theme_constant_override("h_separation",3);metric_grid.add_theme_constant_override("v_separation",1);dashboard.add_child(metric_grid)
 	for i in 12:
 		var metric_row=HBoxContainer.new();metric_row.add_theme_constant_override("separation",1);metric_row.mouse_filter=Control.MOUSE_FILTER_IGNORE;metric_row.size_flags_horizontal=Control.SIZE_EXPAND_FILL;metric_grid.add_child(metric_row);metric_roots.append(metric_row)
 		var metric_icon=small_icon(metric_row,11);metric_icons.append(metric_icon)
@@ -125,7 +128,7 @@ func divider_header(parent:Control,title:String)->HBoxContainer:
 	h.hide();return h
 func bind_hint(target:Control):
 	target.gui_input.connect(func(event):
-		if not touch_mode or mode==0:return
+		if not touch_mode or not is_interactive():return
 		if event is InputEventScreenTouch:
 			if event.pressed:hint_press[target]={"start":Time.get_ticks_msec(),"point":event.position,"index":event.index}
 			elif hint_press.has(target):
@@ -136,6 +139,7 @@ func header_button(parent:Control,caption:String,hint:String,action:Callable)->B
 	var b=Button.new();b.text=caption;b.tooltip_text=hint;b.flat=true;b.focus_mode=Control.FOCUS_NONE;b.custom_minimum_size=Vector2(24,22);b.add_theme_font_size_override("font_size",14);b.pressed.connect(action);parent.add_child(b);return b
 func set_touch_mode(on:bool):
 	touch_mode=on
+	equipment_rows.vertical=on
 	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		if is_instance_valid(b):b.custom_minimum_size=Vector2(36,36) if on else Vector2(24,22)
 	for b in action_buttons.values():b.custom_minimum_size.y=36. if on else 26.
@@ -143,24 +147,30 @@ func set_touch_mode(on:bool):
 	last_height=-1.
 func set_mode(value:int):
 	mode=value
-	var active=mode>0
+	var active=is_interactive()
 	mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if scroll==null:return
 	scroll.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	if metric_grid!=null:
 		for cell in metric_cells+[dashboard_summary,summary_second]:cell.mouse_filter=Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
 		for plot in metric_plots:plot.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
-	if overflow_button!=null:overflow_button.disabled=not active
+	if overflow_button!=null:
+		overflow_button.disabled=not active;overflow_button.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 	for b in [pin_button,view_pin_button,detail_button,close_button]:
 		# Retain blank width in hover mode, so freezing never shifts the card.
+		b.visible=active
 		b.modulate.a=1. if active else 0.
 		b.mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 		b.disabled=not active
 	pin_button.self_modulate=Color("80c5df") if mode==2 else Color.WHITE
-	pin_button.tooltip_text="Detach from object" if mode==2 else "Attach to object"
-	if mode!=2:scale=Vector2.ONE
+	pin_button.tooltip_text="Unpin selection" if mode==2 else "Keep this selection pinned"
+	scale=Vector2.ONE
 	header_actions.visible=active and header_actions.get_child_count()>0
-	if not active:header_help.hide();hint_press.clear()
+	if not active:
+		header_help.visible=mode==3
+		if mode==3:header_help.text="Double-tap object to edit"
+		hint_press.clear()
+	else:header_help.hide()
 	if action_grid!=null:
 		action_grid.visible=active and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
 		equipment_rows.visible=active and not control_rows.is_empty();last_height=-1.
@@ -168,7 +178,7 @@ func set_mode(value:int):
 	for e in entries.values():
 		for field in ["formula","qty","plot"]:e[field].mouse_filter=Control.MOUSE_FILTER_STOP if active else Control.MOUSE_FILTER_IGNORE
 func set_view_pin(state:Dictionary):
-	view_pin_button.visible=not state.is_empty()
+	view_pin_button.visible=is_interactive() and not state.is_empty()
 	if state.is_empty():return
 	var pinned=bool(state["pinned"])
 	view_pin_button.icon=ICON.icon("seal" if pinned else "open")
@@ -243,9 +253,9 @@ func set_actions(actions:Array):
 			else:
 				var removed=action_buttons[id];removed.get_parent().remove_child(removed);removed.queue_free()
 			action_buttons.erase(id)
-	header_actions.visible=mode>0 and header_actions.get_child_count()>0
-	action_grid.visible=mode>0 and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
-	equipment_rows.visible=mode>0 and not control_rows.is_empty()
+	header_actions.visible=is_interactive() and header_actions.get_child_count()>0
+	action_grid.visible=is_interactive() and action_grid.get_child_count()>0;action_scroll.visible=action_grid.visible
+	equipment_rows.visible=is_interactive() and not control_rows.is_empty()
 	fit_card(get_viewport().get_visible_rect().size)
 func tip_label(parent:Control,font:int,tint:Color)->Label:
 	var l=Label.new();l.add_theme_font_override("font",SCI.font());l.add_theme_font_size_override("font_size",font);l.add_theme_color_override("font_color",tint);l.mouse_filter=Control.MOUSE_FILTER_IGNORE;l.clip_text=true;l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;l.autowrap_mode=TextServer.AUTOWRAP_OFF;parent.add_child(l);return l
@@ -282,13 +292,13 @@ func create_row(key:String,parent:Control)->Dictionary:
 	parent.add_child(plate)
 	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_theme_constant_override("separation",1);plate.add_child(row)
 	var provenance=tip_label(row,8,Color("78d7b0"));provenance.custom_minimum_size.x=23.;provenance.hide()
-	var formula=tip_label(row,11,Color("d9edf0"));formula.text=SCI.glyph(formula_for(key),str(CATALOG.info(key).get("formula",key)));formula.size_flags_horizontal=Control.SIZE_EXPAND_FILL;formula.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
-	var plot=SPARK.new();row.add_child(plot);plot.custom_minimum_size.x=23.;plot.held.connect(show_badge_help);plot.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
+	var formula=tip_label(row,11,Color("d9edf0"));formula.text=SCI.glyph(formula_for(key),str(CATALOG.info(key).get("formula",key)));formula.size_flags_horizontal=Control.SIZE_EXPAND_FILL;formula.mouse_filter=Control.MOUSE_FILTER_STOP if is_interactive() else Control.MOUSE_FILTER_IGNORE
+	var plot=SPARK.new();row.add_child(plot);plot.custom_minimum_size.x=23.;plot.held.connect(show_badge_help);plot.mouse_filter=Control.MOUSE_FILTER_STOP if is_interactive() else Control.MOUSE_FILTER_IGNORE
 	var qty=tip_label(row,10,Color("a9c6d5"));qty.custom_minimum_size.x=55.;qty.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	# Keep numeric presentation tabular even when the fallback font is used.
 	qty.add_theme_font_override("font",SCI.font()) # bundled tabular figures and fixed field
 	for target in [formula,qty]:
-		target.mouse_filter=Control.MOUSE_FILTER_STOP if mode>0 else Control.MOUSE_FILTER_IGNORE
+		target.mouse_filter=Control.MOUSE_FILTER_STOP if is_interactive() else Control.MOUSE_FILTER_IGNORE
 		target.gui_input.connect(func(event):
 			if not touch_mode:return
 			if event is InputEventScreenTouch:
@@ -309,7 +319,7 @@ func make_section_header(d:String,parent:Control,columns:int)->Dictionary:
 	icon.visible=not d.is_empty()
 	if icon.visible:icon.texture=direction_icon(d)
 	var phase_icon=small_icon(root,12);phase_icon.hide()
-	var text=tip_label(root,10,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL;text.mouse_filter=Control.MOUSE_FILTER_PASS if mode>0 else Control.MOUSE_FILTER_IGNORE;bind_hint(text)
+	var text=tip_label(root,10,Color("80c5df"));text.size_flags_horizontal=Control.SIZE_EXPAND_FILL;text.mouse_filter=Control.MOUSE_FILTER_PASS if is_interactive() else Control.MOUSE_FILTER_IGNORE;bind_hint(text)
 	var grid=GridContainer.new();grid.columns=columns;grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;grid.add_theme_constant_override("h_separation",3);grid.add_theme_constant_override("v_separation",1);parent.add_child(grid)
 	return {"root":root,"text":text,"icon":icon,"phase_icon":phase_icon,"grid":grid}
 func split_rate_sections(sample:Dictionary)->Array:
@@ -348,7 +358,7 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 		set_text(summary_second,str(second.get("text","")));summary_second.tooltip_text=str(second.get("hint",""));summary_second.visible=not second.is_empty();update_icon(summary_second_icon,str(second.get("icon","")))
 		set_text(dashboard_basis,str(stats.get("basis","")));set_text(dashboard_mode,str(stats.get("mode","")))
 		summary_row.visible=not dashboard_summary.text.is_empty();dashboard_basis.visible=false;dashboard_mode.visible=not dashboard_mode.text.is_empty()
-		var slots:Array=stats.get("slots",[]).filter(func(slot):return str(slot["label"]) not in [">","<"]);metric_grid.columns=2 if slots.size()<=8 else 3
+		var slots:Array=stats.get("slots",[]).filter(func(slot):return str(slot["label"]) not in [">","<"]);metric_grid.columns=2 if touch_mode or slots.size()<=8 else 3
 		for i in metric_cells.size():
 			var cell:Label=metric_cells[i];metric_roots[i].visible=i<slots.size()
 			var plot=metric_plots[i];plot.hide()
@@ -432,7 +442,7 @@ func set_sample(s:Dictionary,stats:Dictionary={}):
 			for child in [phase_headers[k]["root"],phase_headers[k]["grid"]]:child.get_parent().remove_child(child);child.queue_free()
 			phase_headers.erase(k)
 	set_text(heading,str(s.get("title","Sample")));heading.tooltip_text=heading.text
-	set_text(meta,SUMMARY.meta(s));overflow_button.text="+%d more / Molecular Inspector"%omitted;overflow_button.visible=omitted>0;overflow_button.disabled=mode==0
+	set_text(meta,SUMMARY.meta(s));overflow_button.text="+%d more / Molecular Inspector"%omitted;overflow_button.visible=omitted>0;overflow_button.disabled=not is_interactive();overflow_button.mouse_filter=Control.MOUSE_FILTER_STOP if is_interactive() else Control.MOUSE_FILTER_IGNORE
 	fit_card(dims);show()
 
 func section_header(key:String,direction:String,parent:Control,columns:int,needed:Dictionary)->Dictionary:
@@ -470,53 +480,53 @@ func render_badges(section:Dictionary,h:Dictionary,count:int,needed:Dictionary):
 		if e["row"].get_index()!=j:h["grid"].move_child(e["row"],j)
 		row_count+=1
 
+func update_safe_area(dims:Vector2):
+	safe_area_dims=dims;safe_insets=Vector3.ZERO
+	if OS.has_feature("web"):
+		# Canvas uses viewport-fit=cover, so explicitly honor browser cutouts
+		# and the gesture/home-indicator inset, scaled to logical UI units.
+		var raw=JavaScriptBridge.eval("(function(){const n=document.createElement('div');n.style.cssText='position:fixed;visibility:hidden;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)';document.body.appendChild(n);const s=getComputedStyle(n);const r=JSON.stringify([parseFloat(s.paddingLeft)||0,parseFloat(s.paddingRight)||0,parseFloat(s.paddingBottom)||0,innerWidth,innerHeight]);n.remove();return r})()")
+		var v=JSON.parse_string(str(raw))
+		if v is Array and v.size()==5:
+			safe_insets=Vector3(float(v[0])*dims.x/maxf(1.,float(v[3])),float(v[1])*dims.x/maxf(1.,float(v[3])),float(v[2])*dims.y/maxf(1.,float(v[4])))
+	last_width=-1.;last_height=-1.
 func fit_card(dims:Vector2):
-	var width=minf(WIDTH,maxf(220.,dims.x-16.))
-	var action_height=(58. if touch_mode else 40.) if action_scroll.visible else 0.
-	if equipment_rows.visible:action_height+=39. if touch_mode else 29.
-	# Keep the entire card between the toolbar and bottom controls, including
-	# landscape phones. Long inventories/fluxes stay accessible by scrolling.
-	var available=maxf(100.,dims.y-114.-bottom_reserve(dims))
-	var limit=maxf(24.,minf(minf(245. if mode==0 else 340.,dims.y*.65),available-(50. if touch_mode else 40.)))
-	var is_link=SUMMARY.is_rate(current_sample) and not current_dashboard.has("inventory_snapshot")
-	var stable_height=(220. if mode==0 else 280.) if is_link else (245. if mode==0 else 340.)
-	var height=minf(limit,stable_height)
-	if width==last_width and height==last_height:return
+	var margin=8.
+	var safe_width=maxf(1.,dims.x-margin*2.-safe_insets.x-safe_insets.y)
+	var width=safe_width if touch_mode else minf(WIDTH,safe_width)
+	var reserve=bottom_reserve(dims)
+	var header=heading.get_combined_minimum_size().y+15.
+	if is_interactive():header=maxf(header,48. if touch_mode else 33.)
+	if header_help.visible:header+=header_help.get_combined_minimum_size().y+3.
+	# Bounded height protects the scene, even when the edit card contains
+	# sliders, long inventories or many fluxes. Only edit mode scrolls.
+	var available=maxf(32.,dims.y-reserve-76.-header)
+	var limit=maxf(24.,minf(available,dims.y*(.52 if is_interactive() else .38)-header))
+	if action_scroll.visible:
+		action_scroll.custom_minimum_size.y=maxf(34.,action_grid.get_combined_minimum_size().y)
+	var content=maxf(1.,body.get_combined_minimum_size().y)
+	var height=minf(content,limit)
+	scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO if is_interactive() else ScrollContainer.SCROLL_MODE_DISABLED
+	if not is_interactive():scroll.scroll_vertical=0
+	if absf(width-last_width)<.5 and absf(height-last_height)<.5:return
 	last_width=width;last_height=height
-	custom_minimum_size.x=width;scroll.custom_minimum_size.y=height;scroll.visible=true
+	custom_minimum_size.x=width
+	scroll.custom_minimum_size.y=height
+	scroll.visible=true
 	size=Vector2(width,0.)
-func bottom_reserve(dims:Vector2)->float:
-	return 178. if dims.x<650. else (62. if dims.x<940. or dims.y<590. else 96.)
+func bottom_reserve(_dims:Vector2)->float:
+	# Above the permanent phone dock; a consistent inset on desktop.
+	return (66. if touch_mode else 8.)+safe_insets.z
 func keep_screen_visible(dims:Vector2):
-	var extent=size*scale;var lower=114.;var high=maxf(lower,dims.y-extent.y-bottom_reserve(dims))
-	position=Vector2(clampf(position.x,8.,maxf(8.,dims.x-extent.x-8.)),clampf(position.y,lower,high))
-func position_near(point:Vector2,dims:Vector2,previous:Rect2=Rect2()):
-	fit_card(dims)
-	var extent=Vector2(maxf(size.x,custom_minimum_size.x),maxf(size.y,20.));var p=point+Vector2(12.,12.)
-	if previous.size.x>0.:p=Vector2(previous.position.x,previous.end.y+4.)
-	if p.x+extent.x>dims.x-8.:p.x=point.x-extent.x-12.
-	if p.y+extent.y>dims.y-bottom_reserve(dims):p.y=(previous.position.y if previous.size.x>0. else point.y)-extent.y-8.
-	position=p;keep_screen_visible(dims)
+	position_pinned(dims)
+func position_near(_point:Vector2,dims:Vector2,_previous:Rect2=Rect2()):
+	position_pinned(dims)
 func position_pinned(dims:Vector2):
 	fit_card(dims)
-	var extent=Vector2(maxf(size.x,custom_minimum_size.x),maxf(size.y,20.))
-	position=Vector2(maxf(8.,dims.x-extent.x-8.),maxf(114.,dims.y-extent.y-bottom_reserve(dims)));keep_screen_visible(dims)
-func position_world(point:Vector2,pixels_per_unit:float):
-	# Perspective-projected billboard: one real GUI surface, no render-to-texture,
-	# naturally changes scale and screen position as camera approaches or orbits.
-	var dims=get_viewport().get_visible_rect().size
-	# Avoid inaccessible close/pin controls when a nearby vessel is enlarged.
-	# Keep the world projection whenever the card fits; clamp only at the HUD edge.
-	var cap=maxf(.35,minf(1.9,minf((dims.x-16.)/maxf(1.,size.x),(dims.y-114.-bottom_reserve(dims))/maxf(1.,size.y))))
-	var factor=clampf(pixels_per_unit/82.,.35,cap)
-	scale=Vector2.ONE*factor
-	var extent=size*factor;var wanted=point+Vector2(12.,-extent.y*.5)
-	position=wanted;keep_screen_visible(dims)
-
-func avoid_overlay(rect:Rect2):
-	if not visible or rect.size.x<=0. or not get_global_rect().intersects(rect):return
-	var dims=get_viewport().get_visible_rect().size;var extent=size*scale
-	var left=rect.position.x-extent.x-8.
-	if left>=8.:position.x=minf(position.x,left)
-	elif rect.end.y+extent.y+8.<dims.y-bottom_reserve(dims):position.y=rect.end.y+8.
-	elif rect.position.y-extent.y-8.>=114.:position.y=rect.position.y-extent.y-8.
+	scale=Vector2.ONE
+	position=Vector2(maxf(8.+safe_insets.x,dims.x-size.x-8.-safe_insets.y),maxf(8.,dims.y-size.y-bottom_reserve(dims)))
+func position_world(_point:Vector2,_pixels_per_unit:float):
+	position_pinned(get_viewport().get_visible_rect().size)
+func avoid_overlay(_rect:Rect2):
+	# Fixed bottom alignment takes precedence over cursor/rail positioning.
+	pass
