@@ -20,9 +20,29 @@ uniform vec4 aperture_3=vec4(0.);
 uniform float wet_runoff=0.;
 uniform float condensation_floor=-100.;
 uniform float effect_clock=0.;
+uniform float bulk_swirl=0.;
+uniform float bulk_boil=0.;
+uniform float bulk_clock=0.;
+uniform float bulk_floor=-100.;
+uniform vec4 surface_wake=vec4(0.);
 uniform vec3 wet_cold=vec3(.65);
 uniform float wet_extent=2.;
 varying vec3 glass_local;
+varying vec3 glass_axis_x;
+varying vec3 glass_axis_y;
+varying vec3 glass_axis_z;
+// Low-frequency wall-form error; stable in object coordinates, never animated.
+uniform float glass_irregularity : hint_range(0., .04)=.010;
+uniform float glass_seed=0.;
+vec4 glass_form(vec3 p){
+ float a=p.y*5.7+glass_seed,b=p.y*9.1+glass_seed*1.7;
+ float c=dot(p,vec3(3.2,3.8,-2.7))+glass_seed*.8;
+ // Horizontal bands change slowly with height. Small azimuthal variation
+ // breaks symmetry but is an order of magnitude weaker.
+ vec3 slope=vec3(.055*cos(c),.68*cos(a)+.24*cos(b)+.035*cos(c),-.045*cos(c));
+ return vec4(slope*glass_irregularity,.025*(sin(a)*.70+sin(b)*.23+sin(c)*.07));
+}
+
 float wet_hash(float x){return fract(sin(x*127.1+31.7)*43758.5453);}
 vec3 wet_rivulets(vec3 p,float wet,float runoff,float t,float axis,float extent,vec3 cold_values,out vec2 wet_slope){
  wet_slope=vec2(0.);
@@ -79,7 +99,7 @@ vec3 wet_pattern(vec3 p,float amount,out vec2 wet_slope){
  return wet_rivulets(p,amount,wet_runoff,effect_clock,wet_axis,wet_extent,wet_cold,wet_slope);
 }
 
-void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;}
+void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;glass_axis_x=normalize(MODELVIEW_MATRIX[0].xyz);glass_axis_y=normalize(MODELVIEW_MATRIX[1].xyz);glass_axis_z=normalize(MODELVIEW_MATRIX[2].xyz);}
 uniform sampler2D opaque_scene : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 
 // View-dependent rectangular softboxes in world space. Unlike a circular
@@ -94,7 +114,9 @@ float softbox(vec3 r, vec3 axis, vec2 extent, float softness){
 }
 void fragment(){
  if((aperture_0.w>.0 && distance(glass_local,aperture_0.xyz)<aperture_0.w) || (aperture_1.w>.0 && distance(glass_local,aperture_1.xyz)<aperture_1.w) || (aperture_2.w>.0 && distance(glass_local,aperture_2.xyz)<aperture_2.w) || (aperture_3.w>.0 && distance(glass_local,aperture_3.xyz)<aperture_3.w)) discard;
- vec3 n=normalize(NORMAL);
+ vec4 form=glass_form(glass_local);
+ vec3 n=normalize(NORMAL+glass_axis_x*form.x+glass_axis_y*form.y+glass_axis_z*form.z);
+ NORMAL=n;
  vec3 v=normalize(VIEW);
  if(dot(n,v)<0.) n=-n;
  float nv=clamp(dot(n,v),0.,1.);
@@ -112,7 +134,16 @@ void fragment(){
  float glint=clamp(key*.95+strip*.8+ceiling*.4+detail*.3,0.,1.)*reflection_scale;
  // The CC0 fast shader's screen offset and mipmap blur, tuned for clear
  // laboratory borosilicate rather than fully frosted privacy glass.
- vec2 shift=vec2(n.x,-n.y)*refraction_strength*grazing;
+ vec2 shift=vec2(n.x,-n.y)*refraction_strength*(grazing+.035)*(1.+form.w);
+ float submerged=1.-smoothstep(liquid_level-.11,liquid_level+.015,glass_world_y);
+ if(submerged>.001 && bulk_swirl+bulk_boil+surface_wake.z>.005){
+  float ph=glass_local.x*4.+glass_local.z*3.+glass_local.y*7.-bulk_clock*3.*bulk_swirl;
+  vec2 wave=vec2(sin(ph),cos(ph+glass_local.y*3.))*bulk_swirl*.003;
+  wave+=vec2(sin(glass_local.y*24.+glass_local.x*15.-bulk_clock*5.),cos(glass_local.y*19.-glass_local.z*17.+bulk_clock*4.))*bulk_boil*.002;
+  vec2 d=glass_local.xz-surface_wake.xy;float rad=length(d);
+  wave+=d/max(.001,rad)*sin(rad*34.-surface_wake.w*13.)*exp(-rad*4.-max(0.,liquid_level-glass_world_y)*2.)*surface_wake.z*.003;
+  shift+=wave*submerged*smoothstep(bulk_floor+.015,bulk_floor+.18,glass_local.y);
+ }
  vec2 suv=clamp(SCREEN_UV+shift,vec2(.001),vec2(.999));
  vec3 refracted=textureLod(opaque_scene,suv,.25+rim*1.15).rgb;
  vec3 edge_transmission=mix(glass_tint,vec3(.72,.86,.92),rim*.45);

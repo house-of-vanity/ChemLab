@@ -14,6 +14,7 @@ const WIDTH=284.
 const ROW_HEIGHT=18.
 var heading:Label
 var meta:Label
+var qualitative_result:Label
 var dashboard:VBoxContainer
 var dashboard_summary:Label
 var summary_icon:TextureRect
@@ -87,6 +88,7 @@ func _ready():
 	action_grid=HBoxContainer.new();action_grid.mouse_filter=Control.MOUSE_FILTER_IGNORE;action_grid.add_theme_constant_override("separation",3);action_scroll.add_child(action_grid)
 	equipment_rows=HBoxContainer.new();equipment_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;equipment_rows.add_theme_constant_override("separation",3);body.add_child(equipment_rows);equipment_rows.hide()
 	meta=tip_label(body,10,Color("a9c6d5"));meta.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;meta.max_lines_visible=2;meta.clip_text=false
+	qualitative_result=tip_label(body,10,Color("98d6a5"));qualitative_result.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;qualitative_result.hide()
 	rows=VBoxContainer.new();rows.mouse_filter=Control.MOUSE_FILTER_IGNORE;rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",1);body.add_child(rows)
 	dashboard=VBoxContainer.new();dashboard.mouse_filter=Control.MOUSE_FILTER_IGNORE;dashboard.add_theme_constant_override("separation",1);body.add_child(dashboard);body.move_child(dashboard,0)
 	summary_row=HBoxContainer.new();summary_row.mouse_filter=Control.MOUSE_FILTER_IGNORE;summary_row.add_theme_constant_override("separation",3);dashboard.add_child(summary_row)
@@ -335,6 +337,8 @@ static func percentage(q:float,total:float)->String:
 
 func set_sample(s:Dictionary,stats:Dictionary={}):
 	updates+=1;current_sample=s;current_dashboard=stats
+	var visual_result=str(s.get("qualitative_result",""));qualitative_result.visible=not visual_result.is_empty()
+	if qualitative_result.visible:set_text(qualitative_result,"Illustrated products: "+visual_result)
 	dashboard.visible=not stats.is_empty();meta.visible=stats.is_empty();rows.visible=true
 	if not stats.is_empty():
 		var summaries:Array=stats.get("summary_items",[])

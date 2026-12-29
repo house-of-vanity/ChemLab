@@ -31,6 +31,9 @@ static func registry_info(name:String)->Dictionary:
 	prepare_registry()
 	return _registry.get(name,{})
 
+static func visual_profile(name:String)->String:
+	return str(registry_info(name).get("visual_profile",""))
+
 static func registry_interactions(name:String)->Array:
 	prepare_registry()
 	return _registry_links.get(name,[])

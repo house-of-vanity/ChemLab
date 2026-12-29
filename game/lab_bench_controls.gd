@@ -134,7 +134,7 @@ func material(c:Color,rough:float)->StandardMaterial3D:
 func mesh(g:Mesh,p:Vector3,m:Material)->MeshInstance3D:
 	var o=MeshInstance3D.new();o.mesh=g;o.position=p;o.material_override=m;add_child(o);return o
 func box(sz:Vector3,p:Vector3,m:Material)->MeshInstance3D:
-	return mesh(ASSETS.box(sz),p,m)
+	return mesh(ASSETS.rounded_box(sz),p,m)
 func pixel_to_local(pt:Vector2,up:float=0.)->Vector3:
 	return Vector3((pt.x/W-.5)*face_width,FACE_Y+up,face_z+(pt.y/H-.5)*face_depth)
 func ray_point(camera:Camera3D,screen:Vector2)->Vector3:
@@ -191,3 +191,4 @@ func update_visuals():
 	stir_knob.position=pixel_to_local(Vector2(264.+82.*stir_setting,103.),.042)
 	artwork.value=setpoint;artwork.active=heat_on;artwork.stirring=stir_on;artwork.queue_redraw()
 	display.render_target_update_mode=SubViewport.UPDATE_ONCE
+	if is_instance_valid(face):face.set_meta("rt_revision",int(face.get_meta("rt_revision",0))+1)

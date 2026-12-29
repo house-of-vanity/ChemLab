@@ -534,6 +534,52 @@ vec3 hybrid_light_eval(LightData light, vec3 P, vec3 N, float soft_radius,
 	return light.color_energy.rgb * energy * atten * NdotL;
 }
 
+// Single-scattering lighting at one Beer-weighted sample per segment.
+ // The strongest spot receives a real ray to the first boundary, so a nearby
+ // lamp creates a coloured illuminated skin in a dense liquid. No extra ray
+ // for clear media or in the absence of a spot light. Approximate, not full
+ // multiple-scattering transport or a radiometric measurement.
+vec3 volume_lighting(vec3 P, vec3 view_dir, float sigma, int light_count, float ambient){
+    vec3 fill=vec3(.025)+eval_sky(vec3(0.,1.,0.))*ambient*.48;
+    vec3 strongest=vec3(0.);vec3 lightdir=vec3(0.,1.,0.);float lightdist=0.;float weight=0.;
+    for(int li=0;li<light_count;li++){
+        LightData l=lights.items[li];
+        if(l.color_energy.w<=0.)continue;
+        int kind=int(l.pos_type.w+.5);
+        vec3 L=normalize(-l.pos_type.xyz);float fall=1.;float dist=10000.;
+        if(kind!=0){
+            vec3 delta=l.pos_type.xyz-P;dist=length(delta);
+            float range=max(l.dir_range.w,.001);if(dist>=range)continue;
+            L=delta/max(dist,.001);
+            fall=pow(clamp(1.-dist/range,0.,1.),max(l.params.x,.05))/(1.+.23*dist*dist);
+            if(kind==2){
+                float cosine=dot(-L,normalize(l.dir_range.xyz));
+                float cone=clamp((cosine-l.params.y)/max(1.-l.params.y,.001),0.,1.);
+                fall*=pow(cone,max(.2,l.params.z));
+            }
+        }
+        vec3 radiance=l.color_energy.rgb*l.color_energy.w*fall;
+        if(kind==2){
+            float w=dot(radiance,vec3(.2126,.7152,.0722));
+            if(w>weight){weight=w;strongest=radiance;lightdir=L;lightdist=dist;}
+        }else fill+=radiance*.10;
+    }
+    if(weight>.005 && sigma>.10){
+        HitPayload saved=payload;payload.hit=false;
+        traceRayEXT(tlas,gl_RayFlagsOpaqueEXT,0xFF,0,0,0,P+lightdir*.001,.001,lightdir,max(.002,lightdist-.004),0);
+        float visibility=1.;
+        if(payload.hit){
+            float depth=max(0.,payload.dist);
+            if(payload.ior<=1.01 && payload.alpha>.90)visibility=0.;
+            else visibility=exp(-sigma*min(depth,3.)*.52);
+        }
+        payload=saved;
+        float phase=.78+.22*pow(dot(view_dir,lightdir),2.);
+        fill+=strongest*visibility*phase*.85;
+    }
+    return max(vec3(0.),fill);
+}
+
 vec3 hybrid_visibility(vec3 origin, vec3 N, vec3 L, float cone, float max_dist, inout uint rng) {
 	vec3 dir = sample_cone(L, cone, rng);
 	if (dot(dir, N) <= 0.001) {
@@ -880,9 +926,14 @@ void main() {
 			// Single-scattering approximation integrated along the actual refracted
 			// path through moist headspace or the liquid medium.
 			if (path_haze > .001) {
-				float trans = exp(-path_haze * min(payload.dist,3.0));
-				sample_col += throughput * (1.0-trans) * vec3(.56,.60,.63);
-				throughput *= trans;
+				float distance_in_medium=min(payload.dist,3.0);
+                float tau=path_haze*distance_in_medium;
+                float trans=exp(-tau);
+                // Mean depth of the exponentially weighted contribution.
+                float at=tau<.02?distance_in_medium*.5:1./path_haze-distance_in_medium/max(exp(min(tau,30.))-1.,.0001);
+                vec3 lighting=volume_lighting(ray_origin+ray_dir*clamp(at,0.,distance_in_medium),ray_dir,path_haze,light_count,ambient);
+                sample_col += throughput * (1.0-trans) * lighting;
+                throughput *= trans;
 			}
 			if(abs(payload.ior-1.006)<.0002 && cutout_skips<12){
 				if(payload.front_face){
@@ -954,6 +1005,8 @@ void main() {
 				float r0 = (1.0 - ior) / (1.0 + ior);
 				r0 = r0 * r0;
 				float fresnel = r0 + (1.0 - r0) * pow(1.0 - cos_theta, 5.0);
+				bool water_floor=abs(hit_ior-1.333)<.002 && hit_roughness>.095;
+				if(water_floor) fresnel*=.65;
 
 				// Direct specular from the lights + a light surface tint on the glass
 				if (front_face) {
@@ -968,7 +1021,7 @@ void main() {
 
 				if (fresnel > 0.018 && i < max_bounces) {
 					vec3 refl_dir = reflect(ray_dir, hit_normal);
-					if (use_frosted && hit_roughness > 0.03) {
+					if ((use_frosted && hit_roughness > 0.03) || water_floor) {
 						refl_dir = sample_cone(refl_dir, hit_roughness * hit_roughness * 0.45, rng);
 						if (dot(refl_dir, hit_normal) <= 0.0) {
 							refl_dir = reflect(refl_dir, hit_normal);
@@ -1264,6 +1317,8 @@ vec3 wet_rivulets(vec3 p,float wet,float runoff,float t,float axis,float extent,
  wet_slope+=local/max(size,.01)*bead*.42;
  return vec3(moisture*grow*(.32+.14*bead),total,bead);
 }
+float bench_hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float bench_noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(bench_hash(i),bench_hash(i+vec2(1.,0.)),f.x),mix(bench_hash(i+vec2(0.,1.)),bench_hash(i+vec2(1.)),f.x),f.y);}
 // Two coherent advected bands: continuous geometry and changing optical normals.
 float stream_pulse(float u,float t,float speed,float activity){
  float p=u*31.-t*speed*5.;
@@ -1332,12 +1387,18 @@ void main() {
 			world_normal=normalize(world_normal+wave*(.014+.046*rate)*pulse);
 			optic_rough=.034+.022*rate;
 		}
-	} else if (abs(ior-1.333)<.002 && inst.material_params.w<0.0) {
+	} else if (inst.diag3.z>.5 && inst.material_params.w<0.0) {
 		float boil=clamp(inst.uv_transform.x,0.0,1.0);
 		float swirl=clamp(inst.uv_transform.y,0.0,1.0);
 		float t=inst.uv_transform.z;
 		float r=max(inst.uv_transform.w,.001);
-		if (local_normal.y>.88) {
+		vec2 wake_delta=lp.xz-inst.diag0.xy;
+		float wake_r=length(wake_delta);
+		vec2 wake=wake_delta/max(.001,wake_r)*sin(wake_r*34.-inst.diag0.w*13.)*exp(-wake_r*4.)*clamp(inst.diag0.z,0.,1.);
+		vec2 second_delta=lp.xz-inst.diag2.xy;
+        float second_r=length(second_delta);
+        wake+=second_delta/max(.001,second_r)*sin(second_r*34.-inst.diag2.w*13.)*exp(-second_r*4.)*clamp(inst.diag2.z,0.,1.);
+        if (local_normal.y>.88) {
 			float q=clamp(length(lp.xz)/r,0.0,1.0);
 			vec2 rad=lp.xz/max(length(lp.xz),.001);
 			float edge=smoothstep(.86,.99,q);
@@ -1350,18 +1411,40 @@ void main() {
 			float ring=exp(-pow((length(off)-age*.46)*20.,2.))*(1.-age)*step(rh,boil);
 			vec2 ripple=normalize(off+vec2(.0001))*ring*.13*boil;
 			vec2 tilt=-rad*(edge*.24)+(wave*(.015+.065*boil+.025*swirl)+ripple)*(1.-edge*.8);
+			tilt+=wake*.10;
 			vec3 ln=normalize(local_normal+vec3(tilt.x,0.,tilt.y));
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			if (front_face) world_normal=wn; else world_normal=-wn;
 			if(dot(world_normal,gl_WorldRayDirectionEXT)>-.002) world_normal=normalize(world_normal-gl_WorldRayDirectionEXT*.09);
+		} else if (boil+inst.diag1.x+inst.diag0.z+inst.diag2.z>.005) {
+			float ph=lp.x*4.+lp.z*3.+lp.y*7.-t*3.*inst.diag1.x;
+			vec3 shear=vec3(sin(ph),.5*cos(ph+lp.y*3.),cos(ph))*inst.diag1.x*.035;
+			shear+=vec3(sin(lp.y*24.+lp.x*15.-t*5.),.5*cos(lp.y*18.-t*4.),cos(lp.y*19.-lp.z*17.+t*4.))*boil*.025;
+			shear+=vec3(wake.x,0.,wake.y)*.035;
+			// The floor is planar, not a radial phase fan. Fade motion out smoothly at the lower interface.
+			shear*=smoothstep(inst.diag1.y+.015,inst.diag1.y+.18,lp.y)*(1.-smoothstep(.65,.97,-local_normal.y));
+			vec3 ln=normalize(local_normal+shear);
+			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
+			world_normal=front_face ? wn : -wn;
+			if(dot(world_normal,gl_WorldRayDirectionEXT)>-.002) world_normal=normalize(world_normal-gl_WorldRayDirectionEXT*.09);
 		}
-		haze=front_face ? .012+max(0.,1.0-dot(base_albedo.rgb,vec3(.333)))*.32 : 0.0;
+		// Reduce hard mirror contrast on the lower liquid interface without changing top highlights.
+		float bottom_weight=smoothstep(.55,.95,-local_normal.y)*(1.-smoothstep(inst.diag1.y+.015,inst.diag1.y+.16,lp.y));
+		optic_rough=mix(optic_rough,.14,bottom_weight);
+		haze=front_face ? .012+max(0.,1.0-dot(base_albedo.rgb,vec3(.333)))*.32+max(0.,inst.diag1.z) : 0.0;
 	} else if (abs(ior-1.47)<.002 && inst.material_params.w<0.0) {
 		float wet=clamp(inst.uv_transform.x,0.0,1.0);
 		float floor_y=inst.uv_transform.y;
 		float t=inst.uv_transform.z;
 		float world_y=(gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT).y;
 		bool inside=dot(local_normal.xz,lp.xz)<0.0 && length(lp.xz)>.01;
+        // The same analytic manufacturing error as the raster material.
+        float seed=inst.diag0.z;
+        float a=lp.y*5.7+seed,b=lp.y*9.1+seed*1.7,c=dot(lp,vec3(3.2,3.8,-2.7))+seed*.8;
+        vec3 form=vec3(.055*cos(c),.68*cos(a)+.24*cos(b)+.035*cos(c),-.045*cos(c))*clamp(inst.diag0.y,0.,.04);
+        vec3 formed=normalize(local_normal+form);
+        vec3 formed_world=normalize(transpose(mat3(gl_WorldToObjectEXT))*formed);
+        world_normal=front_face ? formed_world : -formed_world;
 		if (inside && world_y>floor_y && wet>.005) {
 			float axis=uintBitsToFloat(inst.geometry_info.w);
 			float extent=max(.1,uintBitsToFloat(inst.geometry_info.z));
@@ -1369,7 +1452,7 @@ void main() {
 			vec3 tangent=vec3(-lp.z,0.,lp.x)/max(.001,length(lp.xz));
 			vec3 up=normalize(cross(local_normal,tangent));
 			vec3 tilt=tangent*wet_slope.x+up*wet_slope.y;
-			vec3 ln=normalize(local_normal+tilt);
+			vec3 ln=normalize(formed+tilt);
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			world_normal=front_face ? wn : -wn;
 			scatter=clamp(w.x*.52+w.z*.19+w.y*.12,0.,.36);
@@ -1380,7 +1463,7 @@ void main() {
 			haze=clamp(inst.uv_transform.w,0.,1.)*.30;
 		if(inst.uv_transform.w<-.5) {
 			// Subtle handmade irregularity of the glass bore, no animated noise.
-			vec3 ln=normalize(local_normal+vec3(sin(lp.y*29.+lp.z*13.),sin(lp.z*31.+lp.x*19.),sin(lp.x*37.+lp.y*17.))*.012);
+			vec3 ln=normalize(formed+vec3(sin(lp.y*9.),sin(lp.y*12.+seed),sin(lp.y*7.))*.002);
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			world_normal=front_face ? wn : -wn;
 		}
@@ -1409,12 +1492,24 @@ void main() {
 		world_normal=normalize(world_normal+(abs(world_normal.z)>.5?vec3(slope,0.):vec3(0.,slope.y,slope.x)));
 		base_albedo.rgb=mix(base_albedo.rgb*(.91+.13*tone)*(.86+.14*bevel)*(1.+glaze*.025+grain*.009),vec3(.39,.43,.41)*(.95+grain*.075),grout);
 		optic_rough=mix(.31+glaze*.045+grain*.018,.85,grout);
-	} else if (abs(inst.uv_transform.z+81.)<.1) {
+	} else if (abs(inst.uv_transform.z+83.)<.1 || abs(inst.uv_transform.z+84.)<.1) {
+        bool brushed=abs(inst.uv_transform.z+83.)<.1;
+        vec3 wp=gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT;
+        float fine=bench_noise(wp.xz*73.+wp.y*vec2(18.,11.));
+        float broad=bench_noise(wp.xz*8.+wp.y*vec2(4.,2.));
+        float stripe=sin(wp.y*190.+wp.x*6.+sin(wp.z*22.));
+        base_albedo.rgb*=.97+.05*broad+.025*fine;
+        optic_rough=clamp(optic_rough+(fine-.5)*.045+(brushed?stripe*.025:0.),.12,.95);
+        vec3 bump=vec3((fine-.5)*.014,brushed?stripe*.012:(broad-.5)*.012,(bench_noise(wp.zy*65.)-.5)*.012);
+        world_normal=normalize(world_normal+bump);
+    } else if (abs(inst.uv_transform.z+81.)<.1) {
 		vec3 wp=gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT;
-		float grain=sin(wp.x*81.1+sin(wp.z*72.3))*sin(wp.z*92.1+sin(wp.x*44.));
-		float broad=sin(wp.x*4.3+wp.z*1.9)*sin(wp.z*5.7-wp.x*2.7);
-		optic_rough=clamp(.65+grain*.055+broad*.09,.49,.82);
-		world_normal=normalize(world_normal+vec3(grain*.014,0.,cos(wp.z*88.+wp.x*45.)*.013));
+		float broad=bench_noise(wp.xz*.83),fine=bench_noise(wp.xz*39.),grain=bench_noise(wp.xz*135.);
+        float speck=smoothstep(.80,.98,bench_hash(floor(wp.xz*92.)));
+        base_albedo.rgb*=.91+.14*broad+.06*fine+.035*grain-speck*.055;
+        optic_rough=.44+.16*broad+.08*fine+.055*grain;
+        vec3 bump=vec3(((fine-.5)*.8+(grain-.5)*.2)*.035,0.,(bench_noise(wp.xz*40.+17.)-.5)*.026);
+        world_normal=normalize(world_normal+bump);
 	}
 	if (inst.material_params.w >= 0.0) {
 		vec2 uv = (uv0 * bary.x + uv1 * bary.y + uv2 * bary.z) * inst.uv_transform.xy + inst.uv_transform.zw;
@@ -2176,6 +2271,8 @@ func _collect_mesh_surfaces(
 				if cold is Vector3:emission=Color(cold.x,cold.y,cold.z,1.)
 				else:emission=Color(.65,.65,.65,1.)
 				diag0.x=rt_float(sm,"wet_runoff",0.)
+				diag0.y=rt_float(sm,"glass_irregularity",.010)
+				diag0.z=rt_float(sm,"glass_seed",0.)
 				wet_extent=rt_float(sm,"wet_extent",2.0)
 				wet_axis=rt_float(sm,"wet_axis",1.0)
 				if bool(sm.get_meta("rt_tube",false)):
@@ -2192,9 +2289,17 @@ func _collect_mesh_surfaces(
 				var clear_water := tint.is_equal_approx(Color(0.64, 0.85, 0.91, 0.37))
 				albedo = Color(0.98, 0.99, 1.0, 0.045) if clear_water else Color(tint.r, tint.g, tint.b, 0.25)
 				roughness = 0.032
-				ior = 1.333
+				ior = rt_float(sm,"liquid_ior",1.333)
+				diag3.z=1.
 				uv_scale = Vector2(rt_float(sm,"boil_strength",0.0),float(sm.get_meta("rt_swirl",0.)))
 				uv_offset = Vector2(rt_float(sm,"effect_clock",0.0),rt_float(sm,"top_radius",0.8))
+				var wake_value:Variant=sm.get_shader_parameter("surface_wake")
+				if wake_value is Vector4:diag0=wake_value
+				var wake2:Variant=sm.get_shader_parameter("surface_wake_secondary")
+				if wake2 is Vector4:diag2=wake2
+				diag1.x=rt_float(sm,"bulk_swirl",0.)
+				diag1.y=rt_float(sm,"fill_bottom",.2)
+				diag1.z=rt_float(sm,"volume_scattering",0.)
 			elif path.ends_with("surface_temperature.gdshader"):
 				var tv:Variant=sm.get_shader_parameter("temperatures")
 				if tv!=null and tv.size()==8:
@@ -2204,6 +2309,8 @@ func _collect_mesh_surfaces(
 					diag2=Vector4(origin.x,origin.y,origin.z,rt_float(sm,"uv_extent" if by_uv else "extent",1.))
 					diag3=Vector4(axis.x,axis.y,axis.z,2. if by_uv else 1.)
 				albedo=Color.WHITE;roughness=.95
+			elif path.ends_with("lab_bench_surface.gdshader"):
+				albedo=Color(.26,.32,.34,1.);roughness=.53;uv_offset=Vector2(-81.,0.)
 			elif path.ends_with("lab_wall_tile.gdshader"):
 				albedo = Color(0.69, 0.72, 0.70, 1.0)
 				roughness = 0.28
@@ -2218,6 +2325,8 @@ func _collect_mesh_surfaces(
 		if mat!=null and (bool(mat.get_meta("rt_bubble",false)) or bool(mat.get_meta("rt_bubble_dome",false))):
 			ior=1.002 if bool(mat.get_meta("rt_bubble",false)) else 1.003
 			albedo=Color(.99,1.,1.,.02)
+		if mat!=null and tex_id<0 and ior<=0. and mat.has_meta("rt_finish"):
+			uv_offset=Vector2(-83. if str(mat.get_meta("rt_finish"))=="brushed" else -84.,0.)
 		if mat!=null and bool(mat.get_meta("rt_bench",false)):
 			uv_offset=Vector2(-81.,0.)
 		if mat!=null and bool(mat.get_meta("rt_rubber",false)):
@@ -3336,7 +3445,7 @@ func _gather_geometry(node: Node, bubble: Vector4, new_surfaces: Array[Dictionar
 		if bool(mi.get_meta("outline_proxy",false)):return
 		if mi.material_override is ShaderMaterial:
 			var shader_path := (mi.material_override as ShaderMaterial).shader.resource_path
-			if not (shader_path.contains("lab_glass") or shader_path.ends_with("sandbox_liquid.gdshader") or shader_path.ends_with("lab_wall_tile.gdshader") or shader_path.ends_with("surface_temperature.gdshader") or (shader_path.ends_with("lab_tube_contents.gdshader") and not bool(mi.material_override.get_shader_parameter("is_vapor")))):
+			if not (shader_path.contains("lab_glass") or shader_path.ends_with("sandbox_liquid.gdshader") or shader_path.ends_with("lab_wall_tile.gdshader") or shader_path.ends_with("lab_bench_surface.gdshader") or shader_path.ends_with("surface_temperature.gdshader") or (shader_path.ends_with("lab_tube_contents.gdshader") and not bool(mi.material_override.get_shader_parameter("is_vapor")))):
 				return # transparent diagnostic overlays stay in Godot's raster pass
 		if bubble.w > 0.0 and not _aabb_in_bubble(mi.global_transform * mi.get_aabb(), bubble):
 			return

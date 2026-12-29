@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "summary": {
-    "identity_pairs": 3003,
-    "substances": 78,
+    "identity_pairs": 3160,
+    "substances": 80,
     "liquids": 19,
     "pure_curves": 15,
     "liquid_pairs": 171,
@@ -940,6 +940,23 @@
     },
     {
       "interaction_ids": [
+        "potassium-water-classroom"
+      ],
+      "id": "potassium-metal",
+      "phase": "solid",
+      "identity": "identified",
+      "structure_classification": "verified-structure",
+      "mayr_reference_status": "not-audited",
+      "fields": {
+        "density_kg_m3": "validated",
+        "heat_capacity_j_kg_k": "missing",
+        "melting_point_k": "missing",
+        "water_partition_evidence": "missing"
+      },
+      "coverage": "requires_review"
+    },
+    {
+      "interaction_ids": [
         "potassium-sulfate-water-solubility"
       ],
       "id": "potassium-sulfate",
@@ -1051,6 +1068,23 @@
       "mayr_reference_status": "not-audited",
       "fields": {
         "density_kg_m3": "missing",
+        "heat_capacity_j_kg_k": "missing",
+        "melting_point_k": "missing",
+        "water_partition_evidence": "missing"
+      },
+      "coverage": "requires_review"
+    },
+    {
+      "interaction_ids": [
+        "sodium-water-classroom"
+      ],
+      "id": "sodium-metal",
+      "phase": "solid",
+      "identity": "identified",
+      "structure_classification": "verified-structure",
+      "mayr_reference_status": "not-audited",
+      "fields": {
+        "density_kg_m3": "validated",
         "heat_capacity_j_kg_k": "missing",
         "melting_point_k": "missing",
         "water_partition_evidence": "missing"
@@ -1192,7 +1226,9 @@
         "potassium-sulfate-water-solubility",
         "water-acetic-acid-vle-evidence",
         "ammonia-water-wet-gas-probe",
-        "acetic-acid-water-wet-gas-probe"
+        "acetic-acid-water-wet-gas-probe",
+        "potassium-water-classroom",
+        "sodium-water-classroom"
       ],
       "id": "water",
       "phase": "liquid",
@@ -3187,6 +3223,15 @@
     {
       "participants": [
         "1-phenylbut-3-en-1-ol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "1-phenylbut-3-en-1-ol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -3242,6 +3287,15 @@
       "participants": [
         "1-phenylbut-3-en-1-ol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "1-phenylbut-3-en-1-ol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -3871,6 +3925,15 @@
     {
       "participants": [
         "1-phenylethanol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "1-phenylethanol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -3926,6 +3989,15 @@
       "participants": [
         "1-phenylethanol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "1-phenylethanol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -4546,6 +4618,15 @@
     {
       "participants": [
         "1-phenylpropan-1-ol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "1-phenylpropan-1-ol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -4601,6 +4682,15 @@
       "participants": [
         "1-phenylpropan-1-ol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "1-phenylpropan-1-ol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -5212,6 +5302,15 @@
     {
       "participants": [
         "2-methylbutan-2-ol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "2-methylbutan-2-ol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -5267,6 +5366,15 @@
       "participants": [
         "2-methylbutan-2-ol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "2-methylbutan-2-ol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -5869,6 +5977,15 @@
     {
       "participants": [
         "2-methylpent-4-en-2-ol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "2-methylpent-4-en-2-ol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -5924,6 +6041,15 @@
       "participants": [
         "2-methylpent-4-en-2-ol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "2-methylpent-4-en-2-ol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -6517,6 +6643,15 @@
     {
       "participants": [
         "2-phenylpropan-2-ol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "2-phenylpropan-2-ol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -6572,6 +6707,15 @@
       "participants": [
         "2-phenylpropan-2-ol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "2-phenylpropan-2-ol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -7156,6 +7300,15 @@
     {
       "participants": [
         "acetaldehyde",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetaldehyde",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -7211,6 +7364,15 @@
       "participants": [
         "acetaldehyde",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetaldehyde",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -7790,6 +7952,15 @@
     {
       "participants": [
         "acetic-acid",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetic-acid",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -7845,6 +8016,15 @@
       "participants": [
         "acetic-acid",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetic-acid",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -8416,6 +8596,15 @@
     {
       "participants": [
         "acetone",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetone",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -8471,6 +8660,15 @@
       "participants": [
         "acetone",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetone",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -9028,6 +9226,15 @@
     {
       "participants": [
         "acetone-enol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetone-enol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -9083,6 +9290,15 @@
       "participants": [
         "acetone-enol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetone-enol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -9631,6 +9847,15 @@
     {
       "participants": [
         "acetone-enolate",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetone-enolate",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -9686,6 +9911,15 @@
       "participants": [
         "acetone-enolate",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetone-enolate",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -10231,6 +10465,15 @@
     {
       "participants": [
         "acetyl-chloride",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetyl-chloride",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -10286,6 +10529,15 @@
       "participants": [
         "acetyl-chloride",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "acetyl-chloride",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -10816,6 +11068,15 @@
     {
       "participants": [
         "allyl-bromide",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "allyl-bromide",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -10871,6 +11132,15 @@
       "participants": [
         "allyl-bromide",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "allyl-bromide",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -11392,6 +11662,15 @@
     {
       "participants": [
         "aluminium-chloride",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "aluminium-chloride",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -11447,6 +11726,15 @@
       "participants": [
         "aluminium-chloride",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "aluminium-chloride",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -11959,6 +12247,15 @@
     {
       "participants": [
         "ammonia",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ammonia",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -12014,6 +12311,15 @@
       "participants": [
         "ammonia",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ammonia",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -12519,6 +12825,15 @@
     {
       "participants": [
         "ammonium",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ammonium",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -12574,6 +12889,15 @@
       "participants": [
         "ammonium",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ammonium",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -13072,6 +13396,15 @@
     {
       "participants": [
         "argon",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "argon",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -13127,6 +13460,15 @@
       "participants": [
         "argon",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "argon",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -13612,6 +13954,15 @@
     {
       "participants": [
         "benzalacetone",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "benzalacetone",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -13667,6 +14018,15 @@
       "participants": [
         "benzalacetone",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "benzalacetone",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -14143,6 +14503,15 @@
     {
       "participants": [
         "benzaldehyde",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "benzaldehyde",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -14198,6 +14567,15 @@
       "participants": [
         "benzaldehyde",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "benzaldehyde",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -14667,6 +15045,15 @@
     {
       "participants": [
         "benzene",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "benzene",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -14722,6 +15109,15 @@
       "participants": [
         "benzene",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "benzene",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -15180,6 +15576,15 @@
     {
       "participants": [
         "bicarbonate",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bicarbonate",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -15235,6 +15640,15 @@
       "participants": [
         "bicarbonate",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bicarbonate",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -15684,6 +16098,15 @@
     {
       "participants": [
         "bisulfate",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bisulfate",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -15739,6 +16162,15 @@
       "participants": [
         "bisulfate",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bisulfate",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -16179,6 +16611,15 @@
     {
       "participants": [
         "bromobenzene",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bromobenzene",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -16234,6 +16675,15 @@
       "participants": [
         "bromobenzene",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bromobenzene",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -16665,6 +17115,15 @@
     {
       "participants": [
         "bromoethane",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bromoethane",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -16720,6 +17179,15 @@
       "participants": [
         "bromoethane",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bromoethane",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -17142,6 +17610,15 @@
     {
       "participants": [
         "bromothymol-blue",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bromothymol-blue",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -17197,6 +17674,15 @@
       "participants": [
         "bromothymol-blue",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "bromothymol-blue",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -17612,6 +18098,15 @@
     {
       "participants": [
         "butan-2-ol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "butan-2-ol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -17667,6 +18162,15 @@
       "participants": [
         "butan-2-ol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "butan-2-ol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -18073,6 +18577,15 @@
     {
       "participants": [
         "calcium-carbonate",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "calcium-carbonate",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -18128,6 +18641,15 @@
       "participants": [
         "calcium-carbonate",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "calcium-carbonate",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -18527,6 +19049,15 @@
     {
       "participants": [
         "carbon-dioxide",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "carbon-dioxide",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -18582,6 +19113,15 @@
       "participants": [
         "carbon-dioxide",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "carbon-dioxide",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -18970,6 +19510,15 @@
     {
       "participants": [
         "carbonate",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "carbonate",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -19025,6 +19574,15 @@
       "participants": [
         "carbonate",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "carbonate",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -19402,6 +19960,15 @@
     {
       "participants": [
         "chloride",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "chloride",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -19457,6 +20024,15 @@
       "participants": [
         "chloride",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "chloride",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -19827,6 +20403,15 @@
     {
       "participants": [
         "citric-acid",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "citric-acid",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -19882,6 +20467,15 @@
       "participants": [
         "citric-acid",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "citric-acid",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -20245,6 +20839,15 @@
     {
       "participants": [
         "dibenzalacetone",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "dibenzalacetone",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -20300,6 +20903,15 @@
       "participants": [
         "dibenzalacetone",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "dibenzalacetone",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -20650,6 +21262,15 @@
     {
       "participants": [
         "diethyl-ether",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "diethyl-ether",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -20705,6 +21326,15 @@
       "participants": [
         "diethyl-ether",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "diethyl-ether",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -21050,6 +21680,15 @@
     {
       "participants": [
         "diethylamine",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "diethylamine",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -21105,6 +21744,15 @@
       "participants": [
         "diethylamine",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "diethylamine",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -21437,6 +22085,15 @@
     {
       "participants": [
         "diphenylmethanol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "diphenylmethanol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -21492,6 +22149,15 @@
       "participants": [
         "diphenylmethanol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "diphenylmethanol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -21815,6 +22481,15 @@
     {
       "participants": [
         "edta",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "edta",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -21870,6 +22545,15 @@
       "participants": [
         "edta",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "edta",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -22184,6 +22868,15 @@
     {
       "participants": [
         "ethane",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethane",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -22239,6 +22932,15 @@
       "participants": [
         "ethane",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethane",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -22548,6 +23250,15 @@
     {
       "participants": [
         "ethanol",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethanol",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -22605,6 +23316,15 @@
       "participants": [
         "ethanol",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethanol",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -22904,6 +23624,15 @@
     {
       "participants": [
         "ethyl-acetate",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetate",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -22959,6 +23688,15 @@
       "participants": [
         "ethyl-acetate",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetate",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -23248,6 +23986,15 @@
     {
       "participants": [
         "ethyl-acetoacetate",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetoacetate",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -23303,6 +24050,15 @@
       "participants": [
         "ethyl-acetoacetate",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetoacetate",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -23583,6 +24339,15 @@
     {
       "participants": [
         "ethyl-acetoacetate-enol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetoacetate-enol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -23638,6 +24403,15 @@
       "participants": [
         "ethyl-acetoacetate-enol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetoacetate-enol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -23907,6 +24681,15 @@
     {
       "participants": [
         "ethyl-acetoacetate-enolate",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetoacetate-enolate",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -23962,6 +24745,15 @@
       "participants": [
         "ethyl-acetoacetate-enolate",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "ethyl-acetoacetate-enolate",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -24222,6 +25014,15 @@
     {
       "participants": [
         "glycerol",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycerol",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -24277,6 +25078,15 @@
       "participants": [
         "glycerol",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycerol",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -24530,6 +25340,15 @@
     {
       "participants": [
         "glycine",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -24585,6 +25404,15 @@
       "participants": [
         "glycine",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -24829,6 +25657,15 @@
     {
       "participants": [
         "glycine-anion",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine-anion",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -24884,6 +25721,15 @@
       "participants": [
         "glycine-anion",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine-anion",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -25117,6 +25963,15 @@
     {
       "participants": [
         "glycine-cation",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine-cation",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -25172,6 +26027,15 @@
       "participants": [
         "glycine-cation",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine-cation",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -25396,6 +26260,15 @@
     {
       "participants": [
         "glycine-zwitterion",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine-zwitterion",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -25451,6 +26324,15 @@
       "participants": [
         "glycine-zwitterion",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "glycine-zwitterion",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -25668,6 +26550,15 @@
     {
       "participants": [
         "helium",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "helium",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -25723,6 +26614,15 @@
       "participants": [
         "helium",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "helium",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -25933,6 +26833,15 @@
     {
       "participants": [
         "hydrochloric-acid",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "hydrochloric-acid",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -25988,6 +26897,15 @@
       "participants": [
         "hydrochloric-acid",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "hydrochloric-acid",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -26185,6 +27103,15 @@
     {
       "participants": [
         "hydroxide",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "hydroxide",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -26240,6 +27167,15 @@
       "participants": [
         "hydroxide",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "hydroxide",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -26428,6 +27364,15 @@
     {
       "participants": [
         "iodine",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "iodine",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -26483,6 +27428,15 @@
       "participants": [
         "iodine",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "iodine",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -26662,6 +27616,15 @@
     {
       "participants": [
         "iron",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "iron",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -26717,6 +27680,15 @@
       "participants": [
         "iron",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "iron",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -26887,6 +27859,15 @@
     {
       "participants": [
         "lactic-acid-stereo-a",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "lactic-acid-stereo-a",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -26942,6 +27923,15 @@
       "participants": [
         "lactic-acid-stereo-a",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "lactic-acid-stereo-a",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -27103,6 +28093,15 @@
     {
       "participants": [
         "lactic-acid-stereo-b",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "lactic-acid-stereo-b",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -27158,6 +28157,15 @@
       "participants": [
         "lactic-acid-stereo-b",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "lactic-acid-stereo-b",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -27310,6 +28318,15 @@
     {
       "participants": [
         "lactic-acid-unassigned",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "lactic-acid-unassigned",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -27365,6 +28382,15 @@
       "participants": [
         "lactic-acid-unassigned",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "lactic-acid-unassigned",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -27508,6 +28534,15 @@
     {
       "participants": [
         "magnesium",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "magnesium",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -27563,6 +28598,15 @@
       "participants": [
         "magnesium",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "magnesium",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -27697,6 +28741,15 @@
     {
       "participants": [
         "methyl-chloride",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "methyl-chloride",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -27752,6 +28805,15 @@
       "participants": [
         "methyl-chloride",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "methyl-chloride",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -27877,6 +28939,15 @@
     {
       "participants": [
         "n-n-diethylacetamide",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "n-n-diethylacetamide",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -27932,6 +29003,15 @@
       "participants": [
         "n-n-diethylacetamide",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "n-n-diethylacetamide",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -28048,6 +29128,15 @@
     {
       "participants": [
         "neon",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "neon",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -28103,6 +29192,15 @@
       "participants": [
         "neon",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "neon",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -28212,6 +29310,15 @@
     {
       "participants": [
         "nitrogen",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "nitrogen",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -28267,6 +29374,15 @@
       "participants": [
         "nitrogen",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "nitrogen",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -28365,6 +29481,15 @@
     {
       "participants": [
         "oxygen",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "oxygen",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -28420,6 +29545,15 @@
       "participants": [
         "oxygen",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "oxygen",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -28509,6 +29643,15 @@
     {
       "participants": [
         "pent-4-en-2-ol",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "pent-4-en-2-ol",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -28564,6 +29707,15 @@
       "participants": [
         "pent-4-en-2-ol",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "pent-4-en-2-ol",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -28644,6 +29796,15 @@
     {
       "participants": [
         "phenol",
+        "potassium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "phenol",
         "potassium-sulfate"
       ],
       "status": "uncharacterized",
@@ -28699,6 +29860,15 @@
       "participants": [
         "phenol",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "phenol",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -28770,6 +29940,15 @@
     {
       "participants": [
         "phenolate",
+        "potassium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "phenolate",
         "potassium-sulfate"
       ],
       "status": "catalog_context",
@@ -28825,6 +30004,15 @@
       "participants": [
         "phenolate",
         "sodium-hydroxide"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "phenolate",
+        "sodium-metal"
       ],
       "status": "catalog_context",
       "interactions": [],
@@ -28895,6 +30083,143 @@
     },
     {
       "participants": [
+        "potassium-metal",
+        "potassium-sulfate"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "propene"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "propylene-glycol"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "silicone-oil"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "sodium"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "sodium-chloride"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "sodium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "sucrose"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "sulfate"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "sulfuric-acid"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "thf"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "toluene"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "triacetin"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-metal",
+        "water"
+      ],
+      "status": "registered",
+      "interactions": [
+        "potassium-water-classroom"
+      ],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
         "potassium-sulfate",
         "propene"
       ],
@@ -28942,6 +30267,15 @@
       "participants": [
         "potassium-sulfate",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "potassium-sulfate",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -29060,6 +30394,15 @@
     {
       "participants": [
         "propene",
+        "sodium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "propene",
         "sucrose"
       ],
       "status": "uncharacterized",
@@ -29151,6 +30494,15 @@
       "participants": [
         "propylene-glycol",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "propylene-glycol",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -29254,6 +30606,15 @@
     {
       "participants": [
         "silicone-oil",
+        "sodium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "silicone-oil",
         "sucrose"
       ],
       "status": "uncharacterized",
@@ -29335,6 +30696,15 @@
     {
       "participants": [
         "sodium",
+        "sodium-metal"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium",
         "sucrose"
       ],
       "status": "catalog_context",
@@ -29399,6 +30769,15 @@
       "participants": [
         "sodium-chloride",
         "sodium-hydroxide"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-chloride",
+        "sodium-metal"
       ],
       "status": "uncharacterized",
       "interactions": [],
@@ -29472,6 +30851,15 @@
     {
       "participants": [
         "sodium-hydroxide",
+        "sodium-metal"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-hydroxide",
         "sucrose"
       ],
       "status": "uncharacterized",
@@ -29530,6 +30918,71 @@
       ],
       "status": "uncharacterized",
       "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-metal",
+        "sucrose"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-metal",
+        "sulfate"
+      ],
+      "status": "catalog_context",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-metal",
+        "sulfuric-acid"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-metal",
+        "thf"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-metal",
+        "toluene"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-metal",
+        "triacetin"
+      ],
+      "status": "uncharacterized",
+      "interactions": [],
+      "multi_participant_context": []
+    },
+    {
+      "participants": [
+        "sodium-metal",
+        "water"
+      ],
+      "status": "registered",
+      "interactions": [
+        "sodium-water-classroom"
+      ],
       "multi_participant_context": []
     },
     {

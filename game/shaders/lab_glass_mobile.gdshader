@@ -15,9 +15,29 @@ uniform vec4 aperture_3=vec4(0.);
 uniform float wet_runoff=0.;
 uniform float condensation_floor=-100.;
 uniform float effect_clock=0.;
+uniform float bulk_swirl=0.;
+uniform float bulk_boil=0.;
+uniform float bulk_clock=0.;
+uniform float bulk_floor=-100.;
+uniform vec4 surface_wake=vec4(0.);
 uniform vec3 wet_cold=vec3(.65);
 uniform float wet_extent=2.;
 varying vec3 glass_local;
+varying vec3 glass_axis_x;
+varying vec3 glass_axis_y;
+varying vec3 glass_axis_z;
+// Low-frequency wall-form error; stable in object coordinates, never animated.
+uniform float glass_irregularity : hint_range(0., .04)=.010;
+uniform float glass_seed=0.;
+vec4 glass_form(vec3 p){
+ float a=p.y*5.7+glass_seed,b=p.y*9.1+glass_seed*1.7;
+ float c=dot(p,vec3(3.2,3.8,-2.7))+glass_seed*.8;
+ // Horizontal bands change slowly with height. Small azimuthal variation
+ // breaks symmetry but is an order of magnitude weaker.
+ vec3 slope=vec3(.055*cos(c),.68*cos(a)+.24*cos(b)+.035*cos(c),-.045*cos(c));
+ return vec4(slope*glass_irregularity,.025*(sin(a)*.70+sin(b)*.23+sin(c)*.07));
+}
+
 float wet_hash(float x){return fract(sin(x*127.1+31.7)*43758.5453);}
 vec3 wet_rivulets(vec3 p,float wet,float runoff,float t,float axis,float extent,vec3 cold_values,out vec2 wet_slope){
  wet_slope=vec2(0.);
@@ -74,7 +94,7 @@ vec3 wet_pattern(vec3 p,float amount,out vec2 wet_slope){
  return wet_rivulets(p,amount,wet_runoff,effect_clock,wet_axis,wet_extent,wet_cold,wet_slope);
 }
 
-void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;}
+void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;glass_axis_x=normalize(MODELVIEW_MATRIX[0].xyz);glass_axis_y=normalize(MODELVIEW_MATRIX[1].xyz);glass_axis_z=normalize(MODELVIEW_MATRIX[2].xyz);}
 // Mobile: world-space broad and narrow softbox bands, no screen copy or blur.
 float strip_lobe(vec3 r,vec3 axis,vec2 extent,float soft){
  vec3 side=normalize(cross(vec3(0.,1.,0.),axis));
@@ -87,13 +107,17 @@ float strip_lobe(vec3 r,vec3 axis,vec2 extent,float soft){
 
 void fragment(){
  if((aperture_0.w>.0 && distance(glass_local,aperture_0.xyz)<aperture_0.w) || (aperture_1.w>.0 && distance(glass_local,aperture_1.xyz)<aperture_1.w) || (aperture_2.w>.0 && distance(glass_local,aperture_2.xyz)<aperture_2.w) || (aperture_3.w>.0 && distance(glass_local,aperture_3.xyz)<aperture_3.w)) discard;
- float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
+ vec4 shape=glass_form(glass_local);
+ vec3 surface_n=normalize(NORMAL+glass_axis_x*shape.x+glass_axis_y*shape.y+glass_axis_z*shape.z);
+ float nv=clamp(abs(dot(surface_n,normalize(VIEW))),0.,1.);
  float r0=pow((ior-1.)/(ior+1.),2.);
  // A broad, cheap rim envelope keeps thin walls readable at mobile scale.
  float grazing=1.-nv;
  float rim=grazing*grazing;
  float f=r0+(1.-r0)*rim*rim*grazing;
- vec3 n=normalize(NORMAL);
+ vec4 form=glass_form(glass_local);
+ vec3 n=normalize(NORMAL+glass_axis_x*form.x+glass_axis_y*form.y+glass_axis_z*form.z);
+ NORMAL=n;
  vec3 v=normalize(VIEW);
  if(dot(n,v)<0.)n=-n;
  // Softbox specular lobes from fixed studio directions. This small analytic

@@ -42,20 +42,24 @@ var bubble_clock=0.
 var bubble_rate=.24
 var bubble_count=0
 var bubble_angles=PackedFloat32Array()
+var bubble_angular_speed=PackedFloat32Array()
+var bubble_rise_speed=PackedFloat32Array()
 var bubble_cycles=PackedFloat32Array() # independent per-particle age
 var bubble_birth_strength=PackedFloat32Array()
 var bubble_alive=0
 var spawn_credit=0.
 var flow_dt=0.
+var liquid_viscosity=-1.
 var viscosity_target=1.
 var viscosity_slip=1.
 var bubble_size=1.
 # Reduced terminal-rise approximation: inertial + viscous drag balance,
 # normalized against 1 mPa s for a nominal 1 mm bubble. Display dimensions
 # are not calibrated and the actual chemistry/phase amounts are unchanged.
-static func rise_factor(mu:float)->float:
+static func rise_factor(mu:float, relative_size:float=1.)->float:
 	if mu<=0.:return 1.
-	var b=24.*mu/(1000.*.001);var c=4.*9.81*.001/3.
+	var diameter=.001*clampf(relative_size,.55,1.45)
+	var b=24.*mu/(1000.*diameter);var c=4.*9.81*diameter/3.
 	var v=2.*c/(b+sqrt(b*b+4.*.44*c))
 	var ref=2.*c/(.024+sqrt(.024*.024+4.*.44*c))
 	return clampf(v/ref,.055,1.30)
@@ -80,8 +84,10 @@ func advance_bubble_flow(step:float):
 	for i in count:
 		if bubble_cycles[i]>=1.:continue
 		var variation=fposmod(float(i+1)*.56984,1.)
-		var rise=lerpf(.19,.62,bubble_birth_strength[i])*viscosity_slip*lerpf(.78,1.22,variation)
-		bubble_cycles[i]=minf(1.,bubble_cycles[i]+step*rise)
+		var size=lerpf(.70,1.25,variation)
+		var rise=lerpf(.19,.62,bubble_birth_strength[i])*rise_factor(liquid_viscosity,size)
+		bubble_rise_speed[i]=lerpf(bubble_rise_speed[i],rise,1.-exp(-step/.18))
+		bubble_cycles[i]=minf(1.,bubble_cycles[i]+step*bubble_rise_speed[i])
 		if bubble_cycles[i]<1.:active+=1
 	# Bounded spawn credit keeps starts asynchronous and avoids a whole batch
 	# appearing at once when heating begins. No births while below threshold.
@@ -90,13 +96,16 @@ func advance_bubble_flow(step:float):
 		if desired<=active or spawn_credit<1.:break
 		if bubble_cycles[i]<1.:continue
 		bubble_cycles[i]=0.;bubble_birth_strength[i]=maxf(.03,bubble_target);bubble_angles[i]=fposmod(float(i+1)*.381966,1.)*TAU
+		bubble_angular_speed[i]=0.;bubble_rise_speed[i]=0.
 		spawn_credit-=1.;active+=1
 	bubble_alive=active
 	for i in count:
 		var k=float(i+1);var seed=fposmod(k*.618034,1.);var age=bubble_cycles[i]
 		if age<1.:
 			var h=smoothstep(0.,.78,minf(age,.78))
-			bubble_angles[i]=fposmod(bubble_angles[i]+step*angular_velocity(lerpf(.15,.80,seed),bubble_spin(h)),TAU)
+			var target=angular_velocity(lerpf(.15,.80,seed),bubble_spin(h))
+			bubble_angular_speed[i]=lerpf(bubble_angular_speed[i],target,1.-exp(-step/.24))
+			bubble_angles[i]=fposmod(bubble_angles[i]+step*bubble_angular_speed[i],TAU)
 		var custom=Color(seed,bubble_angles[i]/TAU,age,bubble_birth_strength[i])
 		bubbles.multimesh.set_instance_custom_data(i,custom);ripples.multimesh.set_instance_custom_data(i,custom)
 	update_particle_visibility()
@@ -121,6 +130,7 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 	rm=material(tex,lo,hi,r,false);rm.set_shader_parameter("ring_mode",true)
 	var ring_mesh=QuadMesh.new();ring_mesh.size=Vector2.ONE;ring_mesh.orientation=PlaneMesh.FACE_Y
 	ripples=instances(ring_mesh,24 if mobile else 48,rm,r,lo,hi)
+	bubble_angular_speed.resize(bubbles.multimesh.instance_count);bubble_rise_speed.resize(bubbles.multimesh.instance_count)
 	bubble_angles.resize(bubbles.multimesh.instance_count);bubble_cycles.resize(bubbles.multimesh.instance_count);bubble_birth_strength.resize(bubbles.multimesh.instance_count)
 	for i in bubble_angles.size():
 		bubble_angles[i]=fposmod(float(i+1)*.381966,1.)*TAU;bubble_cycles[i]=1.;bubble_birth_strength[i]=0.
@@ -167,7 +177,8 @@ func update_ray_bubbles():
 		var local_surface=vortex_rim-vortex_depth+vortex_depth*pow(clampf(rad/maxf(.001,vortex_radius),0.,1.),2.) if vortex_depth>.0001 else fill_level
 		p.y+=smoothstep(.35,.78,t)*(local_surface-fill_level)
 		if t<.78:
-			var sz=diam*smoothstep(0.,.08,t);a.set_instance_transform(ca,Transform3D(Basis.from_scale(Vector3(sz,sz,sz)),p));ca+=1
+			var sz=diam*smoothstep(0.,.08,t);var flat=lerpf(1.,.76,smoothstep(.55,1.,variation)*clampf(viscosity_slip,0.,1.))
+			a.set_instance_transform(ca,Transform3D(Basis.from_scale(Vector3(sz/sqrt(flat),sz*flat,sz/sqrt(flat))),p));ca+=1
 		elif t<.94:
 			var age=(t-.78)/.16;var sz=diam*lerpf(1.,1.22,age)*(1.-smoothstep(.82,1.,age))
 			p.y=local_surface-.001
@@ -216,6 +227,7 @@ func cold_profile(d:Dictionary,wall:PackedFloat32Array)->Vector3:
 
 func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wall:PackedFloat32Array=PackedFloat32Array(),wall_only=false):
 	var c=cues(d);shown=enabled;fill_lo=lo;fill_level=level;var previous_target=bubble_target
+	glass_mat.set_shader_parameter("bulk_floor",lo)
 	bubble_target=c.x if enabled and not wall_only and level-lo>.025 and bubbles!=null else 0.
 	if bubble_target>.65 and previous_target<.20:spawn_credit=maxf(spawn_credit,5.)
 	haze=c.y if enabled and hi-level>.06 else 0.
@@ -230,7 +242,8 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	glass_mat.set_shader_parameter("wet_cold",cold)
 	glass_mat.set_shader_parameter("wet_extent",2.75 if kind==4 else maxf(.1,hi))
 	spin_target=clampf(float(d.get("swirl",0.)),0.,1.) if enabled else 0.
-	viscosity_target=rise_factor(float(d.get("liquid_viscosity_pa_s",-1.)))
+	liquid_viscosity=float(d.get("liquid_viscosity_pa_s",-1.))
+	viscosity_target=rise_factor(liquid_viscosity)
 	if bubbles!=null:
 		configure(bubbles,bm,lo,level,strength)
 		configure(ripples,rm,lo,level,strength)
@@ -260,6 +273,8 @@ func tick(dt:float,paused:bool,rate:float):
 		spin_surface=lerpf(spin_surface,spin_mid,1.-exp(-step/1.35))
 		liquid_mat.set_meta("rt_swirl",spin_surface*.78)
 		liquid_mat.set_shader_parameter("surface_swirl",spin_surface*.78)
+		liquid_mat.set_shader_parameter("bulk_swirl",spin_mid)
+		glass_mat.set_shader_parameter("bulk_swirl",spin_mid)
 		strength=lerpf(strength,bubble_target,1.-exp(-step/0.70))
 		viscosity_slip=lerpf(viscosity_slip,viscosity_target,1.-exp(-step/.55))
 		bubble_size=lerpf(bubble_size,1.+.32*(1.-clampf(viscosity_slip,0.,1.)),1.-exp(-step/.6))
@@ -267,11 +282,13 @@ func tick(dt:float,paused:bool,rate:float):
 		bubble_clock+=step*bubble_rate
 		flow_dt+=step
 		liquid_mat.set_shader_parameter("boil_strength",strength)
+		glass_mat.set_shader_parameter("bulk_boil",strength)
 		if bubbles!=null:
 			configure(bubbles,bm,fill_lo,fill_level,strength)
 			configure(ripples,rm,fill_lo,fill_level,strength)
 			bm.set_shader_parameter("cycle_clock",bubble_clock);rm.set_shader_parameter("cycle_clock",bubble_clock)
 			bm.set_shader_parameter("bubble_size_factor",bubble_size);rm.set_shader_parameter("bubble_size_factor",bubble_size)
+			bm.set_shader_parameter("deform_factor",clampf(viscosity_slip,0.,1.))
 			for mat in [bm,rm]:
 				mat.set_shader_parameter("vortex_depth",vortex_depth);mat.set_shader_parameter("vortex_rim",vortex_rim);mat.set_shader_parameter("vortex_radius",vortex_radius)
 	rt_tick+=dt
@@ -290,5 +307,6 @@ func tick(dt:float,paused:bool,rate:float):
 	clock+=minf(dt*1.25,dt*maxf(.20,rate))
 	if bubble_alive>0 and bm!=null:bm.set_shader_parameter("effect_clock",clock)
 	liquid_mat.set_shader_parameter("effect_clock",clock)
+	glass_mat.set_shader_parameter("bulk_clock",clock)
 	if haze>=.015 and mm!=null:mm.set_shader_parameter("effect_clock",clock)
 	if wet>=.002:glass_mat.set_shader_parameter("effect_clock",clock)

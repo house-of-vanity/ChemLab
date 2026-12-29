@@ -31,8 +31,10 @@ const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const PHASE_FX=preload("res://lab_phase_effects.gd")
+const OPTICAL=preload("res://lab_optical_profiles.gd")
 const TUBE_CONTENT=preload("res://lab_tube_content.gd")
 const COMPOSITION=preload("res://lab_composition.gd")
+const SURFACE_ACTIVITY_FX=preload("res://lab_surface_activity.gd")
 const SURFACE=preload("res://lab_surface_temperature.gd")
 const JET_FOIL=preload("res://lab_jet_foil.gd")
 const LAYER_RAIL=preload("res://lab_layer_rail.gd")
@@ -317,8 +319,8 @@ func _ready():
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
 		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
-			load_preset(PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
-			set_layer(0 if "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
+			load_preset(PRESETS.SURFACE_ACTIVITY if "--surface-activity-preview" in args else PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
+			set_layer(0 if "--surface-activity-preview" in args or "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
 			print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 	preset_select.select(active_preset)
 	rebuild_notes()
@@ -334,9 +336,14 @@ func _ready():
 		if "--rt-settings-check" in args:rt_settings_check.call_deferred()
 		if "--rt-vortex-check" in args:rt_vortex_check.call_deferred()
 		if "--rt-runoff-check" in args:rt_runoff_check.call_deferred()
+		if "--rt-surface-activity-check" in args:rt_surface_activity_check.call_deferred()
+		if "--rt-optical-medium-check" in args:rt_optical_medium_check.call_deferred()
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
 	if "--reaction-card-smoke" in args:reaction_card_smoke.call_deferred()
 	if "--provenance-smoke" in args:provenance_smoke.call_deferred()
+	if "--surface-activity-smoke" in args:surface_activity_smoke.call_deferred()
+	if "--optical-medium-smoke" in args:optical_medium_smoke.call_deferred()
+	if "--dose-units-smoke" in args:dose_units_smoke.call_deferred()
 	if "--sandbox-smoke" in args:smoke.call_deferred()
 	elif "--sandbox-preview" in args:preview.call_deferred()
 	elif "--sandbox-shape-smoke" in args:shape_smoke.call_deferred()
@@ -1272,7 +1279,7 @@ func build_ui():
 	var ui=CanvasLayer.new();add_child(ui);var canvas=LabShell.full_canvas(ui)
 	sticky_layer=Control.new();sticky_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);sticky_layer.mouse_filter=Control.MOUSE_FILTER_IGNORE;canvas.add_child(sticky_layer)
 	throughput_overlay=THROUGHPUT.new();add_child(throughput_overlay);throughput_overlay.visible=WORLD_LABELS_ENABLED
-	var left=panel(canvas,Vector4(10,66,266,-12));left_panel=left
+	var left=panel(canvas,Vector4(10,66,266,-LabShell.DEBUG_DESKTOP_RESERVE));left_panel=left
 	catalog_shell=VBoxContainer.new();catalog_shell.add_theme_constant_override("separation",3);left.add_child(catalog_shell)
 	var workbench_header=HBoxContainer.new();catalog_shell.add_child(workbench_header)
 	catalog_header=label(workbench_header,"WORKBENCH",13,Color("92d3da"));catalog_header.size_flags_horizontal=Control.SIZE_EXPAND_FILL;catalog_header.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
@@ -1329,8 +1336,9 @@ func build_ui():
 	var info_btn=button(selected_row,"Info",func():open_chemical_info(selected_material));info_btn.custom_minimum_size=Vector2(48.,48.);info_btn.size_flags_horizontal=Control.SIZE_SHRINK_END;info_btn.tooltip_text="Chemical reference information"
 	dose_close=button(selected_row,"x",func():dose_open=false;dose_card.visible=not LabShell.compact_layout);dose_close.custom_minimum_size=Vector2(48.,48.);dose_close.size_flags_horizontal=Control.SIZE_SHRINK_END;dose_close.tooltip_text="Close dose controls";dose_close.hide()
 	add_target=label(dose_col,"Select a vessel",10,GREEN)
-	var dose_row=HBoxContainer.new();dose_col.add_child(dose_row);amount=spin(dose_row,.0001,20000.,.01,50.);unit=option(dose_row,["mmol","mL"]);unit.select(1);unit.custom_minimum_size.x=58.;unit.add_theme_font_size_override("font_size",11)
+	var dose_row=HBoxContainer.new();dose_col.add_child(dose_row);amount=spin(dose_row,0.,20000.,.0001,50.);unit=option(dose_row,["mmol","mL","g","mol"]);unit.select(1);unit.custom_minimum_size.x=58.;unit.add_theme_font_size_override("font_size",11)
 	phase=option(dose_col,["Liquid / aqueous","Solid","Gas"]);phase.add_theme_font_size_override("font_size",11);phase.custom_minimum_size.y=25.
+	phase.item_selected.connect(func(_i):update_catalog_phase_display())
 	var actions=HBoxContainer.new();dose_col.add_child(actions)
 	add_button=button(actions,"+ Add",func():dose_selected(false));take_button=button(actions,"- Remove",func():dose_selected(true))
 	for b in [add_button,take_button]:b.add_theme_font_size_override("font_size",12);b.custom_minimum_size.y=48. if LabShell.compact_layout else 30.
@@ -1426,12 +1434,32 @@ func catalog_phases(name:String)->Array:
 		if nominal=="solid":return [1]
 		if nominal=="gas":return [2]
 	return [0]
+# One conversion for the catalogue and sticker actions. A missing reference
+# stays unavailable rather than treating mass and volume as interchangeable.
+func dose_factor(name:String,p:int,u:int)->float:
+	if CAT.visual_profile(name)!="":return 0.
+	match u:
+		0:return 1.
+		1:
+			var v=float(world.molar_volume(name))
+			return 1./v if p==0 and v>0. else 0.
+		2:
+			var mw=CAT.info(name).get("molar_mass_g_mol")
+			return 1000./float(mw) if (mw is float or mw is int) and float(mw)>0. and is_finite(float(mw)) else 0.
+		3:return 1000.
+	return 0.
+func update_dose_unit_options(control:OptionButton,name:String,p:int):
+	if not is_instance_valid(control):return
+	for u in control.item_count:control.set_item_disabled(u,dose_factor(name,p,u)<=0.)
+	if control.selected<0 or control.is_item_disabled(control.selected):control.select(0)
+	control.tooltip_text="mL: registered liquid volume; g: registered molar mass. Missing references are unavailable."
 func update_catalog_phase_display():
 	if not is_instance_valid(phase):return
 	var available=catalog_phases(selected_material)
 	for i in phase.item_count:phase.set_item_disabled(i,LabShell.compact_layout and not available.has(i))
 	if LabShell.compact_layout and not available.has(phase.selected):phase.select(int(available[0]))
-	phase.visible=not LabShell.compact_layout or available.size()>1
+	phase.visible=(not LabShell.compact_layout or available.size()>1) and CAT.visual_profile(selected_material)==""
+	update_dose_unit_options(unit,selected_material,phase.selected)
 func build_chemical_info():
 	chem_info_dialog=AcceptDialog.new();chem_info_dialog.title="Chemical reference";chem_info_dialog.ok_button_text="Close";add_child(chem_info_dialog)
 	var scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.scroll_deadzone=8;scroll.mouse_force_pass_scroll_events=false;scroll.custom_minimum_size=Vector2(265.,230.);chem_info_dialog.add_child(scroll)
@@ -1475,6 +1503,11 @@ func select_material(name:String,from_tile=false):
 	var v:float=world.molar_volume(name)
 	unit.select(1 if p==0 and v>0. else 0)
 	amount.value=50. if name=="Water" else (10. if unit.selected==1 else .1)
+	var virtual_sample=CAT.visual_profile(name)=="surface-skater"
+	amount.visible=not virtual_sample;unit.visible=not virtual_sample;phase.visible=not virtual_sample;take_button.visible=not virtual_sample
+	add_button.text="+ Add sample" if virtual_sample else "+ Add"
+	add_button.tooltip_text="Illustrated surface activity; no physical dose or yield." if virtual_sample else "Add selected amount"
+	if virtual_sample:material_name.text=name+" | illustration"
 	if from_tile:
 		dose_open=true;dose_card.show();update_catalog_phase_display();left_scroll.ensure_control_visible.call_deferred(dose_card)
 func position_catalog_note():
@@ -1485,11 +1518,13 @@ func begin_new_note():
 	set_tool(0);note_placement=notes.size();tool_cancel.show();show_drawer(-1);message("Tap a free bench position for the notebook sticker")
 func dose_selected(remove:bool):
 	if selected<0:message("Select a vessel first");return
-	var q=amount.value
-	if unit.selected==1:
-		var v:float=world.molar_volume(selected_material)
-		if v<=0. or phase.selected!=0:message("mL only for registered liquids; choose mmol");return
-		q/=v
+	if CAT.visual_profile(selected_material)=="surface-skater":
+		if not remove:start_surface_activity(selected,selected_material)
+		return
+	var factor=dose_factor(selected_material,phase.selected,unit.selected)
+	if factor<=0.:message("This unit requires a registered molar mass or liquid volume");return
+	var q=amount.value*factor
+	if not is_finite(q) or q<=0. or q>20000.:message("Amount is outside the supported range");return
 	if not remove:
 		start_dose(selected,selected_material,phase.selected,q)
 		return
@@ -1842,6 +1877,10 @@ func refresh_world(rebuild=false):
 			color=acid_balance_color(float(d.get("model_acid_balance",0.))) if mode==2 else Color(.35,.68,.84,.65).lerp(Color(.27,.75,.49,.65),float(d.get("model_progress",0.))/100.)
 		var fm:ShaderMaterial=n["fluid_mat"]
 		fm.set_shader_parameter("base_tint",color)
+		var optical:Dictionary=OPTICAL.pure_reference(d) if mode in [0,5] else {}
+		fm.set_shader_parameter("liquid_ior",float(optical.get("ior",1.333)))
+		var turbidity=OPTICAL.scene_scattering(d,GEOM.volume_until(profile,y)) if mode in [0,5] and visible_fill else 0.
+		fm.set_shader_parameter("volume_scattering",turbidity)
 		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",y)
 		fm.set_shader_parameter("top_radius",GEOM.radius_at(profile,y))
 		if RENDER_ROOM.desktop_quality() and int(n["kind"])!=4 and n["root"].has_meta("render_glass_material"):
@@ -2166,6 +2205,19 @@ func _process(delta:float):
 			update_motion_appearance(n,d,delta)
 			n["phase_fx"].tick(delta,paused,animation_rate)
 			update_vortex_surface(n)
+			if n.has("surface_activity"):
+				var wake=Vector4.ZERO;var wake_secondary=Vector4.ZERO
+				var labels=PackedStringArray()
+				for surface_fx in n["surface_activity"].values():
+					surface_fx.tick(delta,paused,animation_rate,float(n["level"]),maxf(0.,float(n.get("vortex_mesh_depth",0.))))
+					if surface_fx.ever_started:labels.append(str(CAT.registry_info(surface_fx.species).get("formula",surface_fx.species))+" visual")
+					var current:Vector4=surface_fx.optical_wake()
+					if current.z>wake.z:wake_secondary=wake;wake=current
+					elif current.z>wake_secondary.z:wake_secondary=current
+				if not labels.is_empty():n["read"].text=" + ".join(labels)
+				n["fluid_mat"].set_shader_parameter("surface_wake",wake)
+				n["fluid_mat"].set_shader_parameter("surface_wake_secondary",wake_secondary)
+				n["phase_fx"].glass_mat.set_shader_parameter("surface_wake",wake)
 			if int(n["kind"])==4:
 				n["condenser_vapor"].tick(delta,paused,animation_rate);n["condenser_liquid"].tick(delta,paused,animation_rate)
 			update_field_arrows(n,delta)
@@ -2326,6 +2378,14 @@ func inspection_sample(row:Dictionary)->Dictionary:
 	var composition:Dictionary=row.get("inspection_composition",{})
 	if not composition.is_empty():
 		for key in composition:sample[key]=composition[key]
+	var n:Dictionary=nodes.get(int(row.get("id",-1)),{})
+	if n.has("surface_activity"):
+		var captions=PackedStringArray()
+		for fx in n["surface_activity"].values():
+			if not fx.ever_started or fx.progress<=0.:continue
+			for rule in CAT.registry_interactions(fx.species):
+				if rule.has("visual_result") and rule.get("participants",[]).has("water"):captions.append(str(rule["visual_result"]))
+		if not captions.is_empty():sample["qualitative_result"]=" / ".join(captions)
 	return sample
 func molecule_snapshots()->Array:
 	var result:Array=[]
@@ -2590,7 +2650,7 @@ func molecule_sample_for(target:Dictionary)->Dictionary:
 		if row.is_empty():return {}
 		if row.has("inspection_composition"):return inspection_sample(row)
 		# Always report measured flow with inventory, independent of view.
-		row=row.duplicate();row["flow_samples"]=[vessel_boundary_flow(transit_views(),id)]
+		row=inspection_sample(row);row["flow_samples"]=[vessel_boundary_flow(transit_views(),id)]
 		return row
 	if kind=="nearfield":
 		if not nodes.has(id):return {}
@@ -2815,8 +2875,8 @@ func experiment_vector3(value:Array)->Vector3:
 func experiment_note_valid(n:Variant)->bool:
 	if not n is Dictionary or not experiment_vector(n.get("pos"),10.) or not n.get("text") is String or n["text"].length()>180 or not n.get("button") is String or n["button"].length()>28 or not n.get("done") is bool or not n.get("action") is Dictionary:return false
 	var a:Dictionary=n["action"];var kind=a.get("kind",0)
-	if not experiment_integer(kind,0,9):return false
-	if int(kind) in [1,2,3,9] and not experiment_integer(a.get("target"),0,1000000):return false
+	if not experiment_integer(kind,0,10):return false
+	if int(kind) in [1,2,3,9,10] and not experiment_integer(a.get("target"),0,1000000):return false
 	match int(kind):
 		0,4:return true
 		1:return a.get("material") is String and not a["material"].is_empty() and a["material"].length()<=128 and experiment_integer(a.get("phase"),0,2) and experiment_number(a.get("amount"),0.,20000.)
@@ -2824,6 +2884,9 @@ func experiment_note_valid(n:Variant)->bool:
 		3:return experiment_integer(a.get("mode",0),0,2)
 		8:return a.get("enabled",true) is bool and experiment_number(a.get("temperature",110.),0.,200.)
 		9:return a.get("all",false) is bool and (not a.has("component") or experiment_integer(a["component"],0,1))
+		10:
+			var names:Variant=a.get("samples")
+			return names is Array and names.size() in [1,2] and names.all(func(s):return s is String and CAT.visual_profile(s)=="surface-skater") and (names.size()==1 or names[0]!=names[1])
 	return false
 func prepare_experiment_scene(scene:Dictionary)->Dictionary:
 	if not scene.get("graph") is Dictionary or not scene.get("poses") is Array or not scene.get("notes") is Array or not scene.get("jet") is Dictionary or not scene.get("story") is bool or not experiment_integer(scene.get("layer"),0,LAYERS.size()-1):return {"error":"Invalid experiment layout"}
@@ -2895,7 +2958,7 @@ func restore_experiment_scene(scene:Dictionary)->String:
 		var restored:Dictionary=n.duplicate(true);restored["pos"]=experiment_vector3(n["pos"]);restored["running"]=false
 		# Legacy illustration notes remain readable but their retired action is inert.
 		if int(restored["action"].get("kind",0))==4:restored["action"]={};restored["button"]="";restored["done"]=false
-		if int(restored["action"].get("kind",0))==9:restored["done"]=false
+		if int(restored["action"].get("kind",0)) in [9,10]:restored["done"]=false
 		notes.append(restored)
 	rebuild_notes();batch_preset=false;refresh_world(true);set_layer(int(scene["layer"]));reset_view();show_drawer(-1)
 	if not saved_rows.is_empty():choose_vessel(int(saved_rows[0]["id"]))
@@ -2910,6 +2973,11 @@ func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 		target=ids[target]
 	if not nodes.has(target):message("Choose an existing vessel");return false
 	match int(a.get("kind",0)):
+		10:
+			if not animate:return false
+			var all_started=true
+			for sample in a.get("samples",[]):all_started=start_surface_activity(target,str(sample)) and all_started
+			return all_started
 		9:
 			var ok:bool=false
 			if a.has("component"):ok=world.dose_acyl_lesson(target,int(a["component"]))
@@ -2948,8 +3016,10 @@ func build_note_dialog():
 	note_material=option(note_controls,world_material_names())
 	note_dose_row=HBoxContainer.new();note_controls.add_child(note_dose_row)
 	note_phase=option(note_dose_row,["Liquid","Solid","Gas"])
-	note_amount=spin(note_dose_row,.0001,20000.,.0001,1.)
-	note_units=option(note_dose_row,["mmol","mL"])
+	note_amount=spin(note_dose_row,0.,20000.,.0001,1.)
+	note_units=option(note_dose_row,["mmol","mL","g","mol"])
+	note_material.item_selected.connect(func(_i):update_note_dose_units())
+	note_phase.item_selected.connect(func(_i):update_note_dose_units())
 	note_equipment_row=VBoxContainer.new();note_controls.add_child(note_equipment_row)
 	var thermal_row=HBoxContainer.new();note_equipment_row.add_child(thermal_row)
 	note_heat=CheckButton.new();note_heat.text="Heat / cool";thermal_row.add_child(note_heat);note_temperature=spin(thermal_row,0.,200.,.1,25.);note_temperature.suffix=" C"
@@ -2974,6 +3044,8 @@ func world_material_names()->Array:
 			if not names.has(n):names.append(n)
 	names.sort()
 	return names
+func update_note_dose_units():
+	if is_instance_valid(note_units) and note_material.selected>=0:update_dose_unit_options(note_units,note_material.get_item_text(note_material.selected),note_phase.selected)
 func update_note_options():
 	var kind=note_kind.get_selected_id()
 	note_controls.visible=kind in [1,2,3,8]
@@ -2981,7 +3053,7 @@ func update_note_options():
 	note_dose_row.visible=kind==1;note_material.visible=kind==1
 	note_equipment_row.visible=kind==2;note_air.visible=kind==3;note_jet.visible=kind==8
 	note_temperature.editable=note_heat.button_pressed;note_stir_power.editable=note_stir.button_pressed
-	note_error.hide()
+	note_error.hide();update_note_dose_units()
 func edit_note(idx:int):
 	if idx<0 or idx>=notes.size():return
 	note_edit=idx
@@ -3035,10 +3107,9 @@ func save_note():
 			1:
 				if note_material.selected<0:note_validation_error("Choose a substance");return
 				a["material"]=note_material.get_item_text(note_material.selected);a["phase"]=note_phase.selected;a["amount"]=note_amount.value
-				if note_units.selected==1:
-					var v:float=world.molar_volume(a["material"])
-					if v<=0. or int(a["phase"])!=0:note_validation_error("Use mmol for this substance");return
-					a["amount"]=note_amount.value/v
+				var factor=dose_factor(a["material"],int(a["phase"]),note_units.selected)
+				if factor<=0.:note_validation_error("This unit requires a registered mass or liquid volume");return
+				a["amount"]=note_amount.value*factor
 				if not experiment_number(a["amount"],.000001,20000.):note_validation_error("Amount must fit the supported mmol range");return
 			2:
 				a["heat"]=note_heat.button_pressed;a["temperature"]=note_temperature.value;a["stir"]=note_stir_power.value if note_stir.button_pressed else 0.
@@ -3100,7 +3171,9 @@ func refresh_note_bindings(force:bool=false)->void:
 		if sample and note_templates[i].any(func(part):return part is Dictionary):
 			changed=t.set_parts(NOTE_BINDINGS.render_parts(note_templates[i],indexed,time,water),now)
 		if changed:refresh_note_layout.call_deferred(i)
-		elif fade and t.fade(now):note_viewports[i].render_target_update_mode=SubViewport.UPDATE_ONCE
+		elif fade and t.fade(now):
+			note_viewports[i].render_target_update_mode=SubViewport.UPDATE_ONCE
+			var sprite:Sprite3D=note_visuals[i];sprite.set_meta("rt_revision",int(sprite.get_meta("rt_revision",0))+1)
 func paper_button(b:Button,font_size:int):
 	b.add_theme_font_override("font",BENCH_PAPER.handwriting())
 	b.add_theme_font_size_override("font_size",font_size)
@@ -3121,6 +3194,7 @@ func refresh_note_layout(idx:int):
 	if sub.size!=Vector2i(236,h):
 		sub.size=Vector2i(236,h);c.size=Vector2(236,h);var paper:Control=sub.get_child(0);paper.size=Vector2(236,h)
 	sub.render_target_update_mode=SubViewport.UPDATE_ONCE
+	var sprite:Sprite3D=note_visuals[idx];sprite.set_meta("rt_revision",int(sprite.get_meta("rt_revision",0))+1)
 	position_notes()
 func position_notes():
 	for i in mini(notes.size(),note_visuals.size()):
@@ -3171,12 +3245,35 @@ func run_note(idx:int):
 		rebuild_notes()
 func start_dose(id:int,name:String,p:int,q:float)->bool:
 	if not nodes.has(id) or q<=0. or not is_finite(q):return false
+	if CAT.visual_profile(name)=="surface-skater":return start_surface_activity(id,name) if p==1 else false
 	var visual:MeshInstance3D=null
 	if p!=2:
 		visual=sphere(self,.075,Vector3.ZERO,mat(Color("93d3ed") if p==0 else Color("ddd9c6"),.18))
 	flow_jobs.append({"target":id,"name":name,"phase":p,"requested":q,"accepted":0.,"time":0.,"visual":visual,"source":-1,"sealed":false})
 	message("Adding "+name+"…")
 	return true
+# Virtual-only material: one visual token, not a physical dose or yield.
+func start_surface_activity(id:int,name:String)->bool:
+	if not nodes.has(id) or CAT.visual_profile(name)!="surface-skater":return false
+	var n:Dictionary=nodes[id];var d=row_for(id)
+	if n["kind"] in [4,5] or d.get("acyl_model",false):return false
+	var water=false
+	for i in d.get("keys",[]).size():
+		if d["keys"][i]=="Water" and int(d["phases"][i])==0 and float(d["amounts"][i])>0.:water=true
+	if not water:message("The virtual surface animation requires a water surface.");return false
+	var density=COMPOSITION.density_reference(d);var solid=COMPOSITION.solid_density(name)
+	if density<=0. or solid<=0. or solid>=density:return false
+	var ratio=solid/density
+	if not n.has("surface_activity"):n["surface_activity"]={}
+	var group:Dictionary=n["surface_activity"]
+	if not group.has(name):
+		if group.size()>=2:return false
+		var fx=SURFACE_ACTIVITY_FX.new();n["root"].add_child(fx);fx.build(n["profile"]);group[name]=fx
+	var fx=group[name]
+	var style=str(CAT.registry_info(name).get("visual_style","lively"))
+	if not fx.start(float(n["level"]),ratio,name,style,group.keys().find(name)):return false
+	if is_instance_valid(rt_preview):rt_preview.sync_meshes()
+	message("Surface activity illustration started.");return true
 func start_pour(from:int,to:int,ml:float,sealed:bool):
 	if sealed and not world.liquid_connected(from,to):message("Connect an open liquid tube first");return
 	var limit:float=world.transfer_limit(from,to,sealed)
@@ -3873,7 +3970,7 @@ func apply_compact(on:bool):
 		show_drawer(mobile_drawer)
 	else:
 		workspace_open=false;left_panel.hide()
-		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.anchor_bottom=1.;left_panel.offset_left=-254.;left_panel.offset_right=0.;left_panel.offset_top=66.;left_panel.offset_bottom=-12.
+		left_panel.anchor_left=0.;left_panel.anchor_right=0.;left_panel.anchor_top=0.;left_panel.anchor_bottom=1.;left_panel.offset_left=-254.;left_panel.offset_right=0.;left_panel.offset_top=66.;left_panel.offset_bottom=-LabShell.DEBUG_DESKTOP_RESERVE
 		workbench_toggle.position=Vector2(0.,66.);workbench_toggle.text=">"
 		right_panel.anchor_left=1.;right_panel.anchor_right=1.;right_panel.anchor_top=0.;right_panel.anchor_bottom=0.;right_panel.offset_left=-282.;right_panel.offset_right=-10.;right_panel.offset_top=118.;right_panel.offset_bottom=540.
 		toolbar_panel.anchor_left=.5;toolbar_panel.anchor_right=.5;toolbar_panel.offset_left=-114.;toolbar_panel.offset_right=114.;toolbar_panel.offset_top=9.;toolbar_panel.offset_bottom=51.
@@ -5219,4 +5316,126 @@ func provenance_smoke():
 	var mixed=provenance_fraction(molecule_sample_for(b),"Water",0)
 	ok=ok and moved>0. and mixed>0. and mixed<fraction
 	print("PROVENANCE_SMOKE ",ok," source=",fraction," receiver=",mixed," badge=",badge)
+	get_tree().quit(0 if ok else 2)
+
+func rt_optical_medium_check():
+	await get_tree().create_timer(.7).timeout
+	load_preset(PRESETS.TURBIDITY);set_layer(0);refresh_world(true)
+	world.dose(0,"Calcium carbonate",1,1.);world.equipment(0,false,25.,.85,true)
+	for i in 45:world.step(.15)
+	refresh_world(true)
+	pivot=Vector3(0.,.75,0.);zoom=7.;yaw=.12;pitch=.47;update_camera()
+	await get_tree().create_timer(2.).timeout
+	await RenderingServer.frame_post_draw
+	var coefficient=float(nodes[0]["fluid_mat"].get_shader_parameter("volume_scattering"))
+	var other=float(nodes[1]["fluid_mat"].get_shader_parameter("volume_scattering"))
+	print("RTX_OPTICAL_MEDIUM ",rt_preview.enabled," scatter=",coefficient," clear=",other," fps=",Engine.get_frames_per_second())
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/rt-optical-medium.png"))
+	var lamp=render_room.desk_lamp
+	var target=nodes[0]["root"].global_position+Vector3(0.,float(nodes[0]["level"])*.65,0.)
+	lamp.global_position=Vector3(-4.2,0.,-.5)
+	lamp.head.position=Vector3(1.,1.62,.45)
+	lamp.aim=(target-lamp.head.global_position).normalized();lamp.desired_aim=lamp.aim;lamp.set_pose();lamp.set_power(true)
+	pivot=target;zoom=4.4;yaw=.15;pitch=.21;update_camera()
+	await get_tree().create_timer(1.2).timeout
+	await RenderingServer.frame_post_draw
+	var lit=get_viewport().get_texture().get_image()
+	lit.save_png(ProjectSettings.globalize_path("res://../target/rt-optical-lamp-on.png"))
+	lamp.set_power(false)
+	await get_tree().create_timer(1.2).timeout
+	await RenderingServer.frame_post_draw
+	var dark=get_viewport().get_texture().get_image()
+	dark.save_png(ProjectSettings.globalize_path("res://../target/rt-optical-lamp-off.png"))
+	var proxies=rt_preview.sprite_changes.size()
+	print("RTX_LAMP_AND_PAPER proxies=",proxies," light off=",lamp.light.light_energy)
+	get_tree().quit(0 if coefficient>.05 and other==0. and rt_preview.enabled and proxies>=2 else 2)
+
+func optical_medium_smoke():
+	set_process(false);load_preset(PRESETS.TURBIDITY);set_layer(0);refresh_world(true)
+	var start=row_for(0)
+	var clear=OPTICAL.scattering_per_m(start)
+	var ok=clear==0.
+	world.dose(0,"Calcium carbonate",1,1.);world.equipment(0,false,25.,.85,true)
+	for i in 45:world.step(.15)
+	refresh_world(true)
+	var mixed=row_for(0);var cloudy=OPTICAL.scattering_per_m(mixed)
+	var plotted=float(nodes[0]["fluid_mat"].get_shader_parameter("volume_scattering"))
+	var diluted=mixed.duplicate();diluted["liquid_ml"]=float(mixed["liquid_ml"])*2.
+	ok=ok and cloudy>clear and plotted>.05 and is_equal_approx(OPTICAL.scattering_per_m(diluted),cloudy*.5)
+	print("OPTICAL_MEDIUM_SMOKE ",ok," clear=",clear," cloudy=",cloudy," shader=",plotted)
+	get_tree().quit(0 if ok else 2)
+
+func surface_activity_smoke():
+	assert(PHASE_FX.rise_factor(.1,.7)<PHASE_FX.rise_factor(.001,.7))
+	assert(PHASE_FX.rise_factor(.001,.7)<PHASE_FX.rise_factor(.001,1.3))
+	assert(OPTICAL.pure_reference({"keys":["Glycerol"],"phases":[0],"amounts":[10.]}).get("ior",0.)>1.45)
+	assert(OPTICAL.pure_reference({"keys":["Water","Glycerol"],"phases":[0,0],"amounts":[10.,10.]}).is_empty())
+	set_process(false);load_preset(PRESETS.SURFACE_ACTIVITY);refresh_world(true)
+	var n=nodes[1];var d=row_for(1);var before=float(d["liquid_ml"])
+	var ok=COMPOSITION.solid_density("Iron")>COMPOSITION.density_reference(d) and COMPOSITION.solid_density("Potassium")<COMPOSITION.density_reference(d)
+	ok=ok and category_names("Solids").has("Potassium") and catalog_phases("Potassium")==[1]
+	run_note(1)
+	ok=ok and n.has("surface_activity")
+	if not ok:print("SURFACE_ACTIVITY_SMOKE false: init");get_tree().quit(2);return
+	var fx=n["surface_activity"]["Potassium"]
+	run_note(2);run_note(3)
+	ok=ok and nodes[2].has("surface_activity") and nodes[3].has("surface_activity")
+	if not ok:print("SURFACE_ACTIVITY_SMOKE false: comparison init");get_tree().quit(2);return
+	var na=nodes[2]["surface_activity"]["Sodium metal"]
+	var pair:Dictionary=nodes[3]["surface_activity"]
+	ok=ok and pair.size()==2 and pair.has("Potassium") and pair.has("Sodium metal") and na.visual_intensity<fx.visual_intensity
+	ok=ok and CAT.visual_profile("Sodium metal")==CAT.visual_profile("Potassium") and CAT.visual_profile("Sodium")=="" and world.dose(2,"Sodium metal",1,1.)==0.
+	for other in [na,pair["Potassium"],pair["Sodium metal"]]:
+		for i in 200:other.tick(.05,false,1.,float(n["level"]),0.)
+		ok=ok and not other.active and not other.rock.visible
+	var result=str(inspection_sample(row_for(3)).get("qualitative_result",""))
+	ok=ok and result.contains("KOH") and result.contains("NaOH")
+	var start=fx.pos;var moved=false;var on_surface=false;var woke=false;var smoke=false;var film=false
+	for i in 200:
+		fx.tick(.05,false,1.,float(n["level"]),0.)
+		if i==40: moved=fx.pos.distance_to(start)>.01;on_surface=absf(fx.rock.position.y-float(n["level"]))<.1
+		if fx.optical_wake().z>.05:woke=true
+		if fx.haze.any(func(h):return h.visible):smoke=true
+		if fx.films.any(func(f):return f.visible):film=true
+		ok=ok and fx.pos.length()<=GEOM.radius_at(n["profile"],float(n["level"]))+.001
+	ok=ok and CAT.visual_profile("Potassium")=="surface-skater" and CAT.visual_profile("Iron")=="" and woke and smoke and film and fx.optical_wake().z<.01
+	ok=ok and moved and on_surface and not fx.active and not fx.rock.visible and is_equal_approx(fx.progress,1.)
+	ok=ok and absf(float(row_for(1)["liquid_ml"])-before)<.00001 and world.dose(1,"Potassium",1,1.)==0.
+	print("SURFACE_ACTIVITY_SMOKE ",ok," moved=",moved," on_surface=",on_surface," progress=",fx.progress," wake=",woke," smoke=",smoke," film=",film)
+	get_tree().quit(0 if ok else 2)
+
+func rt_surface_activity_check():
+	await get_tree().create_timer(.8).timeout
+	load_preset(PRESETS.SURFACE_ACTIVITY);set_layer(0);refresh_world(true)
+	run_note(1);run_note(2);run_note(3)
+	await get_tree().create_timer(.9).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/rt-alkali-comparison.png"))
+	print("RTX_ALKALI_COMPARISON ",nodes[2]["surface_activity"]["Sodium metal"].active," pair=",nodes[3]["surface_activity"].size())
+	pivot=nodes[1]["root"].position+Vector3(0.,.65,0.);zoom=3.9;yaw=.22;pitch=.47;update_camera()
+	await get_tree().create_timer(1.7).timeout
+	await RenderingServer.frame_post_draw
+	var n=nodes[1];var fx=n["surface_activity"]["Potassium"]
+	print("RTX_SURFACE_ACTIVITY ",rt_preview.enabled," active=",fx.active," progress=",fx.progress," rock=",fx.rock.visible," trails=",fx.trails.filter(func(t):return t.visible).size())
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/rt-surface-activity.png"))
+	world.equipment(1,false,25.,1.,true);refresh_world(true)
+	for i in 30:world.step(.15)
+	refresh_world(true)
+	await get_tree().create_timer(2.).timeout
+	var spin=float(n["fluid_mat"].get_shader_parameter("bulk_swirl"))
+	print("RTX_BULK_SWIRL ",spin," awake=",spin>.05)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/rt-surface-swirl.png"))
+	get_tree().quit(0 if spin>.05 else 2)
+
+func dose_units_smoke():
+	set_process(false);load_preset(1);apply_compact(false)
+	var ok=is_equal_approx(dose_factor("Water",0,1)*world.molar_volume("Water"),1.)
+	ok=ok and is_equal_approx(dose_factor("Water",0,2)*18.015,1000.) and is_equal_approx(dose_factor("Iron",1,2)*float(CAT.info("Iron")["molar_mass_g_mol"]),1000.)
+	ok=ok and dose_factor("Iron",1,1)==0. and dose_factor("Potassium",1,0)==0. and dose_factor("Sodium metal",1,2)==0.
+	select_material("Water");unit.select(2);amount.value=1.;dose_selected(false)
+	ok=ok and not flow_jobs.is_empty() and is_equal_approx(float(flow_jobs[-1]["requested"]),dose_factor("Water",0,2))
+	select_material("Iron");ok=ok and unit.is_item_disabled(1) and not unit.is_item_disabled(2)
+	ok=ok and left_panel.offset_bottom<=-LabShell.DEBUG_DESKTOP_RESERVE and LabShell.compute_panel.mouse_filter==Control.MOUSE_FILTER_IGNORE
+	print("DOSE_UNITS_SMOKE ",ok," water_mass=",dose_factor("Water",0,2)," iron_mass=",dose_factor("Iron",1,2)," jobs=",flow_jobs.size()," requested=",flow_jobs[-1].get("requested",-1.) if not flow_jobs.is_empty() else -1.," volume_locked=",unit.is_item_disabled(1)," mass_locked=",unit.is_item_disabled(2)," bottom=",left_panel.offset_bottom," HUD=",LabShell.compute_panel.mouse_filter)
 	get_tree().quit(0 if ok else 2)

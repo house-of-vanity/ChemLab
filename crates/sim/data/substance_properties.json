@@ -7792,6 +7792,100 @@
         "note": "Structural candidates only; protonation and reaction require separate evidence and conditions.",
         "rules_source": "https://goldbook.iupac.org/terms/view/F02555; https://goldbook.iupac.org/terms/view/L03511; https://goldbook.iupac.org/terms/view/N04249; https://goldbook.iupac.org/terms/view/E02020; https://www.rdkit.org/docs/source/rdkit.Chem.FunctionalGroups.html"
       }
+    },
+    {
+      "id": "potassium-metal",
+      "name": "Potassium",
+      "visual_profile": "surface-skater",
+      "formula": "K",
+      "molar_mass_g_mol": 39.0983,
+      "phase": "solid",
+      "source": "https://pubchem.ncbi.nlm.nih.gov/element/K",
+      "model_volume": false,
+      "properties": {
+        "density_kg_m3": {
+          "value": 890,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "https://periodic-table.rsc.org/element/19/Potassium",
+          "evidence": "validated",
+          "notes": "Reference elemental density; no quantitative reactive-material model."
+        }
+      },
+      "classification": {
+        "status": "verified-structure",
+        "source": "https://pubchem.ncbi.nlm.nih.gov/compound/5462222",
+        "smiles": "[K]",
+        "formal_charge": 0,
+        "atom_count": 1,
+        "family": "inorganic",
+        "groups": [
+          {
+            "id": "elemental-metal",
+            "count": 1,
+            "anchors": [
+              [
+                0
+              ]
+            ]
+          }
+        ],
+        "sites": [],
+        "material_roles": [
+          "virtual-only"
+        ],
+        "note": "Elemental metal. Only a normalized classroom visual demonstration is enabled.",
+        "rules_source": "https://goldbook.iupac.org/"
+      },
+      "visual_style": "lively"
+    },
+    {
+      "id": "sodium-metal",
+      "name": "Sodium metal",
+      "formula": "Na",
+      "molar_mass_g_mol": 22.98976928,
+      "phase": "solid",
+      "source": "https://periodic-table.rsc.org/element/11/sodium",
+      "model_volume": false,
+      "visual_profile": "surface-skater",
+      "visual_style": "subdued",
+      "properties": {
+        "density_kg_m3": {
+          "value": 970,
+          "unit": "kg/m3",
+          "temperature_k": null,
+          "pressure_pa": null,
+          "source": "https://periodic-table.rsc.org/element/11/sodium",
+          "evidence": "validated",
+          "notes": "Elemental sodium reference density, distinct from catalog sodium ion; no quantitative reactive-material model."
+        }
+      },
+      "classification": {
+        "status": "verified-structure",
+        "source": "https://periodic-table.rsc.org/element/11/sodium",
+        "smiles": "[Na]",
+        "formal_charge": 0,
+        "atom_count": 1,
+        "family": "inorganic",
+        "groups": [
+          {
+            "id": "elemental-metal",
+            "count": 1,
+            "anchors": [
+              [
+                0
+              ]
+            ]
+          }
+        ],
+        "sites": [],
+        "material_roles": [
+          "virtual-only"
+        ],
+        "note": "Neutral elemental metal, not Na+. Display-only qualitative animation.",
+        "rules_source": "https://goldbook.iupac.org/"
+      }
     }
   ],
   "interactions": [
@@ -8209,6 +8303,30 @@
       "source": "https://openstax.org/books/organic-chemistry/pages/21-4-chemistry-of-acid-halides",
       "notes": "Known formal reaction class; no validated rate for this pair and solvent in this registry. Acid byproduct can associate with the remaining amine; aqueous pH is not transferable to a nonaqueous medium. No automatic reaction or dosing support. Fixed dimensionless classroom progression coefficient (illustrative_rate), not a physical rate constant or a measured Mayr E.",
       "illustrative_rate": 1.5
+    },
+    {
+      "id": "potassium-water-classroom",
+      "participants": [
+        "potassium-metal",
+        "water"
+      ],
+      "kind": "reaction",
+      "status": "not_modeled",
+      "source": "https://pubchem.ncbi.nlm.nih.gov/compound/5462222",
+      "notes": "Qualitative classroom visual only: alkali and gas formation; no numerical reaction, heat, time, yield or gas-pressure prediction.",
+      "visual_result": "KOH + H2 · alkaline"
+    },
+    {
+      "id": "sodium-water-classroom",
+      "participants": [
+        "sodium-metal",
+        "water"
+      ],
+      "kind": "reaction",
+      "status": "not_modeled",
+      "source": "https://www.chem.indiana.edu/faculty-research/faculty-resources/chemistry-demos/demo/alkali-metal-properties/",
+      "notes": "Qualitative classroom comparison: alkali and gas formation, sodium less vigorous than potassium. No numerical reaction, heat, time, yield or gas-pressure prediction.",
+      "visual_result": "NaOH + H2 · alkaline"
     }
   ]
 }

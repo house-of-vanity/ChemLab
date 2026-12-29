@@ -16,6 +16,8 @@ const CONNECTED=15
 const REACTION_CONTACT=20
 const ACYL_REFERENCE=21
 const PROVENANCE=22
+const SURFACE_ACTIVITY=23
+const TURBIDITY=24
 static func all()->Array:
 	var items:Array=[
 		{"name":"Free lab","vessels":[],"notes":[]},
@@ -46,6 +48,8 @@ static func all()->Array:
 	items.append(reaction_contact_demo())
 	items.append(acyl_reference_demo())
 	items.append(provenance_demo())
+	items.append(surface_activity_demo())
+	items.append(turbidity_demo())
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -145,3 +149,14 @@ static func provenance_demo()->Dictionary:
 		note("2. Add acid to change equilibrium.",-1.6,2.4,"Add acid",dose(0,"Acetic acid",0,300.)),
 		note("3. Add ethanol. Watch regenerated water.",1.6,2.4,"Add ethanol",dose(0,"Ethanol",0,300.)),
 		note("4. Pour some liquid into the right vessel. Inspect the mixed origin.",4.8,2.4)]}
+
+static func surface_activity_demo()->Dictionary:
+	return {"name":"Surface motion / optical media","vessels":[vessel(0,-4.8,120.),vessel(0,-1.6,120.),vessel(0,1.6,120.),vessel(0,4.8,120.),vessel(0,0.,120.,-2.6)],"setup":[dose(0,"Iron",1,10.),equipment(4,false,25.,.75)],"notes":[
+		note("Iron: dense solid settles.",-4.8,2.2),
+		note("K: lively. Individual products: KOH + H2.",-1.6,2.2,"Show K",{"kind":10,"target":1,"samples":["Potassium"]}),
+		note("Na: calmer. Individual products: NaOH + H2.",1.6,2.2,"Show Na",{"kind":10,"target":2,"samples":["Sodium metal"]}),
+		note("Both virtual. KOH / NaOH / H2: individual products, not a mixture prediction.",4.8,2.2,"Compare both",{"kind":10,"target":3,"samples":["Potassium","Sodium metal"]}),
+		note("Fine calcite scatters light. Add powder; compare transparent water.",0.,-3.0,"Add chalk",dose(4,"Calcium carbonate",1,1.))]}
+
+static func turbidity_demo()->Dictionary:
+	return {"name":"Suspension / turbidity (optical model)","vessels":[vessel(0,-1.6,120.),vessel(0,1.6,120.)],"setup":[equipment(0,false,25.,.85),equipment(1,false,25.,.85)],"notes":[note("Add fine chalk; compare the clear reference.",-1.6,2.1,"Add chalk",dose(0,"Calcium carbonate",1,1.)),note("Clear water reference. Dilute or stop stirring to explore the visual model.",1.6,2.1),note("Optional: existing citrate reaction consumes calcite; product optics unmodeled.",-1.6,-2.1,"Add citric acid",dose(0,"Citric acid",1,.67))]}

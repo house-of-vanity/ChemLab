@@ -18,6 +18,10 @@ var desired_aim=aim
 var last_neck=Vector3.INF
 var last_aim=Vector3.INF
 var lamp_energy=3.0
+var filament_clock=0.
+var filament_flux=1.
+var filament_update=0.
+var subtle_lamp_variation=true
 const BASE_TOP=Vector3(0.,.20,0.)
 
 func material(color:Color,rough:float,metallic=0.)->StandardMaterial3D:
@@ -41,10 +45,10 @@ func build():
 	var interior=material(Color("dbc6aa"),.38,.22)
 	var inside=PackedVector2Array([Vector2(-.22,.14),Vector2(-.12,.25),Vector2(.12,.329),Vector2(.268,.349)])
 	mesh(shade,LABWARE.lathe_path(inside,40),Vector3.ZERO,interior)
-	bulb_mat=material(Color("fce4c5"),.31);bulb_mat.emission_enabled=true;bulb_mat.emission=Color("ffd7a3")
+	bulb_mat=material(Color("fce4c5"),.31);bulb_mat.emission_enabled=true;bulb_mat.emission=Color("ffc17b")
 	var sphere=SphereMesh.new();sphere.radius=.13;sphere.height=.26
 	bulb=mesh(head,sphere,Vector3(0,0,-.12),bulb_mat);bulb.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	light=SpotLight3D.new();light.name="Warm adjustable desk lamp";head.add_child(light);light.position=Vector3(0.,0.,-.32);light.light_color=Color("ffcc8f");light.spot_range=17.;light.spot_angle=61.;light.spot_angle_attenuation=1.2;light.spot_attenuation=.75;light.shadow_enabled=true;light.light_size=.22
+	light=SpotLight3D.new();light.name="Warm adjustable desk lamp";head.add_child(light);light.position=Vector3(0.,0.,-.32);light.light_color=Color("ffb663");light.spot_range=17.;light.spot_angle=61.;light.spot_angle_attenuation=1.2;light.spot_attenuation=.75;light.shadow_enabled=true;light.light_size=.22
 	neck=MeshInstance3D.new();neck.material_override=nickel;add_child(neck)
 	set_pose();set_power(true)
 func set_power(on:bool):
@@ -118,6 +122,16 @@ func set_aim_target(point:Vector3):
 
 func _process(dt:float):
 	if head==null:return
+	# A 50 Hz incandescent lamp has 100 Hz optical ripple; the filament
+	# integrates that. Never sample 100 Hz at display FPS (alias/flicker).
+	# Render only a slow, subtle voltage-envelope approximation, bounded
+	# to +/- 1.8%; no high contrast or rapid flashes.
+	if enabled and subtle_lamp_variation:
+		filament_clock+=dt;filament_update+=dt
+		var envelope=1.+.010*sin(TAU*.29*filament_clock)+.008*sin(TAU*.47*filament_clock+1.1)
+		filament_flux=lerpf(filament_flux,envelope,1.-exp(-dt/.24))
+		if filament_update>=.12:
+			filament_update=0.;light.light_energy=lamp_energy*filament_flux;bulb_mat.emission_energy_multiplier=2.15*filament_flux
 	if aim.distance_to(desired_aim)<.001:return
 	aim=aim.slerp(desired_aim,1.-exp(-dt*9.)).normalized()
 	set_pose()

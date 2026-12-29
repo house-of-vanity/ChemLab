@@ -114,6 +114,10 @@ pub struct Substance {
     pub phase: String,
     pub source: String,
     pub model_volume: Option<bool>,
+    /// Presentation-only profile; never a kinetic or thermodynamic parameter.
+    pub visual_profile: Option<String>,
+    /// Artistic presentation intensity, not a reaction rate.
+    pub visual_style: Option<String>,
     pub classification: Option<MolecularClassification>,
     pub mayr: Option<Vec<MayrReference>>,
     pub properties: BTreeMap<String, Property>,
@@ -128,6 +132,8 @@ pub struct Interaction {
     pub source: String,
     pub notes: Option<String>,
     pub illustrative_rate: Option<f64>,
+    /// Qualitative educational caption, never an inventory or kinetic model.
+    pub visual_result: Option<String>,
     pub phases: Option<BTreeMap<String, String>>,
     pub temperature_min_k: Option<f64>,
     pub temperature_max_k: Option<f64>,
@@ -285,6 +291,8 @@ impl SubstanceRegistry {
             if ids.insert(s.id.clone(), i).is_some() || names.insert(s.name.clone(), i).is_some() {
                 return Err(format!("duplicate substance id/name: {}", s.id));
             }
+            if s.visual_profile.as_deref().is_some_and(|p| p != "surface-skater" || s.phase != "solid" || s.model_volume != Some(false)) { return Err(format!("invalid visual profile: {}",s.id)); }
+            if s.visual_style.as_deref().is_some_and(|v| !matches!(v,"subdued"|"lively") || s.visual_profile.is_none()) { return Err(format!("invalid visual style: {}",s.id)); }
             if s.classification.as_ref().is_some_and(|c|!c.valid()){return Err(format!("invalid structural classification: {}",s.id));}
             if s.mayr.as_ref().is_some_and(|r| r.is_empty() || r.iter().any(|m| !m.valid())) { return Err(format!("invalid Mayr reference: {}",s.id)); }
             for (key, p) in &s.properties {
@@ -390,7 +398,15 @@ mod tests {
       {"id":"test-other","participants":["water","tracer"],"kind":"other","status":"unknown","source":""}
     ]}"#;
 
-    #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 78); assert!(registry().is_ok()); }
+    #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 80); assert!(registry().is_ok()); }
+    #[test] fn potassium_classroom_only() {
+        let r=registry().unwrap();let k=r.by_name("Potassium").unwrap();assert_eq!(k.formula.as_deref(),Some("K"));
+        assert_eq!(k.model_volume,Some(false));assert!(r.property("Potassium","density_kg_m3").unwrap().value<1000.);
+        let mut world=crate::sandbox::Sandbox::default();let id=world.add_vessel(crate::sandbox::VesselKind::Beaker).unwrap();
+        assert_eq!(world.add(id,"Potassium",Phase::Solid,1.),0.);
+        let na=r.by_name("Sodium metal").unwrap();assert_eq!(na.formula.as_deref(),Some("Na"));assert_eq!(na.visual_profile,k.visual_profile);assert_eq!(na.visual_style.as_deref(),Some("subdued"));assert_eq!(r.by_name("Sodium").unwrap().formula.as_deref(),Some("Na+"));
+        assert_eq!(world.add(id,"Sodium metal",Phase::Solid,1.),0.);
+    }
     #[test] fn classified_groups_and_sites_have_separate_roles() {
         let r=registry().unwrap();
         assert!(r.substances().iter().all(|s|s.classification.is_some()));

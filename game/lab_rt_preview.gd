@@ -84,16 +84,41 @@ func sync_meshes():
 		var tracked=changed[id][0].get_ref()
 		if tracked==null:changed.erase(id)
 		elif not is_dielectric(tracked):tracked.layers=changed[id][1];changed.erase(id)
-	# Notebook and hotplate screen are intentionally raster overlays. Their
-	# former alpha test put them in the opaque frame overwritten by RT;
-	# moving them to the normal transparent pass restores their live textures.
+	# Physical labels participate in ray traversal, unlike UI overlays.
 	for item in lab.find_children("*","Sprite3D",true,false):
 		var sprite=item as Sprite3D
-		if sprite.alpha_cut==SpriteBase3D.ALPHA_CUT_DISCARD:
-			if not sprite_changes.has(sprite.get_instance_id()):sprite_changes[sprite.get_instance_id()]=[weakref(sprite),sprite.alpha_cut,sprite.render_priority]
-			sprite.alpha_cut=SpriteBase3D.ALPHA_CUT_DISABLED;sprite.render_priority=5
+		if sprite.alpha_cut==SpriteBase3D.ALPHA_CUT_DISCARD and sprite.texture!=null:
+			sync_physical_sprite(sprite)
 	for id in sprite_changes.keys():
-		if sprite_changes[id][0].get_ref()==null:sprite_changes.erase(id)
+		if sprite_changes[id].sprite.get_ref()==null:sprite_changes.erase(id)
+
+func sync_physical_sprite(sprite:Sprite3D):
+	var id=sprite.get_instance_id();var revision=int(sprite.get_meta("rt_revision",0))
+	var existing:Dictionary=sprite_changes.get(id,{})
+	var source=sprite.texture
+	var sz=Vector2(source.get_size())
+	if sz.x<1. or sz.y<1.:return
+	if not existing.is_empty() and existing.revision==revision and existing.size==sz:return
+	# Read back only an updated physical label, never once per ray or frame.
+	var image=source.get_image()
+	if image==null or image.is_empty():return
+	if existing.is_empty():
+		var mat=StandardMaterial3D.new();mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR;mat.alpha_scissor_threshold=.43
+		mat.cull_mode=BaseMaterial3D.CULL_DISABLED;mat.roughness=.76;mat.metallic=0.
+		var mesh=QuadMesh.new();mesh.size=sz*sprite.pixel_size
+		var proxy=MeshInstance3D.new();proxy.mesh=mesh;proxy.material_override=mat;proxy.layers=0;proxy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sprite.add_child(proxy)
+		var tex=ImageTexture.create_from_image(image);mat.albedo_texture=tex
+		existing={"sprite":weakref(sprite),"layers":sprite.layers,"proxy":proxy,"texture":tex,"size":sz,"revision":revision}
+		sprite_changes[id]=existing
+	else:
+		var tex:ImageTexture=existing.texture
+		if existing.size!=sz:tex.set_image(image);existing.proxy.mesh.size=sz*sprite.pixel_size
+		else:tex.update(image)
+		existing.size=sz;existing.revision=revision
+		if effect!=null:effect._on_texture_changed(tex.get_rid().get_id())
+	sprite.layers=0
+	existing.proxy.visible=true
 
 # Bound ray count by actual window resolution; adjust slowly with GPU time.
 func update_resolution(force=false):
@@ -119,8 +144,10 @@ func toggle():
 			if is_instance_valid(node):node.layers=data[1]
 		changed.clear()
 		for data in sprite_changes.values():
-			var sprite=data[0].get_ref()
-			if is_instance_valid(sprite):sprite.alpha_cut=data[1];sprite.render_priority=data[2]
+			var sprite=data.sprite.get_ref()
+			if is_instance_valid(sprite):
+				sprite.layers=int(data.layers)
+				if is_instance_valid(data.proxy):data.proxy.queue_free()
 		sprite_changes.clear();get_viewport().msaa_3d=raster_msaa;get_viewport().scaling_3d_scale=resolution_choice;environment.environment.tonemap_exposure=exposure_choice
 	status.text="RTX · Ray tracing (F9)" if enabled else "Raster · comparison (F9)"
 
@@ -156,11 +183,12 @@ func build_graphics_settings(overlay:CanvasLayer):
 	var style=StyleBoxFlat.new();style.bg_color=Color("19252c");style.border_color=Color("52737d");style.set_border_width_all(1);style.set_corner_radius_all(12);style.content_margin_left=22.;style.content_margin_right=22.;style.content_margin_top=20.;style.content_margin_bottom=20.;settings_panel.add_theme_stylebox_override("panel",style)
 	var col=VBoxContainer.new();col.add_theme_constant_override("separation",13);settings_panel.add_child(col)
 	var header=HBoxContainer.new();col.add_child(header)
-	var title=Label.new();title.text="Graphics settings";title.add_theme_font_size_override("font_size",23);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
+	var title=Label.new();title.text="Settings";title.add_theme_font_size_override("font_size",23);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
 	var close=Button.new();close.text="X";header.add_child(close);close.pressed.connect(func():settings_panel.hide())
 	settings_enabled=CheckButton.new();settings_enabled.text="Hardware ray tracing";settings_enabled.set_pressed_no_signal(true);col.add_child(settings_enabled);settings_enabled.toggled.connect(func(v):
 		if effect!=null and enabled!=v:toggle()
 	)
+	LabShell.add_compute_setting(col)
 	quality_control=OptionButton.new();for label in ["Fast — 2 rays", "Balanced — 4 rays", "High — 6 rays", "Ultra — 8 rays"]:quality_control.add_item(label)
 	quality_control.select(quality_index);graphics_row(col,"RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
 	quality_description=Label.new();quality_description.text="Balanced: clear glass, soft shadows, stable motion.";quality_description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;quality_description.custom_minimum_size.x=390.;col.add_child(quality_description)

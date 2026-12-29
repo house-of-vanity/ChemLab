@@ -94,6 +94,13 @@ static func mesh_arrays(vertices:PackedVector3Array,normals:PackedVector3Array,u
 	var arr=[];arr.resize(Mesh.ARRAY_MAX);arr[Mesh.ARRAY_VERTEX]=vertices;arr[Mesh.ARRAY_NORMAL]=normals;arr[Mesh.ARRAY_TEX_UV]=uv;arr[Mesh.ARRAY_INDEX]=indices
 	var mesh=ArrayMesh.new();mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr);return mesh
 
+static func rounded_cylinder(top:float,bottom:float,h:float,sides:int=48)->Mesh:
+	var edge=minf(.024,minf(h*.20,minf(top,bottom)*.14))
+	var key=["room-cylinder",top,bottom,h,sides];var cached=ASSETS.lookup(key)
+	if cached!=null:return cached
+	var path=PackedVector2Array([Vector2(-h*.5,0.),Vector2(-h*.5,maxf(.001,bottom-edge)),Vector2(-h*.5+edge*.29,bottom-edge*.29),Vector2(-h*.5+edge,bottom),Vector2(h*.5-edge,top),Vector2(h*.5-edge*.29,top-edge*.29),Vector2(h*.5,maxf(.001,top-edge)),Vector2(h*.5,0.)])
+	return ASSETS.remember(key,lathe_path(path,sides))
+
 static func shell_mesh(kind:int,r:float,h:float)->ArrayMesh:
 	var key=["smooth-glassware-v2",kind,r,h,segments()];var cached=ASSETS.lookup(key)
 	if cached!=null:return cached as ArrayMesh

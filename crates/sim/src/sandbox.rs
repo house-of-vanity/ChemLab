@@ -707,6 +707,8 @@ impl Sandbox{
  }
  pub fn add(&mut self,id:u32,s:&str,p:Phase,n:f64)->f64{
  if s.is_empty()||s.len()>100||!n.is_finite()||n<=0.{return 0.;}
+ // Presentation-only profiles never grant access to physical inventory.
+ if crate::substance_registry::registry().ok().and_then(|r|r.by_name(s)).is_some_and(|r|r.visual_profile.is_some()){return 0.;}
  let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
  if v.acyl_lesson.is_some(){return 0.;}
  let factor=match p{Phase::Liquid=>liquid_volume(s),Phase::Solid=>solid_volume(s),Phase::Gas=>None};

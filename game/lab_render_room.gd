@@ -5,6 +5,8 @@ const VIS=preload("res://lab_visuals.gd")
 const GLASS_DESKTOP=preload("res://shaders/lab_glass_refractive.gdshader")
 const GLASS_MOBILE=preload("res://shaders/lab_glass_mobile.gdshader")
 const TILE_SHADER=preload("res://shaders/lab_wall_tile.gdshader")
+const BENCH_SHADER=preload("res://shaders/lab_bench_surface.gdshader")
+const ASSETS=preload("res://lab_assets.gd")
 const EPOXY_ALBEDO=preload("res://assets/lab_render/epoxy_albedo.png")
 const EPOXY_NORMAL=preload("res://assets/lab_render/epoxy_normal.png")
 const EPOXY_ROUGH=preload("res://assets/lab_render/epoxy_roughness.png")
@@ -19,6 +21,7 @@ var rear:Node3D
 var side:Node3D
 var forward_quality=false
 static var _palette:Dictionary={}
+static var _finish_normals:Dictionary={}
 
 static func desktop_quality()->bool:
 	return RenderingServer.get_current_rendering_method()=="forward_plus" and not OS.has_feature("web") and not OS.has_feature("mobile")
@@ -30,14 +33,31 @@ static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMateri
 	m.set_shader_parameter("glass_tint",Vector3(tint.r,tint.g,tint.b))
 	m.set_shader_parameter("face_alpha",tint.a)
 	m.set_shader_parameter("edge_alpha",edge)
+	m.set_shader_parameter("glass_seed",float(m.get_instance_id()%997)*.017)
 	if desktop_quality():m.set_shader_parameter("refraction_strength",.016 if tint.a>.07 else .028)
 	return m
+
+static func finish_normal(brushed:bool)->Texture2D:
+	var key="brushed" if brushed else "enamel"
+	if _finish_normals.has(key):return _finish_normals[key]
+	var image=Image.create(64,64,false,Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var a=TAU*float(x)/64.;var b=TAU*float(y)/64.
+			var dx=.05*sin(a*7.+b*2.)+.025*sin(a*13.-b*3.)
+			var dy=.09*cos(b*15.+sin(a*2.)) if brushed else .045*cos(a*8.+b*9.)
+			var n=Vector3(dx,dy,1.).normalized()
+			image.set_pixel(x,y,Color(n.x*.5+.5,n.y*.5+.5,n.z*.5+.5,1.))
+	image.generate_mipmaps(true)
+	var texture=ImageTexture.create_from_image(image);_finish_normals[key]=texture
+	return texture
 
 static func metal(tint:Color=Color("#b9c3c6"),roughness:float=.30)->StandardMaterial3D:
 	var key="metal:"+tint.to_html()+":"+str(roughness)
 	if _palette.has(key):return _palette[key]
 	var m=StandardMaterial3D.new()
-	m.albedo_color=tint;m.roughness=roughness;m.metallic=.76
+	m.albedo_color=tint;m.roughness=roughness;m.metallic=.86
+	m.normal_enabled=true;m.normal_texture=finish_normal(true);m.normal_scale=.35;m.uv1_scale=Vector3(3.,3.,3.);m.set_meta("rt_finish","brushed")
 	_palette[key]=m
 	return m
 
@@ -46,6 +66,7 @@ static func solid(tint:Color,roughness:float=.62)->StandardMaterial3D:
 	if _palette.has(key):return _palette[key]
 	var m=StandardMaterial3D.new()
 	m.albedo_color=tint;m.roughness=roughness
+	m.normal_enabled=true;m.normal_texture=finish_normal(false);m.normal_scale=.25;m.uv1_scale=Vector3(2.,2.,2.);m.set_meta("rt_finish","enamel")
 	_palette[key]=m
 	return m
 
@@ -58,18 +79,10 @@ static func _emit(tint:Color,energy:float=.5)->StandardMaterial3D:
 	_palette[key]=m
 	return m
 
-static func _bench_material()->StandardMaterial3D:
-	if _palette.has("epoxy"):return _palette["epoxy"]
-	var m=solid(Color("#718288"),.69);m.set_meta("rt_bench",true)
-	m.albedo_texture=EPOXY_ALBEDO
-	m.roughness_texture=EPOXY_ROUGH
-	m.roughness_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_RED
-	m.normal_enabled=true
-	m.normal_scale=.075
-	m.normal_texture=EPOXY_NORMAL
-	m.uv1_triplanar=true
-	m.uv1_scale=Vector3(.83,.83,.83)
-	_palette["epoxy"]=m
+static func _bench_material()->ShaderMaterial:
+	if _palette.has("epoxy-procedural"):return _palette["epoxy-procedural"]
+	var m=ShaderMaterial.new();m.shader=BENCH_SHADER;m.set_shader_parameter("bench_color",Vector3(.26,.32,.34));m.set_meta("rt_bench",true)
+	_palette["epoxy-procedural"]=m
 	return m
 
 func _mesh(parent:Node3D,mesh:Mesh,pos:Vector3,material:Material)->MeshInstance3D:
@@ -84,12 +97,10 @@ func _mesh(parent:Node3D,mesh:Mesh,pos:Vector3,material:Material)->MeshInstance3
 	return item
 
 func _box(parent:Node3D,sz:Vector3,pos:Vector3,mat:Material)->MeshInstance3D:
-	var m=BoxMesh.new();m.size=sz
-	return _mesh(parent,m,pos,mat)
+	return _mesh(parent,ASSETS.rounded_box(sz),pos,mat)
 
 func _cyl(parent:Node3D,r0:float,r1:float,h:float,pos:Vector3,mat:Material)->MeshInstance3D:
-	var m=CylinderMesh.new()
-	m.top_radius=r0;m.bottom_radius=r1;m.height=h;m.radial_segments=32 if forward_quality else 16;m.rings=3
+	var m=LABWARE.rounded_cylinder(r0,r1,h,48 if forward_quality else 24)
 	return _mesh(parent,m,pos,mat)
 
 func _plane(parent:Node3D,sz:Vector2,pos:Vector3,rot:Vector3,mat:Material)->MeshInstance3D:

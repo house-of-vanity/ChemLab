@@ -56,6 +56,8 @@ impl SandboxWorld{
  #[func]fn app_version(&self)->GString{GString::from(env!("CARGO_PKG_VERSION"))}
  /// Expose exactly the same validated, bundled evidence used by Rust.
  #[func]fn substance_registry_json(&self)->GString{if chemlab_sim::substance_registry::registry().is_ok(){GString::from(chemlab_sim::substance_registry::REGISTRY_JSON)}else{GString::new()}}
+ #[func]fn physics_coverage_json(&self)->GString{GString::from(include_str!("../../sim/data/physics_coverage.json"))}
+ #[func]fn phase_equilibria_json(&self)->GString{GString::from(chemlab_sim::mixture_vle::PHASE_EQUILIBRIA_JSON)}
  #[func]fn scenario_revision(&self)->i64{self.scenario_revision}
  #[func]fn scenario_snapshot(&self)->VarDictionary{
   let state=self.world.scenario_state();let mut result=VarDictionary::new();let mut vessels=VarArray::new();let mut links=VarArray::new();

@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_back, blend_mix, depth_draw_never, shadows_disabled;
 uniform vec4 base_tint : source_color = vec4(.64,.85,.91,.37);
+uniform float liquid_ior=1.333;
+uniform float volume_scattering=0.;
 uniform sampler3D field_tex : filter_linear, repeat_disable;
 uniform sampler2D radius_tex : filter_linear, repeat_disable;
 uniform bool field_active=false;
@@ -10,6 +12,9 @@ uniform float extent=2.;
 uniform float top_radius=.8;
 uniform float boil_strength=0.;
 uniform float surface_swirl=0.;
+uniform float bulk_swirl=0.;
+uniform vec4 surface_wake=vec4(0.);
+uniform vec4 surface_wake_secondary=vec4(0.);
 uniform float vortex_depth=0.;
 uniform float vortex_rim=0.;
 uniform float vortex_radius=1.;
@@ -60,12 +65,45 @@ void fragment(){
   ripples=vec2(cos(p.x*19.+p.y*11.-phase)+.5*cos(p.x*33.-p.y*16.+phase*1.42),sin(p.y*21.-p.x*12.+phase)+.5*sin(p.y*30.+p.x*15.-phase*1.27));
   ripples*=boil_strength*.13*on_top*(1.-wet_edge*.75);
  }
+ // Cheap optical shear below the meniscus; fades with the solver's spin.
+ vec2 bulk=vec2(0.);
+ float wet_depth=max(0.,target_y-local_pos.y);
+ float depth_mask=smoothstep(.02,.16,wet_depth)*(1.-on_top)*smoothstep(fill_bottom+.015,fill_bottom+.18,local_pos.y);
+ if(bulk_swirl+boil_strength>.005){
+  float phase=local_pos.x*4.+local_pos.z*3.+local_pos.y*7.-effect_clock*3.*bulk_swirl;
+  bulk=vec2(sin(phase),cos(phase+local_pos.y*3.))*bulk_swirl*.045;
+  bulk+=vec2(sin(local_pos.y*24.+local_pos.x*15.-effect_clock*5.),cos(local_pos.y*19.-local_pos.z*17.+effect_clock*4.))*boil_strength*.034;
+ }
+ if(surface_wake.z>.003){
+  vec2 d=local_pos.xz-surface_wake.xy;
+  float dist=length(d);
+  vec2 pulse=d/max(dist,.001)*sin(dist*34.-surface_wake.w*13.)*exp(-dist*4.-wet_depth*2.)*surface_wake.z;
+  ripples+=pulse*.12*on_top;bulk+=pulse*.047;
+ }
+ if(surface_wake_secondary.z>.003){
+  vec2 d=local_pos.xz-surface_wake_secondary.xy;
+  float dist=length(d);
+  vec2 pulse=d/max(dist,.001)*sin(dist*34.-surface_wake_secondary.w*13.)*exp(-dist*4.-wet_depth*2.)*surface_wake_secondary.z;
+  ripples+=pulse*.12*on_top;bulk+=pulse*.047;
+ }
+ ripples+=bulk*depth_mask;
  NORMAL=normalize(NORMAL-radial_view*(wet_edge*.34+(vortex_depth>.0001?0.:surface_swirl*radial*.20)*on_top)+view_x*ripples.x+view_z*ripples.y);
  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
- float fresnel=.0204+.9796*pow(1.-nv,5.);
- ALBEDO=col;
+ float r0=pow((liquid_ior-1.)/(liquid_ior+1.),2.);
+ float fresnel=r0+(1.-r0)*pow(1.-nv,5.);
+ // Analytic chord approximation through the displayed volume. It is
+ // deliberately bounded: cheap single-scattering, not path tracing on Web.
+ vec3 ray=normalize(local_pos-local_camera);
+ float b=dot(local_pos.xz,ray.xz);
+ float a=max(dot(ray.xz,ray.xz),.0001);
+ float c=dot(local_pos.xz,local_pos.xz)-top_radius*top_radius;
+ float chord=max(0.,(-b+sqrt(max(0.,b*b-a*c)))/a);
+ float vertical=ray.y>0.?(fill_top-local_pos.y)/max(ray.y,.0001):(fill_bottom-local_pos.y)/min(ray.y,-.0001);
+ float optical_distance=clamp(min(chord,max(0.,vertical)),0.,extent);
+ float cloud=1.-exp(-volume_scattering*optical_distance);
+ ALBEDO=mix(col,vec3(.88,.87,.82),cloud);
  EMISSION=vec3(.15,.17,.18)*wet_edge;
- ALPHA=clamp(base_tint.a+fresnel*.055+wet_edge*.07,0.,.95);
+ ALPHA=clamp(mix(base_tint.a,.96,cloud)+fresnel*.055+wet_edge*.07,0.,.99);
  ROUGHNESS=mix(.095,.06,wet_edge);
  SPECULAR=.48;
 }

@@ -5,6 +5,9 @@ const ASSETS=preload("res://lab_assets.gd")
 const VIS=preload("res://lab_visuals.gd")
 const LABWARE=preload("res://labware_models.gd")
 const RENDER_SCALE=preload("res://lab_render_scale.gd")
+const REGISTRY_BROWSER=preload("res://lab_registry_browser.gd")
+var registry_browser:Window
+var registry_button:Button
 var touch_owner:WeakRef
 var touch_slot=-1
 # Frozen and world-attached cards use an immutable probe identity, not an array
@@ -31,6 +34,9 @@ var sandbox_vessel_pins:Dictionary={}
 var sandbox_link_pins:Dictionary={}
 var nav_bar:PanelContainer
 var compute_panel:PanelContainer
+const DEBUG_DESKTOP_RESERVE=108.
+var solver_settings_button:Button
+var solver_settings_dialog:AcceptDialog
 var compact_layout=false
 signal compact_layout_changed(on:bool)
 signal visual_mode_changed(realistic:bool)
@@ -63,13 +69,9 @@ var solver_step_s=.1
 var solver_debt_s=0.
 var solver_cap=false
 var solver_paused=false
-var debug_focused=false
-var debug_hovered=false
 var debug_style:StyleBoxFlat
-var debug_controls:HBoxContainer
 var debug_suspended=false
 var debug_refresh_clock:int=0
-var debug_touch_until:int=0
 
 
 func _ready():
@@ -96,12 +98,14 @@ func _ready():
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.chemlabPreparing && window.chemlabPreparing("+JSON.stringify(version)+")")
 	build_compute_overlay(canvas)
+	build_registry_button(canvas)
 	update_layout_for_device()
 	get_tree().scene_changed.connect(func():
 		var scene=get_tree().current_scene
 		if scene!=null:reset_solver_report(scene))
 	prewarm_assets.call_deferred()
 	if "--molecule-inspector-smoke" in OS.get_cmdline_user_args():molecule_inspector_smoke.call_deferred()
+	if "--registry-browser-smoke" in OS.get_cmdline_user_args():registry_browser_smoke.call_deferred()
 
 # The main sandbox explicitly signals completion of its synchronous setup.
 # Wait for the next rendered frame before giving the HTML shell control.
@@ -120,15 +124,16 @@ func build_compute_overlay(canvas:Control):
 	var panel=PanelContainer.new();compute_panel=panel;canvas.add_child(panel)
 	panel.anchor_left=0.;panel.anchor_right=0.;panel.anchor_top=1.;panel.anchor_bottom=1.
 	panel.offset_left=8.;panel.offset_right=242.;panel.offset_top=-94.;panel.offset_bottom=-8.
-	panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	debug_style=panel_style(5.);debug_style.set_corner_radius_all(5)
 	panel.add_theme_stylebox_override("panel",debug_style)
-	var column=VBoxContainer.new();column.add_theme_constant_override("separation",1);panel.add_child(column)
-	var row=HBoxContainer.new();debug_controls=row;row.add_theme_constant_override("separation",4);column.add_child(row)
-	compute_toggle=CheckButton.new();compute_toggle.text="GPU";compute_toggle.button_pressed=compute_requested_gpu;compute_toggle.disabled=not compute_device_available
-	compute_toggle.tooltip_text="GPU solver preference (F9), not graphics renderer. Actual backend is shown below.";compute_toggle.add_theme_font_size_override("font_size",10)
-	compute_toggle.toggled.connect(user_compute_choice);row.add_child(compute_toggle);compute_toggle.visible=compute_device_available
-	var inspect=Button.new();inspect.text="Molecules";inspect.add_theme_font_size_override("font_size",10);inspect.tooltip_text="Open the shared structural composition inspector (M).";inspect.pressed.connect(toggle_molecules);row.add_child(inspect)
+	var column=VBoxContainer.new();column.mouse_filter=Control.MOUSE_FILTER_IGNORE;column.add_theme_constant_override("separation",1);panel.add_child(column)
+	# RTX has its own existing Settings panel. Other desktop builds get solver settings.
+	if compute_device_available and "--raytrace-preview" not in OS.get_cmdline_user_args():
+		solver_settings_button=Button.new();solver_settings_button.text="Settings";solver_settings_button.position=Vector2(124.,8.);canvas.add_child(solver_settings_button)
+		solver_settings_dialog=AcceptDialog.new();solver_settings_dialog.title="Simulation settings";add_child(solver_settings_dialog)
+		var settings=VBoxContainer.new();settings.custom_minimum_size.x=260.;solver_settings_dialog.add_child(settings);add_compute_setting(settings)
+		solver_settings_button.pressed.connect(func():solver_settings_dialog.popup_centered())
 	# The scenario/save toolbar is on canvas layer 21; a modal must sit above it.
 	var modal_layer=CanvasLayer.new();modal_layer.layer=30;add_child(modal_layer)
 	var modal_canvas=full_canvas(modal_layer)
@@ -142,47 +147,90 @@ func build_compute_overlay(canvas:Control):
 	solver_title=heading("",10,Color("d9edf9"));column.add_child(solver_title)
 	solver_details=heading("",10,Color("a7cbd4"));solver_details.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;column.add_child(solver_details)
 	solver_metrics=heading("",10,Color("a7cbd4"));solver_metrics.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;column.add_child(solver_metrics)
-	panel.mouse_entered.connect(func():debug_hovered=true;style_debug_focus())
-	panel.mouse_exited.connect(func():debug_hovered=false;style_debug_focus())
-	panel.gui_input.connect(debug_gui_input)
+	solver_title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;solver_title.clip_text=true
 	style_debug_focus();refresh_solver_overlay()
+
+func build_registry_button(canvas:Control):
+	registry_button=Button.new();registry_button.text="Registry";registry_button.tooltip_text="Inspect substance, reaction and model evidence (read only).";registry_button.custom_minimum_size=Vector2(86,28)
+	registry_button.anchor_top=1.;registry_button.anchor_bottom=1.;registry_button.offset_left=8.;registry_button.offset_right=96.;registry_button.offset_top=-132.;registry_button.offset_bottom=-102.
+	registry_button.add_theme_font_size_override("font_size",12);canvas.add_child(registry_button)
+	registry_browser=REGISTRY_BROWSER.new();add_child(registry_browser)
+	registry_button.pressed.connect(registry_browser.open_registry)
+	position_debug_hud()
+
+func registry_browser_smoke():
+	await get_tree().process_frame
+	registry_button.pressed.emit()
+	await get_tree().process_frame
+	var rb=registry_browser
+	var wide=Vector2i(1120,660)
+	var ok=rb.visible and rb.current=="overview" and rb.index.registry.get("substances",[]).size()>10
+	rb.navigate("substance:water")
+	ok=ok and rb.current=="substance:water" and rb.index.records[rb.current].data.has("related_interactions") and rb.index.records[rb.current].data.has("expected_missing_or_external_fields")
+	var related:Array=rb.index.records[rb.current].data.related_interactions
+	if not related.is_empty():
+		var detail_root=rb.details.get_root()
+		var interaction_row=detail_root.get_first_child()
+		while interaction_row!=null and str(interaction_row.get_metadata(0).key)!="related_interactions":interaction_row=interaction_row.get_next()
+		if interaction_row!=null and interaction_row.get_child_count()>0:
+			rb.details.button_clicked.emit(interaction_row.get_first_child(),1,2,1)
+		ok=ok and rb.current==str(related[0].entry)
+		rb.go_back();ok=ok and rb.current=="substance:water"
+		rb.go_forward();ok=ok and rb.current.begins_with("interaction:")
+	else:ok=false
+	rb.search.text="calcium carbonate";rb._populate_navigation()
+	ok=ok and rb.records_items.has("substance:calcium-carbonate") and rb.index.records.has("optical:Particulate optics:Calcium carbonate")
+	rb.navigate("substance:potassium-metal")
+	ok=ok and not rb.index.records[rb.current].data.related_interactions.is_empty()
+	rb.search.text="";rb.quick_filter.select(0);rb._populate_navigation()
+	rb.navigate("substance:water")
+	rb.size=Vector2i(755,540);await get_tree().process_frame
+	print("REGISTRY_NARROW ",rb.size," columns=",rb.details.columns," flag=",rb.narrow_columns," pre=",ok)
+	ok=ok and rb.narrow_columns and rb.details.columns==3
+	if "--registry-browser-visual-check" in OS.get_cmdline_user_args():
+		await RenderingServer.frame_post_draw
+		var narrow_image=rb.get_texture().get_image()
+		narrow_image.save_png(ProjectSettings.globalize_path("res://../target/registry-browser-narrow.png"))
+	rb.size=wide;await get_tree().process_frame
+	print("REGISTRY_WIDE ",rb.size," columns=",rb.details.columns," flag=",rb.narrow_columns," pre=",ok)
+	ok=ok and not rb.narrow_columns and rb.details.columns==5
+	if "--registry-browser-visual-check" in OS.get_cmdline_user_args():
+		await RenderingServer.frame_post_draw
+		var wide_image=rb.get_texture().get_image()
+		wide_image.save_png(ProjectSettings.globalize_path("res://../target/registry-browser-wide.png"))
+	rb.hide()
+	print("REGISTRY_BROWSER_SMOKE ",ok," entries=",rb.index.records.size()," substances=",rb.index.registry.get("substances",[]).size()," coverage=",rb.index.coverage.size())
+	get_tree().quit(0 if ok else 2)
 
 func style_debug_focus():
 	if debug_style==null:return
-	var active=debug_focused or (debug_hovered and not compact_layout)
-	debug_style.bg_color=Color(.035,.06,.095,.94 if active else .34)
-	debug_style.border_color=Color(.35,.52,.62,.7 if active else .22)
-	debug_controls.visible=active
-	for l in [solver_title,solver_metrics,solver_details]:l.add_theme_font_override("font",SCI.font());l.modulate.a=1. if active else .90
+	debug_style.bg_color=Color(.035,.06,.095,.63)
+	debug_style.border_color=Color(.35,.52,.62,.34)
+	for l in [solver_title,solver_metrics,solver_details]:l.add_theme_font_override("font",SCI.font());l.modulate.a=.95
 	position_debug_hud()
 
 func position_debug_hud():
 	if not is_instance_valid(compute_panel):return
 	var dims=get_viewport().get_visible_rect().size
 	var bottom=64. if compact_layout else 8.
-	var height=106. if debug_controls.visible else 80.
+	var height=90.
 	if OS.has_feature("web"):height+=14.
 	compute_panel.offset_left=8.;compute_panel.offset_right=minf(242.,dims.x-8.)
 	compute_panel.offset_top=-bottom-height;compute_panel.offset_bottom=-bottom
 	compute_panel.visible=not debug_suspended
+	if is_instance_valid(registry_button):registry_button.offset_top=-bottom-height-35.;registry_button.offset_bottom=-bottom-height-5.
 
 func set_debug_suspended(on:bool):
 	debug_suspended=on
-	if on:debug_focused=false;debug_hovered=false
-	style_debug_focus()
+	position_debug_hud()
 
-func debug_gui_input(event:InputEvent):
-	if event is InputEventScreenTouch and event.pressed:
-		debug_touch_until=Time.get_ticks_msec()+400;debug_focused=true;style_debug_focus();compute_panel.accept_event()
-	elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
-		if Time.get_ticks_msec()>=debug_touch_until:debug_focused=true;style_debug_focus()
-		compute_panel.accept_event()
-
-func debug_input(event):
-	if not is_instance_valid(compute_panel) or not compute_panel.visible:return
-	if (event is InputEventScreenTouch and event.pressed) or (event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT):
-		if not compute_panel.get_global_rect().has_point(event.position) and debug_focused:
-			debug_focused=false;style_debug_focus()
+func add_compute_setting(parent:Control):
+	compute_toggle=CheckButton.new()
+	compute_toggle.text="Prefer GPU simulation"
+	compute_toggle.set_pressed_no_signal(compute_requested_gpu)
+	compute_toggle.disabled=not compute_device_available
+	compute_toggle.tooltip_text="Simulation solver preference. Actual backend appears in the debug HUD."
+	compute_toggle.toggled.connect(user_compute_choice);parent.add_child(compute_toggle)
 
 func user_compute_choice(want_gpu:bool):
 	set_compute_backend(want_gpu)
@@ -206,9 +254,6 @@ func update_molecule_inspector():
 func _unhandled_key_input(event):
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_M:
 		toggle_molecules();get_viewport().set_input_as_handled()
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F9 and compute_device_available:
-		user_compute_choice(not compute_requested_gpu)
-		get_viewport().set_input_as_handled()
 
 func set_compute_backend(want_gpu:bool):
 	var actual=want_gpu and compute_device_available
@@ -460,12 +505,14 @@ func update_layout_for_device():
 	compact_layout=on
 	hide_touch_summary()
 	if molecule_hover!=null:molecule_hover.set_touch_mode(on)
-	debug_hovered=false;position_debug_hud()
+	position_debug_hud()
 	if molecule_inspector!=null and molecule_inspector.has_method("set_compact"):molecule_inspector.set_compact(on)
 	compact_layout_changed.emit(on)
 func pointer_over_shell(p:Vector2)->bool:
+	if is_instance_valid(registry_browser) and registry_browser.visible:return true
 	if molecule_inspector!=null and molecule_inspector.visible:return true
-	for c in [nav_bar,compute_panel,molecule_inspector,molecule_hover if inspector_mode>0 else null]:
+	if is_instance_valid(solver_settings_dialog) and solver_settings_dialog.visible:return true
+	for c in [nav_bar,registry_button,solver_settings_button,molecule_inspector,molecule_hover if inspector_mode>0 else null]:
 		if c!=null and c.visible and c.get_global_rect().has_point(p):return true
 	return false
 
@@ -488,7 +535,6 @@ func open_touch_details():
 	if slot>=0 and slot<molecule_inspector.records.size():
 		molecule_inspector.selected=slot;molecule_inspector.scope.select(slot);molecule_inspector.refresh_cards()
 func _input(event):
-	debug_input(event)
 	var scene=get_tree().current_scene
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.pressed:

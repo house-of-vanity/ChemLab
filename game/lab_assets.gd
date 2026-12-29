@@ -27,6 +27,34 @@ static func box(size:Vector3)->BoxMesh:
 	if cached!=null:return cached as BoxMesh
 	var m=BoxMesh.new();m.size=size
 	return remember(key,m) as BoxMesh
+static func rounded_box(size:Vector3)->Mesh:
+	var bevel=minf(.045,minf(size.x,minf(size.y,size.z))*.20)
+	if bevel<.002:return box(size)
+	var key=["fillet-box",size,bevel];var cached=lookup(key)
+	if cached!=null:return cached
+	var half=size*.5;var core=half-Vector3.ONE*bevel
+	var vertices=PackedVector3Array();var normals=PackedVector3Array();var uv=PackedVector2Array();var indices=PackedInt32Array()
+	for normal in [Vector3.RIGHT,Vector3.LEFT,Vector3.UP,Vector3.DOWN,Vector3.BACK,Vector3.FORWARD]:
+		var u=Vector3.UP.cross(normal).normalized() if absf(normal.y)<.9 else Vector3.RIGHT
+		var v=normal.cross(u).normalized()
+		var hn=half.dot(normal.abs());var hu=half.dot(u.abs());var hv=half.dot(v.abs())
+		var us=[-hu,-hu+bevel*.40,-hu+bevel,hu-bevel,hu-bevel*.40,hu]
+		var vs=[-hv,-hv+bevel*.40,-hv+bevel,hv-bevel,hv-bevel*.40,hv]
+		var base=vertices.size()
+		for j in vs.size():
+			for i in us.size():
+				var raw:Vector3=normal*hn+u*us[i]+v*vs[j]
+				var inside=raw.clamp(-core,core);var direction=(raw-inside).normalized()
+				vertices.append(inside+direction*bevel);normals.append(direction);uv.append(Vector2(float(i)/5.,float(j)/5.))
+		for j in 5:
+			for i in 5:
+				var a=base+j*6+i
+				indices.append_array(PackedInt32Array([a,a+6,a+1,a+1,a+6,a+7]))
+	var arr=[];arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX]=vertices;arr[Mesh.ARRAY_NORMAL]=normals;arr[Mesh.ARRAY_TEX_UV]=uv;arr[Mesh.ARRAY_INDEX]=indices
+	var mesh=ArrayMesh.new();mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr)
+	return remember(key,mesh)
+
 static func cylinder(r:float,h:float,segments:int=48,open:bool=false)->CylinderMesh:
 	var key=["cylinder",r,h,segments,open];var cache=lookup(key)
 	if cache!=null:return cache as CylinderMesh

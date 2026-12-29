@@ -1,0 +1,11 @@
+# Registry explorer
+
+Open **Registry** above the compact performance overlay. The floating resizable, read-only window uses the Windows Registry-style tree and table. The left pane is grouped by phase/family, interaction kind, optical records, phase models, coverage, evidence sources and field definitions. A click selects a record; a teal arrow follows a cross-reference; Alt+Left/Right return in history. Search covers names, IDs, formula, kind and status (including identity-pair entries); quick filters show missing, not modeled and catalog records. Full values, notes and sources remain available by selecting the relevant table row. Structure thumbnails use the existing molecule catalog.
+
+The browser loads the exact compiled substance registry, current presentation optical profiles, and compiled phase-equilibrium and audit data. An older developer-preview DLL can read the optional audit/phase datasets from the source checkout; the overview identifies these as working-tree data. Packaged builds should use the new bridge getters. No solver state or registry evidence is mutated.
+
+Expected physical fields reproduce the phase requirements in the coverage audit. Missing metadata (including a physical refractive index despite a separate optical reference) is distinguished from declared model limitations, qualitative visual-only interactions, formal educational ledgers, and catalog-only records. Unknown phase is not assigned fabricated requirements. Reaction participant roles and products are represented only where the underlying record declares them; known interaction links are not proof a reaction runs under arbitrary conditions.
+
+Run the UI smoke with Godot:
+`--headless --path game --rendering-method gl_compatibility -- --registry-browser-smoke`
+. It drives the actual Registry button, follows a tree reference, checks history, search, optical references, missing fields, and narrow (755×540) / wide (1120×660) table columns. To capture real renderer images without manual input, omit headless and add `--registry-browser-visual-check` to the user arguments. The test writes target/registry-browser-narrow.png and target/registry-browser-wide.png.

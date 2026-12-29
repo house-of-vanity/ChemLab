@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.0-rc8
+
+- Read-only Registry Explorer: sortable structured views of substances, reactions, evidence, phase models, coverage and optical profiles, with chemical structures, missing-data statuses, searchable cross-references and navigation history.
+- Shared visual optical profiles and inventory-driven illustrative calcite suspension, using bounded light transport approximations. Source and uncertainty are explicit; no unmodeled chemistry is activated.
+- Reduced glass distortion, procedural laboratory finishes, rounded room and instrument details, independent surface wakes and viscosity-aware bubble advection.
+- RTX physical notebook and instrument-face geometry, directional volume scattering from actual lights, and warm lamp with subtle filtered brightness variation.
+- Desktop and compatibility smoke checks completed locally; the tag-triggered Pages workflow builds the packaged Web demo from source.
+
 ## v0.1.0-rc7
 
 - Track reaction-formed fractions per substance and phase, preserving them across transport and experiment saves. Compact green origin badges in the shared vessel and flow inspector.

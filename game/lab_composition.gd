@@ -2,6 +2,7 @@ extends RefCounted
 ## Pure presentation helpers. Relative tracer colour uses the same diagnostic
 ## field as Vessel::field_preview, not a second chemistry or particle solver.
 const GEOM=preload("res://vessel_geometry.gd")
+const CATALOG=preload("res://molecule_catalog.gd")
 const GAS_COLOR=Color(.97,.64,.24,.34)
 const LIQUID_COLOR=Color(.10,.74,.84,.68)
 const SOLID_COLOR=Color("f1e5c4")
@@ -95,13 +96,43 @@ static func settled(profile:PackedVector2Array,bound:float,angle:float,fraction:
 			best_y=cy;break
 	return Vector3(cos(angle)*radial,best_y,sin(angle)*radial)
 
+# Reference mixture density for rendering: use only known condensed volume and
+# registered molar mass. Unknown matrices do not acquire a made-up buoyancy.
+static func density_reference(d:Dictionary)->float:
+	var v=float(d.get("liquid_ml",0.))
+	if v<=0.00001:return -1.
+	var mass=0.;var known=false
+	for i in d["keys"].size():
+		if int(d["phases"][i])!=0:continue
+		var record=CATALOG.registry_info(str(d["keys"][i]));var props:Dictionary=record.get("properties",{})
+		if str(record.get("phase","unknown")) in ["solid","gas"]:continue
+		if record.get("molar_mass_g_mol")==null or not props.has("density_kg_m3"):return -1.
+		mass+=float(record["molar_mass_g_mol"])*float(d["amounts"][i]);known=true
+	return mass/v if known else -1.
+static func solid_density(name:String)->float:
+	return float(CATALOG.registry_info(name).get("properties",{}).get("density_kg_m3",{}).get("value",-1.))
+# Approximate submerged fraction for a sphere using the spherical-cap volume.
+static func immersion_offset(ratio:float)->float:
+	var lo=-1.;var hi=1.
+	for _i in 12:
+		var mid=(lo+hi)*.5;var h=1.-mid;var fraction=h*h*(3.-h)*.25
+		if fraction>ratio:lo=mid
+		else:hi=mid
+	return (lo+hi)*.5
+static func floating_center(profile:PackedVector2Array,level:float,bound:float,ratio:float,angle:float,fraction:float)->Vector3:
+	var y=level+bound*immersion_offset(clampf(ratio,0.,1.));var clear=inner_clearance(profile,y,bound)
+	if clear<=0.:return settled(profile,bound,angle,fraction,profile[0].x)
+	var radial=sqrt(clampf(fraction,0.,1.))*clear*.80
+	return Vector3(cos(angle)*radial,y,sin(angle)*radial)
+
 static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,phase_layer:bool):
 	var names:PackedStringArray=d["keys"]
 	var phases:PackedInt32Array=d["phases"]
 	var amounts:PackedFloat32Array=d["amounts"]
 	var total_ml=0.
 	var indexes:Array[int]=[]
-	var key:Array=[phase_layer]
+	var liquid_density=density_reference(d);var liquid_level=GEOM.level(profile,clampf(float(d.get("liquid_ml",0.))/maxf(.001,float(d["capacity"])),0.,.9))
+	var key:Array=[phase_layer,snappedf(liquid_level,.005),snappedf(liquid_density,1.)]
 	for i in names.size():
 		if phases[i]!=1 or names[i] in ["Sodium chloride","Sucrose","Potassium sulfate"] or amounts[i]<=0.:continue
 		indexes.append(i)
@@ -133,7 +164,9 @@ static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,pha
 			var aspect=Vector3(.78+.36*fposmod(u*.618034,1.),.66+.48*fposmod(u*.414214,1.),.81+.27*fposmod(u*.732051,1.))
 			var size=aspect*diameter
 			var bound=size.length()*.5
-			var position=settled(profile,bound,theta,fposmod(u*.75487766,1.),bed_top,fposmod(u*.5698403,1.))
+			var density=solid_density(species)
+			var floats=liquid_density>0. and density>0. and density<liquid_density and liquid_level-profile[0].x>bound*2.
+			var position=floating_center(profile,liquid_level,bound,density/liquid_density,theta,fposmod(u*.75487766,1.)) if floats else settled(profile,bound,theta,fposmod(u*.75487766,1.),bed_top,fposmod(u*.5698403,1.))
 			var rotation=Basis(Vector3.UP,theta)*Basis(Vector3.RIGHT,sin(u*1.3)*.65)
 			var transform=Transform3D(rotation*Basis.from_scale(size),position)
 			transforms.append(transform)

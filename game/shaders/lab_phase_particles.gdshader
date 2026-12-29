@@ -12,6 +12,7 @@ uniform bool mist_mode=false;
 uniform bool ring_mode=false;
 uniform float cycle_clock=0.;
 uniform float bubble_size_factor=1.;
+uniform float deform_factor=1.;
 uniform float vortex_depth=0.;
 uniform float vortex_rim=0.;
 uniform float vortex_radius=1.;
@@ -63,7 +64,9 @@ void vertex(){
  }else {
   fade=smoothstep(0.,.08,t)*(1.-smoothstep(.925,.94,t))*smoothstep(.004,.035,room);
   if(t>=.78){p.y=local_surface;diam*=mix(1.,1.22,smoothstep(.78,.91,t));}
-  VERTEX=p+VERTEX*diam*vec3(1.,t>=.78?.72:1.,1.);
+  float flattening=mix(1.,.76,smoothstep(.55,1.,variation)*deform_factor);
+  vec3 shape=t>=.78?vec3(1.,.72,1.):vec3(inversesqrt(flattening),flattening,inversesqrt(flattening));
+  VERTEX=p+VERTEX*diam*shape;
  }
 }
 void fragment(){
