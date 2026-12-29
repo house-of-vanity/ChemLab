@@ -297,43 +297,28 @@ func registry_browser_smoke():
 	registry_button.pressed.emit()
 	await get_tree().process_frame
 	var rb=registry_browser
-	var wide=Vector2i(1120,660)
-	var ok=rb.visible and rb.current=="overview" and rb.index.registry.get("substances",[]).size()>10
-	rb.navigate("substance:water")
-	ok=ok and rb.current=="substance:water" and rb.index.records[rb.current].data.has("related_interactions") and rb.index.records[rb.current].data.has("expected_missing_or_external_fields")
+	var ok=rb.is_open() and rb.catalog_wide and rb.mobile_browse.visible and rb.mobile_detail_scroll.visible and rb.mobile_grid.columns>=2
+	ok=ok and rb.index.registry.get("substances",[]).size()>10
+	rb.mobile_search.text="calcium carbonate";rb._populate_mobile_list()
+	ok=ok and rb.mobile_buttons.has("substance:calcium-carbonate")
+	rb.mobile_search.text="water";rb._populate_mobile_list()
+	rb.mobile_buttons["substance:water"].pressed.emit()
+	await get_tree().process_frame
+	ok=ok and rb.current=="substance:water" and rb.mobile_detail_scroll.visible and rb.mobile_browse.visible and rb.index.records[rb.current].data.has("related_interactions")
 	var related:Array=rb.index.records[rb.current].data.related_interactions
+	ok=ok and not related.is_empty()
 	if not related.is_empty():
-		var detail_root=rb.details.get_root()
-		var interaction_row=detail_root.get_first_child()
-		while interaction_row!=null and str(interaction_row.get_metadata(0).key)!="related_interactions":interaction_row=interaction_row.get_next()
-		if interaction_row!=null and interaction_row.get_child_count()>0:
-			rb.details.button_clicked.emit(interaction_row.get_first_child(),1,2,1)
-		ok=ok and rb.current==str(related[0].entry)
-		rb.go_back();ok=ok and rb.current=="substance:water"
+		rb.navigate(str(related[0].entry));rb.go_back();ok=ok and rb.current=="substance:water"
 		rb.go_forward();ok=ok and rb.current.begins_with("interaction:")
-	else:ok=false
-	rb.search.text="calcium carbonate";rb._populate_navigation()
-	ok=ok and rb.records_items.has("substance:calcium-carbonate") and rb.index.records.has("optical:Particulate optics:Calcium carbonate")
-	rb.navigate("substance:potassium-metal")
-	ok=ok and not rb.index.records[rb.current].data.related_interactions.is_empty()
-	rb.search.text="";rb.quick_filter.select(0);rb._populate_navigation()
-	rb.navigate("substance:water")
-	rb.size=Vector2i(755,540);await get_tree().process_frame
-	print("REGISTRY_NARROW ",rb.size," columns=",rb.details.columns," flag=",rb.narrow_columns," pre=",ok)
-	ok=ok and rb.narrow_columns and rb.details.columns==3
-	if "--registry-browser-visual-check" in OS.get_cmdline_user_args():
-		await RenderingServer.frame_post_draw
-		var narrow_image=rb.get_texture().get_image()
-		narrow_image.save_png(ProjectSettings.globalize_path("res://../target/registry-browser-narrow.png"))
-	rb.size=wide;await get_tree().process_frame
-	print("REGISTRY_WIDE ",rb.size," columns=",rb.details.columns," flag=",rb.narrow_columns," pre=",ok)
-	ok=ok and not rb.narrow_columns and rb.details.columns==5
-	if "--registry-browser-visual-check" in OS.get_cmdline_user_args():
-		await RenderingServer.frame_post_draw
-		var wide_image=rb.get_texture().get_image()
-		wide_image.save_png(ProjectSettings.globalize_path("res://../target/registry-browser-wide.png"))
-	rb.hide()
-	print("REGISTRY_BROWSER_SMOKE ",ok," entries=",rb.index.records.size()," substances=",rb.index.registry.get("substances",[]).size()," coverage=",rb.index.coverage.size())
+	rb.mobile_search.text="";rb._populate_mobile_list()
+	ok=ok and rb.mobile_rendered>20
+	get_window().content_scale_size=Vector2i(755,540);get_window().size=Vector2i(755,540)
+	await get_tree().process_frame
+	ok=ok and not rb.catalog_wide and rb.mobile_detail_scroll.visible and not rb.mobile_browse.visible
+	rb._show_browse()
+	ok=ok and rb.mobile_browse.visible and not rb.mobile_detail_scroll.visible
+	rb.close_registry();ok=ok and not rb.is_open()
+	print("REGISTRY_BROWSER_SMOKE ",ok," entries=",rb.index.records.size()," columns=",rb.mobile_grid.columns)
 	get_tree().quit(0 if ok else 2)
 
 func style_debug_focus():

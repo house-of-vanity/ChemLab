@@ -63,6 +63,11 @@ var mobile_browse:VBoxContainer
 var mobile_detail_scroll:ScrollContainer
 var mobile_list_scroll:ScrollContainer
 var mobile_list:VBoxContainer
+var mobile_grid:GridContainer
+var mobile_columns:HBoxContainer
+var catalog_wide=false
+var web_registry_open=false
+var web_close_callback:JavaScriptObject
 var mobile_record:VBoxContainer
 var mobile_count:Label
 var mobile_search_timer:Timer
@@ -179,7 +184,8 @@ func _finish_mobile_ui():
 	mobile_back=small_button("‹ List","Return to search and list");mobile_back.custom_minimum_size=Vector2(58,42);mobile_back.pressed.connect(_show_browse);top.add_child(mobile_back);mobile_back.hide()
 	mobile_header=title_label("Registry",19,TEAL);mobile_header.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_header.clip_text=true;top.add_child(mobile_header)
 	var close=small_button("Close","Close registry");close.custom_minimum_size=Vector2(60,42);close.pressed.connect(close_registry);top.add_child(close)
-	mobile_browse=VBoxContainer.new();mobile_browse.size_flags_vertical=Control.SIZE_EXPAND_FILL;mobile_browse.add_theme_constant_override("separation",4);stack.add_child(mobile_browse)
+	mobile_columns=HBoxContainer.new();mobile_columns.size_flags_vertical=Control.SIZE_EXPAND_FILL;mobile_columns.add_theme_constant_override("separation",8);stack.add_child(mobile_columns)
+	mobile_browse=VBoxContainer.new();mobile_browse.size_flags_vertical=Control.SIZE_EXPAND_FILL;mobile_browse.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_browse.size_flags_stretch_ratio=.82;mobile_browse.add_theme_constant_override("separation",4);mobile_columns.add_child(mobile_browse)
 	mobile_search=LineEdit.new();mobile_search.placeholder_text="Search registry";mobile_search.clear_button_enabled=true;mobile_search.custom_minimum_size.y=40;mobile_search.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_browse.add_child(mobile_search)
 	var filters=HBoxContainer.new();filters.add_theme_constant_override("separation",5);mobile_browse.add_child(filters)
 	mobile_category=OptionButton.new();mobile_category.fit_to_longest_item=false;mobile_category.clip_text=true;mobile_category.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_category.custom_minimum_size.y=38
@@ -191,7 +197,8 @@ func _finish_mobile_ui():
 	mobile_count=title_label("",11,MUTED);mobile_count.clip_text=true;mobile_browse.add_child(mobile_count)
 	mobile_list_scroll=preload("res://lab_touch_scroll.gd").new();mobile_list_scroll.scroll_deadzone=12;mobile_list_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;mobile_list_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;mobile_list_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;mobile_browse.add_child(mobile_list_scroll)
 	mobile_list=VBoxContainer.new();mobile_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_list.add_theme_constant_override("separation",4);mobile_list_scroll.add_child(mobile_list)
-	mobile_detail_scroll=preload("res://lab_touch_scroll.gd").new();mobile_detail_scroll.scroll_deadzone=12;mobile_detail_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;mobile_detail_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;mobile_detail_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;stack.add_child(mobile_detail_scroll);mobile_detail_scroll.hide()
+	mobile_grid=GridContainer.new();mobile_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_grid.add_theme_constant_override("h_separation",5);mobile_grid.add_theme_constant_override("v_separation",5);mobile_list.add_child(mobile_grid)
+	mobile_detail_scroll=preload("res://lab_touch_scroll.gd").new();mobile_detail_scroll.scroll_deadzone=12;mobile_detail_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;mobile_detail_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO;mobile_detail_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;mobile_detail_scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_detail_scroll.size_flags_stretch_ratio=1.18;mobile_columns.add_child(mobile_detail_scroll);mobile_detail_scroll.hide()
 	mobile_record=VBoxContainer.new();mobile_record.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mobile_record.add_theme_constant_override("separation",5);mobile_detail_scroll.add_child(mobile_record)
 	mobile_search_timer=Timer.new();mobile_search_timer.wait_time=.13;mobile_search_timer.one_shot=true;mobile_root.add_child(mobile_search_timer)
 	mobile_search.text_changed.connect(func(_v):mobile_search_timer.start())
@@ -208,8 +215,12 @@ func _mobile_wanted()->bool:
 		return bool(JavaScriptBridge.eval("/Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && Math.min(screen.width,screen.height)<=900)"))
 	return OS.has_feature("mobile")
 func is_open()->bool:
-	return visible or (is_instance_valid(mobile_root) and mobile_root.visible)
+	return web_registry_open or visible or (is_instance_valid(mobile_root) and mobile_root.visible)
 func close_registry():
+	if web_registry_open:
+		web_registry_open=false
+		var win=JavaScriptBridge.get_interface("window")
+		if win!=null:win.chemlabRegistryClose()
 	hide()
 	if is_instance_valid(mobile_root):mobile_root.hide()
 	if is_instance_valid(mobile_search):mobile_search.release_focus()
@@ -220,7 +231,9 @@ func mobile_escape():
 func _on_compact_changed(_on:bool):
 	if is_open():_root_resized.call_deferred()
 func _root_resized():
-	if not is_open() or resizing:return
+	if not is_open() or resizing or web_registry_open:return
+	if mobile_mode:
+		_layout_catalog();return
 	var want=_mobile_wanted()
 	if want==mobile_mode:
 		if not want:_responsive()
@@ -238,10 +251,10 @@ func _desktop_size()->Vector2i:
 	return Vector2i(mini(1120,maxi(640,int(vp.x)-40)),mini(690,maxi(390,int(vp.y)-76)))
 func _show_browse():
 	if not mobile_mode or not is_instance_valid(mobile_browse):return
-	mobile_details=false;mobile_browse.show();mobile_detail_scroll.hide();mobile_back.hide();mobile_header.text="Registry"
+	mobile_details=false;mobile_browse.show();mobile_detail_scroll.visible=catalog_wide;mobile_back.hide();mobile_header.text="Registry"
 func _show_details():
 	if not mobile_mode or not is_instance_valid(mobile_browse):return
-	mobile_details=true;mobile_browse.hide();mobile_detail_scroll.show();mobile_back.show();mobile_header.text="Registry entry"
+	mobile_details=true;mobile_browse.visible=catalog_wide;mobile_detail_scroll.show();mobile_back.visible=not catalog_wide;mobile_header.text="Registry entry"
 	mobile_search.release_focus();mobile_detail_scroll.scroll_vertical=0
 func _responsive():
 	if not built or mobile_mode:return
@@ -256,16 +269,45 @@ func _responsive():
 		for i in details.columns:
 			details.set_column_title(i,names[i]);details.set_column_custom_minimum_width(i,widths[i]);details.set_column_expand(i,true)
 		if index.records.has(current):_render_record(index.records[current])
+func _layout_catalog():
+	if not is_instance_valid(mobile_grid):return
+	var vp=get_parent().get_viewport().get_visible_rect().size
+	catalog_wide=vp.x>=940. and vp.y>=590. and not LabShell.compact_layout
+	var width=(vp.x*.39 if catalog_wide else vp.x)-30.
+	mobile_grid.columns=maxi(1,int(width/132.))
+	mobile_browse.visible=catalog_wide or not mobile_details
+	mobile_detail_scroll.visible=catalog_wide or mobile_details
+	mobile_back.visible=not catalog_wide and mobile_details
+func _web_closed(args):
+	if args.is_empty() or str(args[0])=="close":web_registry_open=false;return
+	if str(args[0])=="record" and args.size()>1 and web_registry_open:
+		var id=str(args[1])
+		if index.records.has(id):
+			var win=JavaScriptBridge.get_interface("window")
+			win.chemlabRegistryRecord(JSON.stringify(index.records[id]))
+func _web_catalog()->Dictionary:
+	var summaries={}
+	for id in index.records:
+		var r:Dictionary=index.records[id]
+		var d:Dictionary=r.data
+		summaries[id]={"id":id,"title":r.title,"category":r.category,"group":r.group,"status":r.status,"hidden":r.hidden,"data":{"formula":d.get("formula",""),"phase":d.get("phase",""),"expected_missing_count":d.get("expected_missing_count",0)}}
+	return summaries
 func open_registry():
-	mobile_mode=_mobile_wanted()
 	if not index.load_data():
 		footer.text="The compiled registry is unavailable in this build."
 	if current.is_empty():current="overview";history=["overview"];history_position=0
-	if mobile_mode:
-		hide();mobile_root.show();_populate_mobile_list();_show_browse()
-	else:
-		mobile_root.hide();_populate_navigation();navigate(current,false)
-		popup_centered(_desktop_size());_responsive()
+	if OS.has_feature("web"):
+		var win=JavaScriptBridge.get_interface("window")
+		if win!=null and bool(JavaScriptBridge.eval("typeof window.chemlabRegistryOpen === 'function'")):
+			web_close_callback=JavaScriptBridge.create_callback(_web_closed)
+			var payload=JSON.stringify({"records":_web_catalog(),"aliases":index.aliases,"labels":DATA.LABELS,"units":DATA.UNITS})
+			web_registry_open=true
+			if bool(win.chemlabRegistryOpen(payload,web_close_callback)):return
+			web_registry_open=false
+	# Native builds use the same compact catalog and a responsive browse/detail split.
+	mobile_mode=true
+	hide();mobile_root.show();_layout_catalog();_populate_mobile_list();_show_browse()
+	if catalog_wide:_render_mobile_record(index.records[current])
 
 func _clear_children(parent:Node):
 	for child in parent.get_children():parent.remove_child(child);child.queue_free()
@@ -281,7 +323,10 @@ func _mobile_match(id:String)->bool:
 	return true
 func _populate_mobile_list():
 	if not is_instance_valid(mobile_list):return
-	_clear_children(mobile_list);mobile_buttons.clear();mobile_rendered=0
+	_clear_children(mobile_grid)
+	var more=mobile_list.get_node_or_null("More")
+	if more!=null:mobile_list.remove_child(more);more.queue_free()
+	mobile_buttons.clear();mobile_rendered=0
 	if not index.loaded or index.registry.is_empty():
 		mobile_count.text="Compiled registry unavailable";return
 	mobile_results=index.matching(mobile_search.text,index.records.size()).filter(_mobile_match)
@@ -295,20 +340,19 @@ func _mobile_more():
 	var prev=mobile_list.get_node_or_null("More")
 	if prev!=null:mobile_list.remove_child(prev);prev.queue_free()
 	var stop=mini(mobile_results.size(),mobile_rendered+MOBILE_PAGE)
-	var last_cat="" if mobile_rendered==0 else str(index.records[mobile_results[mobile_rendered-1]].category)
 	for n in range(mobile_rendered,stop):
 		var id:String=mobile_results[n];var r:Dictionary=index.records[id]
-		if r.category!=last_cat:
-			last_cat=str(r.category);var section=title_label(last_cat,12,TEAL);section.clip_text=true;mobile_list.add_child(section)
-		var b=small_button(str(r.title),str(r.category)+" / "+str(r.status));b.custom_minimum_size.y=42
+		var formula=str(r.data.get("formula",""));var phase=str(r.data.get("phase",r.group))
+		var sub=phase if formula.is_empty() else formula+" · "+phase
+		var b=small_button(str(r.title)+"\n"+sub,str(r.category)+" / "+str(r.status));b.custom_minimum_size.y=58
 		b.alignment=HORIZONTAL_ALIGNMENT_LEFT;b.clip_text=true;b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.pressed.connect(navigate.bind(id));mobile_list.add_child(b);mobile_buttons[id]=b
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.pressed.connect(navigate.bind(id));mobile_grid.add_child(b);mobile_buttons[id]=b
 	mobile_rendered=stop
 	mobile_count.text="%d / %d records"%[mobile_rendered,mobile_results.size()]
 	if mobile_rendered<mobile_results.size():
 		var more=small_button("Show more","Load the next records");more.name="More";more.custom_minimum_size.y=42;more.pressed.connect(_mobile_more);mobile_list.add_child(more)
 	elif mobile_rendered==0:
-		mobile_list.add_child(_mobile_text("No matching records.",14,MUTED))
+		mobile_grid.add_child(_mobile_text("No matching records.",14,MUTED))
 func _mobile_text(value:String,px:int,color:Color=TEXT)->Label:
 	var l=Label.new();l.text=value;l.add_theme_font_size_override("font_size",px);l.add_theme_color_override("font_color",color)
 	l.autowrap_mode=TextServer.AUTOWRAP_ARBITRARY;l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;l.clip_text=true

@@ -2,6 +2,7 @@ extends Node3D
 ## Render-only adjustable gooseneck lamp. Its pose never affects chemistry.
 const HOSE=preload("res://lab_hose.gd")
 const LABWARE=preload("res://labware_models.gd")
+const PICKING=preload("res://lab_picking.gd")
 var head:Node3D
 var neck:MeshInstance3D
 var switch:MeshInstance3D
@@ -113,14 +114,34 @@ func hit_sphere(camera:Camera3D,pos:Vector2,center:Vector3,r:float)->float:
 	var q=v.length_squared()-t*t
 	if q>r*r:return INF
 	return t-sqrt(maxf(0.,r*r-q))
-func hit(camera:Camera3D,pos:Vector2)->Dictionary:
-	var h=hit_sphere(camera,pos,head.global_position,.46)
+func head_mesh_hit(camera:Camera3D,pos:Vector2)->float:
+	var origin=camera.project_ray_origin(pos);var ray=camera.project_ray_normal(pos)
+	var best=INF
+	for child in head.find_children("*","MeshInstance3D",true,false):
+		best=minf(best,PICKING.distance(child,origin,ray,best))
+	return best
+func hit(camera:Camera3D,pos:Vector2,touch=false)->Dictionary:
+	# The conical shade and collar reach beyond the old origin sphere.
+	var h=head_mesh_hit(camera,pos)
 	var b=hit_sphere(camera,pos,switch.global_position,.14)
 	var u=hit_sphere(camera,pos,uv_switch.global_position,.14)
 	if is_finite(u) and u<minf(h,b):return {"part":3,"distance":u}
 	if is_finite(b) and b<h:return {"part":1,"distance":b}
 	if is_finite(h):return {"part":2,"distance":h}
-	return {}
+	# The open mouth of the shade remains selectable, and a finger gets a
+	# small screen-space catch area regardless of the camera's distance.
+	h=hit_sphere(camera,pos,head.global_position,.46)
+	if is_finite(h):return {"part":2,"distance":h}
+	if not touch or camera.is_position_behind(head.global_position):return {}
+	var screen_head=camera.unproject_position(head.global_position)
+	var projected=screen_head.distance_to(camera.unproject_position(head.global_position+camera.global_basis.x*.46))
+	var reach=clampf(12.+projected,18.,90.)
+	if screen_head.distance_to(pos)>reach:return {}
+	var ray=camera.project_ray_normal(pos)
+	var depth=(head.global_position-camera.project_ray_origin(pos)).dot(ray)
+	if depth<=0.:return {}
+	# Other apparatus still occludes this assist through the caller's depth check.
+	return {"part":2,"distance":maxf(0.,depth-.42),"assist":true}
 # One continuous held gesture: decisive vertical travel adjusts elevation;
 # a pause or lateral stroke permits aiming. Pointer deltas stay relative so
 # switching modes never teleports the head or beam.
@@ -151,15 +172,15 @@ func move_head_drag(camera:Camera3D,pos:Vector2,now:int=-1):
 	var lateral=absf(hold_evidence.x)>absf(hold_evidence.y)*1.3 and absf(hold_evidence.x)>=HOLD_DEADZONE
 	var speed=d.length()*1000./float(elapsed)
 	var next=hold_mode
-	if vertical and (speed>130. or absf(hold_evidence.y)>=22.):next=1
-	elif hold_mode==0 and hold_evidence.length()>=HOLD_DEADZONE:next=2
-	elif hold_mode==1 and (lateral or (paused and speed<130.)):next=2
+	if vertical and (hold_mode!=2 or absf(hold_evidence.y)>=14. or speed>130.):next=1
+	elif hold_mode==0 and lateral:next=2
+	elif hold_mode==1 and lateral:next=2
 	# During a questionable cross-axis stroke, do not alter the old mode.
 	if next!=hold_mode:
 		hold_mode=next;delta=hold_evidence*scale;hold_evidence=Vector2.ZERO
 	elif hold_mode==0:return
 	elif hold_mode==1 and absf(d.x)>absf(d.y)*1.3:return
-	elif hold_mode==2 and absf(d.y)>absf(d.x)*1.85 and speed>130.:return
+	elif hold_mode==2 and absf(d.y)>absf(d.x)*1.85:return
 	else:hold_evidence=Vector2.ZERO
 	if hold_mode==1:
 		var meters_per_pixel=2.*camera.global_position.distance_to(head.global_position)*tan(deg_to_rad(camera.fov)*.5)/maxf(320.,camera.get_viewport().get_visible_rect().size.y)
@@ -169,7 +190,7 @@ func move_head_drag(camera:Camera3D,pos:Vector2,now:int=-1):
 		p.y=clampf(p.y-delta.y*meters_per_pixel,1.55,minf(4.7,cap));head.position=p
 	else:
 		var azimuth=atan2(desired_aim.x,desired_aim.z)-delta.x/scale*.007
-		var elevation=clampf(asin(clampf(desired_aim.y,-1.,1.))-delta.y/scale*.007,-1.46,1.46)
+		var elevation=asin(clampf(desired_aim.y,-1.,1.))
 		desired_aim=Vector3(sin(azimuth)*cos(elevation),sin(elevation),cos(azimuth)*cos(elevation))
 	set_pose()
 func end_head_drag():

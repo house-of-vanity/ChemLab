@@ -107,6 +107,7 @@ const TOUCH_MOVE_HOLD_MS=780
 const MOUSE_MOVE_HOLD_MS=350
 const MOUSE_POINTER_ID=-100
 var mouse_world_gesture=false
+var world_touch_mouse_until=0
 var diagnostic_world_press=false
 var touch_hold_kind=""
 var touch_hold_id=-1
@@ -1149,6 +1150,7 @@ func _unhandled_input(event):
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN,MOUSE_BUTTON_WHEEL_LEFT,MOUSE_BUTTON_WHEEL_RIGHT] and catalog_at(event.position):return
 	if event is InputEventPanGesture and catalog_at(event.position):return
 	if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION:return
+	if event is InputEventMouse and not mouse_world_gesture and Time.get_ticks_msec()<world_touch_mouse_until:return
 	if is_instance_valid(render_room) and is_instance_valid(render_room.desk_lamp) and event is InputEventMouse:
 		var lamp=render_room.desk_lamp
 		var allowed=tool==0 and placement<0 and note_placement<0 and world_area(event.position)
@@ -1996,13 +1998,16 @@ func build_layer_rail(_canvas:Control):
 	layer_grid=GridContainer.new();layer_grid.columns=1;layer_grid.add_theme_constant_override("h_separation",2);layer_grid.add_theme_constant_override("v_separation",2);layer_rail.add_child(layer_grid)
 	var group=ButtonGroup.new();layer_rows.resize(LAYERS.size())
 	for i in [0,1,2,3,7,4,5,6]:
-		var b=button(layer_grid,"",choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.toggle_mode=true;b.button_group=group;b.focus_mode=Control.FOCUS_NONE;b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",12);b.tooltip_text=LAYERS[i];b.clip_text=true;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		b.add_theme_stylebox_override("normal",LabShell.tab_style(Color(.08,.14,.18,.62),Color(.32,.43,.50,.5)))
-		b.add_theme_stylebox_override("hover",LabShell.tab_style(Color(.12,.25,.32,.88),Color("80c5df")))
-		b.add_theme_stylebox_override("pressed",LabShell.tab_style(Color(.15,.43,.53,.92),Color("80c5df")))
+		var b=button(layer_grid,"",choose_layer.bind(i));b.icon=ICON.icon(LAYER_ICONS[i]);b.toggle_mode=true;b.button_group=group;b.focus_mode=Control.FOCUS_NONE;b.add_theme_constant_override("icon_max_width",17);b.add_theme_font_size_override("font_size",12);b.tooltip_text=LAYERS[i];b.clip_text=true;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		b.add_theme_stylebox_override("normal",LabShell.tab_style(Color.TRANSPARENT,Color.TRANSPARENT))
+		b.add_theme_stylebox_override("hover",LabShell.tab_style(Color(.12,.25,.32,.88),Color.TRANSPARENT))
+		b.add_theme_stylebox_override("pressed",LabShell.tab_style(Color(.15,.43,.53,.92),Color.TRANSPARENT))
 		layer_rows[i]=b
 	layer_rail.configure(layer_rows,LAYERS,choose_layer)
 	get_viewport().size_changed.connect(position_mode_rail);toolbar_panel.item_rect_changed.connect(position_mode_rail)
+	if is_instance_valid(LabShell.molecule_hover):
+		LabShell.molecule_hover.item_rect_changed.connect(func():position_mode_rail.call_deferred())
+		LabShell.molecule_hover.visibility_changed.connect(func():position_mode_rail.call_deferred())
 	position_mode_rail.call_deferred()
 func position_mode_rail():
 	if layer_rail==null or preset_select==null:return
@@ -2015,8 +2020,19 @@ func position_mode_rail():
 	if is_instance_valid(preset_label):preset_label.visible=not compact;preset_label.position=Vector2(preset_select.position.x-70.,22.)
 	preset_select.get_popup().max_size=Vector2i(320,roundi(maxf(120.,dims.y-72.)))
 	var top=maxf(108. if compact else 60.,toolbar_panel.get_global_rect().end.y+6.);var bottom=dims.y-108. if compact else dims.y-150.
-	var hit=40. if compact else 40.;var item_width=hit
-	var columns=2 if bottom-top<8.*(hit+2.)+6. else 1
+	# The pinned inspector owns the bottom of the scene. Move this one
+	# shared outlined rail above it, reflowing instead of covering content.
+	if is_instance_valid(LabShell.molecule_hover) and LabShell.molecule_hover.is_visible_in_tree():
+		bottom=minf(bottom,LabShell.molecule_hover.get_global_rect().position.y-6.)
+	var hit=29. if compact else 28.;var item_width=hit
+	var columns=1
+	for candidate in [1,2,4,8]:
+		columns=candidate
+		if bottom-top>=ceilf(8./float(candidate))*(hit+2.)+6.:break
+	# If a short landscape inspector fills the whole vertical band, place
+	# a single horizontal row just above the inspector, below the toolbar.
+	var row_height=ceilf(8./float(columns))*(hit+2.)+6.
+	if bottom-top<row_height:top=maxf(0.,bottom-row_height)
 	layer_grid.columns=columns
 	for i in layer_rows.size():
 		var b=layer_rows[i];b.text="";b.alignment=HORIZONTAL_ALIGNMENT_CENTER;b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.custom_minimum_size=Vector2(item_width,hit)
@@ -4369,9 +4385,20 @@ func catalog_touch(event)->bool:
 		catalog_touch_last=event.position;return true
 	return false
 func _input(event):
+	# Safari may deliver a compatibility mouse press before/alongside the
+	# native touch. A real finger in the world wins ownership, never the
+	# compatibility mouse. UI-only touches retain normal GUI routing.
+	if event is InputEventScreenTouch and event.pressed and mouse_world_gesture and event.device!=InputEvent.DEVICE_ID_EMULATION and world_area(event.position):
+		gestures.reset();handle_gesture({"kind":"cancel"});mouse_world_gesture=false
+	if event is InputEventMouse and not mouse_world_gesture and (not gestures.touches.is_empty() or Time.get_ticks_msec()<world_touch_mouse_until):
+		if event.device==InputEvent.DEVICE_ID_EMULATION or LabShell.mobile_inspector_device():
+			get_viewport().set_input_as_handled();return
 	var diagnostic_can_start=false
 	if event is InputEventScreenTouch and event.pressed or event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
 		diagnostic_can_start=uses_world_mouse_gesture() and gestures.touches.is_empty() and world_area(event.position)
+		if diagnostic_can_start and LabShell.compute_panel.visible and LabShell.compute_panel.get_global_rect().has_point(event.position):
+			# A passive HUD must not steal the head's deliberate hold.
+			diagnostic_can_start=lamp_hit_at(event.position,event is InputEventScreenTouch).is_empty()
 	# Observe before the world gesture recognizer. Until an unmoving hold
 	# actually releases, the HUD never owns, intercepts, or stops the pointer.
 	if LabShell.observe_diagnostic_pointer(event,diagnostic_can_start):
@@ -4403,18 +4430,23 @@ func _input(event):
 		var left_active=pan_drag and ((event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_LEFT) or (event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed))
 		if right_active or left_active:_unhandled_input(event);get_viewport().set_input_as_handled();return
 	if not ((event is InputEventScreenTouch or event is InputEventScreenDrag) and gestures.touches.has(event.index)) and (catalog_scroll(event) or catalog_touch(event)):get_viewport().set_input_as_handled();return
-	if camera==null or world==null or event.device==InputEvent.DEVICE_ID_EMULATION:return
+	if camera==null or world==null:return
+	if event.device==InputEvent.DEVICE_ID_EMULATION and not (event is InputEventScreenTouch or event is InputEventScreenDrag):return
+	if event.device==InputEvent.DEVICE_ID_EMULATION and not LabShell.mobile_inspector_device():return
 	var action:Dictionary={}
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			if not world_area(event.position):return
+			world_touch_mouse_until=Time.get_ticks_msec()+300
 			action=gestures.press(event.index,event.position)
 		else:
 			if not gestures.touches.has(event.index):return
+			world_touch_mouse_until=Time.get_ticks_msec()+300
 			if not event.canceled and gestures.touches.size()>=2:handle_gesture(gestures.flush_multi(true))
 			action=gestures.release(event.index,event.position,event.canceled)
 	elif event is InputEventScreenDrag:
 		if not gestures.touches.has(event.index):return
+		world_touch_mouse_until=Time.get_ticks_msec()+300
 		action=gestures.drag(event.index,event.position)
 	else:return
 	get_viewport().set_input_as_handled()
@@ -4477,6 +4509,13 @@ func captured_drag(point:Vector2)->bool:
 	# Buttons/valves/note actions reserve the drag but only act on a valid
 	# release; moving off them cancels, never becomes a camera swipe.
 	return true
+func lamp_hit_at(point:Vector2,touch:bool)->Dictionary:
+	if not is_instance_valid(render_room) or not is_instance_valid(render_room.desk_lamp) or camera==null:return {}
+	var lamp=render_room.desk_lamp
+	var hit:Dictionary=lamp.hit(camera,point,touch)
+	if hit.is_empty():return {}
+	var obstruction=float(physical_ray_pick(point).get("distance",INF))
+	return hit if float(hit["distance"])<=obstruction else {}
 func _notification(what:int):
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		right_armed=false;right_dragged=false;pan_drag=false;dragging=false;cancel_camera_focus();last_touch_focus_id=-1
@@ -4497,8 +4536,8 @@ func handle_gesture(action:Dictionary):
 			if diagnostic_world_press:return
 			if tool==0 and placement<0 and note_placement<0:
 				if is_instance_valid(render_room) and is_instance_valid(render_room.desk_lamp):
-					var lamp=render_room.desk_lamp;var lamp_hit:Dictionary=lamp.hit(camera,point)
-					if not lamp_hit.is_empty() and float(lamp_hit["distance"])<=float(physical_ray_pick(point).get("distance",INF)):
+					var lamp=render_room.desk_lamp;var lamp_hit:Dictionary=lamp_hit_at(point,touch)
+					if not lamp_hit.is_empty():
 						if int(lamp_hit["part"])==2:
 							begin_touch_hold("lamp",-1,lamp.head);capture_control("lamp_head",point,2)
 						else:capture_control("lamp_switch",point,int(lamp_hit["part"]))
@@ -6027,6 +6066,40 @@ func lamp_hold_smoke():
 		ok=ok and lamp.drag==0 and touch_hold_kind.is_empty()
 		mouse_world_gesture=false
 	print("LAMP_HOLD_SMOKE ",ok)
+	if ok:await lamp_touch_viewport_smoke()
+	else:get_tree().quit(2)
+func lamp_touch_viewport_smoke():
+	var root=get_window()
+	var lamp=render_room.desk_lamp
+	var ok=true
+	for dims in [Vector2i(390,844),Vector2i(844,390)]:
+		root.content_scale_size=dims;root.size=dims;LabShell.compact_layout=true;apply_compact(true);await get_tree().process_frame
+		show_drawer(-1);LabShell.hide_touch_summary();await get_tree().process_frame
+		lamp.head.position.y=3.54;lamp.set_pose()
+		pivot=lamp.head.global_position-Vector3.UP*.85;zoom=7.;pitch=.28;yaw=.35;update_camera()
+		await get_tree().process_frame
+		var point=camera.unproject_position(lamp.head.global_position)
+		var center=pivot;var before=lamp.head.position.y;var old_aim=lamp.desired_aim
+		gestures.reset();mouse_world_gesture=false;reset_touch_hold()
+		var press=InputEventScreenTouch.new();press.index=21;press.position=point;press.pressed=true
+		root.push_input(press,true)
+		ok=ok and world_area(point) and control_capture=="lamp_head" and touch_hold_kind=="lamp"
+		# Native touch plus a compatibility mouse click is still one hold.
+		var mouse=InputEventMouseButton.new();mouse.device=InputEvent.DEVICE_ID_EMULATION;mouse.button_index=MOUSE_BUTTON_LEFT;mouse.position=point;mouse.pressed=true;root.push_input(mouse,true)
+		touch_hold_started=Time.get_ticks_msec()-pointer_hold_ms()
+		advance_touch_hold(Time.get_ticks_msec())
+		ok=ok and touch_hold_armed and lamp.drag==1
+		var drag=InputEventScreenDrag.new();drag.index=21;drag.position=point+Vector2(0.,30.);drag.relative=Vector2(0.,30.);root.push_input(drag,true)
+		var down=lamp.head.position.y
+		ok=ok and down<before and lamp.hold_mode==1 and pivot==center
+		drag.position=point+Vector2(30.,30.);drag.relative=Vector2(30.,0.);root.push_input(drag,true)
+		ok=ok and lamp.desired_aim.distance_to(old_aim)>.01 and lamp.hold_mode==2 and lamp.head.position.y==down
+		drag.position=point+Vector2(30.,-10.);drag.relative=Vector2(0.,-40.);root.push_input(drag,true)
+		ok=ok and lamp.hold_mode==1 and lamp.head.position.y>down and pivot==center
+		press.pressed=false;press.position=drag.position;root.push_input(press,true)
+		ok=ok and lamp.drag==0 and control_capture.is_empty() and gestures.touches.is_empty()
+		print("LAMP_VIEWPORT_TOUCH ",dims," head=",point," ok=",ok)
+	print("LAMP_TOUCH_VIEWPORT_SMOKE ",ok)
 	get_tree().quit(0 if ok else 2)
 
 func touch_hold_smoke():

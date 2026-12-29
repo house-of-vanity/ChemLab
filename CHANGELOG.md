@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.0-rc13
+
+- Rebuild the web Registry as a browser-native responsive catalog with compact cards, real scrolling, search/filter, lazy canonical evidence records and desktop browse/detail layout. The native app has a matching compact responsive catalog.
+- Make lamp touch capture and height/aim gestures more reliable; prevent native long-press callouts on the game canvas. Compact the visualization mode rail and keep it clear of the inspector.
+- Add five authored material sets (wall/plate ceramic, bench, metal and rubber) with lossless albedo/normal/roughness imports, shared mipmapped material textures and existing RTX/Web fallback paths.
+
 ## v0.1.0-rc12
 
 - Native-feeling mobile Registry Explorer scrolling: touch swipes track the finger and decay with inertia; rows and nested reference controls activate only on completed taps. Desktop mouse/wheel controls remain unchanged.

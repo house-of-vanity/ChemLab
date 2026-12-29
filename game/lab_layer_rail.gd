@@ -35,7 +35,7 @@ func _ready():
 
 func configure(rows:Array[Button],names:Array,select_cb:Callable):
 	buttons=rows;selector=select_cb
-	bright=LabShell.tab_style(Color(.35,.235,.09,.96),Color("ffc65c"))
+	bright=LabShell.tab_style(Color(.35,.235,.09,.96),Color.TRANSPARENT)
 	overlay=Control.new();overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE;get_parent().add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	reveal.resize(buttons.size());widths.resize(buttons.size())
 	for i in buttons.size():

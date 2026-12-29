@@ -11,8 +11,8 @@ $GODOT_HEAD_INCLUDE
 <style>
 * { box-sizing: border-box; }
 html, body, #canvas { margin:0; padding:0; border:0; width:100%; height:100%; }
-body { background:#101c21; color:#e4eff0; overflow:hidden; touch-action:none; font:15px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
-#canvas { display:block; }
+body { background:#101c21; color:#e4eff0; overflow:hidden; touch-action:auto; font:15px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+#canvas { display:block; touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 #canvas:focus { outline:none; }
 #status { position:fixed; inset:0; z-index:10; display:grid; place-items:center; background:radial-gradient(ellipse at 50% 30%, #203c42 0%, #14272c 45%, #101c21 100%); padding:24px; transition:opacity .22s ease; }
 #status.ready { opacity:0; }
@@ -36,6 +36,53 @@ h1 { font-size:26px; font-weight:650; letter-spacing:-.025em; line-height:1.1; m
 #version { margin-top:20px; color:#829da2; font-size:11px; min-height:1em; }
 @media(max-height:330px) { .brand{margin-bottom:15px} #status{padding:14px} #version{margin-top:8px} }
 @media(prefers-reduced-motion:reduce) { #status,#status-progress::-webkit-progress-value{transition:none} #status-progress:indeterminate{animation:none;background-position:50% 0} }
+/* This modal is DOM, not a canvas approximation. The scrollable content has
+   the browser's native touch momentum and click cancellation. */
+#reg-modal { position:fixed; z-index:30; inset:0; height:100%; height:100dvh; display:flex; flex-direction:column; overflow:hidden; background:#101b26; color:#e1e9ed; touch-action:pan-y; padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); }
+#reg-modal[hidden] { display:none; }
+#reg-modal * { min-width:0; }
+.reg-header { display:flex; gap:8px; align-items:center; padding:4px; flex:none; }
+.reg-header h2 { flex:1; font-size:19px; margin:0; font-weight:650; color:#9bdad4; }
+#reg-modal button,#reg-modal input,#reg-modal select { font:inherit; color:inherit; border:1px solid #344d5e; border-radius:8px; background:#1c2e3c; min-height:40px; padding:7px 10px; }
+#reg-modal button { cursor:pointer; touch-action:pan-y; }
+#reg-modal button:focus-visible,#reg-modal input:focus-visible,#reg-modal select:focus-visible { outline:2px solid #9bdad4; }
+#reg-modal button:active { background:#284b55; }
+.reg-columns { flex:1; min-height:0; display:grid; grid-template-columns:minmax(280px, 42%) minmax(0,1fr); gap:10px; }
+.reg-browse,.reg-detail { min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid #304553; border-radius:9px; background:#14232e; }
+.reg-tools { flex:none; padding:8px; display:grid; gap:6px; }
+.reg-tools input { width:100%; font-size:16px!important; }
+.reg-filter { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.reg-count { color:#9db1ba; font-size:11px; }
+.reg-scroll { overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y; flex:1; min-height:0; padding:8px; scrollbar-width:thin; }
+.reg-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(138px,100%),1fr)); gap:5px; }
+#reg-modal .reg-card { min-height:65px; text-align:left; display:flex; flex-direction:column; justify-content:center; gap:3px; padding:7px; overflow:hidden; }
+.reg-card strong { font-size:13px; font-weight:650; line-height:1.15; overflow-wrap:anywhere; }
+.reg-card small { color:#9dc5c8; font-size:11px; overflow-wrap:anywhere; }
+.reg-card[aria-current=true] { border-color:#9bdad4!important; background:#244553!important; }
+.reg-group { grid-column:1/-1; margin:6px 0 2px; color:#94d4cc; font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.04em; }
+.reg-summary { padding:5px 2px 10px; }
+.reg-summary h3 { font-size:21px; margin:0 0 3px; overflow-wrap:anywhere; }
+.reg-summary p { font-size:12px; margin:3px 0; color:#a9c2ca; overflow-wrap:anywhere; }
+.reg-field { padding:7px 8px; border-bottom:1px solid #2b414c; overflow-wrap:anywhere; }
+.reg-field b { color:#b1d4d3; font-size:12px; display:block; }
+.reg-value { font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; margin-top:3px; }
+.reg-evidence { color:#a7bdc5; font-size:11px; margin-top:3px; overflow-wrap:anywhere; }
+#reg-modal .reg-link { min-height:31px; padding:3px 6px; font-size:11px; color:#9bdad4; margin:4px 4px 0 0; max-width:100%; overflow-wrap:anywhere; }
+.reg-nested { margin:5px 0 0; }
+.reg-nested summary { padding:6px 0; font-size:12px; color:#9bdad4; cursor:pointer; touch-action:pan-y; }
+.reg-nested > div { border-left:2px solid #304c5a; padding-left:5px; }
+.reg-more { grid-column:1/-1; }
+#reg-back { display:none; }
+@media(max-width:760px) {
+  .reg-columns { display:flex; flex-direction:column; }
+  .reg-browse,.reg-detail { flex:1; }
+  .reg-detail { display:none; }
+  #reg-modal.show-detail .reg-browse { display:none; }
+  #reg-modal.show-detail .reg-detail { display:flex; }
+  #reg-modal.show-detail #reg-back { display:block; }
+  .reg-grid { grid-template-columns:repeat(auto-fill,minmax(min(126px,100%),1fr)); }
+  #reg-modal .reg-card { min-height:58px; }
+}
 </style>
 </head>
 <body>
@@ -54,6 +101,121 @@ h1 { font-size:26px; font-weight:650; letter-spacing:-.025em; line-height:1.1; m
     <noscript><p>JavaScript is required to run the simulation. Enable it and reload this page.</p><style>#status-progress,#phase,#detail{display:none}</style></noscript>
   </main>
 </div>
+<section id="reg-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="reg-title" hidden>
+  <header class="reg-header"><button id="reg-back" type="button">‹ Catalog</button><h2 id="reg-title">Registry explorer</h2><button id="reg-close" type="button">Close</button></header>
+  <div class="reg-columns">
+    <section class="reg-browse">
+      <div class="reg-tools">
+        <input id="reg-search" type="search" placeholder="Search name, formula, property…" aria-label="Search registry">
+        <div class="reg-filter"><select id="reg-category" aria-label="Category"></select><select id="reg-filter" aria-label="Evidence"><option>All evidence</option><option>Missing</option><option>Not modeled</option><option>Catalog</option></select></div>
+        <div class="reg-count" id="reg-count" aria-live="polite"></div>
+      </div>
+      <div class="reg-scroll" id="reg-list"><div class="reg-grid" id="reg-grid"></div></div>
+    </section>
+    <section class="reg-detail"><div class="reg-scroll" id="reg-record"><p>Select a record to inspect its properties and sources.</p></div></section>
+  </div>
+</section>
+<script>
+(function() {
+  'use strict';
+  const byId=id=>document.getElementById(id), modal=byId('reg-modal'), catalog=byId('reg-grid'), list=byId('reg-list'), record=byId('reg-record'), search=byId('reg-search'), category=byId('reg-category'), filter=byId('reg-filter');
+  let data=null, onClose=null, current='', results=[], drawn=0, timer=0, lastBrowseY=0;
+  const cats=['','Overview','Substances','Interactions / reactions','Optical / material data','Phase equilibrium','Model coverage','Sources','Field definitions'];
+  for (const c of cats) { const opt=document.createElement('option'); opt.value=c; opt.textContent=c||'All categories'; category.append(opt); }
+  function el(tag,cls,value) { const e=document.createElement(tag); if(cls)e.className=cls; if(value!==undefined)e.textContent=String(value); return e; }
+  function button(cls,label,fn) { const b=el('button',cls,label); b.type='button'; b.addEventListener('click',fn); return b; }
+  function lookup(v) { return typeof v==='string' && (Object.hasOwn(data.records,v)?v:data.aliases[v]) || ''; }
+  function label(key) { return data.labels[key]||key.replace(/[_-]/g,' ').replace(/^./,x=>x.toUpperCase()); }
+  function val(v) { return v===null||v===undefined||v===''?'No data':Array.isArray(v)?v.length+' entries':typeof v==='object'?Object.keys(v).length+' fields':typeof v==='boolean'?(v?'Yes':'No'):String(v); }
+  function link(parent,caption,id) { if(id&&id!==current&&Object.hasOwn(data.records,id))parent.append(button('reg-link',caption,()=>openRecord(id))); }
+  function field(parent,key,v) {
+    const row=el('div','reg-field'); parent.append(row); row.append(el('b','',label(key)));
+    const obj=v!==null&&typeof v==='object'&&!Array.isArray(v), nested=v!==null&&typeof v==='object';
+    const value=obj&&Object.hasOwn(v,'value')?v.value:obj&&Object.hasOwn(v,'entry')?(v.name||v.entry):v;
+    row.append(el('div','reg-value',val(value)+(obj&&v.unit?' '+v.unit:data.units[key]&&typeof value==='number'?' '+data.units[key]:'')));
+    const evidence=obj?[v.evidence||v.status,v.provenance].filter(Boolean).join(' / '):'';
+    if(evidence)row.append(el('div','reg-evidence',evidence.replace(/_/g,' ')));
+    if(obj&&v.source)row.append(el('div','reg-evidence','Source: '+v.source));
+    link(row,'Linked record ›',lookup(obj&&v.entry?v.entry:value));
+    if(obj&&v.source)link(row,'Evidence source ›',lookup(v.source));
+    link(row,'Field definition ›','field:'+key);
+    if(nested&&Object.keys(v).length) {
+      const details=el('details','reg-nested'), summary=el('summary','', 'Show '+Object.keys(v).length+' fields / entries'), children=el('div');
+      details.append(summary,children); row.append(details);
+      details.addEventListener('toggle',()=>{ if(details.open&&!children.hasChildNodes()) { for(const [k,item] of Object.entries(v))field(children,Array.isArray(v)?(item&&item.name||'['+(+k+1)+']'):k,item); } });
+    }
+  }
+  function openRecord(id) {
+    if(!Object.hasOwn(data.records,id))return;
+    if(!modal.classList.contains('show-detail'))lastBrowseY=list.scrollTop;
+    current=id; modal.classList.add('show-detail'); record.replaceChildren(el('p','','Loading record…'));
+    if(onClose)onClose('record',id);
+    for(const card of catalog.querySelectorAll('.reg-card'))card.setAttribute('aria-current',String(card.dataset.id===id));
+  }
+  window.chemlabRegistryRecord=function(json) {
+    const r=JSON.parse(json);if(r.id!==current||modal.hidden)return;
+    record.replaceChildren();
+    const d=r.data||{}, hero=el('div','reg-summary');
+    hero.append(el('h3','',r.title),el('p','',[d.formula,d.phase,r.category].filter(Boolean).join(' · ')),el('p','',r.status||'')); record.append(hero);
+    const priority=['formula','phase','properties','model_coverage_status','related_interactions','optical_references','phase_equilibrium_reference','expected_missing_or_external_fields','classification','participants','products','provenance','notes','source'];
+    for(const k of [...new Set([...priority,...Object.keys(d)])])if(Object.hasOwn(d,k))field(record,k,d[k]);
+    record.scrollTop=0;
+  }
+  function drawMore() {
+    catalog.querySelector('.reg-more')?.remove();
+    let group=drawn?results[drawn-1].category:'';
+    const stop=Math.min(drawn+100,results.length);
+    for(;drawn<stop;drawn++) {
+      const r=results[drawn],d=r.data||{};
+      if(r.category!==group){group=r.category;catalog.append(el('div','reg-group',group));}
+      const card=button('reg-card',undefined,()=>openRecord(r.id));card.dataset.id=r.id;
+      card.setAttribute('aria-current',String(current===r.id));
+      card.append(el('strong','',r.title),el('small','',[d.formula,d.phase||r.group].filter(Boolean).join(' · '))); catalog.append(card);
+    }
+    if(drawn<results.length)catalog.append(button('reg-more','Show more',drawMore));
+    byId('reg-count').textContent=drawn+' / '+results.length+' records';
+  }
+  function populate() {
+    const q=search.value.trim().toLowerCase(),cat=category.value,f=filter.selectedIndex;
+    results=Object.values(data.records).filter(r=>{
+      const d=r.data||{},st=(r.status||'').toLowerCase();
+      return (q? [r.title,r.id,r.group,r.status,d.formula].join(' ').toLowerCase().includes(q):!r.hidden) && (!cat||r.category===cat) && (!f||(f===1?(d.expected_missing_count>0||/missing|uncharacterized/.test(st)):f===2?/not modeled|not_modeled|unsupported/.test(st):st.includes('catalog')));
+    }).sort((a,b)=>cats.indexOf(a.category)-cats.indexOf(b.category)||a.title.localeCompare(b.title));
+    drawn=0;catalog.replaceChildren();list.scrollTop=0;drawMore();
+    if(!results.length)catalog.append(el('p','','No matching records.'));
+  }
+  function close(notify=true) {
+    if(modal.hidden)return;
+    modal.hidden=true;document.body.classList.remove('registry-open');
+    const canvas=byId('canvas');canvas.removeAttribute('inert');canvas.focus({preventScroll:true});
+    if(notify&&onClose)onClose('close');
+    onClose=null;
+  }
+  byId('reg-close').addEventListener('click',()=>close());
+  byId('reg-back').addEventListener('click',()=>{modal.classList.remove('show-detail');list.scrollTop=lastBrowseY;});
+  search.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(populate,100);});category.addEventListener('change',populate);filter.addEventListener('change',populate);
+  modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}e.stopPropagation();});
+  // Browsers normally cancel a click after scroll. Guard against synthesized
+  // clicks on the original card on older WebKit without handling movement.
+  let touchStart=null, suppressClickUntil=0;
+  modal.addEventListener('touchstart',e=>{const t=e.touches[0];touchStart=t?{x:t.clientX,y:t.clientY}:null;suppressClickUntil=0;},{passive:true,capture:true});
+  modal.addEventListener('touchmove',e=>{const t=e.touches[0];if(t&&touchStart&&Math.hypot(t.clientX-touchStart.x,t.clientY-touchStart.y)>10)suppressClickUntil=performance.now()+500;},{passive:true,capture:true});
+  modal.addEventListener('touchcancel',()=>{suppressClickUntil=performance.now()+500;touchStart=null;},{passive:true,capture:true});
+  modal.addEventListener('click',e=>{if(performance.now()<suppressClickUntil){e.preventDefault();e.stopImmediatePropagation();}},{capture:true});
+  // No preventDefault or pointer capture: the browser owns scroll arbitration.
+  for(const t of ['pointerdown','pointerup','pointermove','mousedown','mouseup','mousemove','touchstart','touchmove','touchend','touchcancel','wheel','click','contextmenu'])modal.addEventListener(t,e=>e.stopPropagation(),{passive:true});
+  function resize() { if(window.visualViewport) {modal.style.height=window.visualViewport.height+'px';modal.style.top=window.visualViewport.offsetTop+'px';} }
+  window.visualViewport?.addEventListener('resize',resize);window.visualViewport?.addEventListener('scroll',resize);
+  window.chemlabRegistryOpen=function(json,callback) {
+    try {
+      data=JSON.parse(json);onClose=callback;current='';search.value='';category.selectedIndex=0;filter.selectedIndex=0;
+      modal.classList.remove('show-detail');record.replaceChildren(el('p','','Select a record to inspect its properties and sources.'));
+      modal.hidden=false;byId('canvas').blur();byId('canvas').setAttribute('inert','');resize();populate();modal.focus({preventScroll:true});return true;
+    } catch(e) {console.error('Registry initialization:',e);close(false);return false;}
+  };
+  window.chemlabRegistryClose=()=>close(false);
+})();
+</script>
 <script>
 const GODOT_CONFIG = $GODOT_CONFIG;
 const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
@@ -135,6 +297,7 @@ const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
     } catch (err) { console.error(err); failure("ChemLab could not start. Try reloading or using an updated browser."); }
   };
   window.chemlabScriptFailed = () => failure("The game script could not be downloaded. Check your connection and retry.");
+  document.getElementById("canvas").addEventListener("contextmenu", e => e.preventDefault());
   document.getElementById("canvas").addEventListener("webglcontextlost", () => failure("The graphics context was lost. Close other heavy tabs and retry."));
 }());
 </script>
