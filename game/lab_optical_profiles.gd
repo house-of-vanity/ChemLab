@@ -40,3 +40,10 @@ static func pure_reference(d:Dictionary)->Dictionary:
 		if not name.is_empty() and name!=str(names[i]):return {}
 		name=str(names[i])
 	return REFERENCE.get(name,{})
+
+## Shared optical transmission descriptor, independent from raster display tint.
+## Existing visible color is an illustrative spectral proxy, not measured absorption.
+static func transmission_tint(display:Color,decorative=false)->Color:
+	if decorative:return display
+	if display.is_equal_approx(Color(.64,.85,.91,.37)):return Color(.98,.99,1.,.045)
+	return Color(display.r,display.g,display.b,.25)

@@ -18,6 +18,20 @@ const ACYL_REFERENCE=21
 const PROVENANCE=22
 const SURFACE_ACTIVITY=23
 const TURBIDITY=24
+const MENISCUS=25
+const WALL_GAME=26
+# Version-stable internal IDs above stay loadable; this curated list is the
+# only built-in chooser surface. New thematic scenes are appended, not reused.
+const FLUID_SHOWCASE=27
+const THERMAL_SHOWCASE=28
+const AMBIENT_SHOWCASE=29
+const ACID_SHOWCASE=30
+const ORGANIC_SHOWCASE=31
+const TRANSFER_SHOWCASE=32
+const VISIBLE=[0,SURFACE_ACTIVITY,FLUID_SHOWCASE,THERMAL_SHOWCASE,AMBIENT_SHOWCASE,ACID_SHOWCASE,4,ORGANIC_SHOWCASE,TRANSFER_SHOWCASE]
+const VISIBLE_TITLES={0:"Free lab",SURFACE_ACTIVITY:"Surface motion & optics",FLUID_SHOWCASE:"Fluid motion & wetting",THERMAL_SHOWCASE:"Heat, vapor & separation",AMBIENT_SHOWCASE:"Air, gases & pH",ACID_SHOWCASE:"Acid/base & diffusion",4:"Solubility & crystals",ORGANIC_SHOWCASE:"Organic / reaction origin",TRANSFER_SHOWCASE:"Transfer & wall stress (game)"}
+static func visible_name(index:int, fallback:String)->String:
+	return str(VISIBLE_TITLES.get(index,fallback))
 static func all()->Array:
 	var items:Array=[
 		{"name":"Free lab","vessels":[],"notes":[]},
@@ -50,6 +64,14 @@ static func all()->Array:
 	items.append(provenance_demo())
 	items.append(surface_activity_demo())
 	items.append(turbidity_demo())
+	items.append(meniscus_demo())
+	items.append(wall_game_demo())
+	items.append(fluid_showcase(items[MENISCUS]))
+	items.append(thermal_showcase(items[5]))
+	items.append(ambient_showcase())
+	items.append(acid_showcase())
+	items.append(organic_showcase())
+	items.append(transfer_showcase(items[WALL_GAME]))
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -151,12 +173,66 @@ static func provenance_demo()->Dictionary:
 		note("4. Pour some liquid into the right vessel. Inspect the mixed origin.",4.8,2.4)]}
 
 static func surface_activity_demo()->Dictionary:
-	return {"name":"Surface motion / optical media","vessels":[vessel(0,-4.8,120.),vessel(0,-1.6,120.),vessel(0,1.6,120.),vessel(0,4.8,120.),vessel(0,0.,120.,-2.6)],"setup":[dose(0,"Iron",1,10.),equipment(4,false,25.,.75)],"notes":[
-		note("Iron: dense solid settles.",-4.8,2.2),
-		note("K: lively. Individual products: KOH + H2.",-1.6,2.2,"Show K",{"kind":10,"target":1,"samples":["Potassium"]}),
-		note("Na: calmer. Individual products: NaOH + H2.",1.6,2.2,"Show Na",{"kind":10,"target":2,"samples":["Sodium metal"]}),
-		note("Both virtual. KOH / NaOH / H2: individual products, not a mixture prediction.",4.8,2.2,"Compare both",{"kind":10,"target":3,"samples":["Potassium","Sodium metal"]}),
-		note("Fine calcite scatters light. Add powder; compare transparent water.",0.,-3.0,"Add chalk",dose(4,"Calcium carbonate",1,1.))]}
+	return {"name":"Surface motion / optical media","vessels":[vessel(0,-6.7,120.),vessel(0,-4.0,120.),vessel(0,-1.3,120.),vessel(0,1.4,120.),vessel(0,4.1,120.),vessel(0,6.8,120.)],"setup":[dose(0,"Quinine",0,.003),equipment(0,false,25.,.055),dose(1,"Iron",1,10.),air(2,0),air(3,0),air(4,0),equipment(5,false,25.,.75)],"notes":[
+		note("UV: switch warm / UV channels independently. Acid changes quinine forms and blue fluorescence.",-6.7,2.2,"Show fluorescence",{"kind":1,"target":0,"material":"Acetic acid","phase":0,"amount":.15,"single_delivery":true}),
+		note("Iron: dense solid settles.",-4.,2.2),
+		note("K + water: KOH and released H2.",-1.3,2.2,"Show K",{"kind":10,"target":2,"samples":["Potassium"]}),
+		note("Na + water: NaOH and released H2.",1.4,2.2,"Show Na",{"kind":10,"target":3,"samples":["Sodium metal"]}),
+		note("Compare two symbolic samples. No mixed-reaction prediction.",4.1,2.2,"Compare both",{"kind":10,"target":4,"samples":["Potassium","Sodium metal"]}),
+		note("Fine chalk scatters light. Compare transparent water.",6.8,2.2,"Add chalk",dose(5,"Calcium carbonate",1,1.))]}
 
 static func turbidity_demo()->Dictionary:
 	return {"name":"Suspension / turbidity (optical model)","vessels":[vessel(0,-1.6,120.),vessel(0,1.6,120.)],"setup":[equipment(0,false,25.,.85),equipment(1,false,25.,.85)],"notes":[note("Add fine chalk; compare the clear reference.",-1.6,2.1,"Add chalk",dose(0,"Calcium carbonate",1,1.)),note("Clear water reference. Dilute or stop stirring to explore the visual model.",1.6,2.1),note("Optional: existing citrate reaction consumes calcite; product optics unmodeled.",-1.6,-2.1,"Add citric acid",dose(0,"Citric acid",1,.67))]}
+
+static func meniscus_demo()->Dictionary:
+	var clean=vessel(0,-3.2,120.)
+	var oil=vessel(0,0.)
+	var coated=vessel(0,3.2,120.);coated["wall_wetting"]="hydrophobic-coated-glass"
+	return {"name":"Surface tension / meniscus","vessels":[clean,oil,coated],"setup":[dose(1,"Silicone oil",0,1200.)],"notes":[
+		note("Water / clean glass: 34 deg reference, concave edge. Tilt the view to compare.",-3.2,2.2,"Stir",equipment(0,false,25.,.4)),
+		note("Silicone oil: representative 20 cSt grade; wets glass, smaller capillary length.",0.,2.2,"Stir",equipment(1,false,25.,.4)),
+		note("Water / coated glass: estimated 106.5 deg, convex edge. Same water, different wall.",3.2,2.2,"Stir",equipment(2,false,25.,.4))]}
+
+static func wall_game_demo()->Dictionary:
+	var sample=vessel(0,0.,135.);sample["wall_game_sample"]=true
+	return {"name":"Wall topology / game-only stress preview","vessels":[sample],"setup":[air(0,0)],"notes":[note("Fictional openings merge; blue motion beads fade outside. Only virtual water is debited to the boundary ledger. No chemical or glass-failure model.",0.,2.2,"Start game stress",{"kind":11,"target":0})]}
+
+# Curated, independently operable stations; the existing solver and action
+# protocol do all chemistry, vapor flow, and mixing. No scripted outcomes.
+static func fluid_showcase(meniscus:Dictionary)->Dictionary:
+	var out={"name":"Fluid motion & wetting","vessels":[],"setup":[],"notes":[],"links":[]}
+	append_station(out,meniscus,Vector3(-1.6,0.,0.))
+	append_station(out,{"vessels":[vessel(0,0.)],"setup":[dose(0,"Glycerol",0,1600.)],"notes":[note("Viscous glycerol: compare stirring and inertia against water and oil.",0.,2.2,"Stir",equipment(0,false,25.,.4))]},Vector3(4.8,0.,0.))
+	return out
+static func thermal_showcase(distill:Dictionary)->Dictionary:
+	var out={"name":"Heat, vapor & separation","vessels":[],"setup":[],"notes":[],"links":[]}
+	append_station(out,distill,Vector3(-3.2,0.,0.))
+	append_station(out,{"vessels":[vessel(0,0.,70.),vessel(0,3.2,30.)],"setup":[air(0,0),air(1,0),dose(1,"Ethanol",0,714.)],"notes":[note("Pure water: compare calculated bubble point and vapor.",0.,2.2,"Heat water",equipment(0,true,105.,.3)),note("Water/ethanol model: liquid and vapor composition differ.",3.2,2.2,"Heat mixture",equipment(1,true,90.,.3))]},Vector3(3.0,0.,0.))
+	return out
+static func ambient_showcase()->Dictionary:
+	# Open ports exchange with the same fixed atmospheric reservoir as every
+	# other experiment; no separate CO2 gas bottle or artificial source here.
+	return {"name":"Air, gases & pH","vessels":[vessel(1,-6.4,100.),vessel(1,-3.2,100.),vessel(0,0.,100.),vessel(0,3.2,100.),vessel(0,6.4,100.)],"setup":[air(2,0),dose(4,"Bromothymol blue",0,.0001)],"links":[[0,1,1,0]],"notes":[
+		note("Air enters when the vent opens. Pressure {{1.pressure:1}} kPa.",-6.4,2.2,"Admit air",air(0,0)),
+		note("Connected flask: gas follows the pressure gradient. {{2.pressure:1}} kPa.",-3.2,2.2),
+		note("Open water absorbs real model room air. O2(aq): {{3.liquid_amount.Oxygen:3}} mmol.",0.,2.2),
+		note("Isolated water: compare O2(aq) {{4.liquid_amount.Oxygen:3}} mmol before opening.",3.2,2.2,"Open vent",air(3,0)),
+		note("Air only: CO2(aq) {{5.liquid_amount.Carbon dioxide:3}} mmol; pH {{5.ph:2}}.",6.4,2.2,"Admit air",air(4,0))]}
+static func acid_showcase()->Dictionary:
+	return {"name":"Acid/base & diffusion","reaction_contact":true,"vessels":[vessel(1,-3.2,120.),vessel(1,0.,120.),vessel(0,3.2,110.)],"setup":[dose(0,"Acetic acid",0,.06),dose(1,"Acetic acid",0,.06),dose(0,"Bromothymol blue",0,.001),dose(1,"Bromothymol blue",0,.001),equipment(1,false,25.,.45),dose(2,"Bromothymol blue",0,.001),dose(2,"Sodium hydroxide",0,.002),equipment(2,false,25.,.65)],"notes":[
+		note("Still: acid/base contact and diffusion. pH {{1.ph:2}}.",-3.2,2.2,"Add base",dose(0,"Sodium hydroxide",0,.065)),
+		note("Stirred: same inventory, faster mixing. pH {{2.ph:2}}.",0.,2.2,"Add base",dose(1,"Sodium hydroxide",0,.065)),
+		note("Indicator colour follows pH. {{3.ph:2}}.",3.2,2.2,"Add acid",dose(2,"Acetic acid",0,.08))]}
+static func organic_showcase()->Dictionary:
+	var symbolic=vessel(1,5.1);symbolic["acyl_reference"]=true
+	return {"name":"Organic / reaction origin","vessels":[vessel(0,-5.1,100.),vessel(1,-1.7,10.),vessel(0,1.7,10.),symbolic],"setup":[dose(0,"Glycine",0,.15),dose(0,"Bromothymol blue",0,.001),dose(0,"Sodium hydroxide",0,.08),dose(1,"Ethyl acetate",0,100.),air(3,0)],"notes":[
+		note("Glycine charge states change with pH. {{1.ph:2}}.",-5.1,2.2,"Change pH",dose(0,"Acetic acid",0,1.0)),
+		note("Reversible water/ester model; green % reports synthesis origin.",-1.7,2.2,"Add acid",dose(1,"Acetic acid",0,300.)),
+		note("Add ethanol to the model vessel, or transfer liquid here and inspect origin.",1.2,2.2,"Add ethanol",dose(1,"Ethanol",0,300.)),
+		note("Symbolic acyl model (not real kinetics): electrophile virtual input.",3.95,2.2,"Add acetyl chloride",{"kind":9,"target":3,"component":0}),
+		note("Symbolic amine input. Observe normalized conversion {{4.model_progress:1}}%.",6.65,2.2,"Add diethylamine",{"kind":9,"target":3,"component":1})]}
+static func transfer_showcase(wall:Dictionary)->Dictionary:
+	var out={"name":"Transfer & wall stress (game)","vessels":[],"setup":[],"notes":[],"links":[]}
+	append_station(out,{"vessels":[vessel(0,-3.3,180.),vessel(2,0.,0.)],"notes":[note("Choose source, Pour, then the tube. Use Fit to respect capacity.",-3.3,2.2),note("Compare source and receiver inventories. Volume transfers, not duplication.",0.,2.2)]},Vector3.ZERO)
+	append_station(out,wall,Vector3(3.3,0.,0.))
+	return out

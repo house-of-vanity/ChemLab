@@ -13,6 +13,7 @@ var mm:ShaderMaterial
 var liquid_mat:ShaderMaterial
 var glass_mat:ShaderMaterial
 var clock=0.
+var surface_micro=0.
 var strength=0.
 var haze=0.
 var wet=0.
@@ -225,7 +226,7 @@ func cold_profile(d:Dictionary,wall:PackedFloat32Array)->Vector3:
 	var floor_strength=.43 if float(d.get("condensing",0.))>.00001 else .05
 	return Vector3(lerpf(floor_strength,1.,smoothstep(-2.,18.,dew-wall[0])),lerpf(floor_strength,1.,smoothstep(-2.,18.,dew-wall[wall.size()/2])),lerpf(floor_strength,1.,smoothstep(-2.,18.,dew-wall[-1])))
 
-func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wall:PackedFloat32Array=PackedFloat32Array(),wall_only=false):
+func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wall:PackedFloat32Array=PackedFloat32Array(),wall_only=false,wetting:Dictionary={}):
 	var c=cues(d);shown=enabled;fill_lo=lo;fill_level=level;var previous_target=bubble_target
 	glass_mat.set_shader_parameter("bulk_floor",lo)
 	bubble_target=c.x if enabled and not wall_only and level-lo>.025 and bubbles!=null else 0.
@@ -244,6 +245,27 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	spin_target=clampf(float(d.get("swirl",0.)),0.,1.) if enabled else 0.
 	liquid_viscosity=float(d.get("liquid_viscosity_pa_s",-1.))
 	viscosity_target=rise_factor(liquid_viscosity)
+	# Illustrative capillary ripple driven by the existing liquid viscosity.
+	# Tiny normal movement (ambient vibration), not circulation or new mass.
+	var mobility=clampf(pow(.001/maxf(.0001,liquid_viscosity),.2),.12,1.25) if liquid_viscosity>0. else .45
+	var surface_radius=maxf(.01,GEOM.radius_at(profile,level)) if not profile.is_empty() else .5
+	var sigma=maxf(.001,float(wetting.get("surface_tension_n_m",.072)))
+	var density=maxf(1.,float(wetting.get("density_kg_m3",997.)))
+	var lc_scene=maxf(.0001,float(wetting.get("length_scene",.028)))
+	var scene_to_m=float(wetting.get("capillary_length_m",.0027))/lc_scene
+	# Capillary-gravity dispersion: omega²=(g*k+sigma/rho*k³)*tanh(k*h).
+	# The visual clock is deliberately slowed/capped to avoid aliased flicker.
+	# Pinned-contact-line, low-amplitude approximation; not a new CFD field.
+	var wavelength=clampf(surface_radius*scene_to_m*.45,.004,.025)
+	var k=TAU/wavelength
+	var depth_m=maxf(.00001,(level-lo)*scene_to_m)
+	var omega=sqrt((9.80665*k+sigma/density*k*k*k)*tanh(k*depth_m))
+	var frequency=clampf(omega*.018,.8,3.8)
+	var edge=clampf(2.*lc_scene/surface_radius,.09,.38)
+	surface_micro=.024*mobility*clampf(sqrt(.072/sigma),.55,1.35) if enabled and not wall_only and kind not in [4,5] and level-lo>.00005 else 0.
+	liquid_mat.set_shader_parameter("surface_micro",surface_micro)
+	liquid_mat.set_shader_parameter("surface_micro_frequency",frequency)
+	liquid_mat.set_shader_parameter("surface_micro_edge",edge)
 	if bubbles!=null:
 		configure(bubbles,bm,lo,level,strength)
 		configure(ripples,rm,lo,level,strength)
@@ -303,7 +325,7 @@ func tick(dt:float,paused:bool,rate:float):
 		if not paused:wet=lerpf(wet,wet_target,1.-exp(-dt*(2.5 if wet_target>wet else .8)))
 		if absf(wet-last_wet)>.003 or (wet<.002 and last_wet!=0.):
 			last_wet=wet if wet>=.002 else 0.;glass_mat.set_shader_parameter("condensation",last_wet)
-	if paused or (bubble_alive==0 and strength<.015 and haze<.015 and wet<.002 and float(liquid_mat.get_meta("rt_swirl",0.))<.015):return
+	if paused or (surface_micro<.001 and bubble_alive==0 and strength<.015 and haze<.015 and wet<.002 and float(liquid_mat.get_meta("rt_swirl",0.))<.015):return
 	clock+=minf(dt*1.25,dt*maxf(.20,rate))
 	if bubble_alive>0 and bm!=null:bm.set_shader_parameter("effect_clock",clock)
 	liquid_mat.set_shader_parameter("effect_clock",clock)

@@ -3,8 +3,13 @@ extends Node3D
 ## placement, volume or flow calculations.
 const VIS=preload("res://lab_visuals.gd")
 const GLASS_DESKTOP=preload("res://shaders/lab_glass_refractive.gdshader")
+const GLASS_HYBRID=preload("res://shaders/lab_glass_hybrid.gdshader")
 const GLASS_MOBILE=preload("res://shaders/lab_glass_mobile.gdshader")
 const TILE_SHADER=preload("res://shaders/lab_wall_tile.gdshader")
+const ROOM_FINISH=preload("res://shaders/lab_room_finish.gdshader")
+const OPTICAL=preload("res://lab_optical_profiles.gd")
+const HYBRID_LIQUID=preload("res://shaders/sandbox_liquid_hybrid.gdshader")
+const STATIC_LIQUID=preload("res://shaders/sandbox_liquid.gdshader")
 const BENCH_SHADER=preload("res://shaders/lab_bench_surface.gdshader")
 const ASSETS=preload("res://lab_assets.gd")
 const EPOXY_ALBEDO=preload("res://assets/lab_render/epoxy_albedo.png")
@@ -15,26 +20,70 @@ const LABELS=[preload("res://assets/lab_render/label_stock.png"),preload("res://
 const LABWARE=preload("res://labware_models.gd")
 const GEOM=preload("res://vessel_geometry.gd")
 const ROOM_LAYER=512
+const WEB_TRANSMISSION=preload("res://lab_web_optical_shadows.gd")
 const DESK_LAMP=preload("res://lab_desk_lamp.gd")
 var desk_lamp:Node3D
 var rear:Node3D
 var side:Node3D
 var forward_quality=false
+var room_environment:Environment
+var optical_projection:Node3D
+static var _hybrid_preference=-1
 static var _palette:Dictionary={}
 static var _finish_normals:Dictionary={}
 
 static func desktop_quality()->bool:
 	return RenderingServer.get_current_rendering_method()=="forward_plus" and not OS.has_feature("web") and not OS.has_feature("mobile")
 
+static func hybrid_optics()->bool:
+	if desktop_quality():return false
+	# Public web rendering always uses the enhanced optics path. The native
+	# command-line benchmark may still exercise the previous path internally.
+	if OS.has_feature("web"):return true
+	if _hybrid_preference<0:_hybrid_preference=0 if "--web-optics-lite" in OS.get_cmdline_user_args() else 1
+	return _hybrid_preference==1
+
+static func change_optics_quality(scene:Node,on:bool):
+	# Preserve the actual material instances and their solver-bound properties.
+	# Switching does not reset chemical state or replace scene geometry.
+	_hybrid_preference=1 if on else 0
+	if not is_instance_valid(scene):return
+	var seen:Dictionary={}
+	for mesh:Node in scene.find_children("*","MeshInstance3D",true,false):
+		var m=mesh.material_override
+		if not m is ShaderMaterial or not is_instance_valid(m.shader) or seen.has(m.get_instance_id()):continue
+		seen[m.get_instance_id()]=true
+		var source:Shader=m.shader;var destination:Shader
+		if source==GLASS_MOBILE or source==GLASS_HYBRID:destination=GLASS_HYBRID if on else GLASS_MOBILE
+		elif source==STATIC_LIQUID or source==HYBRID_LIQUID:destination=HYBRID_LIQUID if on else STATIC_LIQUID
+		if destination==null or source==destination:continue
+		var values:Dictionary={}
+		for uniform in source.get_shader_uniform_list():
+			var key=uniform["name"];values[key]=m.get_shader_parameter(key)
+		m.shader=destination
+		for uniform in destination.get_shader_uniform_list():
+			var key=uniform["name"]
+			if values.has(key) and values[key]!=null:m.set_shader_parameter(key,values[key])
+		if destination==GLASS_HYBRID and not bool(m.get_meta("rt_tube",false)):
+			m.set_shader_parameter("refraction_strength",.016 if float(m.get_shader_parameter("face_alpha"))>.07 else .045)
+	var room=scene.get_node_or_null("Laboratory room")
+	if is_instance_valid(room):room.apply_optics_lighting()
+	print("LAB_OPTICS_QUALITY ", "enhanced" if on else "lite")
+
+static func optical_liquid_shader()->Shader:
+	return HYBRID_LIQUID if hybrid_optics() else STATIC_LIQUID
+
 static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMaterial:
 	var m=ShaderMaterial.new()
-	m.shader=GLASS_DESKTOP if desktop_quality() else GLASS_MOBILE
+	m.shader=GLASS_DESKTOP if desktop_quality() else (GLASS_HYBRID if hybrid_optics() else GLASS_MOBILE)
 	m.render_priority=3
 	m.set_shader_parameter("glass_tint",Vector3(tint.r,tint.g,tint.b))
 	m.set_shader_parameter("face_alpha",tint.a)
 	m.set_shader_parameter("edge_alpha",edge)
 	m.set_shader_parameter("glass_seed",float(m.get_instance_id()%997)*.017)
-	if desktop_quality():m.set_shader_parameter("refraction_strength",.016 if tint.a>.07 else .028)
+	m.set_shader_parameter("optical_glass_tint",Color(.985,.995,1.,.035))
+	m.set_shader_parameter("ior",1.47);m.set_shader_parameter("glass_roughness",.045)
+	m.set_shader_parameter("refraction_strength",.016 if tint.a>.07 else .045 if hybrid_optics() else .028)
 	return m
 
 static func finish_normal(brushed:bool)->Texture2D:
@@ -126,40 +175,111 @@ func _stock_label(parent:Node3D,p:Vector3,r:float,h:float,mat:Material):
 			st.set_normal(v[1]);st.set_uv(v[2]);st.add_vertex(v[0])
 	_mesh(parent,st.commit(),p,mat)
 
+static func _finish(tint:Color,kind:float,rough:float)->ShaderMaterial:
+	var key="room-finish:"+tint.to_html()+":"+str(kind)+":"+str(rough)
+	if _palette.has(key):return _palette[key]
+	var m=ShaderMaterial.new();m.shader=ROOM_FINISH;m.set_shader_parameter("finish_color",Vector3(tint.r,tint.g,tint.b));m.set_shader_parameter("finish_kind",kind);m.set_shader_parameter("finish_roughness",rough);_palette[key]=m;return m
+
+static func _decor_liquid(c:Color)->ShaderMaterial:
+	# A static dyed optical medium; decorative only, not a simulation vessel.
+	var m=ShaderMaterial.new();m.shader=optical_liquid_shader();m.render_priority=1;m.set_shader_parameter("base_tint",c);m.set_shader_parameter("optical_tint",OPTICAL.transmission_tint(c,true));m.set_shader_parameter("liquid_ior",1.333);m.set_shader_parameter("volume_scattering",.035);m.set_shader_parameter("field_active",false);m.set_meta("rt_decor_liquid",true);return m
+
 func _screw_cap(parent:Node3D,p:Vector3,r:float,h:float,mat:Material):
 	var profile=PackedVector2Array([Vector2(-h*.5,r*.86),Vector2(-h*.46,r*.96),Vector2(-h*.35,r),Vector2(h*.38,r),Vector2(h*.47,r*.95),Vector2(h*.5,r*.85)])
 	_mesh(parent,GEOM.lathe_static(profile,true,true),p,mat)
-	# Knurled ribs cut real shadows/reflections at the edges of the molded cap.
-	for i in 24:
-		var a=TAU*float(i)/24.;var n=Vector3(sin(a),0,cos(a))
-		var rib=_box(parent,Vector3(r*.065,h*.72,r*.06),p+n*r*.97,mat);rib.rotation.y=a
+	# A compact silhouette of the fluted closure; thin horizontal seams are
+	# real geometry and visible to both the raster and ray-traced renderer.
+	for i in 12:
+		var a=TAU*float(i)/12.;var n=Vector3(sin(a),0,cos(a))
+		var rib=_box(parent,Vector3(r*.09,h*.67,r*.055),p+n*r*.975,mat);rib.rotation.y=a
 
-func _beaker_prop(parent:Node3D,p:Vector3,sz:float,body:Material,label:Material,cap:Material):
-	# A softly shouldered stock bottle silhouette, empty of sim data.
-	_cyl(parent,.29*sz,.32*sz,.72*sz,p+Vector3.UP*.36*sz,body)
-	_cyl(parent,.15*sz,.29*sz,.19*sz,p+Vector3.UP*.815*sz,body)
-	_cyl(parent,.15*sz,.15*sz,.12*sz,p+Vector3.UP*.97*sz,body)
-	_screw_cap(parent,p+Vector3.UP*1.07*sz,.174*sz,.13*sz,cap)
-	# A small neutral paper band; no reagent name or hazard symbol.
-	_stock_label(parent,p+Vector3.UP*.40*sz,.314*sz,.29*sz,label)
+func _beaker_prop(parent:Node3D,p:Vector3,sz:float,dyed:Color,fill:float,label:Material,cap:Material,shape:int=0):
+	# A continuous two-wall glass bottle with rounded shoulder and thick foot.
+	# Body, meniscus and closure are separate physical meshes, not an overlay.
+	var h=sz*(1.25 if shape==1 else 1.02);var r=sz*(.28 if shape==1 else .32);var neck=r*(.52 if shape==1 else .47);var wall=maxf(.008,r*.062)
+	var controls=PackedVector2Array([Vector2(h*.035,r*.83),Vector2(h*.06,r*.93),Vector2(h*.13,r),Vector2(h*.52,r),Vector2(h*.64,r*.95),Vector2(h*.77,neck*1.18),Vector2(h*.87,neck),Vector2(h*.94,neck),Vector2(h,neck*1.10)])
+	var outside=LABWARE.smooth_curve(controls,.04);var inside=PackedVector2Array([Vector2(h*.080,maxf(.01,GEOM.radius_at(outside,h*.08)-wall))])
+	for v in outside:
+		if v.x>inside[0].x+.002 and v.x<h-.002:inside.append(Vector2(v.x,maxf(.01,v.y-wall)))
+	inside.append(Vector2(h,maxf(.01,outside[-1].y-wall)))
+	var shell=PackedVector2Array([Vector2(outside[0].x,.001)]);shell.append_array(outside)
+	for i in range(inside.size()-1,-1,-1):shell.append(inside[i])
+	shell.append(Vector2(inside[0].x,.001))
+	var body=glass(Color(.95,.985,.98,.065),.60);body.set_meta("rt_decor_glass",true);body.set_shader_parameter("optical_glass_tint",Color(.95,.985,.98,.065))
+	_mesh(parent,LABWARE.lathe_path(shell,32),p,body)
+	var low=inside[0].x+.003;var level=lerpf(low,h*.59,clampf(fill,.15,1.));var radius=GEOM.radius_at(inside,level)-.004
+	var medium=PackedVector2Array([Vector2(low,.001)])
+	for v in GEOM.interval(inside,low,level):medium.append(Vector2(v.x,maxf(.001,v.y-.004)))
+	medium.append(Vector2(level+.005,radius*.96));medium.append(Vector2(level-.012,radius*.82));medium.append(Vector2(level-.016,.001))
+	var medium_mat=_decor_liquid(dyed);medium_mat.set_shader_parameter("fill_bottom",low);medium_mat.set_shader_parameter("fill_top",level);medium_mat.set_shader_parameter("top_radius",radius);medium_mat.set_shader_parameter("extent",sz*1.5)
+	body.set_shader_parameter("liquid_level",parent.global_position.y+p.y+level)
+	_mesh(parent,LABWARE.lathe_path(medium,32),p,medium_mat)
+	_screw_cap(parent,p+Vector3.UP*(h+.048*sz),neck*1.16,.10*sz,cap)
+	_stock_label(parent,p+Vector3.UP*(h*.36),r+.006,h*.20,label)
 
-func _shelf(parent:Node3D,x:float,y:float,width:float):
-	var powder=solid(Color("#5b6d70"),.51)
-	var sheet=solid(Color("#c5cac2"),.60)
-	_box(parent,Vector3(width,.085,.68),Vector3(x,y,-5.04),sheet)
-	_box(parent,Vector3(width,.065,.09),Vector3(x,y+.10,-4.73),powder)
-	for px in [x-width*.44,x+width*.44]:
-		_box(parent,Vector3(.055,.54,.055),Vector3(px,y-.24,-5.24),powder)
-		_box(parent,Vector3(.055,.06,.47),Vector3(px,y-.25,-5.03),powder)
-	var amber=solid(Color("#784c25"),.26);amber.metallic=.07
-	var porcelain=solid(Color("#c3c8bd"),.36)
-	var label=solid(Color("#d8d5c6"),.85)
-	var cap=solid(Color("#323b3f"),.57);cap.set_meta("rt_rubber",true)
-	var dark_cap=solid(Color("#485459"),.47);dark_cap.set_meta("rt_rubber",true)
-	var sizes=[.56,.80,.65,.90]
-	for i in (4 if forward_quality else 3):
-		_beaker_prop(parent,Vector3(x-width*.34+float(i)*.67,y+.043,-4.99),sizes[i],
-			amber if i!=2 else porcelain,_label_material(i),cap if i%2==0 else dark_cap)
+# Tiny geometric capitals as paths rather than SVG text (fonts not guaranteed
+# in Web SVG rasterizers). Composed at the label/print scale.
+static func _engraved_title(title:String,ink:String,scale:float=2.3)->String:
+	var letters={"A":"M0 6L2 0L4 6M1 4H3","B":"M0 6V0H3L4 1V2L3 3H0M3 3L4 4V5L3 6H0","C":"M4 0H1L0 1V5L1 6H4","E":"M4 0H0V6H4M0 3H3","F":"M4 0H0V6M0 3H3","G":"M4 0H1L0 1V5L1 6H4V3H2","H":"M0 0V6M4 0V6M0 3H4","I":"M0 0H4M2 0V6M0 6H4","L":"M0 0V6H4","M":"M0 6V0L2 3L4 0V6","N":"M0 6V0L4 6V0","O":"M1 0H3L4 1V5L3 6H1L0 5V1Z","P":"M0 6V0H3L4 1V2L3 3H0","R":"M0 6V0H3L4 1V2L3 3H0M2 3L4 6","S":"M4 0H1L0 1V2L1 3H3L4 4V5L3 6H0","T":"M0 0H4M2 0V6","&":"M4 6L0 1L1 0H3L4 1L1 4L0 5L1 6H3L4 4"}
+	var result='<g stroke="#'+ink+'" fill="none" stroke-width=".66" stroke-linecap="round" stroke-linejoin="round" transform="scale('+str(scale)+') translate('+str(-float(title.length())*2.8)+' -3)">'
+	for i in title.length():
+		var line=str(letters.get(title[i],""))
+		if not line.is_empty():result+='<path transform="translate('+str(float(i)*5.6)+' 0)" d="'+line+'"/>'
+	return result+"</g>"
+
+func _book_spine(title:String,cloth:Color,ink:Color)->StandardMaterial3D:
+	var key="book:"+title
+	if _palette.has(key):return _palette[key]
+	var svg='<svg xmlns="http://www.w3.org/2000/svg" width="128" height="256" viewBox="0 0 128 256"><rect width="128" height="256" fill="#'+cloth.to_html(false)+'"/><rect x="8" y="9" width="112" height="238" rx="5" fill="none" stroke="#'+ink.to_html(false)+'" stroke-width="2" opacity=".75"/><path d="M13 33h102M13 40h102M13 215h102M13 222h102" stroke="#'+ink.to_html(false)+'" stroke-width="2" opacity=".65"/><g transform="translate(64 127) rotate(-90)">'+_engraved_title(title,ink.to_html(false))+'</g></svg>'
+	var im=Image.new();im.load_svg_from_string(svg);im.generate_mipmaps();var m=StandardMaterial3D.new();m.albedo_texture=ImageTexture.create_from_image(im);m.roughness=.84;m.normal_enabled=true;m.normal_texture=finish_normal(false);m.normal_scale=.17;_palette[key]=m;return m
+
+func _book(parent:Node3D,p:Vector3,width:float,height:float,depth:float,tint:Color,title:String,tilt:float=0.):
+	var group=Node3D.new();group.position=p;parent.add_child(group)
+	group.rotation.z=tilt
+	var cover=_finish(tint,3.,.76);var paper=_finish(Color("e7dbc1"),3.,.86)
+	_box(group,Vector3(width-.018,height-.035,depth-.025),Vector3(0,height*.5,0),paper)
+	for x in [-width*.5,width*.5]:_box(group,Vector3(.027,height,depth+.025),Vector3(x,height*.5,0),cover)
+	_box(group,Vector3(width,height,.035),Vector3(0,height*.5,depth*.5),cover)
+	var q=QuadMesh.new();q.size=Vector2(width-.010,height-.025);_mesh(group,q,Vector3(0,height*.5,depth*.5+.022),_book_spine(title,tint,Color("e8d2a3")))
+
+func _shelf(parent:Node3D,x:float,y:float,width:float,kind:int):
+	var powder=solid(Color("#4d635b"),.52)
+	var board=_finish(Color("#95704a") if kind!=1 else Color("#6a4631"),1.,.47) if kind!=3 else solid(Color("#c1c8bc"),.43)
+	_box(parent,Vector3(width,.13,.77),Vector3(x,y,-5.00),board)
+	for px in [x-width*.42,x+width*.42]:
+		_box(parent,Vector3(.075,.47,.055),Vector3(px,y-.28,-5.29),powder)
+		var brace=_box(parent,Vector3(.075,.055,.54),Vector3(px,y-.11,-5.05),powder);brace.rotation.x=-.50
+	var cap=solid(Color("#343c37"),.53);cap.set_meta("rt_rubber",true)
+	var warm_cap=metal(Color("#b28a5d"),.46)
+	var colors=[Color(.73,.31,.12,.52),Color(.16,.53,.34,.49),Color(.27,.47,.77,.48),Color(.60,.25,.54,.49),Color(.86,.65,.17,.50),Color(.81,.90,.94,.25)]
+	if kind==1:
+		var book_colors=[Color("#5a6c58"),Color("#924e3c"),Color("#343f55"),Color("#96734a"),Color("#405f63")]
+		var names=["THE ELEMENTS","OPTICS","LAB NOTES","ATLAS","FORM & MATTER"]
+		for i in 5:_book(parent,Vector3(x-1.26+i*.37,y+.075,-4.93),.30+.018*(i%2),.78+float(i%3)*.11,.43,book_colors[i],names[i])
+		_beaker_prop(parent,Vector3(x+1.18,y+.066,-4.96),.66,colors[5],.65,_label_material(2),warm_cap,1)
+	elif kind==2:
+		# Keep the right end of this shelf free for the established bench toy.
+		for i in 3:_beaker_prop(parent,Vector3(x-1.35+i*.65,y+.066,-4.97),[.64,.79,.72][i],colors[(i+3)%colors.size()],[.64,.81,.56][i],_label_material((i+1)%4),cap if i%2==0 else warm_cap,i%2)
+	else:
+		for i in 4:_beaker_prop(parent,Vector3(x-1.21+i*.79,y+.066,-4.97),[.73,.80,.62,.86][i],colors[(i+kind)%colors.size()],[.75,.90,.55,.76][i],_label_material(i),cap if i%2==0 else warm_cap,i%2)
+
+func _clock(parent:Node3D,p:Vector3):
+	# Analog kitchen timer with actual raised ticks, hands and enamel housing.
+	var brass=metal(Color("#ad956e"),.34);var ivory=solid(Color("#ebe4d0"),.49);var ink=solid(Color("#39433e"),.65)
+	var case=_cyl(parent,.51,.54,.13,p,brass);case.rotation.x=PI*.5
+	var face=_cyl(parent,.46,.47,.025,p+Vector3(0,0,.080),ivory);face.rotation.x=PI*.5
+	for i in 12:
+		var a=TAU*float(i)/12.;var tick=_box(parent,Vector3(.018,.075 if i%3==0 else .046,.008),p+Vector3(sin(a)*.39,cos(a)*.39,.096),ink);tick.rotation.z=-a
+	for h in [Vector2(.19,-1.1),Vector2(.30,1.04)]:
+		var hand=_box(parent,Vector3(.025,h.x,.010),p+Vector3(sin(h.y)*h.x*.5,cos(h.y)*h.x*.5,.11),ink);hand.rotation.z=-h.y
+	var knob=_cyl(parent,.045,.052,.033,p+Vector3(0,0,.125),brass);knob.rotation.x=PI*.5
+
+func _wall_print(parent:Node3D,p:Vector3):
+	var wood=_finish(Color("#735039"),1.,.55);var paper=solid(Color("#ece0c7"),.95)
+	_box(parent,Vector3(1.58,1.14,.085),p,wood)
+	var svg='<svg xmlns="http://www.w3.org/2000/svg" width="384" height="272"><rect width="384" height="272" fill="#ece0c7"/><rect x="12" y="12" width="360" height="248" rx="2" fill="none" stroke="#a8a58b" stroke-width="2"/><g transform="translate(192 33)">' + _engraved_title("LIGHT & MATTER","435951",2.0) + '</g><g fill="none" stroke-width="2" transform="translate(192 134)"><circle r="66" stroke="#b59b6f"/><ellipse rx="94" ry="32" stroke="#5f8071" transform="rotate(-30)"/><ellipse rx="94" ry="32" stroke="#8e9ba4" transform="rotate(30)"/><ellipse rx="94" ry="32" stroke="#b28b73" transform="rotate(90)"/><circle r="9" fill="#ba8f6d" stroke="#9d7553"/></g><g transform="translate(192 233)">' + _engraved_title("A SMALL LAB","6f7461",1.4) + '</g></svg>'
+	var image=Image.new();image.load_svg_from_string(svg);image.generate_mipmaps();var m=StandardMaterial3D.new();m.albedo_texture=ImageTexture.create_from_image(image);m.roughness=.85
+	var frame=QuadMesh.new();frame.size=Vector2(1.47,1.03);_mesh(parent,frame,p+Vector3(0,0,.047),m)
 
 func _lab_details(parent:Node3D):
 	# Only render-room props: all remain behind the active experiment area.
@@ -177,7 +297,11 @@ func _lab_details(parent:Node3D):
 	for i in 6:
 		var p=base+Vector3(-.55+i*.22,.10,0)
 		var h=.82+.08*float(i%3)
-		_mesh(parent,LABWARE.shell_mesh(2,.086,h),p,clear)
+		_mesh(parent,LABWARE.shell_mesh(2,.086,h),p,glass(Color(.98,.99,1.,.025),.48))
+		var tube_profile=LABWARE.inner_profile(2,.086,h)
+		var tube_fill=lerpf(tube_profile[0].x,h*.74,.40+float(i%3)*.20)
+		var medium=GEOM.interval(tube_profile,tube_profile[0].x+.002,tube_fill)
+		_mesh(parent,GEOM.lathe_static(medium,true,true),p,_decor_liquid([Color(.77,.43,.26,.36),Color(.35,.61,.58,.36),Color(.53,.66,.83,.35)][i%3]))
 		_cyl(parent,.105,.105,.028,p+Vector3.UP*h,steel)
 	# A shallow stainless tray and a pair of measuring cylinders on the rear right.
 	var tray=Vector3(6.6,.02,-4.02)
@@ -202,15 +326,14 @@ func _lab_details(parent:Node3D):
 	_box(parent,Vector3(.91,.34,.46),Vector3(1.62,2.13,-5.08),enamel)
 	var label=QuadMesh.new();label.size=Vector2(.86,.29);_mesh(parent,label,Vector3(1.62,2.13,-4.845),_label_material(3))
 	_box(parent,Vector3(.81,.08,.42),Vector3(1.62,2.34,-5.08),dark)
-	# Extra compact supply shelf in the upper empty center, not across the worktop.
-	_box(parent,Vector3(2.28,.075,.57),Vector3(0.,4.68,-5.07),enamel)
-	_beaker_prop(parent,Vector3(-.63,4.72,-5.04),.62,solid(Color("#79633f"),.35),_label_material(1),rubber)
-	_beaker_prop(parent,Vector3(.03,4.72,-5.04),.73,solid(Color("#c6d0cc"),.32),_label_material(2),rubber)
-	_beaker_prop(parent,Vector3(.67,4.72,-5.04),.51,solid(Color("#8d5933"),.30),_label_material(0),rubber)
+	# Center wall is intentionally quiet; a small framed sketch and clock leave
+	# a breathing gap between the shelves, visible through the workbench glass.
+	_wall_print(parent,Vector3(0.,3.80,-5.37))
+	_clock(parent,Vector3(1.52,4.64,-5.32))
 
 func _cabinet(parent:Node3D,x:float):
-	var trim=solid(Color("#344247"),.65)
-	var face=solid(Color("#a9b5b4"),.50)
+	var trim=solid(Color("#3e4e48"),.62)
+	var face=_finish(Color("#64796d"),2.,.48)
 	var steel=metal(Color("#96a0a0"),.40)
 	_box(parent,Vector3(5.18,2.14,9.78),Vector3(x,-1.30,0.),trim)
 	for i in 2:
@@ -226,6 +349,8 @@ func _batch_static(parent:Node3D):
 		if not child is MeshInstance3D:continue
 		var m:MeshInstance3D=child
 		if m.mesh==null or m.material_override==null:continue
+		if m.material_override is ShaderMaterial and (m.material_override.shader.resource_path.contains("lab_glass") or m.material_override.shader.resource_path.contains("sandbox_liquid")):continue
+		if m.material_override is BaseMaterial3D and m.material_override.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:continue
 		var id=str(m.material_override.get_instance_id())+":"+str(m.cast_shadow)
 		if not buckets.has(id):buckets[id]=[]
 		buckets[id].append(m)
@@ -243,6 +368,7 @@ func _batch_static(parent:Node3D):
 		for m in bucket:m.free()
 
 func build(environment:Environment):
+	room_environment=environment
 	forward_quality=desktop_quality()
 	var op=RenderingServer.get_current_rendering_method()
 	environment.background_mode=Environment.BG_COLOR
@@ -262,30 +388,17 @@ func build(environment:Environment):
 		environment.ssao_radius=.48
 		environment.ssao_intensity=.85
 		environment.ssao_power=1.35
-	if forward_quality:
-		desk_lamp=DESK_LAMP.new();desk_lamp.name="Adjustable warm desk lamp";add_child(desk_lamp);desk_lamp.position=Vector3(-6.75,.0,-2.36);desk_lamp.build()
-		var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,7.4,7.0);fill.omni_range=22.;fill.omni_attenuation=.9;fill.light_energy=1.05;fill.light_color=Color("ffe6c8");fill.light_size=.28;add_child(fill)
-		environment.ambient_light_color=Color("eee3d7");environment.ambient_light_energy=.27
-	else:
-		var key=DirectionalLight3D.new();key.name="Large window key"
-		key.rotation_degrees=Vector3(-56.,-32.,0.)
-		key.light_color=Color("#fff6e6")
-		key.light_energy=.94 if forward_quality else .54
-		key.shadow_enabled=true
-		key.directional_shadow_max_distance=27.
-		key.shadow_opacity=.76
-		if forward_quality:key.light_angular_distance=1.2
-		add_child(key)
-		var fill=OmniLight3D.new();fill.name="Cool fill";fill.position=Vector3(4.,6.,3.)
-		fill.omni_range=19.;fill.light_energy=.72 if forward_quality else .30;fill.light_color=Color("#e0efff")
-		add_child(fill)
-		var rim=OmniLight3D.new();rim.name="Rear strip";rim.position=Vector3(-4.,5.,-4.)
-		rim.omni_range=15.;rim.light_energy=.62 if forward_quality else .25;rim.light_color=Color("#f5fbff")
-		add_child(rim)
+	desk_lamp=DESK_LAMP.new();desk_lamp.name="Adjustable warm desk lamp";add_child(desk_lamp);desk_lamp.position=Vector3(-7.7,.0,-2.36);desk_lamp.build()
+	# Same lamp and room primitives in web and RTX; web retains its cheap light.
+	if not forward_quality:
+		desk_lamp.lamp_energy=1.80 if hybrid_optics() else 1.25;desk_lamp.set_power(true);desk_lamp.light.shadow_enabled=hybrid_optics();desk_lamp.uv_light.shadow_enabled=hybrid_optics()
+	var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,7.4,7.0);fill.omni_range=22.;fill.omni_attenuation=.9;fill.light_energy=.86 if forward_quality else (.66 if hybrid_optics() else .54);fill.light_color=Color("ffe6c8");fill.light_size=.28;add_child(fill)
+	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=.32 if forward_quality else (.13 if hybrid_optics() else .43);window.shadow_enabled=not forward_quality;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70;add_child(window)
+	environment.ambient_light_color=Color("f3e9da") if hybrid_optics() else Color("dfdfd3");environment.ambient_light_energy=.29 if forward_quality else (.32 if hybrid_optics() else .30)
 
 	var bench=_bench_material()
-	var edge=solid(Color("#34464c"),.45)
-	var metal_trim=metal(Color("#a1b5b7"),.37)
+	var edge=solid(Color("#536052"),.45)
+	var metal_trim=metal(Color("#a3ada3"),.37)
 	# Keep exactly the previous top (-.05) and footprint. All physical
 	# placement/grid bounds therefore remain unchanged.
 	_box(self,Vector3(17.,.22,10.2),Vector3(0.,-.16,0.),bench)
@@ -294,11 +407,11 @@ func build(environment:Environment):
 	_box(self,Vector3(.065,.085,10.2),Vector3(8.49,-.085,0.),edge)
 	_box(self,Vector3(17.,.14,.095),Vector3(0.,-.05,-5.035),metal_trim)
 	for x in [-5.64,0.,5.64]:_cabinet(self,x)
-	_plane(self,Vector2(45.,45.),Vector3(0.,-2.54,0.),Vector3.ZERO,solid(Color("#838f8d"),.75))
+	_plane(self,Vector2(45.,45.),Vector3(0.,-2.54,0.),Vector3.ZERO,_finish(Color("#7e857c"),2.,.76))
 
 	rear=Node3D.new();rear.name="Rear laboratory backdrop";add_child(rear)
 	side=Node3D.new();side.name="Side laboratory backdrop";add_child(side)
-	var wall=solid(Color("#9ba7a0"),.74)
+	var wall=_finish(Color("#a8aa97"),2.,.88)
 	var tile=ShaderMaterial.new();tile.shader=TILE_SHADER
 	_plane(rear,Vector2(20.,7.5),Vector3(0.,2.55,-5.47),Vector3(90.,0.,0.),wall)
 	_plane(rear,Vector2(20.,3.1),Vector3(0.,1.40,-5.445),Vector3(90.,0.,0.),tile)
@@ -306,24 +419,17 @@ func build(environment:Environment):
 	_plane(side,Vector2(3.1,12.),Vector3(-8.755,1.40,0.),Vector3(0.,0.,-90.),tile)
 	# The sparse wall-mounted shelf composition leaves the center of the
 	# bench free, with recognizable lab silhouettes to refract in the glass.
-	_shelf(rear,-5.0,2.05,3.8)
-	_shelf(rear,5.0,2.05,3.8)
-	if forward_quality:
-		_shelf(rear,-5.0,3.82,3.8)
-		_shelf(rear,5.0,3.82,3.8)
+	_shelf(rear,-5.0,2.05,3.8,0)
+	_shelf(rear,5.0,2.05,3.8,2)
+	_shelf(rear,-5.0,3.82,3.8,1)
+	_shelf(rear,5.0,3.82,3.8,3)
 	var outlet=solid(Color("#e1e2d9"),.52)
 	var slot=solid(Color("#47555a"),.87)
 	for x in [-3.02,3.02]:
 		_box(rear,Vector3(.58,.29,.05),Vector3(x,.41,-5.40),outlet)
 		for dx in [-.12,.12]:
 			_box(rear,Vector3(.045,.13,.012),Vector3(x+dx,.41,-5.369),slot)
-	var chrome=metal(Color("#a1b3b6"),.33)
-	if not forward_quality:
-		_box(rear,Vector3(3.35,.075,.08),Vector3(0.,1.92,-5.37),chrome)
-		_box(rear,Vector3(3.55,.14,.12),Vector3(0.,3.16,-5.25),solid(Color("#6d7978"),.5))
-		_box(rear,Vector3(3.43,.045,.095),Vector3(0.,3.075,-5.19),_emit(Color("#fafaf1"),.65))
-
-	if forward_quality:_lab_details(rear)
+	_lab_details(rear)
 	_batch_static(self);_batch_static(rear);_batch_static(side)
 	# Only one static-room reflection capture, never updated during the sim.
 	# Dynamic vessels are excluded from the probe's cull mask.
@@ -333,7 +439,25 @@ func build(environment:Environment):
 		probe.max_distance=18.;probe.intensity=.65;probe.box_projection=true
 		probe.update_mode=ReflectionProbe.UPDATE_ONCE;probe.cull_mask=ROOM_LAYER
 		add_child(probe)
+	if not forward_quality:
+		optical_projection=WEB_TRANSMISSION.new();optical_projection.name="Optical bench transmission";add_child(optical_projection);optical_projection.setup(self);optical_projection.enable(hybrid_optics())
 	print("LAB_RENDER_PROFILE ", "Desktop" if forward_quality else "Compatibility", " method=",op)
+
+func apply_optics_lighting():
+	if forward_quality or not is_instance_valid(room_environment):return
+	var enhanced=hybrid_optics()
+	if is_instance_valid(optical_projection):optical_projection.enable(enhanced)
+	# Same actual light objects and poses; exposure calibration for Compatibility.
+	if is_instance_valid(desk_lamp):
+		desk_lamp.lamp_energy=1.8 if enhanced else 1.25
+		desk_lamp.set_power(desk_lamp.enabled)
+		desk_lamp.light.shadow_enabled=enhanced;desk_lamp.uv_light.shadow_enabled=enhanced
+	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
+	if is_instance_valid(fill):fill.light_energy=.66 if enhanced else .54
+	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
+	if is_instance_valid(window):window.light_energy=.13 if enhanced else .43;window.shadow_opacity=.42 if enhanced else .70
+	room_environment.ambient_light_color=Color("f3e9da") if enhanced else Color("dfdfd3")
+	room_environment.ambient_light_energy=.32 if enhanced else .30
 
 func update_view(camera_position:Vector3):
 	# A wall nearest an orbiting camera should not obscure the working area.

@@ -3,10 +3,64 @@
 pub const IDEAL_GAS_R_J_MOL_K: f64 = 8.314462618;
 pub const AIR_REFERENCE_TEMP_C: f64 = 25.;
 pub const AIR_REFERENCE_PRESSURE_PA: f64 = 101325.;
+/// Fixed room humidity reference, about 50% RH at 25 C (IAPWS p_sat ~3170 Pa).
+/// This is an illustrative external reservoir, not current local weather.
+pub const AIR_REFERENCE_WATER_VAPOR_PA: f64 = 1580.;
+pub const AIR_COMPONENT_NAMES: [&str; 4] = ["Oxygen", "Nitrogen", "Argon", "Carbon dioxide"];
+pub const AIR_COMPONENT_IDS: [&str; 4] = ["oxygen", "nitrogen", "argon", "carbon-dioxide"];
+pub const AIR_HUMIDITY_REFERENCE: &str = "https://iapws.org/faqs/faq1";
+
 /// NIST dry reference air, CO2 fixed at 400 ppm for this educational model.
 pub const DRY_AIR_MOLE_FRACTIONS: [f64; 4] = [0.2095, 0.7808, 0.0093, 0.0004];
 pub const AIR_COMPOSITION_REFERENCE: &str =
     "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=921756";
+#[derive(nanoserde::SerJson)]
+struct AmbientComponent {
+    substance: &'static str,
+    name: &'static str,
+    dry_mole_fraction: Option<f64>,
+    humid_mole_fraction: f64,
+    partial_pressure_pa: f64,
+}
+#[derive(nanoserde::SerJson)]
+struct AmbientReference {
+    reference_temperature_k: f64,
+    reference_pressure_pa: f64,
+    water_vapor_partial_pressure_pa: f64,
+    approximate_relative_humidity: f64,
+    components: Vec<AmbientComponent>,
+    source: [String; 2],
+    notes: &'static str,
+}
+/// Explorer projection of the real solver boundary constants. The dry-air
+/// fractions are normalized for the four modeled species, with water vapor
+/// taking its own partial pressure; trace constituents are not invented.
+pub fn ambient_reference_json() -> String {
+    use nanoserde::SerJson;
+    let water = AIR_REFERENCE_WATER_VAPOR_PA / AIR_REFERENCE_PRESSURE_PA;
+    let mut components = Vec::with_capacity(5);
+    for i in 0..4 {
+        let dry = DRY_AIR_MOLE_FRACTIONS[i];
+        let humid = dry * (1. - water);
+        components.push(AmbientComponent {
+            substance: AIR_COMPONENT_IDS[i], name: AIR_COMPONENT_NAMES[i],
+            dry_mole_fraction: Some(dry), humid_mole_fraction: humid,
+            partial_pressure_pa: humid * AIR_REFERENCE_PRESSURE_PA,
+        });
+    }
+    components.push(AmbientComponent {
+        substance: "water", name: "Water vapor", dry_mole_fraction: None,
+        humid_mole_fraction: water, partial_pressure_pa: AIR_REFERENCE_WATER_VAPOR_PA,
+    });
+    AmbientReference {
+        reference_temperature_k: AIR_REFERENCE_TEMP_C+273.15,
+        reference_pressure_pa: AIR_REFERENCE_PRESSURE_PA,
+        water_vapor_partial_pressure_pa: AIR_REFERENCE_WATER_VAPOR_PA,
+        approximate_relative_humidity: AIR_REFERENCE_WATER_VAPOR_PA / 3170.,
+        components, source: [AIR_COMPOSITION_REFERENCE.into(), AIR_HUMIDITY_REFERENCE.into()],
+        notes: "Fixed educational room-air reservoir. NIST reference dry air normalized to four species and 400 ppm CO2; humidity chosen near 50% RH at 25 C, not live atmospheric data. Open vents exchange real gas inventory; existing Henry-law/aqueous equilibrium models govern supported water contacts.",
+    }.serialize_json()
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum GasComponent {

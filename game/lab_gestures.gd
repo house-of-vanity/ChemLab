@@ -46,9 +46,17 @@ func flush_multi(force=false)->Dictionary:
 	var g=geometry();var center=Vector2(g.x,g.y);var axis=pair_axis()
 	var delta=center-center_previous;var factor=g.z/maxf(span_previous,1.);var twist=0.
 	if axis.length()>=6. and axis_previous.length()>=6.:twist=atan2(axis_previous.cross(axis),axis_previous.dot(axis))
-	# Compare all three components in equivalent per-finger screen pixels.
+	# Compare movement components in equivalent per-finger screen pixels.
 	# Batched pairs avoid mistaking alternating individual finger events for a pinch.
-	var evidence={"multi_pan":delta.length(),"multi_pinch":absf(g.z-span_previous)*.5,"multi_twist":absf(twist)*(g.z+span_previous)*.25}
+	var evidence={"multi_pan":delta.length(),"multi_pinch":absf(g.z-span_previous)*.5,"multi_twist":absf(twist)*(g.z+span_previous)*.25,"multi_tilt":0.}
+	# Side-by-side fingers moving together vertically are the familiar map
+	# tilt gesture. Horizontal/diagonal translation remains pan, and radial
+	# or angular changes still win when the fingers pinch or twist.
+	var tilt_ratio=1.3 if multi_mode=="multi_tilt" else 1.8
+	var side_by_side=absf(axis.x)>=axis.length()*.72 and absf(axis_previous.x)>=axis_previous.length()*.72
+	if not stationary_pair and side_by_side and absf(delta.y)>absf(delta.x)*tilt_ratio:
+		evidence["multi_tilt"]=absf(delta.y)
+		evidence["multi_pan"]=absf(delta.x)
 	# If one finger truly stays planted beyond the pair timeout, radial
 	# movement of the other is a natural anchor-pinch, not parallel panning.
 	if stationary_pair and evidence["multi_pinch"]>=evidence["multi_pan"]*.85 and evidence["multi_twist"]<evidence["multi_pinch"]*.35:evidence["multi_pinch"]*=1.8
@@ -65,7 +73,7 @@ func flush_multi(force=false)->Dictionary:
 	if dominant!=multi_mode and not dominant.is_empty():
 		if candidate!=dominant:candidate=dominant;candidate_travel=0.;candidate_samples=0
 		candidate_travel+=best;candidate_samples+=1
-		var threshold=8. if dominant=="multi_twist" else (4. if multi_mode.is_empty() else 6.)
+		var threshold=8. if dominant in ["multi_twist","multi_tilt"] else (4. if multi_mode.is_empty() else 6.)
 		var ready=candidate_travel>=threshold and (multi_mode.is_empty() or candidate_samples>=2 or candidate_travel>=14.)
 		if not ready:return {"kind":"hold"}
 		multi_mode=dominant;changed=true;reset_candidate()
@@ -80,6 +88,8 @@ func flush_multi(force=false)->Dictionary:
 			return {"kind":multi_mode,"position":pinch_anchor,"factor":clampf(factor,.4,2.5),"changed":changed}
 		"multi_twist":
 			return {"kind":multi_mode,"twist":twist,"changed":changed}
+		"multi_tilt":
+			return {"kind":multi_mode,"tilt":delta.y,"changed":changed}
 	return {}
 func press(index:int,pos:Vector2)->Dictionary:
 	if touches.has(index):return {}

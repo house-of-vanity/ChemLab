@@ -108,7 +108,64 @@ static func vortex_shape(p:PackedVector2Array,y:float,requested:float)->Vector2:
 		depth*=.5
 	return Vector2(y,0.)
 
-static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true,dip:float=0.)->ArrayMesh:
+# Planar static Young-Laplace first integral. phi is the absolute slope
+# angle from horizontal; z=2 L sin(phi/2). The integrated horizontal
+# distance is F(phi_wall)-F(phi). A smooth radial coordinate removes the
+# axial cusp; this is an edge-layer approximation, not full axisymmetric PDE.
+static func meniscus_primitive(phi:float)->float:
+	return log(maxf(1e-12,tan(phi*.25)))+2.*cos(phi*.5)
+static func meniscus_height(distance:float,length_scale:float,theta:float)->float:
+	if length_scale<=.00001 or absf(theta-90.)<.01:return 0.
+	var phi=deg_to_rad(clampf(absf(90.-theta),0.,89.9))
+	var target=meniscus_primitive(phi)-maxf(0.,distance)/length_scale
+	var lo=0.;var hi=phi
+	for i in 14:
+		var mid=(lo+hi)*.5
+		if meniscus_primitive(mid)<target:lo=mid
+		else:hi=mid
+	return signf(90.-theta)*2.*length_scale*sin((lo+hi)*.25)
+# Cap sample coordinates are (radial distance, world Y), with a separate
+# contact ring. Concentrate samples where curvature is greatest.
+static func wet_cap(radius:float,rim:float,dip:float,lc:float,theta:float)->PackedVector2Array:
+	var out=PackedVector2Array();var wall=meniscus_height(0.,lc,theta)
+	for i in 21:
+		var u=1.-pow(1.-float(i)/20.,2.4)
+		var h=meniscus_height(radius*(1.-u*u)*.5,lc,theta)-wall
+		out.append(Vector2(radius*u,rim-dip*(1.-u*u)+h))
+	out[-1]=Vector2(radius,rim)
+	return out
+static func cap_volume_delta(cap:PackedVector2Array,rim:float)->float:
+	var v=0.
+	# Exact annular integral for each linearly interpolated cap segment.
+	for i in range(1,cap.size()):
+		var a=cap[i-1];var b=cap[i];var w=b.x-a.x;var h0=a.y-rim;var dh=b.y-a.y
+		v+=TAU*w*(a.x*h0+.5*(a.x*dh+w*h0)+w*dh/3.)
+	return v
+static func wet_surface(p:PackedVector2Array,y:float,requested:float,lc:float,theta:float)->Dictionary:
+	var old=vortex_shape(p,y,requested)
+	if lc<=.00001 or p.size()<2 or y<=p[0].x+.001:return {"rim":old.x,"depth":old.y,"cap":PackedVector2Array(),"volume_error":0.}
+	# Actual volume scale comes from vessel capacity; limit edge deformation in
+	# narrow, nearly empty or strongly changing-radius interiors.
+	var target=volume_until(p,y);var room=minf(y-p[0].x,p[-1].x-y)
+	var length_scale=minf(lc,maxf(.00001,room*.38))
+	var depth=clampf(requested,0.,minf((y-p[0].x)*.48,(p[-1].x-y)*.8))
+	for attempt in 5:
+		var rim=clampf(y,p[0].x+.001,p[-1].x-.004);var cap=PackedVector2Array();var err=0.
+		for step in 7:
+			var rr=maxf(.0001,radius_at(p,rim)-.003)
+			cap=wet_cap(rr,rim,depth,length_scale,theta)
+			err=volume_until(p,rim)+cap_volume_delta(cap,rim)-target
+			rim=clampf(rim-err/maxf(.00001,PI*rr*rr),p[0].x+.001,p[-1].x-.004)
+		var radius=maxf(.0001,radius_at(p,rim)-.003)
+		cap=wet_cap(radius,rim,depth,length_scale,theta)
+		err=absf(volume_until(p,rim)+cap_volume_delta(cap,rim)-target)/maxf(.00001,target)
+		var fits=err<.001
+		for q in cap:
+			if q.y<p[0].x+.001 or q.y>p[-1].x-.001 or q.x>radius_at(p,q.y)-.001:fits=false;break
+		if fits:return {"rim":rim,"depth":depth,"cap":cap,"volume_error":err}
+		length_scale*=.5;depth*=.5
+	return {"rim":old.x,"depth":old.y,"cap":PackedVector2Array(),"volume_error":0.}
+static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true,dip:float=0.,surface:PackedVector2Array=PackedVector2Array())->ArrayMesh:
 	var mesh=ArrayMesh.new()
 	if p.size()<2:return mesh
 	const sides=48
@@ -129,6 +186,20 @@ static func lathe(p:PackedVector2Array,cap_low=true,cap_high=true,dip:float=0.)-
 		if (k==0 and not cap_low) or (k==1 and not cap_high):continue
 		var a=p[0] if k==0 else p[p.size()-1]
 		var normal=Vector3.DOWN if k==0 else Vector3.UP
+		if k==1 and surface.size()>2:
+			var center=vertices.size();vertices.append(Vector3(0.,surface[0].y,0.));normals.append(Vector3.UP)
+			for ring in range(1,surface.size()):
+				var q=surface[ring];var base=vertices.size()
+				var a0=surface[ring-1];var b0=surface[mini(ring+1,surface.size()-1)]
+				var slope=(b0.y-a0.y)/maxf(.000001,b0.x-a0.x)
+				for j in sides:
+					var d=_circle[j];vertices.append(d*q.x+Vector3.UP*q.y);normals.append((Vector3.UP-d*slope).normalized())
+				for j in sides:
+					var v=base+j;var w=base+(j+1)%sides
+					if ring==1:indices.append_array(PackedInt32Array([center,v,w]))
+					else:
+						var iv=v-sides;var iw=w-sides;indices.append_array(PackedInt32Array([iv,v,w,iv,w,iw]))
+			continue
 		if k==1 and dip>.00001:
 			# Tessellated parabolic free surface with analytic normals. Real
 			# geometry, so hardware ray tracing refracts against the same shape.

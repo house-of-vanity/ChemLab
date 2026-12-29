@@ -5,6 +5,7 @@ extends Node3D
 ## when the state changes, rather than a live screen-space widget.
 const ASSETS=preload("res://lab_assets.gd")
 const PAPER=preload("res://lab_bench_paper.gd")
+const FINISH=preload("res://lab_hotplate_finish.gd")
 const HEAT_BUTTON=0
 const TEMP_SLIDER=1
 const STIR_BUTTON=2
@@ -42,8 +43,12 @@ class FaceArtwork extends Control:
 	var active=false
 	var stirring=false
 	func _draw():
-		draw_rect(Rect2(0,0,360,126),Color("35414a"))
-		draw_rect(Rect2(1,1,358,124),Color("677075"),false,1.)
+		draw_rect(Rect2(0,0,360,126),Color("63777d"))
+		draw_rect(Rect2(3,3,354,120),Color("4e646c"),false,2.)
+		for i in 23:
+			var x=float((i*71+13)%350)+5.;var y=float((i*43+29)%118)+4.
+			draw_line(Vector2(x,y),Vector2(minf(x+3.+float(i%7),356.),y+.8),Color(.82,.86,.80,.17),1.)
+		draw_rect(Rect2(1,1,358,124),Color("a7a89d"),false,1.)
 		var font=PAPER.handwriting()
 		sticker(Rect2(5,2,70,23),"HEAT",font)
 		sticker(Rect2(89,2,92,23),"SET C",font)
@@ -93,14 +98,14 @@ func build(r:float):
 	built=true;radius=r
 	face_width=maxf(1.92,r*2.35)
 	face_z=r+.38
-	var body=material(Color("35414a"),.60)
-	var steel=material(Color("a7a5a0"),.40);steel.metallic=.65
+	var body=FINISH.material("enamel",Color("748a92"),.55,.10)
+	var steel=FINISH.material("enamel",Color("b8b9b2"),1.1,.55)
 	var rubber=material(Color("172027"),.66)
-	var knob=material(Color("bfc8c9"),.39);knob.metallic=.3
+	var knob=FINISH.material("enamel",Color("c4ccca"),2.,.30)
 	base_mesh=box(Vector3(face_width,.18,r*2.+face_depth+.16),Vector3(0,.04,.5*(face_z+face_depth*.5-r)),body)
 	# Cast metal rim, ceramic top, inset side panels and rubber anti-slip feet.
-	var edge=material(Color("819095"),.31);edge.metallic=.82
-	var ceramic=material(Color("d4d0c3"),.36);ceramic.metallic=.03
+	var edge=FINISH.material("enamel",Color("a4aaab"),1.,.62)
+	var ceramic=FINISH.material("ceramic",Color("eee5ce"),.5/maxf(r,.1),.01)
 	var vent=material(Color("20272a"),.72)
 	var depth=r*2.+face_depth+.16;var center=.5*(face_z+face_depth*.5-r)
 	box(Vector3(face_width*.985,.025,depth*.988),Vector3(0,.129,center),edge)
@@ -117,10 +122,15 @@ func build(r:float):
 	# Top surface front ledge, with a genuine panel face oriented along the bench.
 	display=SubViewport.new();display.size=Vector2i(int(W),int(H));display.transparent_bg=false;display.render_target_update_mode=SubViewport.UPDATE_ONCE;add_child(display)
 	artwork=FaceArtwork.new();artwork.size=Vector2(W,H);display.add_child(artwork)
+	# A physical chamfered bezel around the printed control panel.
+	for x in [-1.,1.]:
+		box(Vector3(.026,.015,face_depth*.99),Vector3(x*(face_width*.5-.013),FACE_Y+.003,face_z),steel)
 	face=Sprite3D.new();face.texture=display.get_texture();face.billboard=BaseMaterial3D.BILLBOARD_DISABLED;face.pixel_size=face_width/W;face.scale.y=face_depth/(H*face.pixel_size);face.rotation.x=-PI*.5;face.position=Vector3(0,FACE_Y,face_z);face.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(face)
-	heat_light=material(Color("26080e"),.24);heat_light.emission_enabled=true;heat_light.emission=Color("ff241a");heat_light.emission_energy_multiplier=0.
+	heat_light=material(Color("79383a"),.27);heat_light.emission_enabled=true;heat_light.emission=Color("ff241a");heat_light.emission_energy_multiplier=0.
 	stir_light=material(Color("7bab83"),.34);stir_light.emission_enabled=true;stir_light.emission=Color("80efa9");stir_light.emission_energy_multiplier=0.
-	mesh(ASSETS.cylinder(.145,.030,24),pixel_to_local(Vector2(42,65),.013),rubber)
+	for pt in [Vector2(42,65),Vector2(222,65)]:
+		mesh(ASSETS.cylinder(.151,.020,32),pixel_to_local(pt,.013),steel)
+		mesh(ASSETS.cylinder(.137,.031,24),pixel_to_local(pt,.020),rubber)
 	heat_button=mesh(ASSETS.cylinder(.12,.06,24),pixel_to_local(Vector2(42,65),.044),heat_light)
 	stir_button=mesh(ASSETS.cylinder(.12,.06,18),pixel_to_local(Vector2(222,65),.044),stir_light)
 	for left in [88.,264.]:
@@ -184,7 +194,7 @@ func update_visuals():
 	if not built:return
 	heat_button.position.y=FACE_Y+(.027 if heat_on else .044)
 	stir_button.position.y=FACE_Y+(.027 if stir_on else .044)
-	heat_light.albedo_color=Color("ee2526") if heat_on else Color("26080e")
+	heat_light.albedo_color=Color("f13d2e") if heat_on else Color("79383a")
 	heat_light.emission_energy_multiplier=1.65 if heat_on else 0.
 	stir_light.emission_energy_multiplier=.7 if stir_on else 0.
 	heat_knob.position=pixel_to_local(Vector2(88.+82.*setpoint/temp_max,103.),.042)

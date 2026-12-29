@@ -1,0 +1,868 @@
+{
+  "schema_version": 1,
+  "material": {
+    "id": "borosilicate-glass-3.3",
+    "name": "Laboratory borosilicate glass 3.3",
+    "kind": "amorphous solid network",
+    "source": "https://www.dwk.com/na/technical/glass-types-properties",
+    "composition_basis": "Typical rounded oxide-equivalent mass fractions; structural glass network, not free reagents. Unreported remainder is rounding/trace material, not a specific ingredient.",
+    "composition": [
+      {
+        "oxide_equivalent": "SiO2",
+        "mass_fraction": 0.806,
+        "source": "https://www.dwk.com/na/technical/glass-types-properties"
+      },
+      {
+        "oxide_equivalent": "B2O3",
+        "mass_fraction": 0.13,
+        "source": "https://www.dwk.com/na/technical/glass-types-properties"
+      },
+      {
+        "oxide_equivalent": "Na2O",
+        "mass_fraction": 0.04,
+        "source": "https://www.dwk.com/na/technical/glass-types-properties"
+      },
+      {
+        "oxide_equivalent": "Al2O3",
+        "mass_fraction": 0.023,
+        "source": "https://www.dwk.com/na/technical/glass-types-properties"
+      }
+    ],
+    "unreported_mass_fraction": 0.001,
+    "properties": {
+      "density_kg_m3": {
+        "value": 2230,
+        "unit": "kg/m3",
+        "source": "https://media.schott.com/api/public/content/d43d3a52c79d4b10a2f358d9c097e77b?v=0b254ddc",
+        "note": "Representative DURAN at 25 C."
+      },
+      "thermal_conductivity_w_m_k": {
+        "value": 1.2,
+        "unit": "W/(m K)",
+        "source": "https://media.schott.com/api/public/content/d43d3a52c79d4b10a2f358d9c097e77b?v=0b254ddc",
+        "note": "Representative DURAN at 90 C; held constant in reduced diagnostic."
+      },
+      "heat_capacity_j_kg_k": {
+        "value": 830,
+        "unit": "J/(kg K)",
+        "source": "https://www.schott.com/en-us/products/borofloat-p1000314/technical-details",
+        "note": "BOROFLOAT 33 family surrogate carried over from the existing surface thermal model."
+      },
+      "refractive_index": {
+        "value": 1.473,
+        "unit": "dimensionless",
+        "source": "https://media.schott.com/api/public/content/d43d3a52c79d4b10a2f358d9c097e77b?v=0b254ddc",
+        "note": "D line, 587.6 nm, bulk reference; renderer uses rounded value or supplied material descriptor."
+      },
+      "linear_expansion_k_inv": {
+        "value": 3.3e-06,
+        "unit": "1/K",
+        "source": "https://media.schott.com/api/public/content/d43d3a52c79d4b10a2f358d9c097e77b?v=0b254ddc",
+        "note": "Mean reference; not a stress, fracture or safety model."
+      }
+    },
+    "boundary_model": "Impermeable reduced numerical wall. Thermal contact uses existing diagnostic RC; no dissolved oxide inventory, corrosion/release rate, chemical mass exchange, pressure rating or containment prediction. A reference classification is not proof of inertness or safe handling."
+  },
+  "contacts": [
+    {
+      "substance_id": "phenol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "phenolate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "edta",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "acetone",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "acetone-enol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "acetone-enolate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "ethyl-acetoacetate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "ethyl-acetoacetate-enol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "ethyl-acetoacetate-enolate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "benzaldehyde",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "glycine",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "glycine-cation",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "glycine-zwitterion",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "glycine-anion",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "water",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "hydrolytic reference",
+      "reference_phases": [
+        "liquid",
+        "gas"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Manufacturer hydrolytic class reference; no quantified leaching or reaction is simulated."
+    },
+    {
+      "substance_id": "acetic-acid",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-acid class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Broad material resistance reference, not measured for this composition; aqueous medium and conditions not inferred from phase."
+    },
+    {
+      "substance_id": "ethanol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "ethyl-acetate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "ammonia",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "ammonium",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "carbon-dioxide",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "hydrochloric-acid",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-acid class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Broad material resistance reference, not measured for this composition; aqueous medium and conditions not inferred from phase."
+    },
+    {
+      "substance_id": "chloride",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "sodium-hydroxide",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "review_required",
+      "reference_class": "alkaline contact review",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Manufacturer class-level data indicate need for review; no surface reaction/rate or containment prediction is available."
+    },
+    {
+      "substance_id": "sulfate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "sodium-chloride",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-salt class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Class-level salt-solution reference only; solution and conditions not validated."
+    },
+    {
+      "substance_id": "sodium",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "hydroxide",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "review_required",
+      "reference_class": "alkaline contact review",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Manufacturer class-level data indicate need for review; no surface reaction/rate or containment prediction is available."
+    },
+    {
+      "substance_id": "oxygen",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "nitrogen",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "iron",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "magnesium",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "iodine",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "glycerol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "benzene",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "toluene",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "methyl-chloride",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "aluminium-chloride",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "bromobenzene",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "bromoethane",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "allyl-bromide",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "acetaldehyde",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "thf",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "diethyl-ether",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "benzalacetone",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "dibenzalacetone",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "lactic-acid-stereo-a",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-acid class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Broad material resistance reference, not measured for this composition; aqueous medium and conditions not inferred from phase."
+    },
+    {
+      "substance_id": "lactic-acid-stereo-b",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-acid class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Broad material resistance reference, not measured for this composition; aqueous medium and conditions not inferred from phase."
+    },
+    {
+      "substance_id": "lactic-acid-unassigned",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-acid class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Broad material resistance reference, not measured for this composition; aqueous medium and conditions not inferred from phase."
+    },
+    {
+      "substance_id": "citric-acid",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-acid class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Broad material resistance reference, not measured for this composition; aqueous medium and conditions not inferred from phase."
+    },
+    {
+      "substance_id": "bicarbonate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "carbonate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "argon",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "sulfuric-acid",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-acid class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Broad material resistance reference, not measured for this composition; aqueous medium and conditions not inferred from phase."
+    },
+    {
+      "substance_id": "bisulfate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "ethane",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "propene",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "2-phenylpropan-2-ol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "1-phenylethanol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "diphenylmethanol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "2-methylbutan-2-ol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "butan-2-ol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "1-phenylpropan-1-ol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "2-methylpent-4-en-2-ol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "pent-4-en-2-ol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "1-phenylbut-3-en-1-ol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "silicone-oil",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "bromothymol-blue",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "propylene-glycol",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "triacetin",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "organic-solvent class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.schott.com/en-us/products/duran-p1000368",
+      "note": "Class-level manufacturer evidence only; compound, mixture and conditions not validated."
+    },
+    {
+      "substance_id": "sucrose",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "calcium-carbonate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "helium",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "neon",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "potassium-sulfate",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "reference_class",
+      "reference_class": "aqueous-salt class reference",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Class-level salt-solution reference only; solution and conditions not validated."
+    },
+    {
+      "substance_id": "acetyl-chloride",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "diethylamine",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "n-n-diethylacetamide",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "potassium-metal",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "sodium-metal",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "potassium-hydroxide",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "review_required",
+      "reference_class": "alkaline contact review",
+      "reference_phases": [
+        "liquid"
+      ],
+      "source": "https://www.dwk.com/na/technical/glass-types-properties",
+      "note": "Manufacturer class-level data indicate need for review; no surface reaction/rate or containment prediction is available."
+    },
+    {
+      "substance_id": "hydrogen",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    },
+    {
+      "substance_id": "quinine",
+      "material_id": "borosilicate-glass-3.3",
+      "status": "unknown",
+      "reference_class": "not audited at compound/condition level",
+      "reference_phases": [],
+      "source": null,
+      "note": "No compound-specific wall-contact evidence entered; no chemical exchange is calculated."
+    }
+  ]
+}

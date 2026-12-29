@@ -1648,5 +1648,80 @@
         "Charge": 0
       }
     ]
+  },
+  "potassium-hydroxide": {
+    "name": "Potassium hydroxide",
+    "existing_formula": "KOH",
+    "project_smiles": "[OH-].[K+]",
+    "structure_matches": [
+      {
+        "CID": 14797,
+        "MolecularFormula": "HKO",
+        "SMILES": "[OH-].[K+]",
+        "InChIKey": "KWYUFKZDYYNOTN-UHFFFAOYSA-M",
+        "Charge": 0
+      }
+    ],
+    "name_matches": []
+  },
+  "hydrogen": {
+    "name": "Hydrogen",
+    "existing_formula": "H2",
+    "project_smiles": "[HH]",
+    "structure_matches": [
+      {
+        "CID": 783,
+        "MolecularFormula": "H2",
+        "SMILES": "[HH]",
+        "InChIKey": "UFHFLCQGNIYNRP-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": []
+  },
+  "quinine": {
+    "name": "Quinine",
+    "existing_formula": "C20H24N2O2",
+    "project_smiles": null,
+    "structure_matches": [],
+    "name_matches": [
+      {
+        "CID": 3034034,
+        "MolecularFormula": "C20H24N2O2",
+        "SMILES": "COC1=CC2=C(C=CN=C2C=C1)[C@H]([C@@H]3C[C@@H]4CCN3C[C@@H]4C=C)O",
+        "InChIKey": "LOUPRKONTZGTKE-WZBLMQSHSA-N",
+        "Charge": 0
+      }
+    ]
+  },
+  "potassium-metal": {
+    "name": "Potassium",
+    "existing_formula": "K",
+    "project_smiles": "[K]",
+    "structure_matches": [
+      {
+        "CID": 5462222,
+        "MolecularFormula": "K",
+        "SMILES": "[K]",
+        "InChIKey": "ZLMJMSJWJFRBEC-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": []
+  },
+  "sodium-metal": {
+    "name": "Sodium metal",
+    "existing_formula": "Na",
+    "project_smiles": "[Na]",
+    "structure_matches": [
+      {
+        "CID": 5360545,
+        "MolecularFormula": "Na",
+        "SMILES": "[Na]",
+        "InChIKey": "KEAYESYHFKHZAL-UHFFFAOYSA-N",
+        "Charge": 0
+      }
+    ],
+    "name_matches": []
   }
 }

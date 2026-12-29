@@ -4,6 +4,7 @@ extends RefCounted
 const STORE=preload("res://lab_scenario_store.gd")
 const SHARE=preload("res://lab_scenario_share.gd")
 const ICON=preload("res://sandbox_icons.gd")
+const PRESETS=preload("res://sandbox_presets.gd")
 var lab:Node
 var selector:OptionButton
 var button:Button
@@ -69,13 +70,15 @@ func rebuild():
 		add(str(item["name"]),{"type":"saved","id":item["id"]})
 		if item["id"]==active_id:chosen=selector.item_count-1
 	add("Built-in experiments",{"type":"header"},true)
-	for i in lab.presets.size():
-		add(str(lab.presets[i]["name"]),{"type":"preset","index":i})
+	for i in PRESETS.VISIBLE:
+		add(PRESETS.visible_name(i,str(lab.presets[i]["name"])),{"type":"preset","index":i})
 		if active_id.is_empty() and i==lab.active_preset:chosen=selector.item_count-1
 	if chosen>=0:selector.select(chosen)
-	else:selector.select(-1)
+	else:
+		selector.select(-1)
+		if active_id.is_empty():selector.text=str(lab.presets[lab.active_preset]["name"])
 func add(title:String,entry:Dictionary,disabled=false):
-	selector.add_item(title);entries.append(entry)
+	selector.add_item(title,1000+int(entry["index"]) if entry["type"]=="preset" else -1);entries.append(entry)
 	selector.set_item_disabled(selector.item_count-1,disabled)
 func choose(index:int):
 	if index<0 or index>=entries.size():return

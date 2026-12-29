@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.0-rc9
+
+- Full-screen Registry Explorer on narrow screens, with separate browse/details navigation; Android home-screen installation from Settings and desktop-client placeholder.
+- Common inventory-driven formal stoichiometric ledger for the virtual potassium/water and sodium/water demonstrations. Products and source provenance are visible; released hydrogen is a symbolic record, not a pressure, combustion or kinetics prediction.
+- Shared home-laboratory scene, colored glass reagent bottles, procedural finishes, warm adjustable lamp with smooth variation, camera orbit/pan/focus and overview reset. Rounded PTFE-style magnetic stir anchor.
+- Registry-defined fluorescence, local conserved composition-driven excitation/emission and independent visible/UV controls; reduced optical transport shared by the RTX and Web Compatibility paths.
+- Shared wetting/contact-angle and surface-tension meniscus geometry, plus a separate educational comparison scene. Material boundary registry for borosilicate glass with sourced composition and explicit contact-model coverage; does not certify real lab safety or predict wall failure. Separate fictional topology stress test demonstrates merged outlets and conserved neutral-water flow.
+- Eight curated showcase groups plus Free Lab; all underlying legacy presets retain their IDs. Shared registry composition for ambient room air feeds existing gas-transfer and aqueous models.
+- Hybrid WebGL optics reuse shared material descriptors and geometry: screen-space depth-tested reflections (up to 24 steps), optical volume sample and render-scale settings, transparent shadow casters, visible condensate and wall runoff.
+- Local shallow liquid deposits merge and transition to the volume-integrated fill mesh. Meniscus micro-ripples use viscosity, surface tension and fill geometry with deliberately reduced contact-line motion.
+- Worn hotplates share procedural albedo, normal and roughness maps in both renderers; RTX uses a dynamic GPU-resolution budget and adaptive sampling on converged matte regions.
+- Consistent mouse/touch hold-to-move, bounded camera navigation and micro performance graphs with real-time lag thresholds, hold-to-copy diagnostics and fixed-size layout.
+
 ## v0.1.0-rc8
 
 - Read-only Registry Explorer: sortable structured views of substances, reactions, evidence, phase models, coverage and optical profiles, with chemical structures, missing-data statuses, searchable cross-references and navigation history.

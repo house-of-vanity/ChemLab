@@ -1,6 +1,7 @@
 """Run the exact web export from a repository-like URL with no custom headers."""
 import argparse
 import functools
+import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import shutil
@@ -14,15 +15,22 @@ class StaticHandler(SimpleHTTPRequestHandler):
         **SimpleHTTPRequestHandler.extensions_map,
         ".wasm": "application/wasm",
         ".pck": "application/octet-stream",
+        ".webmanifest": "application/manifest+json",
     }
 
 
 def smoke(site):
     required = ("index.html", "index.js", "index.wasm", "index.side.wasm",
-                "index.pck", "chemlab_godot.wasm", "index.audio.worklet.js")
+                "index.pck", "chemlab_godot.wasm", "index.audio.worklet.js",
+                "manifest.webmanifest", "chemlab-install.js", "chemlab-icon-192.png",
+                "chemlab-icon-512.png")
     for name in required:
         if not (site / name).is_file() or not (site / name).stat().st_size:
             raise RuntimeError(f"Missing export asset: {name}")
+    manifest = json.loads((site / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["start_url"] == manifest["scope"] == manifest["id"] == "./"
+    assert manifest["display"] == "standalone"
+    assert {icon["sizes"] for icon in manifest["icons"]} >= {"192x192", "512x512"}
     notices = ("licenses/index.html", "licenses/Godot-LICENSE.txt",
                "licenses/Godot-COPYRIGHT.txt", "licenses/Godot-AUTHORS.md",
                "licenses/Rust-std-COPYRIGHT-library.html", "licenses/Emscripten-LICENSE.txt",
@@ -45,8 +53,10 @@ def smoke(site):
                 try:
                     for size in [(1280, 800), (390, 844)]:
                         errors, logs = [], []
+                        mobile = size[0] < 500
+                        device = {"user_agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36"} if mobile else {}
                         context = browser.new_context(viewport={"width": size[0], "height": size[1]},
-                            is_mobile=size[0] < 500, has_touch=size[0] < 500)
+                            is_mobile=mobile, has_touch=mobile, **device)
                         page = context.new_page()
                         page.on("pageerror", lambda e: errors.append(str(e)))
                         page.on("requestfailed", lambda r: errors.append(f"{r.url}: {r.failure}"))
@@ -62,6 +72,11 @@ def smoke(site):
                         page.wait_for_selector("#status", state="detached", timeout=120000)
                         page.wait_for_selector("canvas", state="visible", timeout=10000)
                         assert page.evaluate("window.isSecureContext && !window.crossOriginIsolated")
+                        assert page.locator('link[rel="manifest"]').get_attribute("href") == "manifest.webmanifest"
+                        state = page.evaluate("window.chemlabInstallState()")
+                        assert state.startswith("android-") if mobile else state == "desktop", state
+                        for asset in ("manifest.webmanifest", "chemlab-icon-192.png", "chemlab-icon-512.png"):
+                            assert page.request.get(url + asset).ok, asset
                         assert page.evaluate("""async () =>
                             (await navigator.serviceWorker.getRegistrations()).length === 0""")
                         # Splash disappearance alone is not enough: the Godot Sandbox must start.

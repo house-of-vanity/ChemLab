@@ -27,10 +27,10 @@ fn rate_text(r:f64)->String{
 }
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
-struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,grain_storyboard:GrainStoryboard,solid_contact:Option<SolidContactGrid>,jet:Option<chemlab_sim::jet_foil::JetFoil>,jet_id:Option<u32>,scenario_revision:i64,source_settings:std::collections::BTreeMap<u32,f64>}
+struct SandboxWorld {base:Base<RefCounted>,world:Sandbox,grain_storyboard:GrainStoryboard,solid_contact:Option<SolidContactGrid>,jet:Option<chemlab_sim::jet_foil::JetFoil>,jet_id:Option<u32>,scenario_revision:i64,source_settings:std::collections::BTreeMap<u32,f64>,wall_game:Option<chemlab_sim::wall_gameplay::WallGameDemo>}
 #[godot_api]
 impl IRefCounted for SandboxWorld{
- fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),grain_storyboard:GrainStoryboard::default(),solid_contact:None,jet:None,jet_id:None,scenario_revision:0,source_settings:Default::default()}}
+ fn init(base:Base<RefCounted>)->Self{Self{base,world:Sandbox::default(),grain_storyboard:GrainStoryboard::default(),solid_contact:None,jet:None,jet_id:None,scenario_revision:0,source_settings:Default::default(),wall_game:None}}
 }
 fn scenario_num(value:&Variant)->Option<f64>{value.try_to::<f64>().ok().or_else(||value.try_to::<i64>().ok().map(|n|n as f64)).filter(|n|n.is_finite())}
 fn scenario_int(value:&Variant)->Option<u32>{scenario_num(value).filter(|n|*n>=0.&&*n<=u32::MAX as f64&&n.fract()==0.).map(|n|n as u32)}
@@ -43,6 +43,7 @@ fn decode_scenario(data:&VarDictionary)->Option<ScenarioState>{
  for value in vessels.iter_shared(){let d=value.try_to::<VarDictionary>().ok()?;let inventory=d.get("inventory")?.try_to::<VarDictionary>().ok()?;let mut inv=Inventory::default();if inventory.len()>256{return None;}
   for(k,v)in inventory.iter_shared(){let name=k.try_to::<GString>().ok()?.to_string();let amounts=scenario_fixed::<3>(&v)?;inv.species.insert(name,amounts);}
   if let Some(value)=d.get("generated"){let provenance=value.try_to::<VarDictionary>().ok()?;if provenance.len()>256{return None;}for(k,v)in provenance.iter_shared(){let name=k.try_to::<GString>().ok()?.to_string();let amounts=scenario_fixed::<3>(&v)?;inv.generated.insert(name,amounts);}}
+  if let Some(value)=d.get("formal_released"){let released=value.try_to::<VarDictionary>().ok()?;if released.len()>256{return None;}for(k,v)in released.iter_shared(){let name=k.try_to::<GString>().ok()?.to_string();inv.formal_released.insert(name,scenario_num(&v)?);}}
   let closure=match scenario_int(&d.get("closure")?)?{0=>Closure::Open,1=>Closure::Sealed,2=>Closure::Vacuum,_=>return None};
   let heat=d.get("heat")?;let heat_target=if heat.is_nil(){None}else{Some(scenario_num(&heat)?)};
   result.vessels.push(ScenarioVessel{id:scenario_int(&d.get("id")?)?,kind:VesselKind::from_index(scenario_int(&d.get("kind")?)? as usize)?,closure,inv,temperature:scenario_num(&d.get("temperature")?)?,slabs:scenario_fixed::<8>(&d.get("slabs")?)?,heat_target,stir:scenario_num(&d.get("stir")?)?,chemistry:d.get("react")?.try_to::<bool>().ok()?});
@@ -56,6 +57,24 @@ impl SandboxWorld{
  #[func]fn app_version(&self)->GString{GString::from(env!("CARGO_PKG_VERSION"))}
  /// Expose exactly the same validated, bundled evidence used by Rust.
  #[func]fn substance_registry_json(&self)->GString{if chemlab_sim::substance_registry::registry().is_ok(){GString::from(chemlab_sim::substance_registry::REGISTRY_JSON)}else{GString::new()}}
+ #[func]fn wall_material_registry_json(&self)->GString{if chemlab_sim::wall_materials::registry().is_some(){GString::from(chemlab_sim::wall_materials::WALL_MATERIALS_JSON)}else{GString::new()}}
+ #[func]fn ambient_air_registry_json(&self)->GString{GString::from(chemlab_sim::atmosphere::ambient_reference_json().as_str())}
+ // On-demand wall diagnostic; no allocation on every render frame.
+ #[func]fn start_wall_game_demo(&mut self,id:i32)->bool{
+  if id<0||self.wall_game.is_some(){return false;}
+  let Some(demo)=chemlab_sim::wall_gameplay::WallGameDemo::start(&self.world,id as u32)else{return false;};self.wall_game=Some(demo);true
+ }
+ #[func]fn wall_game_snapshot(&self)->VarDictionary{
+  let mut d=VarDictionary::new();let Some(game)=&self.wall_game else{return d;};if !self.world.vessels.contains_key(&game.id){return d;}
+  d.set("id",game.id as i32);d.set("stage",game.stage as i32);d.set("elapsed",game.elapsed);d.set("active",game.active);d.set("flowing",game.last_debit>0.);d.set("external_water_mmol",game.exterior);d.set("interpretation","Fictional symbolic openings; external debit is part of the existing boundary ledger, not additional mass");
+  let mut outlets=Array::<VarDictionary>::new();for o in game.outlets(){let mut row=VarDictionary::new();row.set("row",o.row);row.set("column",o.column);row.set("cells",o.cells as i32);outlets.push(&row);}d.set("outlets",&outlets);d
+ }
+ #[func]fn vessel_wall_contacts(&self,id:i32)->VarDictionary{
+  let mut d=VarDictionary::new();if id<0{return d;};let Some(v)=self.world.vessels.get(&(id as u32))else{return d;};
+  d.set("material_id",v.wall_material_id());d.set("chemical_exchange",chemlab_sim::wall_materials::NO_CHEMICAL_EXCHANGE);d.set("interpretation","Potential contact by present phase; not a compatibility or chemical reaction prediction");
+  let mut rows=Array::<VarDictionary>::new();for c in v.wall_contacts(){let mut row=VarDictionary::new();row.set("name",c.name);row.set("phase",c.phase as i32);row.set("status",c.status);if let Some(id)=c.substance_id{row.set("substance_id",id);}if let Some(r)=c.reference{row.set("reference_status",r.status.as_str());row.set("reference_class",r.reference_class.as_str());row.set("note",r.note.as_str());if let Some(src)=&r.source{row.set("source",src.as_str());}}rows.push(&row);}
+  d.set("contacts",&rows);d
+ }
  #[func]fn physics_coverage_json(&self)->GString{GString::from(include_str!("../../sim/data/physics_coverage.json"))}
  #[func]fn phase_equilibria_json(&self)->GString{GString::from(chemlab_sim::mixture_vle::PHASE_EQUILIBRIA_JSON)}
  #[func]fn scenario_revision(&self)->i64{self.scenario_revision}
@@ -63,6 +82,7 @@ impl SandboxWorld{
   let state=self.world.scenario_state();let mut result=VarDictionary::new();let mut vessels=VarArray::new();let mut links=VarArray::new();
   for v in state.vessels{let mut d=VarDictionary::new();let mut inv=VarDictionary::new();for(name,a)in v.inv.species{if a.iter().any(|q|*q>0.){inv.set(name.as_str(),&scenario_array(&a));}}
    let mut generated=VarDictionary::new();for(name,a)in v.inv.generated{if a.iter().any(|q|*q>0.){generated.set(name.as_str(),&scenario_array(&a));}}d.set("generated",&generated);
+   let mut released=VarDictionary::new();for(name,q)in v.inv.formal_released{released.set(name.as_str(),q);}d.set("formal_released",&released);
    d.set("id",v.id as i64);d.set("kind",v.kind as i32);d.set("closure",v.closure as i32);d.set("inventory",&inv);d.set("temperature",v.temperature);d.set("slabs",&scenario_array(&v.slabs));d.set("heat",&v.heat_target.map(|v|v.to_variant()).unwrap_or(Variant::nil()));d.set("stir",v.stir);d.set("react",v.chemistry);vessels.push(&d.to_variant());}
   for l in state.links{let mut d=VarDictionary::new();d.set("a",l.a as i64);d.set("pa",l.port_a as i64);d.set("b",l.b as i64);d.set("pb",l.port_b as i64);d.set("pump",l.pump_ml_s);d.set("open",l.open);links.push(&d.to_variant());}
   result.set("time",state.time);result.set("vessels",&vessels);result.set("links",&links);result
@@ -72,7 +92,7 @@ impl SandboxWorld{
  #[func]fn restore_scenario(&mut self,data:VarDictionary,jet_id:i32)->GString{
   let Some(state)=decode_scenario(&data)else{return GString::from("Malformed experiment state");};
   let jet=if jet_id<0{None}else{Some(jet_id as u32)};
-  match Sandbox::from_scenario(state,jet){Ok(world)=>{self.world=world;self.source_settings.clear();self.jet_id=None;self.jet=None;self.grain_storyboard=Default::default();self.solid_contact=None;self.edited(true);GString::new()},Err(msg)=>GString::from(msg)}
+  match Sandbox::from_scenario(state,jet){Ok(world)=>{self.world=world;self.source_settings.clear();self.jet_id=None;self.jet=None;self.grain_storyboard=Default::default();self.solid_contact=None;self.wall_game=None;self.edited(true);GString::new()},Err(msg)=>GString::from(msg)}
  }
  #[func]fn add_vessel(&mut self,kind:i32)->i32{let id=VesselKind::from_index(kind as usize).and_then(|k|self.world.add_vessel(k)).map_or(-1,|i|i as i32);self.edited(id>=0);id}
  #[func]fn prepare_uniform(&mut self,id:i32)->bool{
@@ -155,6 +175,7 @@ impl SandboxWorld{
  let target=id.and_then(|i|self.world.vessels.get(&i)).and_then(|v|v.heat_target);
  if let Some(i)=id{if let Some(v)=self.world.vessels.get_mut(&i){v.heat_target=if valid{None}else{target.map(|t|t.min(95.))};}}
  self.world.step(dt);
+ if let Some(g)=self.wall_game.as_mut(){g.step(&mut self.world,dt);}
  if let Some(j)=self.jet.as_mut(){j.flow_allowed=valid;j.heater_target=if valid{target}else{None};j.step(dt);
  if valid{if let Some(v)=id.and_then(|i|self.world.vessels.get_mut(&i)){v.heat_target=target;}}
  }
@@ -242,15 +263,17 @@ impl SandboxWorld{
   self.world.vessels.get(&(id as u32)).and_then(|v|v.acyl_lesson.as_ref())
    .map_or_else(PackedFloat32Array::new,|m|PackedFloat32Array::from(m.acid_balance_samples().as_slice()))
  }
+ #[func]fn fluorescence_field(&self,id:i32,wavelength:f64)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.fluorescence_field(wavelength).as_slice()))}
  #[func]fn field(&self,id:i32)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.field_preview().as_slice()))}
  #[func]fn snapshots(&self)->Array<VarDictionary>{
  let mut rows=Array::new();
  for v in self.world.vessels.values(){
- let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));
+ let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));d.set("wall_material_id",v.wall_material_id());
  d.set("jet_source",self.jet_id==Some(v.id)&&self.jet_source_valid());d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{v.thermal_source_limit()});d.set("boiling_visual",v.boiling_visual());d.set("liquid_viscosity_pa_s",v.liquid_viscosity_pa_s().unwrap_or(-1.));if let Some((t,y))=v.bubble_diagnostic(){d.set("bubble_point_c",t);if let Some(y)=y{d.set("vapor_ethanol_pct",y);}}d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
  let mut born=PackedStringArray::new();
  for (name,a) in &v.inv.generated{if a.iter().any(|q|*q>1e-10){born.push(name.as_str());}}
  d.set("generated_species",&born);
+ let mut released=VarDictionary::new();for(name,q)in &v.inv.formal_released{released.set(name.as_str(),*q);}d.set("formal_released",&released);
  d.set("ph",v.ph.unwrap_or(-1.));if let Some(m)=&v.acyl_lesson{
   d.set("acyl_model",true);d.set("model_fill",0.15*(m.added.iter().filter(|&&b|b).count() as f64));d.set("model_progress",m.progress()*100.);d.set("model_contact",m.contact*100.);d.set("model_started",m.started);
   d.set("model_rate",m.illustrative_rate);d.set("model_acid_eq",m.acid_equivalent());d.set("model_acid_balance",m.acid_balance());
@@ -313,6 +336,7 @@ impl SandboxWorld{
  }
  }
  }
+ if let Some(ph)=v.ph{for (name,p) in chemlab_sim::chemistry::fluorescence::registered_profiles(){if p.pka.is_some()&&v.inv.get(name,Phase::Liquid)>0.{let f=p.forms(ph);let mut q=VarDictionary::new();let labels=if *name=="Quinine"{["Q","QH+","QH2++"]}else{["Neutral","Monoprotonated","Diprotonated"]};for(i,label) in labels.iter().enumerate(){q.set(*label,f[i]);}forms.set(*name,&q);}}}
  d.set("forms",&forms);
  d.set("names",&names);d.set("keys",&keys);d.set("amounts",&amounts);d.set("phases",&phases);d.set("basis","mmol, all phases");d.set("generated_fraction",&origin);
  let mut grains=PackedFloat32Array::new();

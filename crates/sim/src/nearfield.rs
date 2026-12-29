@@ -7,9 +7,9 @@ use crate::atmosphere::{DRY_AIR_MOLE_FRACTIONS,IDEAL_GAS_R_J_MOL_K};
 pub const N:usize=5;
 pub const CELLS:usize=N*N*N;
 pub const SIDE_M:f64=0.10;
-pub const REFERENCE_KPA:f64=101.325;
-pub const REFERENCE_TEMP_K:f64=298.15;
-const WATER_VAPOR_KPA:f64=1.58;
+pub const REFERENCE_KPA:f64=crate::atmosphere::AIR_REFERENCE_PRESSURE_PA/1000.;
+pub const REFERENCE_TEMP_K:f64=crate::atmosphere::AIR_REFERENCE_TEMP_C+273.15;
+const WATER_VAPOR_KPA:f64=crate::atmosphere::AIR_REFERENCE_WATER_VAPOR_PA/1000.;
 const CELL_M3:f64=(SIDE_M/N as f64)*(SIDE_M/N as f64)*(SIDE_M/N as f64);
 const DX:f64=SIDE_M/N as f64;
 /// Representative gas-phase diffusivity in air at room conditions; no
@@ -26,7 +26,7 @@ impl NearField{
  pub fn cell_reference_mmol()->f64{REFERENCE_KPA*CELL_M3*1e6/(IDEAL_GAS_R_J_MOL_K*REFERENCE_TEMP_K)}
  pub fn background()->BTreeMap<String,f64>{
  let mut out=BTreeMap::new();let total=Self::cell_reference_mmol();let water=WATER_VAPOR_KPA/REFERENCE_KPA;
- for (name,f) in ["Oxygen","Nitrogen","Argon","Carbon dioxide"].into_iter().zip(DRY_AIR_MOLE_FRACTIONS){
+ for (name,f) in crate::atmosphere::AIR_COMPONENT_NAMES.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){
  out.insert(name.to_string(),total*(1.-water)*f);
  }
  out.insert("Water".into(),total*water);out

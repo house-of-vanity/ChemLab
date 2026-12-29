@@ -8,6 +8,7 @@ var lab:Node3D
 var enabled=false
 var changed:Dictionary={}
 var sprite_changes:Dictionary={}
+var sprite_pending:Dictionary={}
 var status:Label
 var rt_switch:CheckButton
 var sample_tick=0.
@@ -25,6 +26,11 @@ var light_settings:Array=[]
 var last_report=0
 var quality_index=1
 var resolution_choice=1.0
+var automatic_resolution=true
+var resolution_cooldown=0.
+var fast_enough_time=0.
+const RT_GPU_TARGET_MS=13.5
+const RT_INITIAL_PIXEL_BUDGET=1450000.
 var raster_msaa=Viewport.MSAA_2X
 var settings_panel:PanelContainer
 var quality_control:OptionButton
@@ -35,7 +41,7 @@ var settings_enabled:CheckButton
 func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
-	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status)
+	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
 	rt_switch=CheckButton.new();rt_switch.text="Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(true);rt_switch.toggled.connect(func(_value:bool):toggle())
 	build_graphics_settings(overlay)
 	if not RT.hardware_supported():
@@ -99,9 +105,28 @@ func sync_physical_sprite(sprite:Sprite3D):
 	var sz=Vector2(source.get_size())
 	if sz.x<1. or sz.y<1.:return
 	if not existing.is_empty() and existing.revision==revision and existing.size==sz:return
+	if source is ViewportTexture:
+		if sprite_pending.has(id):return
+		sprite_pending[id]=true
+		await RenderingServer.frame_post_draw
+		sprite_pending.erase(id)
+		if not enabled or not is_instance_valid(sprite):return
+		revision=int(sprite.get_meta("rt_revision",0))
+		existing=sprite_changes.get(id,{})
+		source=sprite.texture
+		sz=Vector2(source.get_size())
 	# Read back only an updated physical label, never once per ray or frame.
 	var image=source.get_image()
 	if image==null or image.is_empty():return
+	# Viewport texture allocation can initially return all-zero pixels.
+	# Do not replace a readable face with an unrendered/black capture.
+	if source is ViewportTexture:
+		var usable=false
+		for xx in [0.16,.5,.84]:
+			for yy in [.16,.5,.84]:
+				var c=image.get_pixel(clampi(int(sz.x*xx),0,image.get_width()-1),clampi(int(sz.y*yy),0,image.get_height()-1))
+				if c.a>.05 and maxf(c.r,maxf(c.g,c.b))>.025:usable=true
+		if not usable:return
 	if existing.is_empty():
 		var mat=StandardMaterial3D.new();mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR;mat.alpha_scissor_threshold=.43
 		mat.cull_mode=BaseMaterial3D.CULL_DISABLED;mat.roughness=.76;mat.metallic=0.
@@ -120,16 +145,28 @@ func sync_physical_sprite(sprite:Sprite3D):
 	sprite.layers=0
 	existing.proxy.visible=true
 
-# Bound ray count by actual window resolution; adjust slowly with GPU time.
+# Keep the selected material and ray depth; regulate ray count through the
+# internal render size, leaving the full-resolution UI and FSR output.
 func update_resolution(force=false):
 	var size=get_window().size;var area=maxf(1.,float(size.x)*float(size.y))
-	# Stable native resolution: avoid resizes and history clears while orbiting.
-	# Only cap very large windows; no moving/still quality switch.
-	var cap=clampf(sqrt(3686400./area),.60,1.)
-	var wanted=minf(cap,resolution_choice)
-	wanted=clampf(snappedf(wanted,.025),.35,1.)
-	if force or size!=last_window or absf(wanted-last_scale)>.018:
-		last_scale=wanted;last_window=size;get_viewport().scaling_3d_scale=wanted;print("LAB_RT_SCALE ",wanted," window=",size)
+	var resized=size!=last_window
+	var wanted=resolution_choice
+	if automatic_resolution:
+		var cap=clampf(sqrt(RT_INITIAL_PIXEL_BUDGET/area),.45,1.)
+		wanted=cap if resized or force else last_scale
+		if not resized and not force and resolution_cooldown<=0. and gpu_average>0.:
+			if gpu_average>RT_GPU_TARGET_MS*1.16:
+				wanted=last_scale*clampf(sqrt(RT_GPU_TARGET_MS/gpu_average),.78,.96)
+				fast_enough_time=0.
+			elif fast_enough_time>=6.:
+				wanted=minf(1.,last_scale+.05);fast_enough_time=0.
+		wanted=clampf(snappedf(wanted,.025),.45,1.)
+	else:
+		wanted=clampf(resolution_choice,.45,1.)
+	if force or resized or absf(wanted-last_scale)>.018:
+		last_scale=wanted;last_window=size;get_viewport().scaling_3d_scale=wanted
+		resolution_cooldown=2.5;gpu_average=0.;fast_enough_time=0.
+		print("LAB_RT_SCALE ",wanted," window=",size," auto=",automatic_resolution)
 
 func toggle():
 	if effect==null:return
@@ -171,11 +208,17 @@ func _process(delta:float):
 	var stats:Dictionary=effect.stats
 	var gpu=float(stats.get("gpu_ms",0.))
 	if gpu>0.:gpu_average=lerpf(gpu_average,gpu,.3) if gpu_average>0. else gpu
+	resolution_cooldown=maxf(0.,resolution_cooldown-.5)
+	if gpu_average>0. and gpu_average<RT_GPU_TARGET_MS*.76:fast_enough_time+=.5
+	else:fast_enough_time=0.
 	scale_tick+=.5
 	if scale_tick>=2.0:scale_tick=0.;update_resolution()
 	status.text="RTX · %.0f%% · %.1f ms GPU · F9"%[last_scale*100.,gpu_average] if gpu>0. else "RTX · Ray tracing starting (F9)"
 	if not stats.is_empty() and Time.get_ticks_msec()-last_report>3000:
 		last_report=Time.get_ticks_msec();print("LAB_RT_STATS ",stats," fps=",Engine.get_frames_per_second()," scale=",last_scale)
+
+func diagnostics()->Dictionary:
+	return {"mode":"RTX" if enabled else "Raster","gpu_ms":gpu_average if enabled else 0.}
 
 func build_graphics_settings(overlay:CanvasLayer):
 	var gear=Button.new();gear.text="Settings";gear.tooltip_text="Graphics settings";gear.position=Vector2(385.,12.);gear.custom_minimum_size=Vector2(44.,36.);gear.add_theme_font_size_override("font_size",22);overlay.add_child(gear)
@@ -192,9 +235,10 @@ func build_graphics_settings(overlay:CanvasLayer):
 	quality_control=OptionButton.new();for label in ["Fast — 2 rays", "Balanced — 4 rays", "High — 6 rays", "Ultra — 8 rays"]:quality_control.add_item(label)
 	quality_control.select(quality_index);graphics_row(col,"RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
 	quality_description=Label.new();quality_description.text="Balanced: clear glass, soft shadows, stable motion.";quality_description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;quality_description.custom_minimum_size.x=390.;col.add_child(quality_description)
-	var resolution=OptionButton.new();for label in ["100% — Native", "85% — Performance", "70% — Fast"]:resolution.add_item(label)
-	graphics_row(col,"Render resolution",resolution);resolution.item_selected.connect(func(i):
-		resolution_choice=[1.,.85,.70][i]
+	var resolution=OptionButton.new();for label in ["Auto - GPU budget", "100% - Native", "85% - Performance", "70% - Fast", "55% - Fastest"]:resolution.add_item(label)
+	resolution.select(0);graphics_row(col,"Render resolution",resolution);resolution.item_selected.connect(func(i):
+		automatic_resolution=i==0
+		resolution_choice=[1.,1.,.85,.70,.55][i]
 		if enabled:update_resolution(true)
 		else:get_viewport().scaling_3d_scale=resolution_choice
 	)

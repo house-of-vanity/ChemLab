@@ -72,6 +72,7 @@ INORGANIC={"water":"water","ammonia":"ammonia","ammonium":"ammonium","hydroxide"
  "sulfate":"sulfate-ion","bisulfate":"hydrogen-sulfate-ion","sulfuric-acid":"inorganic-oxoacid",
  "carbon-dioxide":"inorganic-oxide","iron":"elemental-metal","magnesium":"elemental-metal",
  "oxygen":"diatomic-element","nitrogen":"diatomic-element","iodine":"diatomic-element",
+ "potassium-metal":"elemental-metal","sodium-metal":"elemental-metal","potassium-hydroxide":"ionic-salt","hydrogen":"diatomic-element",
  "argon":"noble-gas","helium":"noble-gas","neon":"noble-gas","aluminium-chloride":"metal-halide"}
 def atom_formula(f):
     return sorted(re.findall(r"([A-Z][a-z]?)([0-9]*)",f or ""))
@@ -163,6 +164,14 @@ def build():
             if status=="representation-reviewed":c["note"]+=" PubChem standardized representation differs; preserve the audited project structure and never infer reaction parameters."
             if ident in {"benzalacetone","dibenzalacetone","lactic-acid-unassigned"}:c["note"]+=" Unassigned stereochemistry stays unassigned."
             if ident in {"oxygen","nitrogen","iodine","iron","magnesium","aluminium-chloride","calcium-carbonate","potassium-sulfate","sodium-chloride","sodium-hydroxide"}:c["note"]+=" Formula-unit/Lewis representation is not the bulk electronic or crystal state."
+        # These roles describe the deliberately bounded virtual ledger, not
+        # reactive-metal handling or a prediction of physical chemistry.
+        if ident in {"potassium-metal", "sodium-metal"}:
+            c["material_roles"]=["formal-reactant", "surface-visual"]
+            c["note"]="Elemental metal; registry-defined symbolic water interaction only. No physical dosing or rate prediction."
+        elif ident in {"potassium-hydroxide", "hydrogen"}:
+            c["material_roles"]=["formal-product-only"]
+            c["note"]="Verified identity. Only the formal stoichiometric product is represented; no validated transport, gas pressure, solvation or kinetics model."
         c["rules_source"]=IUPAC+"; "+LEWIS+"; "+NUCLEOPHILE+"; "+ELECTROPHILE+"; https://www.rdkit.org/docs/source/rdkit.Chem.FunctionalGroups.html"
         s["classification"]=c;statuses[c["status"]]+=1
     # Structural regressions: no duplicate ether inside ester; no amine

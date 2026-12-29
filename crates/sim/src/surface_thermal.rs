@@ -23,11 +23,13 @@ fn series_h(h:f64)->f64{1./(1./h+WALL_M/GLASS_K)}
 /// Outer glass temperature from inner fluid contact through wall and outside air.
 /// Geometry factors cancel for sheet-style local RC; each band is vertically resolved.
 pub fn wall_step(prior:Bands,medium:Bands,wet:[bool;BANDS],gas_present:bool,dt:f64)->Bands{
+ let glass=crate::wall_materials::thermal_properties();
+ let conductance=|h:f64|1./(1./h+WALL_M/glass.conductivity_w_m_k);
  let mut next=prior;
  for i in 0..BANDS{
-  let h=if wet[i]{series_h(H_LIQUID)}else if gas_present{series_h(H_GAS)}else{0.};
+  let h=if wet[i]{conductance(H_LIQUID)}else if gas_present{conductance(H_GAS)}else{0.};
   let target=(h*medium[i]+H_AIR*ROOM_C)/(h+H_AIR);
-  next[i]=relax(prior[i],target,dt,GLASS_RHO*WALL_M*GLASS_CP/(h+H_AIR));
+  next[i]=relax(prior[i],target,dt,glass.density_kg_m3*WALL_M*glass.heat_capacity_j_kg_k/(h+H_AIR));
  }
  next
 }

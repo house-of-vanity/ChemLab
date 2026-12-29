@@ -12,4 +12,6 @@ vec3 coat(vec2 p){
  return vec3(.91+.14*broad+.06*fine+.035*grain-specks*.055,.44+.16*broad+.08*fine+.055*grain,(fine-.5)*.8+(grain-.5)*.2);
 }
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;wx=normalize(VIEW_MATRIX[0].xyz);wz=normalize(VIEW_MATRIX[2].xyz);}
-void fragment(){vec3 v=coat(wp.xz);ALBEDO=bench_color*v.x;ROUGHNESS=v.y;SPECULAR=.43;METALLIC=0.;NORMAL=normalize(NORMAL+wx*v.z*.035+wz*(noise2(wp.xz*40.+17.)-.5)*.026);}
+#include "res://shaders/lab_camera_fade.gdshaderinc"
+void fragment(){
+ lab_camera_clip(VERTEX,FRAGCOORD.xy);vec3 v=coat(wp.xz);ALBEDO=bench_color*v.x;ROUGHNESS=v.y;SPECULAR=.43;METALLIC=0.;NORMAL=normalize(NORMAL+wx*v.z*.035+wz*(noise2(wp.xz*40.+17.)-.5)*.026);}

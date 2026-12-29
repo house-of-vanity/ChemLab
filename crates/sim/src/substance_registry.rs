@@ -124,6 +124,9 @@ pub struct Substance {
 }
 
 #[derive(Clone, Debug, DeJson)]
+pub struct FormalTerm { pub substance: String, pub phase: String, pub coefficient: f64 }
+
+#[derive(Clone, Debug, DeJson)]
 pub struct Interaction {
     pub id: String,
     pub participants: Vec<String>,
@@ -132,6 +135,9 @@ pub struct Interaction {
     pub source: String,
     pub notes: Option<String>,
     pub illustrative_rate: Option<f64>,
+    pub model_kind: Option<String>,
+    pub formal_reactants: Option<Vec<FormalTerm>>,
+    pub formal_products: Option<Vec<FormalTerm>>,
     /// Qualitative educational caption, never an inventory or kinetic model.
     pub visual_result: Option<String>,
     pub phases: Option<BTreeMap<String, String>>,
@@ -203,7 +209,8 @@ fn units_ok(key: &str, unit: &str) -> bool {
         "thermal_conductivity_w_m_k" => unit == "W/(m K)",
         "surface_tension_n_m" => unit == "N/m",
         "enthalpy_vaporization_j_mol" => unit == "J/mol",
-        "refractive_index" => unit == "1",
+        "refractive_index" | "fluorescence_pka" | "fluorescence_pka_upper" | "fluorescence_yield" | "fluorescence_dim_relative_yield" => unit == "1",
+        "fluorescence_excitation_nm" | "fluorescence_emission_nm" | "fluorescence_excitation_width_nm" => unit == "nm",
         _ => false,
     }
 }
@@ -211,6 +218,7 @@ impl Property {
     fn valid(&self, key: &str) -> bool {
         self.value.is_finite() && (self.value > 0. || (key == "water_solubility_g_l" && self.value == 0.))
             && units_ok(key, &self.unit) && !self.source.trim().is_empty()
+            && (!matches!(key, "fluorescence_yield" | "fluorescence_dim_relative_yield") || self.value <= 1.)
             && matches!(self.evidence.as_str(), "validated" | "approximate")
             && optional_positive(self.temperature_k) && optional_positive(self.pressure_pa)
             && valid_bounds(self.temperature_min_k, self.temperature_max_k)
@@ -322,6 +330,14 @@ impl SubstanceRegistry {
                 if !seen.insert(j) { return Err(format!("duplicate participant {id}")); }
                 by_participant.entry(j).or_default().push(i);
             }
+            if link.model_kind.as_deref()==Some("formal-stoichiometry") {
+                let (Some(reactants),Some(products))=(&link.formal_reactants,&link.formal_products) else {return Err(format!("missing formal terms: {}",link.id));};
+                if link.kind!="reaction" || link.status!="approximate" || reactants.is_empty() || products.is_empty() || reactants.len()>8 || products.len()>8
+                    || reactants.iter().chain(products).any(|t|!ids.contains_key(&t.substance)||!matches!(t.phase.as_str(),"solid"|"liquid"|"gas")||!positive(t.coefficient)||t.coefficient.fract()!=0.||t.coefficient>32.)
+                    || reactants.iter().any(|t|!link.participants.contains(&t.substance)) {
+                    return Err(format!("invalid formal ledger: {}",link.id));
+                }
+            } else if link.formal_reactants.is_some()||link.formal_products.is_some() {return Err(format!("formal terms without model: {}",link.id));}
             if let Some(phases) = &link.phases {
                 if phases.iter().any(|(id, p)| !link.participants.contains(id) || !valid_phase(p) || p == "unknown") {
                     return Err(format!("invalid interaction phase: {}", link.id));
@@ -398,12 +414,13 @@ mod tests {
       {"id":"test-other","participants":["water","tracer"],"kind":"other","status":"unknown","source":""}
     ]}"#;
 
-    #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 80); assert!(registry().is_ok()); }
-    #[test] fn potassium_classroom_only() {
+    #[test] fn bundled_registry_parses() { let r = SubstanceRegistry::from_json(REGISTRY_JSON).unwrap(); assert_eq!(r.substances.len(), 83); assert!(registry().is_ok()); }
+    #[test] fn potassium_formal_model_only() {
         let r=registry().unwrap();let k=r.by_name("Potassium").unwrap();assert_eq!(k.formula.as_deref(),Some("K"));
         assert_eq!(k.model_volume,Some(false));assert!(r.property("Potassium","density_kg_m3").unwrap().value<1000.);
         let mut world=crate::sandbox::Sandbox::default();let id=world.add_vessel(crate::sandbox::VesselKind::Beaker).unwrap();
         assert_eq!(world.add(id,"Potassium",Phase::Solid,1.),0.);
+        assert!(r.interactions().iter().any(|i|i.id=="potassium-water"&&i.model_kind.as_deref()==Some("formal-stoichiometry")));
         let na=r.by_name("Sodium metal").unwrap();assert_eq!(na.formula.as_deref(),Some("Na"));assert_eq!(na.visual_profile,k.visual_profile);assert_eq!(na.visual_style.as_deref(),Some("subdued"));assert_eq!(r.by_name("Sodium").unwrap().formula.as_deref(),Some("Na+"));
         assert_eq!(world.add(id,"Sodium metal",Phase::Solid,1.),0.);
     }

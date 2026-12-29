@@ -101,6 +101,23 @@ static func rounded_cylinder(top:float,bottom:float,h:float,sides:int=48)->Mesh:
 	var path=PackedVector2Array([Vector2(-h*.5,0.),Vector2(-h*.5,maxf(.001,bottom-edge)),Vector2(-h*.5+edge*.29,bottom-edge*.29),Vector2(-h*.5+edge,bottom),Vector2(h*.5-edge,top),Vector2(h*.5-edge*.29,top-edge*.29),Vector2(h*.5,maxf(.001,top-edge)),Vector2(h*.5,0.)])
 	return ASSETS.remember(key,lathe_path(path,sides))
 
+## Rounded PTFE-encapsulated magnetic anchor with molded center pivot ring.
+## Shape reference: SP Bel-Art Cylindrical Spinbar and IKAFLON slide round.
+## One cached, opaque mesh shared by raster and ray-traced renderers.
+static func stir_bar_mesh(length:float,radius:float)->ArrayMesh:
+	var key=["ptfe-stir-anchor-v1",length,radius];var cached=ASSETS.lookup(key)
+	if cached!=null:return cached as ArrayMesh
+	var h=length*.5;var r=radius
+	var edge=minf(r*.72,h*.24);var ring=r*1.13
+	var path=PackedVector2Array([Vector2(-h,0.),Vector2(-h,r*.62),Vector2(-h+edge*.28,r*.83),Vector2(-h+edge*.65,r*.97),Vector2(-h+edge,r),Vector2(-r*.38,r),Vector2(-r*.26,ring*.96),Vector2(-r*.13,ring),Vector2(r*.13,ring),Vector2(r*.26,ring*.96),Vector2(r*.38,r),Vector2(h-edge,r),Vector2(h-edge*.65,r*.97),Vector2(h-edge*.28,r*.83),Vector2(h,r*.62),Vector2(h,0.)])
+	var axial=lathe_path(path,20);var arrays=axial.surface_get_arrays(0)
+	var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX];var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+	# Rotate the mesh into X so the vessel's existing Y rotation stays planar.
+	for i in vertices.size():
+		var v=vertices[i];vertices[i]=Vector3(v.y,-v.x,v.z)
+		var n=normals[i];normals[i]=Vector3(n.y,-n.x,n.z)
+	return ASSETS.remember(key,mesh_arrays(vertices,normals,arrays[Mesh.ARRAY_TEX_UV],arrays[Mesh.ARRAY_INDEX])) as ArrayMesh
+
 static func shell_mesh(kind:int,r:float,h:float)->ArrayMesh:
 	var key=["smooth-glassware-v2",kind,r,h,segments()];var cached=ASSETS.lookup(key)
 	if cached!=null:return cached as ArrayMesh

@@ -7,7 +7,7 @@ pub const MAX_VESSELS:usize=12;
 /// Numerical input domain, not a vessel strength or safety prediction.
 pub const MAX_INPUT_PRESSURE_KPA:f64=1000.;
 pub const WATER_MMOL_PER_ML:f64=1000./18.01528;
-pub const AIR:[&str;4]=["Oxygen","Nitrogen","Argon","Carbon dioxide"];
+pub const AIR:[&str;4]=crate::atmosphere::AIR_COMPONENT_NAMES;
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 #[repr(usize)]
 pub enum Phase {Liquid=0,Solid=1,Gas=2}
@@ -23,7 +23,7 @@ impl VesselKind {
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Closure{Open,Sealed,Vacuum}
 #[derive(Clone,Debug,Default)]
-pub struct Inventory {pub species:BTreeMap<String,[f64;3]>,pub generated:BTreeMap<String,[f64;3]>}
+pub struct Inventory {pub species:BTreeMap<String,[f64;3]>,pub generated:BTreeMap<String,[f64;3]>,pub formal_released:BTreeMap<String,f64>}
 impl Inventory {
  pub fn get(&self,s:&str,p:Phase)->f64{self.species.get(s).map_or(0.,|a|a[p as usize])}
  pub fn generated_amount(&self,s:&str,p:Phase)->f64{self.generated.get(s).map_or(0.,|a|a[p as usize]).clamp(0.,self.get(s,p))}
@@ -121,16 +121,19 @@ impl VesselField{
 }
 fn charge_ph(get:impl Fn(&str)->f64,ml:f64,temp:f64)->(Option<f64>,bool){
  if ml<1e-6{return(None,false);}
+ if get("Potassium hydroxide")>1e-12{return(None,true);}
  let kw=MIX_CONSTANTS[0]*(-MIX_CONSTANTS[1]/MIX_CONSTANTS[2]*(1./(temp+273.15)-1./MIX_CONSTANTS[3])).exp();
  let acid=get("Hydrochloric acid")/ml;let base=get("Sodium hydroxide")/ml;let sulfate=get("Sulfuric acid")/ml;
  let carbon=get("Carbon dioxide")/ml;let acetic=get("Acetic acid")/ml;let indicator=get("Bromothymol blue")/ml;
  let organics:Vec<_>=FAMILIES.iter().filter_map(|f|{let q=get(f.name)/ml;(q>1e-15).then_some((f,q))}).collect();
+ let fluorescent_bases:Vec<_>=crate::chemistry::fluorescence::registered_profiles().iter().filter_map(|(name,profile)|{let q=get(name)/ml;(q>1e-15 && profile.pka.is_some() && !FAMILIES.iter().any(|f|f.name==*name)).then_some((profile,q))}).collect();
  let ka=crate::chemistry::aqueous::KA2_REFERENCE;
  let residual=|ph:f64|{
  let h=10f64.powf(-ph);let k1=10f64.powf(-6.345);let k2=10f64.powf(-10.329);
  let r1=k1/h;let r2=r1*k2/h;
  let mut q=h-kw/h+base-acid-sulfate*(1.+ka/(h+ka))-carbon*(r1+2.*r2)/(1.+r1+r2)-acetic/(1.+h/10f64.powf(-4.76))-indicator/(1.+10f64.powf(crate::optics::BROMOTHYMOL_BLUE_PKA-ph));
- for(f,c)in &organics{q+=c*mean_charge(f.forms,&fractions(f.forms,ph).unwrap());}q
+ for(f,c)in &organics{q+=c*mean_charge(f.forms,&fractions(f.forms,ph).unwrap());}
+ for(profile,c)in &fluorescent_bases{q+=c*profile.charge(ph);}q
  };
  let mut lo=2.5;let mut hi=14.;let outside=residual(lo)<0.||residual(hi)>0.;
  for _ in 0..36{let mid=(lo+hi)*0.5;if residual(mid)>0.{lo=mid;}else{hi=mid;}}
@@ -146,6 +149,10 @@ pub struct Vessel{
  pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub vapor_phase_rates:[f64;2],pub volatile_rates:BTreeMap<String,f64>,pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub boiling_memory:f64,pub boiling_latent_j:f64,pub nearfield:crate::nearfield::NearField,
 }
 impl Vessel{
+ // All current vessel kinds have the same bulk wall material. The wetting
+ // surface designation is an independent interface, not a new oxide mixture.
+ pub fn wall_material_id(&self)->&'static str{crate::wall_materials::LAB_GLASS_ID}
+ pub fn wall_contacts(&self)->Vec<crate::wall_materials::WallContact<'_>>{crate::wall_materials::potential_contacts(&self.inv)}
  fn new(id:u32,kind:VesselKind)->Self{
  let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,nearfield:Default::default()};
  v
@@ -321,6 +328,23 @@ impl Vessel{
    acetate+=n/(1.+10f64.powf(4.76-h));
   }
   Some((acetate,contact))
+ }
+ /// Local RGB fluorescence response from actual conservative dissolved fields.
+ /// Each sample is xyz/rgb, physically driven but display-scaled; no light yet.
+ pub fn fluorescence_field(&self,wavelength:f64)->Vec<f32>{
+  if !wavelength.is_finite()||self.acyl_lesson.is_some(){return vec![];}
+  let Ok(reg)=crate::substance_registry::registry()else{return vec![];};
+  let profiles:Vec<_>=self.field.values.keys().filter_map(|name|{let s=reg.by_name(name)?;let p=crate::chemistry::fluorescence::Profile::from_substance(s)?;Some((name,p))}).collect();
+  if profiles.is_empty(){return vec![];}
+  let mut result=Vec::with_capacity(FIELD_CELLS*6);
+  for i in 0..FIELD_CELLS{if self.field.mask[i]==0{continue;}
+   let n=FIELD_N;let x=i%n;let y=(i/n)%n;let z=i/(n*n);
+   let ml=self.field.at("Water",i)/WATER_MMOL_PER_ML;
+   let (ph,_)=charge_ph(|name|self.field.at(name,i),ml,self.thermal.temperatures[y]);
+   let mut rgb=[0.;3];if let Some(ph)=ph{for (name,p) in &profiles{let q=p.intensity(ph,self.field.at(name,i)/ml.max(1e-12),wavelength);let c=p.color();for k in 0..3{rgb[k]+=q*c[k];}}}
+   result.extend([(x as f32+0.5)/n as f32*2.-1.,(y as f32+0.5)/n as f32,(z as f32+0.5)/n as f32*2.-1.,rgb[0].clamp(0.,1.) as f32,rgb[1].clamp(0.,1.) as f32,rgb[2].clamp(0.,1.) as f32]);
+  }
+  result
  }
  pub fn field_preview(&self)->Vec<f32>{
  if let Some(m)=&self.acyl_lesson{return m.samples();}
@@ -672,6 +696,7 @@ impl Sandbox{
   for saved in state.vessels{
    if saved.id>1_000_000||result.vessels.contains_key(&saved.id){return Err("Invalid or repeated vessel ID");}
    if saved.inv.species.len()>256||saved.inv.species.iter().any(|(s,a)|s.is_empty()||s.len()>128||a.iter().any(|n|!n.is_finite()||*n<0.||*n>1e7)){return Err("Invalid inventory");}
+   if saved.inv.formal_released.len()>256||saved.inv.formal_released.iter().any(|(s,n)|s.is_empty()||s.len()>128||!n.is_finite()||*n<0.||*n>1e7){return Err("Invalid released product ledger");}
    if saved.inv.generated.len()>256||saved.inv.generated.iter().any(|(s,a)|!saved.inv.species.contains_key(s)||a.iter().enumerate().any(|(i,n)|!n.is_finite()||*n<0.||*n>saved.inv.species[s][i]+1e-9)){return Err("Invalid provenance");}
    let jet=jet_id==Some(saved.id);
    let compatible=saved.kind==VesselKind::Flask&&saved.closure==Closure::Open&&saved.inv.phase_total(Phase::Liquid)<1e-9&&saved.inv.phase_total(Phase::Solid)<1e-9&&saved.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"));
@@ -707,8 +732,21 @@ impl Sandbox{
  }
  pub fn add(&mut self,id:u32,s:&str,p:Phase,n:f64)->f64{
  if s.is_empty()||s.len()>100||!n.is_finite()||n<=0.{return 0.;}
- // Presentation-only profiles never grant access to physical inventory.
- if crate::substance_registry::registry().ok().and_then(|r|r.by_name(s)).is_some_and(|r|r.visual_profile.is_some()){return 0.;}
+ // Presentation profiles do not grant an arbitrary physical dose.
+ if let Some(record)=crate::substance_registry::registry().ok().and_then(|r|r.by_name(s)){
+  if record.classification.as_ref().is_some_and(|c|c.material_roles.iter().any(|x|x=="formal-product-only")){return 0.;}
+  if record.visual_profile.is_some(){
+   if p!=Phase::Solid{return 0.;}
+   let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
+   if v.closure!=Closure::Open||v.acyl_lesson.is_some()||!v.chemistry||v.kind.cooled(){return 0.;}
+   let Some((accepted,released))=crate::chemistry::formal::apply_sample(&mut v.inv,s,n)else{return 0.;};
+   *self.boundary.entry(s.into()).or_default()-=accepted;
+   for (name,q) in released{*self.boundary.entry(name).or_default()+=q;}
+   v.resize_thermal(v.liquid_ml(),v.temperature);v.field.sync(&v.inv,true);v.update_ph();
+   v.notice="Formal stoichiometric ledger; released gas recorded, pressure and pH not modeled".into();
+   return accepted;
+  }
+ }
  let Some(v)=self.vessels.get_mut(&id)else{return 0.;};
  if v.acyl_lesson.is_some(){return 0.;}
  let factor=match p{Phase::Liquid=>liquid_volume(s),Phase::Solid=>solid_volume(s),Phase::Gas=>None};
@@ -826,6 +864,18 @@ impl Sandbox{
    else{let gas_temp=incoming.get(&v.id).filter(|x|x.0>1e-8).map_or(v.temperature,|x|x.1/x.0);self.surface.update_wall(v.id,v.thermal.temperatures,v.liquid_ml()/v.kind.capacity(),gas_temp,v.gas_pressure()>0.1,v.heat_target,dt);}
   }
  }
+ /// Common post-composition pass for supported symbolic registry rules. Never
+ /// invokes physical kinetics or makes a prediction outside the model scope.
+ fn resolve_formal_inventory(&mut self){
+  for v in self.vessels.values_mut(){
+   if v.closure!=Closure::Open||v.acyl_lesson.is_some()||!v.chemistry||v.kind.cooled(){continue;}
+   if let Some(released)=crate::chemistry::formal::apply_present(&mut v.inv){
+    for (name,q) in released{*self.boundary.entry(name).or_default()+=q;}
+    v.resize_thermal(v.liquid_ml(),v.temperature);v.field.sync(&v.inv,true);v.update_ph();
+    v.notice="Formal stoichiometric ledger; released gas recorded, pressure and pH not modeled".into();
+   }
+  }
+ }
  pub fn step(&mut self,dt:f64){
  if !dt.is_finite()||dt<=0.{return;}let dt=dt.min(2.);
  // Advect the measured prior gas traffic into a small temperature-stage
@@ -877,7 +927,7 @@ impl Sandbox{
  for v in self.vessels.values_mut(){v.ambient_flow_mmol_s=0.;v.ambient_species.clear();if v.closure==Closure::Open{
  let before_inv=v.inv.clone();let before=v.inv.phase_total(Phase::Gas);let total=v.reference_air_mmol();let vapor=v.inv.get("Water",Phase::Gas);
  // Open boundary has finite ingress/egress; water vapor exchange first.
- let ambient_vapor=1.58*v.headspace()/(IDEAL_GAS_R_J_MOL_K*(v.temperature+273.15));
+ let ambient_vapor=(crate::atmosphere::AIR_REFERENCE_WATER_VAPOR_PA/1000.)*v.headspace()/(IDEAL_GAS_R_J_MOL_K*(v.temperature+273.15));
  let leak=(vapor-ambient_vapor)*(-(-dt/6.).exp_m1());v.inv.add("Water",Phase::Gas,-leak);*self.boundary.entry("Water".into()).or_default()+=leak;
  let vapor=v.inv.species.iter().filter(|(s,_)|crate::mixture_vle::pure_psat_kpa(s,v.temperature).is_some()).map(|(_,p)|p[2]).sum::<f64>();
  let names:std::collections::BTreeSet<_>=v.inv.species.keys().cloned().chain(AIR.map(str::to_string)).collect();
@@ -890,6 +940,7 @@ impl Sandbox{
  v.ambient_flow_mmol_s=(v.inv.phase_total(Phase::Gas)-before)/dt;
  for (s,r) in v.inv.delta_rates(&before_inv,dt){if r[2].abs()>1e-12{v.ambient_species.insert(s,r[2]);}}
  }v.nearfield.advance(dt,&v.ambient_species);v.update_ph();}
+ self.resolve_formal_inventory();
  self.advance_surface(dt);
  self.time+=dt;
  }
@@ -898,6 +949,22 @@ impl Sandbox{
 #[cfg(test)]
 mod expanded_phase_tests{
  use super::*;
+ #[test]fn fluorescence_is_local_and_conserves_analytical_total(){
+  let mut s=Sandbox::default();let id=s.add_vessel(VesselKind::Beaker).unwrap();s.add(id,"Water",Phase::Liquid,120.*WATER_MMOL_PER_ML);s.add(id,"Quinine",Phase::Liquid,0.003);{let v=s.vessels.get_mut(&id).unwrap();let inv=v.inv.clone();v.field.initialize_uniform(&inv);}
+  let v=&s.vessels[&id];let before=v.fluorescence_field(365.);let peak=|f:&[f32]|f.chunks_exact(6).map(|x|x[5]).fold(0.,f32::max);
+  let original=peak(&before);s.add(id,"Acetic acid",Phase::Liquid,1.2);
+  let v=&s.vessels[&id];let after=v.fluorescence_field(365.);assert!(peak(&after)>original*8.);assert!(after.chunks_exact(6).any(|x|x[5]<original*1.1));assert!((v.inv.get("Quinine",Phase::Liquid)-0.003).abs()<1e-12);
+ }
+
+ #[test]fn registry_symbolic_rule_runs_on_engine_tick(){
+  let mut sim=Sandbox::default();let id=sim.add_vessel(VesselKind::Beaker).unwrap();
+  sim.closure(id,Closure::Open);
+  let v=sim.vessels.get_mut(&id).unwrap();v.inv.reaction_add("Potassium",Phase::Solid,0.5);v.inv.reaction_add("Water",Phase::Liquid,10.);
+  sim.step(0.1);
+  let v=&sim.vessels[&id];assert!(v.inv.get("Potassium hydroxide",Phase::Liquid)>0.);assert_eq!(v.inv.get("Potassium",Phase::Solid),0.);
+  let emitted=v.inv.formal_released["Hydrogen"];sim.step(0.1);assert_eq!(sim.vessels[&id].inv.formal_released["Hydrogen"],emitted);
+ }
+
  #[test]fn ethanol_exchanges_phase_but_cold_start_does_not_boil(){
   let mut v=Vessel::new(0,VesselKind::Flask);v.inv.add("Ethanol",Phase::Liquid,1000.);
   v.advance(0.1);assert!(v.inv.get("Ethanol",Phase::Gas)>0.);

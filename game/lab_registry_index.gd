@@ -2,14 +2,15 @@ extends RefCounted
 ## A read-only projection of the authored evidence files and presentation registry.
 ## Required-field gaps come from the authored coverage audit when present.
 const OPTICAL=preload("res://lab_optical_profiles.gd")
+const WETTING=preload("res://lab_wetting.gd")
 const REQUIRED={
 	"liquid":["density_kg_m3","heat_capacity_j_kg_k","dynamic_viscosity_pa_s","thermal_conductivity_w_m_k","surface_tension_n_m","refractive_index","boiling_point_k","enthalpy_vaporization_j_mol","saturation_curve"],
 	"solid":["density_kg_m3","heat_capacity_j_kg_k","melting_point_k","water_partition_evidence"],
 	"gas":["heat_capacity_j_kg_k","dynamic_viscosity_pa_s","thermal_conductivity_w_m_k","water_partition_evidence"],
 	"unknown":[]
 }
-const UNITS={"density_kg_m3":"kg/m³","heat_capacity_j_kg_k":"J/(kg K)","dynamic_viscosity_pa_s":"Pa s","thermal_conductivity_w_m_k":"W/(m K)","surface_tension_n_m":"N/m","refractive_index":"dimensionless","boiling_point_k":"K","enthalpy_vaporization_j_mol":"J/mol","melting_point_k":"K","vapor_pressure_pa":"Pa","henry_mol_kg_bar":"mol/(kg bar)","water_solubility_g_l":"g/L","molar_mass_g_mol":"g/mol","temperature_k":"K","pressure_pa":"Pa","p_min_kpa":"kPa","p_max_kpa":"kPa","temperature_min_k":"K","temperature_max_k":"K","pressure_min_pa":"Pa","pressure_max_pa":"Pa","t_min_k":"K","t_max_k":"K","reference_temperature_k":"K","continuation_k":"K","diameter_m":"m","ior":"dimensionless","transport_efficiency":"dimensionless","scattering_coefficient":"m⁻¹","absorption_coefficient":"m⁻¹","transparency":"dimensionless","wavelength_nm":"nm"}
-const LABELS={"expected_missing_or_external_fields":"Data gaps / links","expected_missing_count":"Missing fields","model_coverage_status":"Coverage status","related_interactions":"Interactions","optical_references":"Optical profiles","density_kg_m3":"Density","heat_capacity_j_kg_k":"Heat capacity","dynamic_viscosity_pa_s":"Dynamic viscosity","thermal_conductivity_w_m_k":"Thermal conductivity","surface_tension_n_m":"Surface tension","refractive_index":"Refractive index","boiling_point_k":"Boiling point","enthalpy_vaporization_j_mol":"Enthalpy of vaporization","melting_point_k":"Melting point","vapor_pressure_pa":"Vapor pressure","water_solubility_g_l":"Water solubility","henry_mol_kg_bar":"Henry coefficient","molar_mass_g_mol":"Molar mass","saturation_curve":"Saturation curve","water_partition_evidence":"Water partition evidence","ior":"Refractive index (render)","diameter_m":"Particle diameter","transport_efficiency":"Transport efficiency","scattering_coefficient":"Scattering coefficient","absorption_coefficient":"Absorption coefficient","mayr":"Mayr literature references"}
+const UNITS={"contact_angle_deg":"deg","advancing_contact_angle_deg":"deg","receding_contact_angle_deg":"deg","capillary_length_m":"m","density_kg_m3":"kg/m³","heat_capacity_j_kg_k":"J/(kg K)","dynamic_viscosity_pa_s":"Pa s","thermal_conductivity_w_m_k":"W/(m K)","surface_tension_n_m":"N/m","refractive_index":"dimensionless","boiling_point_k":"K","enthalpy_vaporization_j_mol":"J/mol","melting_point_k":"K","vapor_pressure_pa":"Pa","henry_mol_kg_bar":"mol/(kg bar)","water_solubility_g_l":"g/L","molar_mass_g_mol":"g/mol","temperature_k":"K","pressure_pa":"Pa","p_min_kpa":"kPa","p_max_kpa":"kPa","temperature_min_k":"K","temperature_max_k":"K","pressure_min_pa":"Pa","pressure_max_pa":"Pa","t_min_k":"K","t_max_k":"K","reference_temperature_k":"K","continuation_k":"K","diameter_m":"m","ior":"dimensionless","transport_efficiency":"dimensionless","scattering_coefficient":"m⁻¹","absorption_coefficient":"m⁻¹","transparency":"dimensionless","wavelength_nm":"nm"}
+const LABELS={"ambient_reference":"Room air reference","humid_mole_fraction":"Humid mole fraction","dry_mole_fraction":"Dry mole fraction","wetting_references":"Wetting interfaces","contact_angle_deg":"Contact angle (reference)","capillary_length_m":"Capillary length","expected_missing_or_external_fields":"Data gaps / links","expected_missing_count":"Missing fields","model_coverage_status":"Coverage status","related_interactions":"Interactions","optical_references":"Optical profiles","density_kg_m3":"Density","heat_capacity_j_kg_k":"Heat capacity","dynamic_viscosity_pa_s":"Dynamic viscosity","thermal_conductivity_w_m_k":"Thermal conductivity","surface_tension_n_m":"Surface tension","refractive_index":"Refractive index","boiling_point_k":"Boiling point","enthalpy_vaporization_j_mol":"Enthalpy of vaporization","melting_point_k":"Melting point","vapor_pressure_pa":"Vapor pressure","water_solubility_g_l":"Water solubility","henry_mol_kg_bar":"Henry coefficient","molar_mass_g_mol":"Molar mass","saturation_curve":"Saturation curve","water_partition_evidence":"Water partition evidence","ior":"Refractive index (render)","diameter_m":"Particle diameter","transport_efficiency":"Transport efficiency","scattering_coefficient":"Scattering coefficient","absorption_coefficient":"Absorption coefficient","mayr":"Mayr literature references"}
 var records:Dictionary={}
 var aliases:Dictionary={}
 var fields:Dictionary={}
@@ -94,12 +95,25 @@ func load_data()->bool:
 		var id=str(i.get("id",""));var r="interaction:"+id
 		_record(r,label(id),"Interactions / reactions",label(str(i.get("kind","other"))),i.duplicate(true),str(i.get("status","")))
 		var item:Dictionary=records[r]
-		if str(i.get("status",""))=="not_modeled" and i.has("visual_result"):item.status="Not modeled · visual only"
+		if i.get("model_kind","")=="formal-stoichiometry":item.status="Modeled - formal stoichiometry"
+		elif i.get("model_kind","")=="fluorescence-speciation":item.status="Modeled - equilibrium + fluorescence"
+		elif str(i.get("status",""))=="not_modeled" and i.has("visual_result"):item.status="Not modeled · visual only"
 		elif str(i.get("status",""))=="not_modeled":item.status="Not modeled"
 		elif str(i.get("notes","")).contains("symbolic educational model"):item.status="Illustrative ledger"
 		_alias(id,r)
 		for participant in i.get("participants",[]):
 			if inverse.has(participant):inverse[participant].append(r)
+		for term in i.get("formal_products",[]):
+			var product=str(term.get("substance",""))
+			if inverse.has(product):inverse[product].append(r)
+	# Interface evidence is distinct from bulk liquid and wall properties.
+	var wetting_by_id={}
+	for key in WETTING.PAIRS:
+		var pair:Dictionary=WETTING.registry_record(str(key))
+		var wet_id="wetting:"+str(key);var species=str(pair["liquid"])
+		_record(wet_id,str(key).replace("-"," ").capitalize(),"Optical / material data","Wetting interfaces",pair,str(pair["evidence"]))
+		if not wetting_by_id.has(species):wetting_by_id[species]=[]
+		wetting_by_id[species].append(wet_id)
 	# Per-species render records are linked independently of physical evidence.
 	var optical_by_name={}
 	for kind in ["Reference liquids","Particulate optics"]:
@@ -116,6 +130,35 @@ func load_data()->bool:
 			_record(id,str(name),"Optical / material data",kind,payload,"Reference" if kind=="Reference liquids" else "Illustrative")
 			if not optical_by_name.has(name):optical_by_name[name]=[]
 			optical_by_name[name].append(id)
+	# Atmospheric descriptor is generated from the same constants as the
+	# boundary and near-field solver; it references existing compound IDs.
+	var ambient_by_id={}
+	if provider!=null and provider.has_method("ambient_air_registry_json"):
+		var parsed=JSON.parse_string(str(provider.ambient_air_registry_json()))
+		if parsed is Dictionary:
+			var air_id="ambient:room-air"
+			_record(air_id,"Room air (fixed reference)","Optical / material data","Ambient media",parsed,"Model reference")
+			for component in parsed.get("components",[]):ambient_by_id[str(component.get("substance",""))]=air_id
+	# Bulk wall material and explicit evidence per chemical identity are shared
+	# with Rust. This is a reference catalog, not a compatibility verdict.
+	var wall_data=_read(provider,"wall_material_registry_json","wall_materials.json")
+	var wall_by_substance:Dictionary={}
+	var wall:Dictionary=wall_data.get("material",{})
+	if not wall.is_empty():
+		var material_id=str(wall.get("id",""));var wall_entry="material:"+material_id
+		var payload:Dictionary=wall.duplicate(true)
+		var wall_refs:Array=[]
+		for contact in wall_data.get("contacts",[]):
+			var species_id=str(contact.get("substance_id",""));var species_ref="substance:"+species_id
+			if not records.has(species_ref):continue
+			var contact_id="wall-contact:"+material_id+":"+species_id
+			var status=label(str(contact.get("status","unknown")));var body:Dictionary=contact.duplicate(true)
+			body["chemical_exchange"]="Not modeled; impermeable numerical boundary"
+			_record(contact_id,records[species_ref].title+" / glass","Optical / material data","Wall contact evidence",body,status)
+			wall_by_substance[species_id]=contact_id;wall_refs.append(contact_id)
+		payload["contact_evidence"]=_reference_entries(wall_refs)
+		_record(wall_entry,str(wall.get("name",material_id)),"Optical / material data","Vessel materials",payload,"Reference material")
+		_alias(material_id,wall_entry)
 	var phase_by_substance:Dictionary={}
 	for raw in phase_data.get("pure",[]):
 		var id="phase:pure:"+str(raw.get("id",raw.get("name","")));var name=str(raw.get("name",raw.get("id","")))
@@ -155,6 +198,9 @@ func load_data()->bool:
 		if not expected.is_empty():row["expected_missing_or_external_fields"]=expected
 		if phase=="unknown":row["applicability"]="Unknown phase / catalog context; physical requirements are not assumed."
 		row["related_interactions"]=_reference_entries(inverse.get(id,[]))
+		if ambient_by_id.has(id):row["ambient_reference"]=_reference_entries([ambient_by_id[id]])
+		if wetting_by_id.has(id):row["wetting_references"]=_reference_entries(wetting_by_id[id])
+		if wall_by_substance.has(id):row["wall_contact_reference"]=wall_by_substance[id]
 		row["model_coverage_status"]=str(c.get("coverage","catalog_only" if phase=="unknown" else "Not audited"))
 		var absent:Array=[]
 		for f in expected:

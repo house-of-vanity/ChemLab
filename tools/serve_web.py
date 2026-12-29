@@ -17,8 +17,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument("--port",type=int,default=8765)
     parser.add_argument("--bind",default="0.0.0.0")
+    parser.add_argument("--directory",type=Path,default=None)
     args=parser.parse_args()
-    directory=Path(__file__).resolve().parents[1]/"target"/"web"
+    directory=args.directory.resolve() if args.directory else Path(__file__).resolve().parents[1]/"target"/"web"
     if not (directory/"index.html").is_file():raise SystemExit("Build Web CPU first.")
     print(f"Serving ChemLab export {directory} at {args.bind}:{args.port}",flush=True)
     ThreadingHTTPServer((args.bind,args.port),functools.partial(Handler,directory=str(directory))).serve_forever()

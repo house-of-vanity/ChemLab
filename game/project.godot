@@ -19,3 +19,9 @@ renderer/rendering_method.web="gl_compatibility"
 renderer/rendering_method.windows="forward_plus"
 textures/default_filters/use_nearest_mipmap_filter=false
 textures/vram_compression/import_etc2_astc=true
+[shader_globals]
+
+lab_reflection_steps={
+"type": "int",
+"value": 24
+}

@@ -36,10 +36,10 @@ static func parse_token(token:String)->Dictionary:
 	var id=int(parts[0])
 	if id<1 or id>1000001 or str(id)!=parts[0]:return {}
 	var field=parts[1];var name=""
-	if field.begins_with("amount.") or field.begins_with("liquid_share."):
+	if field.begins_with("amount.") or field.begins_with("liquid_share.") or field.begins_with("liquid_amount."):
 		name=field.substr(field.find(".")+1)
 		if name.is_empty() or name.length()>96 or name.contains("{") or name.contains("}"):return {}
-		field="amount" if field.begins_with("amount.") else "liquid_share"
+		field=field.substr(0,field.find("."))
 	elif field not in FIELDS and field not in ["water","stage_delta"]:return {}
 	return {"id":id-1,"field":field,"name":name,"precision":precision}
 
@@ -61,6 +61,7 @@ static func value(binding:Dictionary,by_id:Dictionary,time:float,water_molar_vol
 	var row:Dictionary=by_id.get(binding["id"],{})
 	if row.is_empty():return null
 	if field=="amount":return amount(row,binding["name"],false)
+	if field=="liquid_amount":return amount(row,binding["name"],true)
 	if field=="liquid_share":
 		var q=amount(row,binding["name"],true);var liquid=0.
 		var values=row.get("amounts",[]);var phases=row.get("phases",[])
