@@ -36,6 +36,10 @@ var smoke_drift:Array[Vector2]=[]
 var smoke_cursor=0
 var smoke_credit=0.
 var films:Array[MeshInstance3D]=[]
+var flame_outer:MeshInstance3D
+var flame_inner:MeshInstance3D
+var glow:OmniLight3D
+var reaction_confirmed=false
 
 func material(c:Color,metallic_value:float=0.)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.metallic=metallic_value;m.roughness=.38
@@ -55,17 +59,24 @@ func build(p:PackedVector2Array):
 		var b=instance(sphere,material(Color(.82,.93,.97,.55)));b.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;bubbles.append(b)
 	for i in 8:
 		var h=instance(sphere,material(Color(.90,.93,.96,.08)));h.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;haze.append(h);smoke_age.append(1.);smoke_origin.append(Vector3.ZERO);smoke_drift.append(Vector2.ZERO)
+	# Stylized, non-explosive reaction cue. Only an accepted symbolic ledger
+	# event can enable it; it is not a flame-temperature calculation.
+	var outer=material(Color(.64,.31,.96,.24));outer.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;outer.emission_enabled=true;outer.emission=Color(.72,.41,1.);outer.emission_energy_multiplier=.9
+	var inner=material(Color(.99,.89,.98,.50));inner.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;inner.emission_enabled=true;inner.emission=Color(1.,.84,.99);inner.emission_energy_multiplier=1.1
+	flame_outer=instance(sphere,outer);flame_inner=instance(sphere,inner)
+	for f in [flame_outer,flame_inner]:f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow=OmniLight3D.new();glow.light_color=Color(.78,.54,1.);glow.omni_range=.7;glow.light_energy=0.;glow.shadow_enabled=false;add_child(glow)
 	for i in CYCLES:
 		var f=instance(sphere,material(Color(.91,.95,.94,.10)));f.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;films.append(f)
-func start(level:float,density_ratio:float,name:String,style:String="lively",slot:int=0)->bool:
+func start(level:float,density_ratio:float,name:String,style:String="lively",slot:int=0,confirmed=false,visual_scale=1.)->bool:
 	if active or profile.size()<2 or level<=profile[0].x+.02:return false
 	var rad=GEOM.radius_at(profile,level)
 	if rad<.04:return false
-	last_surface=level;reference_ratio=clampf(density_ratio,.05,.99);reference_size=clampf(rad*.22,.035,.15)
+	last_surface=level;reference_ratio=clampf(density_ratio,.05,.99);reference_size=clampf(rad*.22,.035,.15)*clampf(visual_scale,.25,1.)
 	visual_intensity=.58 if style=="subdued" else 1.
 	var side=1. if slot%2==0 else -1.
 	pos=Vector2(rad*-.23*side,rad*.17*side);velocity=Vector2(.73*side,.41*side).normalized()*rad*2.*visual_intensity
-	species=name;clock=0.;drop=.65;progress=0.;trail_credit=0.;cursor=0;active=true;ever_started=true;rock.show()
+	species=name;reaction_confirmed=confirmed;flame_outer.hide();flame_inner.hide();glow.light_energy=0.;clock=0.;drop=.65;progress=0.;trail_credit=0.;cursor=0;active=true;ever_started=true;rock.show()
 	rng.seed=12371+slot*137;steer=0.;target_steer=0.;next_turn=0.;wake_strength=0.;smoke_credit=0.;smoke_cursor=0
 	for i in haze.size():smoke_age[i]=1.;haze[i].hide()
 	for i in trails.size():trail_age[i]=1.;trails[i].hide();films[i].hide()
@@ -120,6 +131,18 @@ func tick(dt:float,paused:bool,rate:float,level:float,vortex:float):
 		if f.visible:
 			f.position.y=t.position.y+.001;f.scale=Vector3(radius*.28,.004,radius*.92);f.material_override.albedo_color.a=.10*(1.-age)*(1.-age)
 	var cue=active and drop<=0. and progress<.99
+	var flame_cue=cue and reaction_confirmed and species=="Potassium"
+	flame_outer.visible=flame_cue;flame_inner.visible=flame_cue
+	if flame_cue:
+		var gain=clampf((1.-progress)*smoothstep(0.,.07,progress),0.,1.)
+		var flutter=.76+.18*sin(clock*19.)+.06*cos(clock*31.)
+		var width=reference_size*.72*gain
+		var height=reference_size*1.8*gain*flutter
+		var p=Vector3(pos.x,water_y(level,pos,vortex)+reference_size*.12,pos.y)
+		flame_outer.position=p+Vector3.UP*height*.47;flame_outer.scale=Vector3(width,height,width)
+		flame_inner.position=p+Vector3.UP*height*.27;flame_inner.scale=Vector3(width*.49,height*.53,width*.49)
+		glow.position=p+Vector3.UP*height*.25;glow.light_energy=.22*gain*flutter
+	else:glow.light_energy=0.
 	for i in bubbles.size():
 		var b=bubbles[i];b.visible=cue
 		if not cue:continue
@@ -151,3 +174,4 @@ func for_clear():
 	for n in bubbles:n.hide()
 	for n in haze:n.hide()
 	for n in films:n.hide()
+	if flame_outer!=null:flame_outer.hide();flame_inner.hide();glow.light_energy=0.

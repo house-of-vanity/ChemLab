@@ -31,6 +31,7 @@ const TRANSFER_SHOWCASE=32
 const BUBBLE_SHOWCASE=33
 const CONDENSATION_SHOWCASE=34
 const LAYERED_SHOWCASE=35
+const POTASSIUM_SHOWCASE=36
 const VISIBLE=[0,SURFACE_ACTIVITY,THERMAL_SHOWCASE,AMBIENT_SHOWCASE,ACID_SHOWCASE,4,ORGANIC_SHOWCASE,TRANSFER_SHOWCASE,BUBBLE_SHOWCASE]
 const VISIBLE_TITLES={0:"Free lab",SURFACE_ACTIVITY:"Surface motion & optics",FLUID_SHOWCASE:"Fluid motion & wetting",THERMAL_SHOWCASE:"Heat, vapor & separation",AMBIENT_SHOWCASE:"Air, gases & pH",ACID_SHOWCASE:"Acid/base & diffusion",4:"Solubility & crystals",ORGANIC_SHOWCASE:"Organic / reaction origin",TRANSFER_SHOWCASE:"Transfer & wall stress (game)",BUBBLE_SHOWCASE:"Bubbles, condensation & wetting",CONDENSATION_SHOWCASE:"Condensation & wet glass"}
 static func visible_name(index:int, fallback:String)->String:
@@ -78,6 +79,7 @@ static func all()->Array:
 	items.append(bubble_showcase())
 	items.append(condensation_showcase())
 	items.append(layered_showcase())
+	items.append(potassium_showcase())
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -236,6 +238,16 @@ static func layered_showcase()->Dictionary:
 		note("Same engine in a normal beaker: oil + water. Dispersed {{2.dispersed:0}}%. Stir, then stop and watch the oil rise.",2.0,1.6,"Start stirring",equipment(1,false,25.,1.)),
 		note("Water/glycerol mix; silicone oil remains a separate phase. Use simulated speed to watch separation.",2.0,3.0,"Stop stirring",equipment(1,false,25.,0.)),
 		note("Return to bubbles, condensation and wetting.",0.,3.8,"Bubbles & wetting",{"kind":14,"preset":BUBBLE_SHOWCASE})]}
+# Same accepted symbolic reaction model as the existing optics station.
+# Two independent virtual capsules; no explosion or temperature/rate claim.
+static func potassium_showcase()->Dictionary:
+	return {"name":"Potassium · virtual reaction","vessels":[vessel(0,-2.2,120.),vessel(0,2.2,120.)],
+		"setup":[air(0,0),air(1,0),equipment(1,false,25.,.45)],
+		"notes":[
+		note("Virtual potassium sample A: observe movement, the reaction ledger and illustrative light.",-2.2,2.1,"Add virtual sample",{"kind":10,"target":0,"samples":["Potassium"]}),
+		note("Virtual potassium sample B: compare with the moving liquid. No explosion is simulated.",2.2,2.1,"Add virtual sample",{"kind":10,"target":1,"samples":["Potassium"]}),
+		note("Reset both game samples and their virtual inventories.",0.,-.1,"Reset samples",{"kind":14,"preset":POTASSIUM_SHOWCASE}),
+		note("Return to the common bubble and wetting visualization.",0.,-2.1,"Bubbles & wetting",{"kind":14,"preset":BUBBLE_SHOWCASE})]}
 static func condensation_showcase()->Dictionary:
 	var warm=vessel(1,-2.1,145.);warm["initial_temperature"]=76.;warm["initial_bottom"]=82.
 	var cool=vessel(1,2.1,145.)

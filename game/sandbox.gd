@@ -86,6 +86,11 @@ var next_platform_id=0
 var selected_platform=-1
 var platform_drag=-1
 var platform_remove_button:Button
+var visual_variant_button:Button
+var dose_target_picker:OptionButton
+var dose_conversion:Label
+var dose_feedback:Label
+var dose_target_ids:Array=[]
 var tool=0
 var first_port=Vector2i(-1,-1)
 var port_hover_tick=0.
@@ -113,6 +118,12 @@ var flow_hold_target:Dictionary={}
 var flow_hold_point=Vector2.ZERO
 var flow_hold_since=0
 var flow_hold_consumed=false
+# A control owns its original pointer until release; camera cannot steal it.
+var control_capture=""
+var control_part=-1
+var control_note=Vector2i(-1,-1)
+var control_press=Vector2.ZERO
+var suppress_camera_until_release=false
 var left_panel:PanelContainer
 var right_panel:PanelContainer
 var toolbar_panel:PanelContainer
@@ -347,8 +358,8 @@ func _ready():
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
 		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
-			load_preset(PRESETS.LAYERED_SHOWCASE if "--layered-showcase-preview" in args else PRESETS.CONDENSATION_SHOWCASE if "--condensation-preview" in args else PRESETS.BUBBLE_SHOWCASE if "--bubble-showcase-preview" in args else PRESETS.SURFACE_ACTIVITY if ("--surface-activity-preview" in args or OS.has_feature("web")) else PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
-			set_layer(0 if OS.has_feature("web") or "--layered-showcase-preview" in args or "--condensation-preview" in args or "--bubble-showcase-preview" in args or "--surface-activity-preview" in args or "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
+			load_preset(PRESETS.POTASSIUM_SHOWCASE if "--potassium-preview" in args else PRESETS.LAYERED_SHOWCASE if "--layered-showcase-preview" in args else PRESETS.CONDENSATION_SHOWCASE if "--condensation-preview" in args else PRESETS.BUBBLE_SHOWCASE if "--bubble-showcase-preview" in args else PRESETS.SURFACE_ACTIVITY if ("--surface-activity-preview" in args or OS.has_feature("web")) else PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
+			set_layer(0 if OS.has_feature("web") or "--potassium-preview" in args or "--layered-showcase-preview" in args or "--condensation-preview" in args or "--bubble-showcase-preview" in args or "--surface-activity-preview" in args or "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
 			print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 	preset_select.select(preset_select.get_item_index(active_preset))
 	rebuild_notes()
@@ -395,6 +406,8 @@ func _ready():
 	elif "--sandbox-lamp-hold-smoke" in args:lamp_hold_smoke.call_deferred()
 	elif "--sandbox-touch-hold-smoke" in args:touch_hold_smoke.call_deferred()
 	elif "--sandbox-group-outline-smoke" in args:group_outline_smoke.call_deferred()
+	elif "--sandbox-potassium-showcase-smoke" in args:potassium_showcase_smoke.call_deferred()
+	elif "--sandbox-control-capture-smoke" in args:control_capture_smoke.call_deferred()
 	elif "--sandbox-stopper-smoke" in args:stopper_smoke.call_deferred()
 	elif "--sandbox-preset-smoke" in args:preset_smoke.call_deferred()
 	elif "--sandbox-connected-smoke" in args:connected_smoke.call_deferred()
@@ -904,7 +917,29 @@ func pick(screen:Vector2,touch=false)->int:
 	return int(hit["id"]) if str(hit.get("kind","")) in ["vessel","vent","vent_base","port"] else -1
 func pick_vent(screen:Vector2,touch=false)->int:
 	var hit=physical_pick(screen,touch)
-	return int(hit["id"]) if hit.get("kind","")=="vent" else -1
+	var id=int(hit.get("id",-1));var kind=str(hit.get("kind",""))
+	# The visible cap and vent-seat are legitimate stopper targets too.
+	if nodes.has(id) and kind in ["vent","vent_base"]:return id
+	if nodes.has(id) and hit.get("mesh")==nodes[id]["cap"] and int(nodes[id]["kind"]) not in [4,5]:return id
+	# A small stopper can be only a handful of pixels in the overview.
+	# Give it a deterministic projected catch area, but never pick through
+	# a nearer unrelated vessel, shelf or control.
+	var best=INF;var result=-1
+	var origin=camera.project_ray_origin(screen)
+	for key in nodes:
+		var n:Dictionary=nodes[key]
+		if int(n["kind"]) in [4,5] or not n["vent"].is_visible_in_tree():continue
+		var plug:Node3D=n["vent"]
+		var center=plug.to_global(Vector3(0.,.085,0.))
+		if camera.is_position_behind(center):continue
+		var point=camera.unproject_position(center)
+		var px_radius=point.distance_to(camera.unproject_position(center+camera.global_basis.x*.13))
+		var radius=maxf(17. if touch else 11.,px_radius*1.55)
+		var d=point.distance_to(screen)
+		if d>radius or d>=best:continue
+		if not hit.is_empty() and (id!=key or kind not in ["vessel","vent","vent_base"]) and float(hit.get("distance",INF))+.12<origin.distance_to(center):continue
+		best=d;result=key
+	return result
 # Main atmosphere stopper has no hose attached to it. Work in a stable
 # camera-plane drag anchored to the clicked surface; all directions are valid.
 func vent_seat(n:Dictionary)->Vector3:
@@ -1106,6 +1141,9 @@ func lamp_target_at(screen:Vector2)->Vector3:
 	return target
 
 func _unhandled_input(event):
+	if not control_capture.is_empty() or suppress_camera_until_release:
+		if event is InputEventMagnifyGesture or event is InputEventPanGesture or (event is InputEventMouseButton and event.button_index!=MOUSE_BUTTON_LEFT) or (event is InputEventMouseMotion and event.button_mask&(MOUSE_BUTTON_MASK_RIGHT|MOUSE_BUTTON_MASK_MIDDLE)):
+			get_viewport().set_input_as_handled();return
 	# At a scroll boundary Godot may bubble an unconsumed wheel to the scene.
 	# Never let a catalog gesture become a camera zoom.
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN,MOUSE_BUTTON_WHEEL_LEFT,MOUSE_BUTTON_WHEEL_RIGHT] and catalog_at(event.position):return
@@ -1529,6 +1567,7 @@ func build_ui():
 		lamp_button.custom_minimum_size=Vector2(48.,34.);lamp_button.size=lamp_button.custom_minimum_size;lamp_button.toggle_mode=true;lamp_button.z_index=1
 	visible_lamp_button.tooltip_text="Warm visible lamp";uv_toggle_button.tooltip_text="UV excitation (violet indicator)"
 	platform_remove_button=button(canvas,"",remove_platform);platform_remove_button.icon=ICON.icon("trash");platform_remove_button.custom_minimum_size=Vector2(34.,34.);platform_remove_button.size=platform_remove_button.custom_minimum_size;platform_remove_button.tooltip_text="Remove selected empty platform";platform_remove_button.z_index=1;platform_remove_button.hide()
+	visual_variant_button=button(canvas,"K demo",func():show_optical_variant(PRESETS.BUBBLE_SHOWCASE if active_preset==PRESETS.POTASSIUM_SHOWCASE else PRESETS.POTASSIUM_SHOWCASE));visual_variant_button.custom_minimum_size=Vector2(74.,34.);visual_variant_button.size=visual_variant_button.custom_minimum_size;visual_variant_button.tooltip_text="Virtual potassium comparison";visual_variant_button.z_index=1;visual_variant_button.hide()
 	workbench_toggle.item_rect_changed.connect(position_catalog_note);get_viewport().size_changed.connect(position_catalog_note);LabShell.compact_layout_changed.connect(func(_on):position_catalog_note.call_deferred())
 	link_controls=VBoxContainer.new();parts.add_child(link_controls)
 	link_select=option(link_controls,[]);link_select.tooltip_text="Select a tube to configure or disconnect";link_select.item_selected.connect(func(_i):update_link_controls())
@@ -1556,9 +1595,14 @@ func build_ui():
 	var info_btn=button(selected_row,"Info",func():open_chemical_info(selected_material));info_btn.custom_minimum_size=Vector2(48.,48.);info_btn.size_flags_horizontal=Control.SIZE_SHRINK_END;info_btn.tooltip_text="Chemical reference information"
 	dose_close=button(selected_row,"x",func():dose_open=false;dose_card.visible=not LabShell.compact_layout);dose_close.custom_minimum_size=Vector2(48.,48.);dose_close.size_flags_horizontal=Control.SIZE_SHRINK_END;dose_close.tooltip_text="Close dose controls";dose_close.hide()
 	add_target=label(dose_col,"Select a vessel",10,GREEN)
+	dose_target_picker=option(dose_col,[]);dose_target_picker.add_theme_font_size_override("font_size",11);dose_target_picker.custom_minimum_size.y=28.
+	dose_target_picker.item_selected.connect(func(i):choose_vessel(dose_target_picker.get_item_id(i)))
 	var dose_row=HBoxContainer.new();dose_col.add_child(dose_row);amount=spin(dose_row,0.,20000.,.0001,50.);unit=option(dose_row,["mmol","mL","g","mol"]);unit.select(1);unit.custom_minimum_size.x=58.;unit.add_theme_font_size_override("font_size",11)
 	phase=option(dose_col,["Liquid / aqueous","Solid","Gas"]);phase.add_theme_font_size_override("font_size",11);phase.custom_minimum_size.y=25.
 	phase.item_selected.connect(func(_i):update_catalog_phase_display())
+	dose_conversion=label(dose_col,"",10,Color("9cc0c9"));dose_conversion.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	dose_feedback=label(dose_col,"",10,GREEN);dose_feedback.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	unit.item_selected.connect(func(_i):update_dose_conversion());amount.value_changed.connect(func(_v):update_dose_conversion())
 	var actions=HBoxContainer.new();dose_col.add_child(actions)
 	add_button=button(actions,"+ Add",func():dose_selected(false));take_button=button(actions,"- Remove",func():dose_selected(true))
 	for b in [add_button,take_button]:b.add_theme_font_size_override("font_size",12);b.custom_minimum_size.y=48. if LabShell.compact_layout else 30.
@@ -1656,30 +1700,63 @@ func catalog_phases(name:String)->Array:
 	return [0]
 # One conversion for the catalogue and sticker actions. A missing reference
 # stays unavailable rather than treating mass and volume as interchangeable.
+func dose_mass(name:String)->float:
+	var value=CAT.info(name).get("molar_mass_g_mol",CAT.registry_info(name).get("molar_mass_g_mol"))
+	return float(value) if (value is float or value is int) and is_finite(float(value)) and float(value)>0. else 0.
+func dose_volume_reference(name:String,p:int)->Dictionary:
+	if p==1:return {} # Solid doses use mass/moles, not bulk mL.
+	if p==2:
+		return {"factor":101.325/(8.314462618*298.15),"label":"ideal gas @ 25°C, 101.325 kPa"}
+	if p==0:
+		var v=float(world.molar_volume(name))
+		if v>0.:return {"factor":1./v,"label":"solver liquid volume"}
+	var record=CAT.registry_info(name);var phase_name="liquid"
+	if str(record.get("phase",""))!=phase_name:return {}
+	var density:Dictionary=record.get("properties",{}).get("density_kg_m3",{});var rho=float(density.get("value",0.));var mw=dose_mass(name)
+	if rho<=0. or mw<=0. or not is_finite(rho):return {}
+	var temp=density.get("temperature_k");var pressure=density.get("pressure_pa")
+	var condition=(" @ %.0f K"%float(temp)) if temp!=null else ""
+	if pressure!=null:condition+=" / %.1f kPa"%(float(pressure)/1000.)
+	return {"factor":rho/mw,"label":phase_name+" density reference"+condition}
 func dose_factor(name:String,p:int,u:int)->float:
-	if CAT.visual_profile(name)!="":return 0.
 	match u:
 		0:return 1.
-		1:
-			var v=float(world.molar_volume(name))
-			return 1./v if p==0 and v>0. else 0.
+		1:return float(dose_volume_reference(name,p).get("factor",0.))
 		2:
-			var mw=CAT.info(name).get("molar_mass_g_mol")
-			return 1000./float(mw) if (mw is float or mw is int) and float(mw)>0. and is_finite(float(mw)) else 0.
+			var mw=dose_mass(name);return 1000./mw if mw>0. else 0.
 		3:return 1000.
 	return 0.
 func update_dose_unit_options(control:OptionButton,name:String,p:int):
 	if not is_instance_valid(control):return
 	for u in control.item_count:control.set_item_disabled(u,dose_factor(name,p,u)<=0.)
 	if control.selected<0 or control.is_item_disabled(control.selected):control.select(0)
-	control.tooltip_text="mL: registered liquid volume; g: registered molar mass. Missing references are unavailable."
+	control.tooltip_text="mL: phase-specific reference volume; g: registered molar mass. Unsupported conversions stay disabled."
+func update_dose_conversion():
+	if not is_instance_valid(dose_conversion) or not is_instance_valid(unit) or not is_instance_valid(phase):return
+	var factor=dose_factor(selected_material,phase.selected,unit.selected)
+	var q=amount.value*factor
+	if unit.selected==1:
+		dose_conversion.text=str(dose_volume_reference(selected_material,phase.selected).get("label","Volume reference unavailable"))
+	elif unit.selected==2:dose_conversion.text="Mass → amount using registered molar mass." if factor>0. else "Molar mass unavailable."
+	else:dose_conversion.text="Amount in solver units: %.6f mmol"%q if is_finite(q) and q>0. else "Enter a positive amount."
+	if unit.selected in [1,2] and factor>0. and is_finite(q):dose_conversion.text+=" · %.6f mmol"%q
+	if CAT.visual_profile(selected_material)=="surface-skater":dose_conversion.text+=" | Virtual sample limit applies."
+func update_dose_target_picker():
+	if not is_instance_valid(dose_target_picker):return
+	var ids:Array=[]
+	for d in rows:ids.append(int(d["id"]))
+	if ids!=dose_target_ids:
+		dose_target_ids=ids;dose_target_picker.clear()
+		for d in rows:dose_target_picker.add_item(str(d.get("title","Vessel")),int(d["id"]))
+	var index=dose_target_picker.get_item_index(selected)
+	dose_target_picker.select(index)
 func update_catalog_phase_display():
 	if not is_instance_valid(phase):return
 	var available=catalog_phases(selected_material)
-	for i in phase.item_count:phase.set_item_disabled(i,LabShell.compact_layout and not available.has(i))
-	if LabShell.compact_layout and not available.has(phase.selected):phase.select(int(available[0]))
-	phase.visible=(not LabShell.compact_layout or available.size()>1) and CAT.visual_profile(selected_material)==""
-	update_dose_unit_options(unit,selected_material,phase.selected)
+	for i in phase.item_count:phase.set_item_disabled(i,not available.has(i))
+	if not available.has(phase.selected):phase.select(int(available[0]))
+	phase.visible=true
+	update_dose_unit_options(unit,selected_material,phase.selected);update_dose_conversion()
 func build_chemical_info():
 	chem_info_dialog=AcceptDialog.new();chem_info_dialog.title="Chemical reference";chem_info_dialog.ok_button_text="Close";add_child(chem_info_dialog)
 	var scroll=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.scroll_deadzone=8;scroll.mouse_force_pass_scroll_events=false;scroll.custom_minimum_size=Vector2(265.,230.);chem_info_dialog.add_child(scroll)
@@ -1724,10 +1801,11 @@ func select_material(name:String,from_tile=false):
 	unit.select(1 if p==0 and v>0. else 0)
 	amount.value=50. if name=="Water" else (10. if unit.selected==1 else .1)
 	var virtual_sample=CAT.visual_profile(name)=="surface-skater"
-	amount.visible=not virtual_sample;unit.visible=not virtual_sample;phase.visible=not virtual_sample;take_button.visible=not virtual_sample
-	add_button.text="+ Add sample" if virtual_sample else "+ Add"
+	amount.visible=true;unit.visible=true;phase.visible=true;take_button.visible=not virtual_sample
+	add_button.text="+ Add"
 	add_button.tooltip_text="Virtual sample; registered formal products where supported." if virtual_sample else "Add selected amount"
 	if virtual_sample:material_name.text=name+" | virtual sample"
+	update_dose_conversion();dose_feedback.text=""
 	if from_tile:
 		dose_open=true;dose_card.show();update_catalog_phase_display();left_scroll.ensure_control_visible.call_deferred(dose_card)
 func position_catalog_note():
@@ -1737,23 +1815,25 @@ func position_catalog_note():
 	if is_instance_valid(visible_lamp_button):visible_lamp_button.position=note_add_button.position+Vector2(76.,0.)
 	if is_instance_valid(uv_toggle_button):uv_toggle_button.position=note_add_button.position+Vector2(128.,0.)
 	if is_instance_valid(platform_remove_button):platform_remove_button.position=note_add_button.position+Vector2(180.,0.)
+	if is_instance_valid(visual_variant_button):visual_variant_button.position=note_add_button.position+Vector2(218.,0.)
 func begin_new_note():
 	if notes.size()>=64:message("Notebook sticker limit reached");return
 	set_tool(0);note_placement=notes.size();tool_cancel.show();show_drawer(-1);message("Tap a free bench position for the notebook sticker")
 func dose_selected(remove:bool):
 	if selected<0:message("Select a vessel first");return
-	if CAT.visual_profile(selected_material)=="surface-skater":
-		if not remove:start_surface_activity(selected,selected_material)
-		return
 	var factor=dose_factor(selected_material,phase.selected,unit.selected)
-	if factor<=0.:message("This unit requires a registered molar mass or liquid volume");return
+	if factor<=0.:message("This conversion has no supported reference");dose_feedback.text="Conversion unavailable.";return
 	var q=amount.value*factor
-	if not is_finite(q) or q<=0. or q>20000.:message("Amount is outside the supported range");return
+	if not is_finite(q) or q<=0. or q>20000.:message("Amount is outside the supported range");dose_feedback.text="Choose a positive supported amount.";return
 	if not remove:
-		start_dose(selected,selected_material,phase.selected,q)
+		var before=flow_jobs.size()
+		if start_dose(selected,selected_material,phase.selected,q) and flow_jobs.size()>before:
+			flow_jobs[-1]["editor_dose"]=true;dose_feedback.text="Adding…"
 		return
+	if CAT.visual_profile(selected_material)=="surface-skater":return
 	var accepted:float=world.take(selected,selected_material,phase.selected,q)
 	message(("%s %.3f mmol "%["Removed" if remove else "Added",accepted])+selected_material if accepted>0. else "No amount accepted")
+	if is_instance_valid(dose_feedback):dose_feedback.text="Removed %.6f / %.6f mmol"%[accepted,q]
 	refresh_world(false)
 func choose_vessel(id:int):
 	selected_platform=-1
@@ -1985,8 +2065,8 @@ func refresh_selection(reset:bool):
 	var d=row_for(selected)
 	if inspector_tabs!=null:inspector_tabs.visible=not d.is_empty()
 	if d.is_empty():
-		selection_title.text="Select glassware";summary.text="";inventory.text="";notice.text="";add_button.disabled=true;take_button.disabled=true;add_target.text="Select a vessel";return
-	add_button.disabled=false;take_button.disabled=false;add_target.text="To: "+str(d["title"])
+		selection_title.text="Select glassware";summary.text="";inventory.text="";notice.text="";add_button.disabled=true;take_button.disabled=true;add_target.text="Select a vessel";update_dose_target_picker();return
+	add_button.disabled=false;take_button.disabled=false;add_target.text="To: "+str(d["title"])+" | %.1f mL free"%maxf(0.,float(d["capacity"])*.90-float(d["volume"]));update_dose_target_picker()
 	selection_title.text=str(d["title"])+" · Controls"
 	atmosphere_badge.text="OPEN · room air" if int(d["closure"])==0 else ("SEALED · evacuated" if float(d["pressure"])<.01 else "SEALED · internal gas")
 	heater.text="Cool" if int(d["kind"]) in [4,5] else "Heat"
@@ -2926,6 +3006,13 @@ func update_object_outline():
 		# No animation for the first part of a quick tap.
 		object_outline.hide()
 		return
+	if control_capture=="valve" and touch_valve>=0:
+		for key in hose_nodes:
+			if int(hose_nodes[key]["idx"])==touch_valve:
+				show_logical_outline({"kind":"valve","link":key,"valve":true},true,3.,OUTLINE.HOLD_ARMED);return
+	if control_capture=="lamp_switch" and is_instance_valid(render_room.desk_lamp):
+		var switch=render_room.desk_lamp.switch if control_part==1 else render_room.desk_lamp.uv_switch
+		object_outline.show_target(switch,camera,true);return
 	if not gestures.touches.is_empty():object_outline.hide();return
 	if platforms.has(selected_platform):
 		var p=platforms[selected_platform];object_outline.show_group(p.parts(),p,camera,true,3.,OUTLINE.HOLD_ARMED,true);return
@@ -3182,6 +3269,8 @@ func load_preset(index:int):
 	var started=Time.get_ticks_usec()
 	batch_preset=true
 	active_preset=index;LabShell.sandbox_preset=index
+	if is_instance_valid(visual_variant_button):
+		visual_variant_button.visible=index in [PRESETS.BUBBLE_SHOWCASE,PRESETS.LAYERED_SHOWCASE,PRESETS.POTASSIUM_SHOWCASE];visual_variant_button.text="Bubbles" if index==PRESETS.POTASSIUM_SHOWCASE else "K demo"
 	clear_lab()
 	if scenario_ui==null:preset_select.select(preset_select.get_item_index(index))
 	var spec:Dictionary=presets[index]
@@ -3318,7 +3407,7 @@ func experiment_note_valid(n:Variant)->bool:
 		9:return a.get("all",false) is bool and (not a.has("component") or experiment_integer(a["component"],0,1))
 		11:return true
 		12:return a.get("film_proxy",false) is bool
-		14:return a.get("preset",-1) in [PRESETS.BUBBLE_SHOWCASE,PRESETS.LAYERED_SHOWCASE]
+		14:return a.get("preset",-1) in [PRESETS.BUBBLE_SHOWCASE,PRESETS.LAYERED_SHOWCASE,PRESETS.POTASSIUM_SHOWCASE]
 		13:return a.get("material") is String and a.get("material") in ["Water","Silicone oil","Glycerol"] and experiment_number(a.get("amount_ml"),0.,10.)
 		10:
 			var names:Variant=a.get("samples")
@@ -3391,6 +3480,7 @@ func restore_experiment_scene(scene:Dictionary)->String:
 	batch_preset=true;clear_lab();world=candidate;LabShell.sandbox_world=world
 	vessel_view_pins.merge(pins["vessels"]);link_view_pins.merge(pins["links"])
 	active_preset=0;LabShell.sandbox_preset=0
+	if is_instance_valid(visual_variant_button):visual_variant_button.hide()
 	for p in prepared["platforms"]:make_platform(experiment_vector3(p["pos"]),Vector2(p["size"][0],p["size"][1]),float(p["height"]),int(p["id"]))
 	for d in saved_rows:
 		var id=int(d["id"]);var p:Dictionary=pose_by_id[id]
@@ -3414,13 +3504,13 @@ func restore_experiment_scene(scene:Dictionary)->String:
 	return ""
 
 func show_optical_variant(index:int):
-	if index not in [PRESETS.BUBBLE_SHOWCASE,PRESETS.LAYERED_SHOWCASE]:return
+	if index not in [PRESETS.BUBBLE_SHOWCASE,PRESETS.LAYERED_SHOWCASE,PRESETS.POTASSIUM_SHOWCASE]:return
 	if scenario_ui!=null:scenario_ui.request_switch(func():load_preset(index))
 	else:load_preset(index)
 func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 	if int(a.get("kind",0))==14:
 		var index=int(a.get("preset",-1))
-		if not animate or index not in [PRESETS.BUBBLE_SHOWCASE,PRESETS.LAYERED_SHOWCASE]:return false
+		if not animate or index not in [PRESETS.BUBBLE_SHOWCASE,PRESETS.LAYERED_SHOWCASE,PRESETS.POTASSIUM_SHOWCASE]:return false
 		show_optical_variant.call_deferred(index);return true
 	if int(a.get("kind",0))==8 and is_instance_valid(jet_foil):
 		var on=bool(a.get("enabled",true));world.equipment(jet_foil.source_id,on,float(a.get("temperature",110.)),0.,false);world.jet_pump(on,1.,1.);jet_foil.refresh(world,view_layer);print("LAB_JET_NOTE ",on);return true
@@ -3736,7 +3826,7 @@ func run_note(idx:int):
 		rebuild_notes()
 func start_dose(id:int,name:String,p:int,q:float)->bool:
 	if not nodes.has(id) or q<=0. or not is_finite(q):return false
-	if CAT.visual_profile(name)=="surface-skater":return start_surface_activity(id,name) if p==1 else false
+	if CAT.visual_profile(name)=="surface-skater":return start_surface_activity(id,name,q) if p==1 else false
 	var visual:MeshInstance3D=null
 	if p!=2:
 		visual=sphere(self,.075,Vector3.ZERO,mat(Color("93d3ed") if p==0 else Color("ddd9c6"),.18))
@@ -3744,7 +3834,7 @@ func start_dose(id:int,name:String,p:int,q:float)->bool:
 	message("Adding "+name+"…")
 	return true
 # One virtual sample, routed through the common registered formal ledger where applicable.
-func start_surface_activity(id:int,name:String)->bool:
+func start_surface_activity(id:int,name:String,requested=1.)->bool:
 	if not nodes.has(id) or CAT.visual_profile(name)!="surface-skater":return false
 	var n:Dictionary=nodes[id];var d=row_for(id)
 	if n["kind"] in [4,5] or d.get("acyl_model",false):return false
@@ -3764,10 +3854,19 @@ func start_surface_activity(id:int,name:String)->bool:
 	var style=str(CAT.registry_info(name).get("visual_style","lively"))
 	if fx.active:return false
 	var formal=CAT.registry_interactions(name).any(func(rule):return rule.get("model_kind","")=="formal-stoichiometry")
+	var accepted=0.;var confirmed=false
 	if formal:
-		if world.dose(id,name,1,1.)<=0.:message("Formal water interaction unavailable for this vessel or mixture.");return false
+		var before=float(d.get("formal_released",{}).get("Hydrogen",0.))
+		if not is_finite(requested) or requested<=0.:return false
+		accepted=float(world.dose(id,name,1,minf(requested,1.)))
+		if accepted<=0.:
+			message("Formal water interaction unavailable for this vessel or mixture.")
+			if is_instance_valid(dose_feedback):dose_feedback.text="No amount accepted for this vessel."
+			return false
 		refresh_world(false)
-	if not fx.start(float(n["level"]),ratio,name,style,group.keys().find(name)):return false
+		confirmed=float(row_for(id).get("formal_released",{}).get("Hydrogen",0.))>before
+		if is_instance_valid(dose_feedback):dose_feedback.text="Virtual sample accepted %.6f / %.6f mmol"%[accepted,requested]
+	if not fx.start(float(n["level"]),ratio,name,style,group.keys().find(name),confirmed,pow(maxf(.01,accepted),1./3.) if formal else 1.):return false
 	if is_instance_valid(rt_preview):rt_preview.sync_meshes()
 	message("Formal products recorded; animation is illustrative." if formal else "Surface activity illustration started.");return true
 func start_pour(from:int,to:int,ml:float,sealed:bool):
@@ -3811,6 +3910,7 @@ func advance_flow(delta:float):
 			if is_instance_valid(v):v.queue_free()
 			var acc=float(j["accepted"])
 			message(("Transferred %.2f mL" if source>=0 else "Added %.3f mmol "+str(j["name"]))%acc if acc>0. else "Nothing transferred - check capacity or connection")
+			if bool(j.get("editor_dose",false)) and is_instance_valid(dose_feedback):dose_feedback.text="Accepted %.6f / %.6f mmol"%[acc,float(j["requested"])]
 			var note_idx=int(j.get("note",-1))
 			if note_idx>=0 and note_idx<notes.size():notes[note_idx]["running"]=false;notes[note_idx]["done"]=acc>0.;rebuild_notes()
 			flow_jobs.remove_at(i)
@@ -4226,7 +4326,7 @@ func world_area(pos:Vector2)->bool:
 	if is_instance_valid(chem_info_dialog) and chem_info_dialog.visible:return false
 	if transfer_dialog!=null and transfer_dialog.visible:return false
 	if is_instance_valid(preset_select) and preset_select.get_popup().visible:return false
-	for p in [left_panel,right_panel,toolbar_panel,layer_rail,mobile_dock,workbench_toggle,note_add_button,home_view_button,visible_lamp_button,uv_toggle_button,platform_remove_button,preset_select,save_button]:
+	for p in [left_panel,right_panel,toolbar_panel,layer_rail,mobile_dock,workbench_toggle,note_add_button,home_view_button,visible_lamp_button,uv_toggle_button,platform_remove_button,visual_variant_button,preset_select,save_button]:
 		if p is Control and p.visible and p.get_global_rect().has_point(pos):return false
 	return true
 func catalog_at(pos:Vector2)->bool:
@@ -4339,6 +4439,9 @@ func advance_touch_hold(now:int):
 	# Anchor to the current finger rather than original press, allowing small
 	# jitter without teleporting the apparatus when the hold completes.
 	var point:Vector2=gestures.touches.values()[0]
+	arm_touch_hold(point)
+func arm_touch_hold(point:Vector2):
+	if touch_hold_armed or touch_hold_kind.is_empty():return
 	if touch_hold_kind=="vessel" and nodes.has(touch_hold_id):
 		touch_move_id=touch_hold_id;drag_offset=drag_anchor_offset(nodes[touch_move_id]["root"].position,point);choose_vessel(touch_move_id)
 	elif touch_hold_kind=="stopper" and nodes.has(touch_hold_id):
@@ -4353,16 +4456,38 @@ func advance_touch_hold(now:int):
 		note_drag=touch_hold_id;drag_offset=drag_anchor_offset(notes[note_drag]["pos"],point)
 	else:reset_touch_hold();return
 	touch_hold_armed=true
+func clear_control_capture():
+	control_capture="";control_part=-1;control_note=Vector2i(-1,-1)
+func capture_control(kind:String,point:Vector2,part=-1):
+	control_capture=kind;control_press=point;control_part=part
+func captured_drag(point:Vector2)->bool:
+	if control_capture.is_empty():return false
+	# A stopper is a pull control, not an apparatus grab. Its existing pull
+	# distance threshold distinguishes a click from opening.
+	if control_capture=="stopper":
+		if not touch_hold_armed:arm_touch_hold(control_press)
+		if vent_drag>=0:move_vent(point)
+	elif control_capture=="lamp_head":
+		if not touch_hold_armed and Time.get_ticks_msec()-touch_hold_started>=pointer_hold_ms():arm_touch_hold(control_press)
+		if touch_hold_armed:render_room.desk_lamp.move_head_drag(camera,point)
+	elif control_capture=="equipment":move_equipment(point)
+	elif control_capture=="jet":
+		if jet_drag:jet_foil.move_to(world,camera,point)
+		elif jet_power_drag:jet_foil.change_power(world,camera,point)
+	# Buttons/valves/note actions reserve the drag but only act on a valid
+	# release; moving off them cancels, never becomes a camera swipe.
+	return true
 func _notification(what:int):
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		right_armed=false;right_dragged=false;pan_drag=false;dragging=false;cancel_camera_focus();last_touch_focus_id=-1
 		if vent_drag>=0:finish_vent(true)
 		if not gestures.touches.is_empty():gestures.reset();handle_gesture({"kind":"cancel"})
-		mouse_world_gesture=false;diagnostic_world_press=false;LabShell.cancel_diagnostic_pointer()
+		mouse_world_gesture=false;diagnostic_world_press=false;clear_control_capture();suppress_camera_until_release=false;LabShell.cancel_diagnostic_pointer()
 func handle_gesture(action:Dictionary):
 	var touch=not mouse_world_gesture
 	match action.get("kind",""):
 		"begin":
+			clear_control_capture();suppress_camera_until_release=false
 			flow_hold_target.clear();flow_hold_consumed=false
 			reset_touch_hold()
 			var point:Vector2=action["position"]
@@ -4374,19 +4499,22 @@ func handle_gesture(action:Dictionary):
 				if is_instance_valid(render_room) and is_instance_valid(render_room.desk_lamp):
 					var lamp=render_room.desk_lamp;var lamp_hit:Dictionary=lamp.hit(camera,point)
 					if not lamp_hit.is_empty() and float(lamp_hit["distance"])<=float(physical_ray_pick(point).get("distance",INF)):
-						if int(lamp_hit["part"])==2:begin_touch_hold("lamp",-1,lamp.head)
+						if int(lamp_hit["part"])==2:
+							begin_touch_hold("lamp",-1,lamp.head);capture_control("lamp_head",point,2)
+						else:capture_control("lamp_switch",point,int(lamp_hit["part"]))
 						return
 				if jet_hit(point,touch)==2:
 					begin_touch_hold("foil",jet_foil.source_id,jet_foil.foil);return
-				if jet_begin(point,touch):jet_touch=true;touch_move_id=-1;return
-				if begin_equipment(point,touch):touch_move_id=-1;return
+				if jet_begin(point,touch):jet_touch=true;touch_move_id=-1;capture_control("jet",point);return
+				if begin_equipment(point,touch):touch_move_id=-1;capture_control("equipment",point);return
 				touch_valve=pick_valve(point,touch)
-				if touch_valve>=0:touch_move_id=-1;return
+				if touch_valve>=0:touch_move_id=-1;capture_control("valve",point,touch_valve);return
 				var v=pick_vent(point,touch)
-				if v>=0:begin_touch_hold("stopper",v,nodes[v]["vent"]);return
+				if v>=0:begin_touch_hold("stopper",v,nodes[v]["vent"]);capture_control("stopper",point,v);return
 				var nh=note_hit(point)
 				if nh.x>=0:
 					if nh.y==0:begin_touch_hold("note",nh.x,note_visuals[nh.x])
+					else:capture_control("note_button",point);control_note=nh
 					touch_move_id=-1;return
 			if tool==0 and placement<0 and note_placement<0:
 				var pending=flow_tag_target(point,touch)
@@ -4400,6 +4528,9 @@ func handle_gesture(action:Dictionary):
 				if str(hit.get("kind","")) in ["vessel","vent","vent_base","port"] and nodes.has(id):
 					begin_touch_hold("vessel",id,hit.get("mesh",nodes[id]["pick_shell"]))
 		"multi_begin","multi_end","cancel":
+			if action.get("kind")=="multi_begin" and (not control_capture.is_empty() or flow_hold_consumed):suppress_camera_until_release=true
+			if action.get("kind")=="cancel" and gestures.touches.is_empty():suppress_camera_until_release=false
+			clear_control_capture()
 			diagnostic_world_press=false
 			if is_instance_valid(render_room) and is_instance_valid(render_room.desk_lamp):render_room.desk_lamp.end_head_drag()
 			last_touch_focus_id=-1;cancel_camera_focus()
@@ -4410,10 +4541,17 @@ func handle_gesture(action:Dictionary):
 		"drag":
 			diagnostic_world_press=false
 			last_touch_focus_id=-1;cancel_camera_focus()
+			if suppress_camera_until_release:return
+			if captured_drag(action["position"]):return
+			# When the process frame was delayed, honor elapsed real hold
+			# time before discarding the candidate on the first motion.
+			if not flow_hold_target.is_empty() and Time.get_ticks_msec()-flow_hold_since>=420:
+				LabShell.inspect_target(self,flow_hold_target,flow_hold_point,true);flow_hold_consumed=true
 			flow_hold_target.clear()
 			if flow_hold_consumed:return
-			if not touch_hold_kind.is_empty() and not touch_hold_armed:reset_touch_hold()
-			if touch_valve>=0:touch_valve=-1
+			if not touch_hold_kind.is_empty() and not touch_hold_armed:
+				if Time.get_ticks_msec()-touch_hold_started>=pointer_hold_ms():arm_touch_hold(gestures.origin)
+				else:reset_touch_hold()
 			if touch_hold_armed and touch_hold_kind=="platform":move_platform(action["position"]);return
 			if touch_hold_armed and touch_hold_kind=="lamp":
 				render_room.desk_lamp.move_head_drag(camera,action["position"]);return
@@ -4438,16 +4576,20 @@ func handle_gesture(action:Dictionary):
 				else:pan_delta.y=-pan_delta.y*1.8
 				pan_at(action["position"],pan_delta)
 		"multi_pan":
+			if suppress_camera_until_release:return
 			pan_at(action["position"],action["delta"]*1.3)
 			if action.get("changed",false):print("LAB_TOUCH_MODE pan")
 		"multi_pinch":
+			if suppress_camera_until_release:return
 			zoom_at(action["position"],pow(float(action["factor"]),1.3))
 			if action.get("changed",false):print("LAB_TOUCH_MODE pinch")
 		"multi_twist":
+			if suppress_camera_until_release:return
 			var twist=float(action.get("twist",0.))
 			if absf(twist)>.0001:yaw-=twist*1.3;update_camera()
 			if action.get("changed",false):print("LAB_TOUCH_MODE twist")
 		"multi_tilt":
+			if suppress_camera_until_release:return
 			var scale=3.3/maxf(160.,get_viewport().get_visible_rect().size.y)
 			pitch=clampf(pitch+float(action.get("tilt",0.))*scale*1.3,.055,1.48)
 			update_camera()
@@ -4457,15 +4599,29 @@ func handle_gesture(action:Dictionary):
 				diagnostic_world_press=false
 				# A tap through the HUD is the same as a tap on the tabletop.
 				handle_gesture({"kind":"begin","position":action["position"]})
+			if suppress_camera_until_release:
+				suppress_camera_until_release=false;clear_control_capture();reset_touch_hold();return
+			var captured=control_capture;var captured_part=control_part;var captured_note=control_note
+			clear_control_capture()
+			if captured=="lamp_switch":
+				var lamp=render_room.desk_lamp;var hit=lamp.hit(camera,action["position"])
+				if int(hit.get("part",0))==captured_part:
+					if captured_part==1:lamp.set_power(not lamp.enabled)
+					elif captured_part==3:lamp.set_uv_power(not lamp.uv_enabled)
+				reset_touch_hold();return
+			if captured=="note_button":
+				if note_hit(action["position"])==captured_note:
+					if captured_note.y==1:edit_note(captured_note.x)
+					elif captured_note.y==2:run_note(captured_note.x)
+				reset_touch_hold();return
+			if captured=="stopper" and not vent_dragged:
+				if vent_drag>=0:finish_vent()
+				LabShell.inspect_target(self,{"kind":"vent","id":captured_part,"cell":-1},action["position"],true)
+				reset_touch_hold();return
+			if captured=="lamp_head" and not touch_hold_armed:reset_touch_hold();return
 			flow_hold_target.clear()
 			if flow_hold_consumed:flow_hold_consumed=false;reset_touch_hold();touch_move_id=-1;return
 			var was_armed=touch_hold_armed
-			if not was_armed and tool==0 and placement<0 and note_placement<0 and is_instance_valid(render_room) and is_instance_valid(render_room.desk_lamp):
-				var lamp=render_room.desk_lamp;var hit:Dictionary=lamp.hit(camera,action["position"])
-				if not hit.is_empty() and float(hit["distance"])<=float(physical_ray_pick(action["position"]).get("distance",INF)):
-					reset_touch_hold()
-					if int(hit["part"])==1:lamp.set_power(not lamp.enabled);return
-					if int(hit["part"])==3:lamp.set_uv_power(not lamp.uv_enabled);return
 			reset_touch_hold()
 			if was_armed:
 				if is_instance_valid(render_room) and is_instance_valid(render_room.desk_lamp):render_room.desk_lamp.end_head_drag()
@@ -4487,7 +4643,7 @@ func handle_gesture(action:Dictionary):
 			world_tap(action["position"],false,mouse_world_gesture);touch_move_id=-1
 			if selected>=0 and LabShell.compact_layout and tool==0:message(str(row_for(selected).get("title","Vessel"))+" selected · tap its card for controls")
 		"end":
-			diagnostic_world_press=false
+			diagnostic_world_press=false;suppress_camera_until_release=false;clear_control_capture()
 			if is_instance_valid(render_room) and is_instance_valid(render_room.desk_lamp):render_room.desk_lamp.end_head_drag()
 			flow_hold_target.clear();flow_hold_consumed=false
 			reset_touch_hold()
@@ -4632,6 +4788,8 @@ func reset_view():
 		pivot=Vector3(0.,-.12,1.1);pitch=.60;zoom=17.8
 		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=20.8
 		elif LabShell.compact_layout:zoom=20.
+	elif active_preset==PRESETS.POTASSIUM_SHOWCASE:
+		pivot=Vector3(0.,.15,1.1);pitch=.65;zoom=10.5 if vp.x>=vp.y else 13.
 	elif active_preset==PRESETS.LAYERED_SHOWCASE:
 		pivot=Vector3(-.7,1.1,.3);pitch=.34;zoom=13.5
 		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=15.8
@@ -5549,7 +5707,7 @@ func throughput_smoke():
 	get_tree().quit(0 if ok else 2)
 
 func equipment_hit_smoke():
-	set_process(false);LabShell.set_process(false);load_preset(12)
+	set_process(false);LabShell.set_process(false);get_window().content_scale_size=Vector2i(1280,800);LabShell.compact_layout=false;apply_compact(false);load_preset(12)
 	await get_tree().process_frame
 	var board=nodes[0]["heater"];var ok=true
 	var heat_edge=camera.unproject_position(board.to_global(board.pixel_to_local(Vector2(8,28))))
@@ -5950,6 +6108,58 @@ func group_outline_smoke():
 	print("GROUP_OUTLINE_SMOKE ",ok)
 	get_tree().quit(0 if ok else 2)
 
+func potassium_showcase_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(PRESETS.POTASSIUM_SHOWCASE);await get_tree().process_frame
+	var ok=nodes.size()==2 and visual_variant_button.visible and not PRESETS.VISIBLE.has(PRESETS.POTASSIUM_SHOWCASE)
+	run_note(0);run_note(1)
+	for id in [0,1]:
+		var fx=nodes[id].get("surface_activity",{}).get("Potassium")
+		if fx==null:ok=false;continue
+		var start=fx.pos;var light=false;var vapor=false;var moved=false
+		for i in 160:
+			fx.tick(.05,false,1.,float(nodes[id]["level"]),0.)
+			light=light or fx.flame_outer.visible;vapor=vapor or fx.haze.any(func(x):return x.visible);moved=moved or fx.pos.distance_to(start)>.01
+		var row=row_for(id)
+		ok=ok and fx.reaction_confirmed and light and vapor and moved and row["keys"].has("Potassium hydroxide") and row.get("formal_released",{}).has("Hydrogen") and not fx.active
+	print("POTASSIUM_SHOWCASE_SMOKE ",ok)
+	get_tree().quit(0 if ok else 2)
+
+func control_capture_smoke():
+	set_process(false);LabShell.set_process(false);get_window().content_scale_size=Vector2i(1280,800);LabShell.compact_layout=false;apply_compact(false);load_preset(5);await get_tree().process_frame
+	zoom=8.;update_camera()
+	var ok=true;var link:Dictionary=hose_nodes.values()[0]
+	var valve:Node3D=link["valve"]["handle"]
+	var point=camera.unproject_position(valve.global_position)
+	for mouse in [false,true]:
+		mouse_world_gesture=mouse;var pointer=MOUSE_POINTER_ID if mouse else 0
+		var center=pivot;var was=int(world.link_valves()[int(link["idx"])])
+		handle_gesture(gestures.press(pointer,point))
+		ok=ok and control_capture=="valve"
+		handle_gesture(gestures.drag(pointer,point+Vector2(40,20)))
+		ok=ok and pivot==center and int(world.link_valves()[int(link["idx"])])==was
+		handle_gesture(gestures.release(pointer,point+Vector2(40,20)))
+		ok=ok and control_capture.is_empty()
+		handle_gesture(gestures.press(pointer,point));handle_gesture(gestures.release(pointer,point))
+		ok=ok and int(world.link_valves()[int(link["idx"])])!=was and control_capture.is_empty() and pivot==center
+		mouse_world_gesture=false
+	load_preset(0);await get_tree().process_frame
+	var lamp=render_room.desk_lamp
+	var switch_point=camera.unproject_position(lamp.switch.global_position)
+	var center=pivot;var on=lamp.enabled
+	handle_gesture(gestures.press(0,switch_point));ok=ok and control_capture=="lamp_switch"
+	handle_gesture(gestures.drag(0,switch_point+Vector2(50,0)));ok=ok and pivot==center and lamp.enabled==on
+	handle_gesture(gestures.release(0,switch_point+Vector2(50,0)));ok=ok and control_capture.is_empty()
+	handle_gesture(gestures.press(0,switch_point));handle_gesture(gestures.release(0,switch_point));ok=ok and lamp.enabled!=on and control_capture.is_empty()
+	load_preset(PRESETS.SURFACE_ACTIVITY);await get_tree().process_frame
+	center=pivot
+	var idx=0;var sprite:Sprite3D=note_visuals[idx];var pixel=note_actions[idx].get_global_rect().get_center()-Vector2(note_viewports[idx].size)*.5
+	var action_point=camera.unproject_position(sprite.global_position+sprite.global_basis.x*pixel.x*sprite.pixel_size-sprite.global_basis.y*pixel.y*sprite.pixel_size)
+	handle_gesture(gestures.press(0,action_point));ok=ok and control_capture=="note_button"
+	handle_gesture(gestures.drag(0,action_point+Vector2(40,0)));ok=ok and pivot==center and not notes[idx]["done"]
+	handle_gesture(gestures.release(0,action_point+Vector2(40,0)));ok=ok and control_capture.is_empty()
+	print("CONTROL_CAPTURE_SMOKE ",ok)
+	get_tree().quit(0 if ok else 2)
+
 func stopper_smoke():
 	set_process(false);LabShell.set_process(false);load_preset(0)
 	var a=place_vessel(1,Vector3(-1.8,0,0));var b=place_vessel(3,Vector3(1.8,0,0))
@@ -5974,8 +6184,7 @@ func stopper_smoke():
 	# In a packed bench the exact tiny knob can have nearby pick candidates;
 	# this fixture exercises the actual shared stationary-hold recognizer.
 	var pressed=gestures.press(91,tp);handle_gesture(pressed)
-	if touch_hold_kind!="stopper":begin_touch_hold("stopper",a,n["vent"])
-	ok=ok and vent_drag<0
+	ok=ok and touch_hold_kind=="stopper" and control_capture=="stopper" and vent_drag<0
 	advance_touch_hold(touch_hold_started+TOUCH_MOVE_HOLD_MS-1);ok=ok and vent_drag<0
 	advance_touch_hold(touch_hold_started+TOUCH_MOVE_HOLD_MS);ok=ok and vent_drag==a and touch_hold_armed
 	handle_gesture(gestures.drag(91,tp+Vector2(-48.,34.)));ok=ok and int(row_for(a)["closure"])==0
@@ -5988,6 +6197,16 @@ func stopper_smoke():
 	ok=ok and restore_experiment_scene(scene).is_empty() and int(row_for(a)["closure"])==0 and world.links().size()==5
 	for i in 20:tick_vent_pose(a,0,.03)
 	ok=ok and nodes[a]["vent"].position.is_equal_approx(nodes[a]["vent_park"])
+	for mouse in [false,true]:
+		world.closure(a,1);refresh_world(true)
+		for i in 20:tick_vent_pose(a,1,.03)
+		var p=camera.unproject_position(nodes[a]["vent"].to_global(Vector3(0.,.085,0.)))
+		var center=pivot;mouse_world_gesture=mouse;var pointer=MOUSE_POINTER_ID if mouse else 0
+		handle_gesture(gestures.press(pointer,p));ok=ok and control_capture=="stopper"
+		handle_gesture(gestures.drag(pointer,p+Vector2(-35.,-25.)))
+		ok=ok and int(row_for(a)["closure"])==0 and pivot==center and vent_drag==a
+		handle_gesture(gestures.release(pointer,p+Vector2(-35.,-25.)));mouse_world_gesture=false
+		ok=ok and control_capture.is_empty() and vent_drag<0
 	print("SANDBOX_STOPPER ",ok," parking=",park," closure=",row_for(a)["closure"]," links=",world.links().size()/5)
 	get_tree().quit(0 if ok else 2)
 
@@ -6412,13 +6631,24 @@ func rt_surface_activity_check():
 	get_tree().quit(0 if spin>.05 else 2)
 
 func dose_units_smoke():
-	set_process(false);load_preset(1);apply_compact(false)
+	set_process(false);load_preset(0);apply_compact(false)
+	var id=place_vessel(0,Vector3.ZERO);world.dose(id,"Water",0,300.);world.closure(id,0);refresh_world(true);choose_vessel(id)
 	var ok=is_equal_approx(dose_factor("Water",0,1)*world.molar_volume("Water"),1.)
 	ok=ok and is_equal_approx(dose_factor("Water",0,2)*18.015,1000.) and is_equal_approx(dose_factor("Iron",1,2)*float(CAT.info("Iron")["molar_mass_g_mol"]),1000.)
-	ok=ok and dose_factor("Iron",1,1)==0. and dose_factor("Potassium",1,0)==0. and dose_factor("Sodium metal",1,2)==0.
+	ok=ok and dose_factor("Iron",1,1)==0. and dose_factor("Potassium",1,0)==1. and dose_factor("Sodium metal",1,2)>0.
+	ok=ok and absf(dose_factor("Oxygen",2,1)-101.325/(8.314462618*298.15))<.000001
 	select_material("Water");unit.select(2);amount.value=1.;dose_selected(false)
 	ok=ok and not flow_jobs.is_empty() and is_equal_approx(float(flow_jobs[-1]["requested"]),dose_factor("Water",0,2))
-	select_material("Iron");ok=ok and unit.is_item_disabled(1) and not unit.is_item_disabled(2)
+	for i in 20:advance_flow(.05)
+	ok=ok and dose_feedback.text.contains("Accepted") and dose_target_picker.get_item_index(selected)>=0
+	select_material("Oxygen");phase.select(2);update_catalog_phase_display();unit.select(1);update_dose_conversion()
+	ok=ok and not unit.is_item_disabled(1) and dose_conversion.text.contains("25°C") and dose_conversion.text.contains("101.325")
+	select_material("Potassium");ok=ok and amount.visible and unit.visible and phase.visible and unit.is_item_disabled(1) and not unit.is_item_disabled(2)
+	# The same Add action accepts only the existing bounded virtual sample,
+	# and reports requested vs accepted instead of hiding the amount.
+	unit.select(0);amount.value=.5;dose_selected(false)
+	ok=ok and dose_feedback.text.contains("accepted") and row_for(selected)["keys"].has("Potassium hydroxide")
+	select_material("Iron");ok=ok and unit.is_item_disabled(1) and not unit.is_item_disabled(2) and not unit.is_item_disabled(3)
 	ok=ok and left_panel.offset_bottom<=-LabShell.DEBUG_DESKTOP_RESERVE and LabShell.compute_panel.mouse_filter==Control.MOUSE_FILTER_IGNORE
 	print("DOSE_UNITS_SMOKE ",ok," water_mass=",dose_factor("Water",0,2)," iron_mass=",dose_factor("Iron",1,2)," jobs=",flow_jobs.size()," requested=",flow_jobs[-1].get("requested",-1.) if not flow_jobs.is_empty() else -1.," volume_locked=",unit.is_item_disabled(1)," mass_locked=",unit.is_item_disabled(2)," bottom=",left_panel.offset_bottom," HUD=",LabShell.compute_panel.mouse_filter)
 	get_tree().quit(0 if ok else 2)

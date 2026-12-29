@@ -72,7 +72,7 @@ func rebuild():
 	add("Built-in experiments",{"type":"header"},true)
 	for i in PRESETS.VISIBLE:
 		add(PRESETS.visible_name(i,str(lab.presets[i]["name"])),{"type":"preset","index":i})
-		if active_id.is_empty() and (i==lab.active_preset or (i==PRESETS.BUBBLE_SHOWCASE and lab.active_preset==PRESETS.LAYERED_SHOWCASE)):chosen=selector.item_count-1
+		if active_id.is_empty() and (i==lab.active_preset or (i==PRESETS.BUBBLE_SHOWCASE and lab.active_preset in [PRESETS.LAYERED_SHOWCASE,PRESETS.POTASSIUM_SHOWCASE])):chosen=selector.item_count-1
 	if chosen>=0:selector.select(chosen)
 	else:
 		selector.select(-1)

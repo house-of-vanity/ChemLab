@@ -240,9 +240,27 @@ func registry_mobile_smoke():
 		var fits=rb.mobile_root.size.is_equal_approx(expected) and rb.mobile_root.position.is_equal_approx(Vector2.ZERO)
 		ok=ok and fits and rb.mobile_mode and rb.mobile_browse.visible and not rb.mobile_detail_scroll.visible and not rb.visible
 		ok=ok and rb.mobile_list_scroll.horizontal_scroll_mode==ScrollContainer.SCROLL_MODE_DISABLED and rb.mobile_list.size.x<=rb.mobile_list_scroll.size.x+.1
+		if dims==Vector2i(390,844):
+			var scroll=rb.mobile_list_scroll
+			var point:Vector2=scroll.get_global_rect().position+Vector2(100,130)
+			var record:String=rb.current
+			var down=InputEventScreenTouch.new();down.position=point;down.pressed=true;get_viewport().push_input(down,true)
+			var drag=InputEventScreenDrag.new();drag.position=point-Vector2(0,72);drag.relative=Vector2(0,-72);get_viewport().push_input(drag,true)
+			var up=InputEventScreenTouch.new();up.position=drag.position;get_viewport().push_input(up,true)
+			var amount:int=scroll.scroll_vertical
+			ok=ok and amount>0 and scroll.is_processing() and rb.current==record and rb.mobile_browse.visible
+			print("REGISTRY_SCROLL_SWIPE ",amount," inertia=",scroll.is_processing()," ok=",ok)
+			scroll.velocity=0.;scroll.set_process(false)
 		rb.mobile_search.text="potassium";rb._populate_mobile_list()
 		ok=ok and rb.mobile_buttons.has("substance:potassium-metal")
-		if rb.mobile_buttons.has("substance:potassium-metal"):rb.mobile_buttons["substance:potassium-metal"].pressed.emit()
+		if rb.mobile_buttons.has("substance:potassium-metal"):
+			if dims==Vector2i(390,844):
+				await get_tree().process_frame
+				var point:Vector2=rb.mobile_buttons["substance:potassium-metal"].get_global_rect().get_center()
+				var down=InputEventScreenTouch.new();down.position=point;down.pressed=true;get_viewport().push_input(down,true)
+				ok=ok and rb.mobile_browse.visible
+				var up=InputEventScreenTouch.new();up.position=point;get_viewport().push_input(up,true)
+			else:rb.mobile_buttons["substance:potassium-metal"].pressed.emit()
 		await get_tree().process_frame
 		ok=ok and rb.current=="substance:potassium-metal" and rb.mobile_detail_scroll.visible and not rb.mobile_browse.visible and rb.mobile_back.visible
 		ok=ok and rb.mobile_detail_scroll.horizontal_scroll_mode==ScrollContainer.SCROLL_MODE_DISABLED

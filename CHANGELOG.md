@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.0-rc12
+
+- Native-feeling mobile Registry Explorer scrolling: touch swipes track the finger and decay with inertia; rows and nested reference controls activate only on completed taps. Desktop mouse/wheel controls remain unchanged.
+- Unified pointer capture for interactive equipment controls, including stopper pulls, valves, switches, and lamp gestures, without accidental camera motion.
+- Shared substance add form with validated molar, mass and applicable volume units, phase-aware conversions, and accepted amount feedback. Solids do not offer volume dosing.
+- Two virtual potassium showcase stations with the existing symbolic reaction ledger and bounded educational visual effects; still and stirred variants in the visualization group.
+
 ## v0.1.0-rc11
 
 - Shared interactive platforms with fitted placement, stacking, movable supported apparatus, elevated hose connections and side-mounted notebook stickers. Save/reload retains the platform and sticker relationships.
