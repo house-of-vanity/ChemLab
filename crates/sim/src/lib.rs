@@ -14,6 +14,7 @@ pub mod gas_exchange;
 pub mod crystallization;
 pub mod materials;
 pub mod substance_registry;
+pub mod property_curve;
 pub mod wall_materials;
 pub mod wall_gameplay;
 pub mod mixture;

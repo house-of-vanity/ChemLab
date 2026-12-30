@@ -3349,7 +3349,7 @@
           "unit": "K",
           "temperature_k": null,
           "pressure_pa": 101325.0,
-          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Type=TBOIL",
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Type=TBOIL; https://chemicalsafety.ilo.org/dyn/icsc/showcard.display?p_card_id=0624&p_version=2",
           "evidence": "approximate",
           "notes": "Reported nominal normal boiling point; literature values scatter, and decomposition or high-temperature limitations may apply. Outside present 200 C sandbox ceiling. Not a supported atmospheric phase transition.",
           "provenance": "reference"
@@ -3393,6 +3393,16 @@
           "evidence": "validated",
           "notes": "Cammenga, Schulze et al. (1977), reference derived from vapor-pressure measurements over 291–341 K. Pure-phase reference only, not a constant over all temperatures or mixtures.",
           "provenance": "reference"
+        },
+        "vapor_pressure_pa": {
+          "value": 0.024931282816,
+          "unit": "Pa",
+          "temperature_k": 298.75,
+          "pressure_pa": null,
+          "source": "https://doi.org/10.1021/je60073a004",
+          "evidence": "validated",
+          "provenance": "measured",
+          "notes": "Table I: 0.187 milliTorr at 298.75 K; conversion to Pa."
         }
       },
       "classification": {
@@ -7667,11 +7677,11 @@
           "notes": "Reported water solubility; volume basis not specified by datasheet. Informational only."
         },
         "boiling_point_k": {
-          "value": 532.2,
+          "value": 531.15,
           "unit": "K",
           "temperature_k": null,
           "pressure_pa": 101325.0,
-          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Type=TBOIL",
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Type=TBOIL; https://chemicalsafety.ilo.org/dyn/icsc/showcard.display?p_card_id=1203&p_version=2",
           "evidence": "approximate",
           "notes": "Reported nominal normal boiling point; literature values scatter, and decomposition or high-temperature limitations may apply. Outside present 200 C sandbox ceiling. Not a supported atmospheric phase transition.",
           "provenance": "reference"
@@ -7717,6 +7727,16 @@
           "evidence": "validated",
           "notes": "Stephenson and Malanowski (1987), reference derived from Woodman and Adicoff (1963) data over 284–319 K. Pure-phase reference only, not a constant over all temperatures or mixtures.",
           "provenance": "reference"
+        },
+        "vapor_pressure_pa": {
+          "value": 0.33,
+          "unit": "Pa",
+          "temperature_k": 298.15,
+          "pressure_pa": null,
+          "source": "https://chemicalsafety.ilo.org/dyn/icsc/showcard.display?p_card_id=1203&p_version=2",
+          "evidence": "validated",
+          "provenance": "reference",
+          "notes": "ILO/WHO ICSC 1203 reference pressure; pure phase only."
         }
       },
       "model_volume": true,
@@ -10203,6 +10223,75 @@
       "model_kind": "liquid-dispersion",
       "temperature_min_k": 293.15,
       "temperature_max_k": 303.15
+    },
+    {
+      "id": "glycerol-water-vle-evidence",
+      "participants": [
+        "glycerol",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "not_modeled",
+      "source": "https://trc.nist.gov/ThermoML/10.1021/je200766t.html",
+      "notes": "Mokbel et al. (2012); Zhang et al. (2015); Zaoui-Djelloul-Daouadji et al. (2014). Independent binary activity fit and vapor composition validation still required.",
+      "phases": {
+        "glycerol": "liquid",
+        "water": "liquid"
+      },
+      "provenance": "measured",
+      "derivation_method": "Published primary equilibrium measurements indexed in the NIST ThermoML archive. No solver fit activated.",
+      "derivation_domain": "Static total-pressure measurements 32–163 kPa and an independent 101.33 kPa boiling-temperature set; lower-temperature isothermal nonideality also measured.",
+      "derivation_uncertainty": "Source-specific uncertainties require review before fitting; no simulator model error asserted.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1021/je200766t.html",
+        "https://trc.nist.gov/ThermoML/10.1021/acs.jced.5b00116.html",
+        "https://trc.nist.gov/ThermoML/10.1016/j.jct.2013.09.046.html"
+      ]
+    },
+    {
+      "id": "ethanol-glycerol-vle-evidence",
+      "participants": [
+        "ethanol",
+        "glycerol"
+      ],
+      "kind": "equilibrium",
+      "status": "not_modeled",
+      "source": "https://trc.nist.gov/ThermoML/10.1016/j.jct.2013.09.046.html",
+      "notes": "Positive deviations from ideality; no generic Raoult vapor composition or rates asserted.",
+      "phases": {
+        "ethanol": "liquid",
+        "glycerol": "liquid"
+      },
+      "provenance": "measured",
+      "derivation_method": "Published primary equilibrium measurements indexed in the NIST ThermoML archive. No solver fit activated.",
+      "derivation_domain": "Measured total-pressure data 273–363 K; independent low-pressure boiling measurements 14–96 kPa.",
+      "derivation_uncertainty": "Source-specific uncertainties require review before fitting; no simulator model error asserted.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.jct.2013.09.046.html",
+        "https://trc.nist.gov/ThermoML/10.1016/j.jct.2011.06.016.html"
+      ]
+    },
+    {
+      "id": "acetic-acid-water-vle-evidence",
+      "participants": [
+        "acetic-acid",
+        "water"
+      ],
+      "kind": "equilibrium",
+      "status": "not_modeled",
+      "source": "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html",
+      "notes": "Not used to extend the dilute-water limit; full activity and vapor association model required.",
+      "phases": {
+        "acetic-acid": "liquid",
+        "water": "liquid"
+      },
+      "provenance": "measured",
+      "derivation_method": "Published primary equilibrium measurements indexed in the NIST ThermoML archive. No solver fit activated.",
+      "derivation_domain": "Binary equilibrium data at 101.3 kPa.",
+      "derivation_uncertainty": "Source-specific uncertainties require review before fitting; no simulator model error asserted.",
+      "references": [
+        "https://trc.nist.gov/ThermoML/10.1016/j.fluid.2005.07.010.html"
+      ]
     }
   ]
 }

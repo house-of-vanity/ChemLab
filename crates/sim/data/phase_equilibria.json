@@ -19,7 +19,9 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Ethyl acetoacetate",
@@ -37,9 +39,11 @@
         ]
       ],
       "t_min_k": 278.15,
-      "t_max_k": 454.0,
+      "t_max_k": 464.0,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Benzaldehyde",
@@ -64,9 +68,11 @@
         ]
       ],
       "t_min_k": 278.15,
-      "t_max_k": 452.0,
+      "t_max_k": 462.0,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Water",
@@ -78,7 +84,9 @@
       "t_min_k": 278.15,
       "t_max_k": 473.15,
       "continuation_k": 0.0,
-      "note": "Existing IAPWS-compatible saturation correlation; bounded 5-200 C solvent-limit Sandbox range; not a vessel rating."
+      "note": "Existing IAPWS-compatible saturation correlation; bounded 5-200 C solvent-limit Sandbox range; not a vessel rating.",
+      "evaluation_kind": "evaluated_formula",
+      "uncertainty": "Independent evaluated saturation correlation within the declared range; reduced sandbox energy/pressure model introduces separate approximation."
     },
     {
       "name": "Acetic acid",
@@ -98,7 +106,9 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Ethanol",
@@ -132,7 +142,9 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Ethyl acetate",
@@ -152,19 +164,31 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Glycerol",
       "id": "glycerol",
-      "method": "unavailable",
-      "status": "not_modeled",
-      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Mask=2&Units=SI (identity reference; existing RDKit mass retained)",
-      "segments": [],
-      "t_min_k": 278.15,
-      "t_max_k": 393.15,
+      "method": "log_temperature",
+      "status": "approximate",
+      "source": "https://doi.org/10.1021/je60073a004",
+      "segments": [
+        [
+          291.15,
+          473.15,
+          41.98405,
+          6024.479,
+          10.3272
+        ]
+      ],
+      "t_min_k": 291.15,
+      "t_max_k": 473.15,
       "continuation_k": 0.0,
-      "note": "No supported saturation curve in current medium-temperature domain."
+      "note": "Cammenga, Schulze and Theuerl (1977), Eq. 5, log10(P/Torr)=A-B/T-C*log10(T). Direct low-temperature experimental data and higher-temperature fit; limited to 18–200 C. Atmospheric boiling above supported range; no decomposition model.",
+      "evaluation_kind": "evaluated_formula",
+      "uncertainty": "Primary correlation; observed low-temperature points reproduced within 20% in independent numerical checks against the paper's table. No atmospheric-boiling prediction."
     },
     {
       "name": "Benzene",
@@ -191,7 +215,9 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Toluene",
@@ -218,14 +244,16 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Bromobenzene",
       "id": "bromobenzene",
-      "method": "antoine",
+      "method": "antoine_anchor",
       "status": "approximate",
-      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108861&Type=ANTOINE",
+      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108861&Mask=4",
       "segments": [
         [
           329.22,
@@ -235,10 +263,14 @@
           -61.508
         ]
       ],
-      "t_min_k": 278.15,
+      "t_min_k": 285.9,
       "t_max_k": 432.0,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit."
+      "note": "NIST evaluated reduced-pressure point at 300.9 K plus Antoine fit above 329.22 K; interpolate log-pressure against reciprocal temperature. At most 15 K approximate continuation past the anchor or fit. Pure curve only.",
+      "anchor_k": 300.9,
+      "anchor_kpa": 0.7,
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Bromoethane",
@@ -258,7 +290,9 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Allyl bromide",
@@ -267,13 +301,15 @@
       "status": "approximate",
       "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C106956&Mask=4",
       "segments": [],
-      "t_min_k": 308.3,
+      "t_min_k": 298.15,
       "t_max_k": 378.3,
       "continuation_k": 0.0,
-      "note": "Local Clausius-Clapeyron estimate from measured transition enthalpy/normal point, not a wide-range correlation.",
+      "note": "Local Clausius-Clapeyron estimate from measured transition enthalpy/normal point, not a wide-range correlation. Lower bound includes 298.15 K, within the referenced low-temperature vapor pressure data (297–338 K).",
       "anchor_k": 343.3,
       "anchor_kpa": 101.325,
-      "enthalpy_j_mol": 30240.0
+      "enthalpy_j_mol": 30240.0,
+      "evaluation_kind": "bounded_estimate",
+      "uncertainty": "Local reference-based approximation; model error not independently quantified. No extrapolation beyond declared temperatures."
     },
     {
       "name": "THF",
@@ -293,7 +329,9 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Diethyl ether",
@@ -320,19 +358,23 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Sulfuric acid",
       "id": "sulfuric-acid",
       "method": "unavailable",
       "status": "not_modeled",
-      "source": "Repository game/molecules/catalog.json: RDKit formula and molecular mass, not measured physical properties; palette/ordinary-state category from game/sandbox.gd, not a phase diagram; concentration-dependent aqueous boiling behavior and high-temperature decomposition are not represented.",
+      "source": "https://chemicalsafety.ilo.org/dyn/icsc/showcard.display?p_card_id=0362&p_lang=en&p_version=2",
       "segments": [],
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 0.0,
-      "note": "No supported saturation curve in current medium-temperature domain."
+      "note": "Composition/association and decomposition-controlled high-temperature equilibrium; no ordinary molecular pure-liquid curve enabled. ICSC 0362 gives decomposition for concentrated H2SO4 at 340 C, not a pure-fluid normal boiling reference.",
+      "evaluation_kind": "unknown",
+      "uncertainty": "No defensible unique model for this material/domain."
     },
     {
       "name": "Silicone oil",
@@ -344,7 +386,9 @@
       "t_min_k": 278.15,
       "t_max_k": 393.15,
       "continuation_k": 0.0,
-      "note": "No supported saturation curve in current medium-temperature domain."
+      "note": "Undefined molecular-weight distribution and grade; no unique boiling point or saturation curve. Choose a defined fluid grade first.",
+      "evaluation_kind": "unknown",
+      "uncertainty": "No defensible unique model for this material/domain."
     },
     {
       "name": "Propylene glycol",
@@ -362,23 +406,30 @@
         ]
       ],
       "t_min_k": 278.15,
-      "t_max_k": 461.4,
-      "continuation_k": 0.0,
-      "note": "Bounded log-pressure/reciprocal-temperature continuation to the documented ambient reference. Pure curve extends near the reported normal boiling point; this does not extend any binary fit.",
+      "t_max_k": 471.4,
+      "continuation_k": 10.0,
+      "note": "Bounded log-pressure/reciprocal-temperature continuation to the documented ambient reference. Pure curve extends near the reported normal boiling point; this does not extend any binary fit. Pure-only extension of 10 K above the fitted Antoine interval is a bounded extrapolation supported qualitatively by independent saturation-line data to 496 K (https://doi.org/10.1021/je010085z). Existing water/PG binary fit remains unchanged.",
       "anchor_k": 293.15,
-      "anchor_kpa": 0.009332565760000001
+      "anchor_kpa": 0.009332565760000001,
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Fit/source uncertainty varies; limited continuation is an explicit estimate. Normal boiling fixture tolerance ±3 K; not a pointwise measurement uncertainty."
     },
     {
       "name": "Triacetin",
       "id": "triacetin",
-      "method": "unavailable",
-      "status": "not_modeled",
-      "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=2&Units=SI",
+      "method": "clausius_clapeyron",
+      "status": "approximate",
+      "source": "https://chemicalsafety.ilo.org/dyn/icsc/showcard.display?p_card_id=1203&p_version=2; https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=4",
       "segments": [],
-      "t_min_k": 278.15,
-      "t_max_k": 393.15,
+      "t_min_k": 284.0,
+      "t_max_k": 319.0,
       "continuation_k": 0.0,
-      "note": "No supported saturation curve in current medium-temperature domain."
+      "note": "Local Clausius-Clapeyron estimate from ILO/WHO ICSC reference pressure 0.33 Pa at 298.15 K and NIST evaluated enthalpy at 299 K over 284–319 K. Does not extend to atmospheric boiling.",
+      "anchor_k": 298.15,
+      "anchor_kpa": 0.00033,
+      "enthalpy_j_mol": 82000.0,
+      "evaluation_kind": "bounded_estimate",
+      "uncertainty": "Local reference-based approximation; model error not independently quantified. No extrapolation beyond declared temperatures."
     }
   ],
   "pairs": [

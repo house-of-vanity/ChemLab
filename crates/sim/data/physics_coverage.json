@@ -4,12 +4,15 @@
     "identity_pairs": 3403,
     "substances": 83,
     "liquids": 19,
-    "pure_curves": 15,
+    "pure_curves": 17,
     "liquid_pairs": 171,
     "active_pairs": 4,
-    "evidence_only_pairs": 4,
-    "missing_pairs": 163,
+    "evidence_only_pairs": 6,
+    "missing_pairs": 161,
     "catalog_only": 33,
+    "pure_normal_boiling_reference": 17,
+    "pure_latent_reference": 17,
+    "pure_normal_boiling_domain": 15,
     "direct_pair_evidence": {
       "evidence_only": 12,
       "modeled": 23,
@@ -18,12 +21,12 @@
     },
     "interaction_status": {
       "approximate": 25,
-      "not_modeled": 24
+      "not_modeled": 27
     },
     "interaction_provenance": {
       "derived": 20,
       "illustrative_estimate": 4,
-      "measured": 8,
+      "measured": 11,
       "reference": 17
     }
   },
@@ -104,7 +107,8 @@
         "ethyl-acetate-acetic-acid-vle-evidence",
         "ethanol-acetic-acid-vle-evidence",
         "acetic-acid-water-wet-gas-probe",
-        "quinine-aqueous-protonation"
+        "quinine-aqueous-protonation",
+        "acetic-acid-water-vle-evidence"
       ],
       "id": "acetic-acid",
       "phase": "liquid",
@@ -120,7 +124,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -144,7 +149,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -196,7 +202,8 @@
         "refractive_index": "approximate",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -293,7 +300,8 @@
         "refractive_index": "approximate",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -313,7 +321,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "reference_values_present"
     },
@@ -353,7 +362,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -373,7 +383,8 @@
         "refractive_index": "approximate",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -509,7 +520,8 @@
         "refractive_index": "approximate",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -577,7 +589,8 @@
         "acetone-ethanol-binary-vle",
         "ethyl-acetate-ethanol-binary-vle",
         "ethanol-acetic-acid-vle-evidence",
-        "ethanol-glycerol-volumetry-evidence"
+        "ethanol-glycerol-volumetry-evidence",
+        "ethanol-glycerol-vle-evidence"
       ],
       "id": "ethanol",
       "phase": "liquid",
@@ -593,7 +606,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -617,7 +631,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -640,7 +655,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -670,7 +686,9 @@
         "ethanol-glycerol-miscibility",
         "glycerol-propylene-glycol-volumetry-evidence",
         "ethanol-glycerol-volumetry-evidence",
-        "silicone-oil-glycerol-dispersion"
+        "silicone-oil-glycerol-dispersion",
+        "glycerol-water-vle-evidence",
+        "ethanol-glycerol-vle-evidence"
       ],
       "id": "glycerol",
       "phase": "liquid",
@@ -686,7 +704,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "approximate",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "not_modeled"
+        "saturation_curve": "approximate",
+        "boiling_domain": "subboiling_or_reduced_pressure_only"
       },
       "coverage": "requires_review"
     },
@@ -1069,7 +1088,8 @@
         "refractive_index": "approximate",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -1109,7 +1129,8 @@
         "refractive_index": "approximate",
         "boiling_point_k": "missing",
         "enthalpy_vaporization_j_mol": "missing",
-        "saturation_curve": "not_modeled"
+        "saturation_curve": "not_modeled",
+        "boiling_domain": "not_modeled"
       },
       "coverage": "requires_review"
     },
@@ -1215,7 +1236,8 @@
         "refractive_index": "missing",
         "boiling_point_k": "missing",
         "enthalpy_vaporization_j_mol": "missing",
-        "saturation_curve": "not_modeled"
+        "saturation_curve": "not_modeled",
+        "boiling_domain": "not_modeled"
       },
       "coverage": "requires_review"
     },
@@ -1237,7 +1259,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "requires_review"
     },
@@ -1257,7 +1280,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "approximate"
+        "saturation_curve": "approximate",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "reference_values_present"
     },
@@ -1279,7 +1303,8 @@
         "refractive_index": "approximate",
         "boiling_point_k": "approximate",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "not_modeled"
+        "saturation_curve": "approximate",
+        "boiling_domain": "subboiling_or_reduced_pressure_only"
       },
       "coverage": "requires_review"
     },
@@ -1318,7 +1343,9 @@
         "ethyl-acetoacetate-water-aqueous-speciation",
         "acetone-water-volumetry-evidence",
         "water-propylene-glycol-transport-evidence",
-        "silicone-oil-water-dispersion"
+        "silicone-oil-water-dispersion",
+        "glycerol-water-vle-evidence",
+        "acetic-acid-water-vle-evidence"
       ],
       "id": "water",
       "phase": "liquid",
@@ -1334,7 +1361,8 @@
         "refractive_index": "validated",
         "boiling_point_k": "validated",
         "enthalpy_vaporization_j_mol": "validated",
-        "saturation_curve": "validated"
+        "saturation_curve": "validated",
+        "boiling_domain": "normal_point_in_declared_domain"
       },
       "coverage": "reference_values_present"
     }
@@ -1509,10 +1537,12 @@
       "vle": "evidence_only",
       "interactions": [
         "water-acetic-acid-vle-evidence",
-        "acetic-acid-water-wet-gas-probe"
+        "acetic-acid-water-wet-gas-probe",
+        "acetic-acid-water-vle-evidence"
       ],
       "vle_interactions": [
-        "water-acetic-acid-vle-evidence"
+        "water-acetic-acid-vle-evidence",
+        "acetic-acid-water-vle-evidence"
       ]
     },
     {
@@ -2429,12 +2459,15 @@
         "ethanol",
         "glycerol"
       ],
-      "vle": "missing",
+      "vle": "evidence_only",
       "interactions": [
         "ethanol-glycerol-miscibility",
-        "ethanol-glycerol-volumetry-evidence"
+        "ethanol-glycerol-volumetry-evidence",
+        "ethanol-glycerol-vle-evidence"
       ],
-      "vle_interactions": []
+      "vle_interactions": [
+        "ethanol-glycerol-vle-evidence"
+      ]
     },
     {
       "participants": [
@@ -2725,11 +2758,14 @@
         "glycerol",
         "water"
       ],
-      "vle": "missing",
+      "vle": "evidence_only",
       "interactions": [
-        "glycerol-water-miscibility"
+        "glycerol-water-miscibility",
+        "glycerol-water-vle-evidence"
       ],
-      "vle_interactions": []
+      "vle_interactions": [
+        "glycerol-water-vle-evidence"
+      ]
     },
     {
       "participants": [
@@ -9220,7 +9256,8 @@
       "status": "registered",
       "interactions": [
         "water-acetic-acid-vle-evidence",
-        "acetic-acid-water-wet-gas-probe"
+        "acetic-acid-water-wet-gas-probe",
+        "acetic-acid-water-vle-evidence"
       ],
       "multi_participant_context": [
         "quinine-aqueous-protonation"
@@ -26718,7 +26755,8 @@
       "status": "registered",
       "interactions": [
         "ethanol-glycerol-miscibility",
-        "ethanol-glycerol-volumetry-evidence"
+        "ethanol-glycerol-volumetry-evidence",
+        "ethanol-glycerol-vle-evidence"
       ],
       "multi_participant_context": [],
       "direct_evidence_status": "evidence_only"
@@ -29234,7 +29272,8 @@
       ],
       "status": "registered",
       "interactions": [
-        "glycerol-water-miscibility"
+        "glycerol-water-miscibility",
+        "glycerol-water-vle-evidence"
       ],
       "multi_participant_context": [],
       "direct_evidence_status": "modeled"
