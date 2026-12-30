@@ -5,6 +5,7 @@ import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import shutil
+import re
 import tempfile
 import threading
 from playwright.sync_api import sync_playwright
@@ -23,10 +24,17 @@ def smoke(site):
     required = ("index.html", "index.js", "index.wasm", "index.side.wasm",
                 "index.pck", "chemlab_godot.wasm", "index.audio.worklet.js",
                 "manifest.webmanifest", "chemlab-install.js", "chemlab-icon-192.png",
-                "chemlab-icon-512.png")
+                "chemlab-icon-512.png", "build.json")
     for name in required:
         if not (site / name).is_file() or not (site / name).stat().st_size:
             raise RuntimeError(f"Missing export asset: {name}")
+    build = json.loads((site / "build.json").read_text(encoding="utf-8-sig"))
+    expected_version = build["version"]
+    assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?", expected_version)
+    assert re.fullmatch(r"[a-f0-9]{40}", build["commit"])
+    assert build["renderer"] == "stock Godot Compatibility WebGL 2"
+    assert not any(p.suffix.lower() in (".dll", ".exe") for p in site.rglob("*") if p.is_file())
+    assert not (site / "licenses/NVIDIA-SDK-License.txt").exists()
     manifest = json.loads((site / "manifest.webmanifest").read_text(encoding="utf-8"))
     assert manifest["start_url"] == manifest["scope"] == manifest["id"] == "./"
     assert manifest["display"] == "standalone"
@@ -84,13 +92,14 @@ def smoke(site):
                             (await navigator.serviceWorker.getRegistrations()).length === 0""")
                         # Splash disappearance alone is not enough: the Godot Sandbox must start.
                         assert any("LAB_PRESET" in log for log in logs), logs
+                        assert any(re.search(r"LAB_VERSION\s+" + re.escape(expected_version) + r"(?=\s|$)", log) for log in logs), logs
                         assert not errors, errors
                         assert page.locator('link[rel="license"]').get_attribute("href") == "licenses/"
                         notice = page.request.get(url + "licenses/")
                         assert notice.ok and "ChemLab — third-party notices" in notice.text()
                         assert "corresponding patched MPL source" in notice.text()
                         print(f"PAGES_READY {size[0]}x{size[1]} crossOriginIsolated=false "
-                              f"serviceWorkers=0 errors=0", flush=True)
+                              f"serviceWorkers=0 errors=0 version={expected_version}", flush=True)
                         context.close()
                 finally:
                     browser.close()

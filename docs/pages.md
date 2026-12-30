@@ -79,3 +79,5 @@ References:
 - [GitHub: configure your publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 - [Godot: exporting for the Web](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_web.html)
 - [Official Godot 4.8 release](https://github.com/godotengine/godot-builds/releases/tag/4.8-stable)
+
+The published build.json declares the exact version and Git revision; CI smoke tests verify the running Rust/WASM version against it on both desktop and mobile. Proprietary NVIDIA runtime libraries and license terms are excluded from official stock Web exports.

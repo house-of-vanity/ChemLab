@@ -173,4 +173,11 @@ $metadataPath = Join-Path $tools 'cargo-metadata.json'
 $metadata | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $metadataPath
 & python tools/stage_web_notices.py target/web $metadataPath $patchDir
 Check-Exit 'Stage third-party license notices'
+# Public immutable source/version marker, verified against the running WASM below.
+$v = [regex]::Match((Get-Content 'crates/godot_bridge/Cargo.toml' -Raw),'(?m)^version\s*=\s*"([^"]+)"\s*$').Groups[1].Value
+if (!$v) { throw 'Web version unavailable from Cargo' }
+if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw 'Web release tag/version mismatch' }
+$revision = (& git rev-parse HEAD | Out-String).Trim()
+Check-Exit 'Web source revision'
+@{version=$v;commit=$revision;engine=$version;renderer='stock Godot Compatibility WebGL 2'} | ConvertTo-Json | Set-Content -Encoding utf8 'target/web/build.json'
 Write-Host 'Pages export ready at target/web; verify with python tools/smoke_pages.py target/web'
