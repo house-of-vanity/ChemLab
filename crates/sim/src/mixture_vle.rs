@@ -147,6 +147,12 @@ pub fn boiling_cue(psat_bottom:f64,psat_bulk:f64,pressure:f64,heated:bool,evap:f
 /// Bounded virtual pure solvent heater domain, not a laboratory equipment
 /// recommendation. Legacy low-boiling solvents retain their 110 C ceiling.
 pub fn pure_thermal_limit_c(name:&str)->Option<f64>{
+ // The reference registry is immutable for the life of this binary.
+ // Cache the exact limit, including unsupported/unknown cases.
+ static LIMITS:std::sync::OnceLock<std::collections::BTreeMap<&'static str,Option<f64>>>=std::sync::OnceLock::new();
+ LIMITS.get_or_init(||phase_registry().into_iter().flat_map(|r|r.pure.iter()).map(|r|(r.name.as_str(),compute_pure_thermal_limit_c(&r.name))).collect()).get(name).copied().flatten()
+}
+fn compute_pure_thermal_limit_c(name:&str)->Option<f64>{
  let spec=phase_registry()?.pure.iter().find(|r|r.name==name)?;
  if spec.method=="unavailable"{return None;}
  let bp=crate::substance_registry::registry().ok()?.property(name,"boiling_point_k")?.value-273.15;
@@ -159,6 +165,16 @@ pub fn pure_thermal_limit_c(name:&str)->Option<f64>{
 /// A scan is used only if the legacy outer window has an unsupported endpoint.
 pub fn saturation_temperature(name:&str,p_kpa:f64)->Option<f64>{
  if !p_kpa.is_finite()||p_kpa<=0.{return None;}
+ // Atmospheric pressure is exact and constant for every open vessel.
+ // Cache the actual inversion, not the rounded catalog boiling point.
+ // Closed-vessel pressure still uses the original bounded solver.
+ if p_kpa==101.325{
+  static NORMAL:std::sync::OnceLock<std::collections::BTreeMap<&'static str,Option<f64>>>=std::sync::OnceLock::new();
+  return NORMAL.get_or_init(||phase_registry().into_iter().flat_map(|r|r.pure.iter()).map(|r|(r.name.as_str(),solve_saturation_temperature(&r.name,101.325))).collect()).get(name).copied().flatten();
+ }
+ solve_saturation_temperature(name,p_kpa)
+}
+fn solve_saturation_temperature(name:&str,p_kpa:f64)->Option<f64>{
  let spec=phase_registry()?.pure.iter().find(|r|r.name==name)?;
  let mut lo=(spec.t_min_k-273.15).max(5.);let mut hi=pure_thermal_limit_c(name)?;
  if hi<lo{return None;}
@@ -254,6 +270,17 @@ mod azeotrope_tests {
 #[cfg(test)]
 mod registry_liquid_tests{
  use super::*;
+ #[test]fn cached_atmospheric_inversion_is_exact_and_pressure_specific(){
+  for spec in &phase_registry().unwrap().pure{
+   let name=spec.name.as_str();
+   assert_eq!(pure_thermal_limit_c(name).map(f64::to_bits),compute_pure_thermal_limit_c(name).map(f64::to_bits));
+   for pressure in [101.325,35.,130.,101.325]{
+    assert_eq!(saturation_temperature(name,pressure).map(f64::to_bits),solve_saturation_temperature(name,pressure).map(f64::to_bits));
+   }
+  }
+  assert!(saturation_temperature("not registered",101.325).is_none());
+  assert!(saturation_temperature("Water",f64::NAN).is_none());
+ }
  #[test]fn ordinary_liquids_have_explicit_saturation_domains_and_latent_references(){
   let registry=crate::substance_registry::registry().unwrap();
   let state=phase_registry().unwrap();

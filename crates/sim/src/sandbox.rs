@@ -307,13 +307,20 @@ impl Vessel{
   self.instant_boiling_visual().max(self.boiling_memory)
  }
  fn instant_boiling_visual(&self)->f64{
-  if self.kind.cooled()||self.liquid_ml()<0.05{return 0.;}
+  if self.kind.cooled(){return 0.;}
+  let liquid_ml=self.liquid_ml();
+  if liquid_ml<0.05{return 0.;}
+  let bottom=self.thermal.temperatures[0].max(self.temperature);
+  let heated=(self.heat_target.is_some_and(|t|t>self.temperature+0.3)||bottom>self.temperature+1.)&&bottom>25.5;
+  // A nonheated sealed vessel cannot flash into an atmospheric outlet.
+  // An ordinary room-temperature open vessel cannot show a flash cue
+  // either. Neither case needs a saturation curve or species allocation.
+  if !heated&&(self.closure!=Closure::Open||self.temperature<=25.5){return 0.;}
   let names:Vec<_>=self.inv.species.iter().filter(|(s,p)|p[0]>1e-8&&liquid_volume(s).is_some()).map(|(s,p)|(s.as_str(),p[0])).collect();
   let total=names.iter().map(|(_,n)|*n).sum::<f64>();if total<=0.{return 0.;}
   let water_limit=self.dilute_water_limit();
   let valid=water_limit||names.len()==1&&names[0].0!="Water"||names.len()==2&&crate::mixture_vle::binary_model([names[0].0,names[1].0]).is_some();
   if !valid{return 0.;}
-  let bottom=self.thermal.temperatures[0].max(self.temperature);
   let sat=|t:f64|->Option<f64>{
    if water_limit{return crate::mixture_vle::pure_psat_kpa("Water",t);}
    if names.len()==1{return crate::mixture_vle::pure_psat_kpa(names[0].0,t);}
@@ -322,22 +329,21 @@ impl Vessel{
   let (Some(pb),Some(pm))=(sat(bottom),sat(self.temperature))else{return 0.;};
   let pressure=if self.closure==Closure::Open{101.325}else{self.gas_pressure()};
   if self.closure!=Closure::Open&&bottom<40.&&pressure<pm{return 0.;}
-  let heated=(self.heat_target.is_some_and(|t|t>self.temperature+0.3)||bottom>self.temperature+1.)&&bottom>25.5;
   let evap=self.volatile_rates.values().map(|q|(-q).max(0.)).sum::<f64>();
   // A hot, previously pressurized liquid can flash after the lid is opened,
   // even without positive heater input. Cold vacuum startup remains distinct.
   let flash=self.closure==Closure::Open&&pm>pressure*1.003&&self.temperature>25.5;
   let flash_cue=if flash {let x=((pm/pressure-1.)/0.065).clamp(0.,1.);x*x*(3.-2.*x)}else{0.};
-  flash_cue.max(crate::mixture_vle::boiling_cue(pb,pm,pressure,heated,evap,self.liquid_ml()))
+  flash_cue.max(crate::mixture_vle::boiling_cue(pb,pm,pressure,heated,evap,liquid_ml))
  }
  /// Bubble-point and solvent-only equilibrium ethanol share; no result for
  /// a missing pair, concentrated unknown solutes or pressure outside the fit.
  pub fn bubble_diagnostic(&self)->Option<(f64,Option<f64>)>{
-  let names:Vec<_>=self.inv.species.iter().filter(|(s,p)|p[0]>1e-8&&liquid_volume(s).is_some()).map(|(s,p)|(s.as_str(),p[0])).collect();
   if self.dilute_water_limit(){
    let pressure=if self.closure==Closure::Open{101.325}else{self.gas_pressure()};
    return crate::mixture_vle::saturation_temperature("Water",pressure).map(|t|(t,None));
   }
+  let names:Vec<_>=self.inv.species.iter().filter(|(s,p)|p[0]>1e-8&&liquid_volume(s).is_some()).map(|(s,p)|(s.as_str(),p[0])).collect();
   let total=names.iter().map(|(_,n)|*n).sum::<f64>();if total<=0.||names.len()>2{return None;}
   let unmodeled=self.inv.species.iter().filter(|(s,_)|!names.iter().any(|(n,_)|*n==s.as_str())).map(|(_,p)|p[0]).sum::<f64>();
   if unmodeled>0.01*total{return None;}
@@ -583,8 +589,9 @@ impl Vessel{
  let pg=self.inv.get("Propylene glycol",Phase::Gas)+self.inv.get("Propylene glycol",Phase::Liquid);
  let supported_matrix=self.inv.species.iter().all(|(name,p)|p[0]<=1e-10||matches!(name.as_str(),"Water"|"Propylene glycol"|"Oxygen"|"Nitrogen"|"Argon"|"Carbon dioxide"|"Helium"|"Neon"));
  let temps=if self.kind==VesselKind::Column{self.thermal.temperatures}else{[self.temperature;crate::sandbox_thermal::N]};
+ let distinct_temps=if self.kind==VesselKind::Column{&temps[..]}else{&temps[..1]};
  let headspace=self.headspace();let mut binary=false;self.vapor_phase_rates=[0.;2];self.volatile_rates.clear();self.column_deposition=[0.;crate::sandbox_thermal::N];
- if pg>1e-12&&self.inv.get("Water",Phase::Liquid)>1e-12&&supported_matrix&&temps.iter().all(|&t|crate::mixture_vle::pg_psat_kpa(t).is_some()){
+ if pg>1e-12&&self.inv.get("Water",Phase::Liquid)>1e-12&&supported_matrix&&distinct_temps.iter().all(|&t|crate::mixture_vle::pg_psat_kpa(t).is_some()){
   const NAMES:[&str;2]=["Water","Propylene glycol"];
   let total=NAMES.map(|n|self.inv.get(n,Phase::Liquid)+self.inv.get(n,Phase::Gas));
   let psat_pg=|t|crate::mixture_vle::pg_psat_kpa(t).unwrap_or(0.);
@@ -615,14 +622,16 @@ impl Vessel{
  if !binary {
   // Ambient humidity in the gas headspace is not a condensed second
   // solvent. Do not let ordinary air ingress disable pure organic VLE.
-  let names:Vec<String>=if let Some(name)=self.pure_volatile_name(){
+  let pure_name=self.pure_volatile_name();
+  let pure_candidate=pure_name.is_some();
+  let names:Vec<String>=if let Some(name)=pure_name{
    if crate::mixture_vle::pure_psat_kpa(name,self.temperature).is_some(){vec![name.into()]}else{Vec::new()}
   }else{
    self.inv.species.iter().filter(|(s,p)|p[0]+p[2]>1e-10 && crate::mixture_vle::pure_psat_kpa(s,self.temperature).is_some()).map(|(s,_)|s.clone()).collect()
   };
   let pair=names.len()==2&&crate::mixture_vle::binary_model([names[0].as_str(),names[1].as_str()]).is_some();
   let valid=(names.len()==1&&names[0]!="Water" || pair)&&self.inv.species.iter().all(|(s,p)|p[0]<=1e-10||names.contains(s)||matches!(s.as_str(),"Oxygen"|"Nitrogen"|"Argon"|"Carbon dioxide"));
-  if valid&&names.iter().all(|s|temps.iter().all(|&t|crate::mixture_vle::pure_psat_kpa(s,t).is_some())){
+  if valid&&names.iter().all(|s|distinct_temps.iter().all(|&t|crate::mixture_vle::pure_psat_kpa(s,t).is_some())){
    let mut totals=[0.;2];let mut caps=[0.;2];let mut old=[0.;2];let mut volumes=[0.;2];
    for (i,s) in names.iter().enumerate(){totals[i]=self.inv.get(s,Phase::Liquid)+self.inv.get(s,Phase::Gas);old[i]=self.inv.get(s,Phase::Gas);volumes[i]=liquid_volume(s).unwrap_or(0.);caps[i]=crate::stage_column::saturation_capacity(temps,headspace,|t|crate::mixture_vle::pure_psat_kpa(s,t).unwrap_or(0.));}
    let split=if pair{crate::mixture_vle::finite_binary_split([names[0].as_str(),names[1].as_str()],totals,caps,self.temperature)}else{crate::mixture_vle::ideal_split(totals,caps)};
@@ -633,13 +642,15 @@ impl Vessel{
     if incoming>free&&incoming>0.{for d in &mut delta{if *d<0.{*d*=free/incoming;}}}
     // Pure-component boiling uses the same bounded superheat reservoir as
     // water. For unsupported latent data retain only finite phase exchange.
-    if !pair&&!self.kind.cooled()&&self.pure_volatile_name()==Some(names[0].as_str()){
+    // The existing sealed-debit gate is evaluated before pressure inversion.
+    // Subcooled equilibrium/evaporation continues through the same delta.
+    if !pair&&!self.kind.cooled()&&pure_candidate&&(self.closure==Closure::Open||delta[0]>0.&&onset>0.015){
      let name=names[0].as_str();
      let pressure=if self.closure==Closure::Open{101.325}else{self.gas_pressure()};
      if let Some(ts)=crate::mixture_vle::saturation_temperature(name,pressure){
-      if let Some(latent)=crate::mixture_vle::pure_latent_j_mmol(name,ts){
-       let available=self.thermal.superheat_j(ts);
-       if available>1e-8&&(self.closure==Closure::Open||delta[0]>0.&&onset>0.015){
+      let available=self.thermal.superheat_j(ts);
+      if available>1e-8{
+       if let Some(latent)=crate::mixture_vle::pure_latent_j_mmol(name,ts){
         let max=available/latent;
         delta[0]=(if self.closure==Closure::Open{max}else{delta[0].min(max)}).min(self.inv.get(name,Phase::Liquid));
         self.boiling_latent_j=self.thermal.debit_phase_heat(delta[0]*latent,ts);
@@ -672,14 +683,14 @@ impl Vessel{
   // a supported pure water charge actually boils, each net mmol evaporated
   // must be paid for by the liquid slab superheat. No calibrated vent
   // transient, pressure-vessel or gas enthalpy model is asserted.
-  if water_limit&&!self.kind.cooled(){
+  if water_limit&&!self.kind.cooled()&&(self.closure==Closure::Open||d>0.&&onset>0.015){
    let pressure=if self.closure==Closure::Open{101.325}else{self.gas_pressure()};
    if let Some(ts)=crate::mixture_vle::saturation_temperature("Water",pressure){
-    if let Some(latent)=crate::mixture_vle::water_latent_j_mmol(ts){
-     let available=self.thermal.superheat_j(ts);
+    let available=self.thermal.superheat_j(ts);
+    if available>1e-8{
      // Open steam may leave in this same model tick. A sealed headspace
      // accepts only its finite saturation deficit, never a fictitious vent.
-     if available>1e-8&&(self.closure==Closure::Open||d>0.&&onset>0.015){
+     if let Some(latent)=crate::mixture_vle::water_latent_j_mmol(ts){
       let energy_limited=available/latent;
       d=if self.closure==Closure::Open{energy_limited}else{d.min(energy_limited)};
       d=d.min(self.inv.get("Water",Phase::Liquid));
@@ -1146,6 +1157,24 @@ impl Sandbox{
 #[cfg(test)]
 mod expanded_phase_tests{
  use super::*;
+ #[test] #[ignore="manual performance benchmark"] fn cold_phase_tick_benchmark(){
+  fn world()->Sandbox{
+   let mut w=Sandbox::default();
+   for (name,closure) in [("Water",Closure::Open),("Water",Closure::Sealed),("Ethanol",Closure::Open),("Acetone",Closure::Sealed)]{
+    let id=w.add_vessel(VesselKind::Beaker).unwrap();w.closure(id,Closure::Open);
+    w.add(id,name,Phase::Liquid,80./liquid_volume(name).unwrap());
+    w.vessels.get_mut(&id).unwrap().chemistry=false;
+    w.closure(id,closure);
+   }
+   for _ in 0..50{w.step(0.05);}
+   w
+  }
+  for _ in 0..3{
+   let mut w=world();let start=std::time::Instant::now();
+   for _ in 0..1000{w.step(0.05);for v in w.vessels.values(){std::hint::black_box(v.boiling_visual());std::hint::black_box(v.bubble_diagnostic());}}
+   println!("cold 4000 vessel ticks + diagnostics {:?} signature {:?}",start.elapsed(),w.vessels.values().map(|v|(v.temperature.to_bits(),v.gas_pressure().to_bits(),v.liquid_ml().to_bits(),v.boiling_latent_j.to_bits())).collect::<Vec<_>>());
+  }
+ }
  #[test]fn fluorescence_is_local_and_conserves_analytical_total(){
   let mut s=Sandbox::default();let id=s.add_vessel(VesselKind::Beaker).unwrap();s.add(id,"Water",Phase::Liquid,120.*WATER_MMOL_PER_ML);s.add(id,"Quinine",Phase::Liquid,0.003);{let v=s.vessels.get_mut(&id).unwrap();let inv=v.inv.clone();v.field.initialize_uniform(&inv);}
   let v=&s.vessels[&id];let before=v.fluorescence_field(365.);let peak=|f:&[f32]|f.chunks_exact(6).map(|x|x[5]).fold(0.,f32::max);
