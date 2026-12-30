@@ -938,11 +938,14 @@ void main() {
 	}
 
 	vec3 frame_sum = vec3(0.0);
-	// Balanced live mode: only early-out stable matte primary regions.
-	// Keep all samples for glass, liquid, edges, polished materials, noise,
-	// high/ultra settings and all diagnostic modes.
+	// Balanced live mode: two independent primary samples are sufficient in
+	// locally coherent regions, including glass with stable refracted colour.
+	// Keep all four for optical edges, bubbles, changing highlights, or noise;
+	// High/Ultra and diagnostics still trace all configured samples.
 	bool adaptive_matte=live_coherent() && spf==4 && !use_glossy && !use_gi && debug_mode==0;
 	bool first_matte=false;
+	bool first_optical=false;
+	float first_ior=0.;
 	vec3 first_normal=vec3(0.);
 	float first_depth=0.;
 	int actual_spf=0;
@@ -981,6 +984,8 @@ void main() {
 		vec3 path_fluorescence=vec3(0.);
 		int cutout_skips = 0;
 		bool matte_primary=false;
+		bool optical_primary=false;
+		float sample_ior=0.;
 		vec3 sample_normal=vec3(0.);
 		float sample_depth=0.;
 
@@ -1109,6 +1114,13 @@ void main() {
 			if(adaptive_matte && i==0 && cutout_skips==0 && !is_glass && hit_ior>=0. && hit_alpha>=.99 && hit_roughness>=.42 && hit_metallic<.13){
 				matte_primary=true;sample_normal=hit_normal;sample_depth=payload.dist;
 			}
+			// Thin bubbles have their special IOR markers below 1.01, and their
+			// fine film colours must keep the original sampling budget. Primary
+			// glass is eligible only if both rays agree on depth, normal, medium
+			// and the complete final refracted/reflected colour.
+			if(adaptive_matte && i==0 && cutout_skips==0 && is_glass && front_face && hit_ior>1.01 && hit_alpha<.9 && hit_roughness<.36 && surface_scatter>-.5){
+				optical_primary=true;sample_normal=hit_normal;sample_depth=payload.dist;sample_ior=hit_ior;
+			}
 
 			if (is_glass && debug_mode != 3) {
 				bool air_bubble=surface_scatter>-3.5 && abs(hit_ior-1.002)<.0002;
@@ -1147,7 +1159,11 @@ void main() {
 					));
 				}
 
-				if (fresnel > 0.018 && i < max_bounces) {
+				// In Balanced alone, skip a secondary reflected ray only if its
+				// maximum contribution after earlier interfaces is negligible.
+				// The main transmitted ray and high-fresnel highlights are untouched.
+				float reflected_weight=fresnel*max(throughput.r,max(throughput.g,throughput.b));
+				if (fresnel > 0.018 && i < max_bounces && (!adaptive_matte || reflected_weight>.004)) {
 					vec3 refl_dir = reflect(ray_dir, hit_normal);
 					if ((use_frosted && hit_roughness > 0.03) || water_floor) {
 						refl_dir = sample_cone(refl_dir, hit_roughness * hit_roughness * 0.45, rng);
@@ -1282,11 +1298,16 @@ void main() {
 		sample_col = min(sample_col, vec3(10.0));
 		bool converged=false;
 		if(adaptive_matte){
-			if(s==0){first_matte=matte_primary;first_normal=sample_normal;first_depth=sample_depth;}
-			else if(s==1 && first_matte && matte_primary && dot(first_normal,sample_normal)>.998 && abs(first_depth-sample_depth)<max(.006,first_depth*.0015)){
-				vec3 difference=abs(sample_col-frame_sum);
-				float variance=max(difference.r,max(difference.g,difference.b));
-				converged=variance<.009+.018*max(luma(frame_sum),luma(sample_col));
+			if(s==0){first_matte=matte_primary;first_optical=optical_primary;first_ior=sample_ior;first_normal=sample_normal;first_depth=sample_depth;}
+			else if(s==1){
+				bool matte_match=first_matte && matte_primary && dot(first_normal,sample_normal)>.998 && abs(first_depth-sample_depth)<max(.006,first_depth*.0015);
+				bool optical_match=first_optical && optical_primary && abs(first_ior-sample_ior)<.0005 && dot(first_normal,sample_normal)>.9994 && abs(first_depth-sample_depth)<max(.004,first_depth*.001);
+				if(matte_match || optical_match){
+					vec3 difference=abs(sample_col-frame_sum);
+					float variance=max(difference.r,max(difference.g,difference.b));
+					float luminance=max(luma(frame_sum),luma(sample_col));
+					converged=variance<(optical_match?.006+.012*luminance:.009+.018*luminance);
+				}
 			}
 		}
 		frame_sum += sample_col;actual_spf++;
@@ -3759,10 +3780,22 @@ func _gather_geometry(node: Node, bubble: Vector4, new_surfaces: Array[Dictionar
 			picked = _multimesh_in_bubble(mm, inst_count, base_xform, bubble)
 		else:
 			picked = PackedInt32Array(range(mini(inst_count, max_multimesh_instances)))
+		# All particles in this MultiMesh have identical surface/material
+		# descriptors for this frame; only transform and instance tint differ.
+		# Build the descriptors once, then retain the exact per-instance data.
+		# This also avoids re-reading shader parameters hundreds of times.
+		if picked.is_empty():return
+		var templates:Array[Dictionary]=[]
+		_collect_mesh_surfaces(mm.mesh,Transform3D.IDENTITY,null,mat_ovr,Color.WHITE,new_surfaces,new_textures,templates,seen_keys)
 		for idx in picked:
 			var xform := base_xform * mm.get_instance_transform(idx)
+			if absf(xform.basis.determinant())<1e-7:continue
 			var tint := mm.get_instance_color(idx) if mm.use_colors else Color.WHITE
-			_collect_mesh_surfaces(mm.mesh, xform, null, mat_ovr, tint, new_surfaces, new_textures, out, seen_keys)
+			for template in templates:
+				var instance:Dictionary=template.duplicate()
+				instance["transform"]=xform
+				instance["albedo"]=Color(template["albedo"])*tint
+				out.append(instance)
 	elif node is CSGShape3D:
 		var csg := node as CSGShape3D
 		if not csg.is_root_shape():
