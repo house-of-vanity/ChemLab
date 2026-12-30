@@ -35,8 +35,10 @@ static func scattering_per_m(d:Dictionary)->float:
 	for i in mini(keys.size(),mini(phases.size(),amounts.size())):
 		if int(phases[i])!=1 or not PARTICULATE.has(str(keys[i])):continue
 		var q:Dictionary=PARTICULATE[str(keys[i])]
-		var mass_concentration=maxf(0.,float(amounts[i]))*float(q.molar_mass_g_mol)/ml
-		coefficient+=3.*float(q.transport_efficiency)*mass_concentration/(2.*float(q.density_kg_m3)*float(q.diameter_m))*suspension
+		var amount=maxf(0.,float(amounts[i]))
+		var suspended=float(d.get("particle_suspended",{}).get(str(keys[i]),amount*suspension))
+		var mass_concentration=clampf(suspended,0.,amount)*float(q.molar_mass_g_mol)/ml
+		coefficient+=3.*float(q.transport_efficiency)*mass_concentration/(2.*float(q.density_kg_m3)*float(q.diameter_m))
 	return maxf(0.,coefficient)
 static func scene_scattering(d:Dictionary, geometric_volume:float)->float:
 	# Convert the simulated liquid volume to graphical vessel length units.

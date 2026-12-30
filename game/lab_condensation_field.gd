@@ -150,54 +150,10 @@ static func render_drop(d:Dictionary,alpha:float)->Vector3:
 	var dx=fposmod(curr.x-prev.x+.5,1.)-.5
 	return Vector3(fposmod(prev.x+dx*alpha,1.),lerpf(prev.y,curr.y,alpha),lerpf(float(d.get("prior_volume",d["volume"])),float(d["volume"]),alpha))
 
-# Vapor saturation references come from the existing solver's data registry.
-# The IAPWS water expression and Antoine/Clausius relations mirror its
-# pure-species domain; no missing mixture or saturation law is invented.
-static var vapor_models:Dictionary={}
-static func saturation_kpa(name:String,t:float)->float:
-	if vapor_models.is_empty() and LabShell.sandbox_world!=null:
-		var data=JSON.parse_string(str(LabShell.sandbox_world.phase_equilibria_json()))
-		if data is Dictionary:
-			for m in data.get("pure",[]):vapor_models[str(m["name"])]=m
-	if not vapor_models.has(name):return -1.
-	var m:Dictionary=vapor_models[name];var k=t+273.15
-	if k<float(m.get("t_min_k",278.15)) or k>float(m.get("t_max_k",393.15)):return -1.
-	match str(m["method"]):
-		"iapws":
-			var z=1.-k/647.096
-			return 22064.*exp(647.096/k*(-7.85951783*z+1.84408259*pow(z,1.5)-11.7866497*pow(z,3.)+22.6807411*pow(z,3.5)-15.9618719*pow(z,4.)+1.80122502*pow(z,7.5)))
-		"antoine":
-			var best=[];var gap=INF
-			for f in m.get("segments",[]):
-				if f.size()!=5:continue
-				var g=maxf(0.,maxf(float(f[0])-k,k-float(f[1])))
-				if g<gap:best=f;gap=g
-			if gap<=float(m.get("continuation_k",0.)) and best.size()==5:return 100.*pow(10.,float(best[2])-float(best[3])/(k+float(best[4])))
-		"clausius_clapeyron":
-			return float(m.get("anchor_kpa",0.))*exp(-float(m.get("enthalpy_j_mol",0.))/8.314462618*(1./k-1./float(m.get("anchor_k",k))))
-		"antoine_anchor":
-			if name=="Propylene glycol":
-				if k>=318.7:return 100.*pow(10.,6.07936-2692.187/(k-17.94))
-				var ref=100.*pow(10.,6.07936-2692.187/(318.7-17.94));var room=.07*.133322368
-				return exp(log(room)+(1./k-1./293.15)/(1./318.7-1./293.15)*(log(ref)-log(room)))
-	return -1.
-static func vapor_bands(d:Dictionary,wall:PackedFloat32Array)->Dictionary:
-	var result=PackedFloat32Array();result.resize(SIZE);result.fill(-1.)
-	var temp=clampf(float(d.get("temperature",25.)),5.,120.)
-	var head=maxf(1.,float(d.get("capacity",1.))-float(d.get("volume",0.)))
-	var gas_ml=0.;var max_ratio=0.;var dominant="";var dominant_vol=0.
-	for i in d.get("keys",[]).size():
-		if int(d["phases"][i])!=2:continue
-		var name=str(d["keys"][i]);var q=float(d["amounts"][i])
-		if q<=.000001 or saturation_kpa(name,temp)<=0.:continue
-		var partial=q*8.314462618*(temp+273.15)/head
-		var vol=q*float(LabShell.sandbox_world.molar_volume(name))
-		if vol>dominant_vol:dominant_vol=vol;dominant=name
-		gas_ml+=vol
-		for y in SIZE:
-			var wtemp=float(wall[mini(wall.size()-1,y)]) if wall.size()>0 else lerpf(temp,25.,float(y)/7.)
-			var sat=saturation_kpa(name,clampf(wtemp,5.,120.))
-			if sat<=0.:continue
-			var ratio=partial/maxf(.000001,sat)
-			result[y]=maxf(result[y],clampf(log(maxf(.00001,ratio))*.56,-1.,1.));max_ratio=maxf(max_ratio,ratio)
-	return {"bands":result,"gas_ml":gas_ml,"supersaturation":max_ratio,"dominant":dominant}
+# Physical vapor bands are emitted by the Rust snapshot. No duplicate
+# saturation evaluator or fixed 120 C renderer clamp.
+static func vapor_bands(d:Dictionary,_wall:PackedFloat32Array)->Dictionary:
+	var snapshot:Dictionary=d.get("phase_visual",{})
+	if not snapshot.is_empty():return snapshot
+	var dry=PackedFloat32Array();dry.resize(SIZE);dry.fill(-1.)
+	return {"bands":dry,"gas_ml":0.,"supersaturation":0.,"dominant":"","condensing_material":""}

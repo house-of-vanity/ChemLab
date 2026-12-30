@@ -14,6 +14,8 @@ const KIND_DIAGNOSTIC=7
 static var meshes:Dictionary={}
 var batches:Dictionary={}
 var last_key:Variant=null
+var last_level=-INF
+var last_diagnostic=false
 
 static func kind_for(species:String)->int:
 	match str(OPTICAL.SOLID_APPEARANCE.get(species,{}).get("class","generic")):
@@ -87,8 +89,9 @@ func refresh(source:MultiMesh,diagnostic:bool,enabled:bool,liquid_level:float):
 	if not enabled:hide();return
 	show()
 	var key:Variant=source.get_meta("composition_key",[])
-	if last_key==key:return
+	if last_key==key and absf(last_level-liquid_level)<.002 and last_diagnostic==diagnostic:return
 	last_key=key.duplicate(true) if key is Array else key
+	last_level=liquid_level;last_diagnostic=diagnostic
 	var species:Array=source.get_meta("composition_species",[])
 	var counts={};var submerged={}
 	for i in mini(source.visible_instance_count,species.size()):

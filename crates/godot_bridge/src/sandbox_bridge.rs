@@ -266,12 +266,20 @@ impl SandboxWorld{
    .map_or_else(PackedFloat32Array::new,|m|PackedFloat32Array::from(m.acid_balance_samples().as_slice()))
  }
  #[func]fn fluorescence_field(&self,id:i32,wavelength:f64)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.fluorescence_field(wavelength).as_slice()))}
+ #[func]fn indicator_field(&self,id:i32)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(chemlab_sim::phase_visual::indicator_field(v).as_slice()))}
  #[func]fn field(&self,id:i32)->PackedFloat32Array{self.world.vessels.get(&(id as u32)).map_or_else(PackedFloat32Array::new,|v|PackedFloat32Array::from(v.field_preview().as_slice()))}
  #[func]fn snapshots(&self)->Array<VarDictionary>{
  let mut rows=Array::new();
  for v in self.world.vessels.values(){
  let mut d=VarDictionary::new();d.set("id",v.id as i32);d.set("kind",v.kind as i32);d.set("title",&GString::from(&format!("{} {}",v.kind.name(),v.id+1)));d.set("wall_material_id",v.wall_material_id());
  d.set("jet_source",self.jet_id==Some(v.id)&&self.jet_source_valid());d.set("temp_limit",if self.jet_id==Some(v.id)&&self.jet_source_valid(){chemlab_sim::jet_foil::SOURCE_TEMP}else{v.thermal_source_limit()});d.set("boiling_visual",v.boiling_visual());d.set("reaction_gas_mmol_s",v.classroom_gas_mmol_s);d.set("evaporation_mmol_s",v.volatile_rates.values().map(|q|(-q).max(0.)).sum::<f64>());d.set("liquid_viscosity_pa_s",v.liquid_viscosity_pa_s().unwrap_or(-1.));if let Some((t,y))=v.bubble_diagnostic(){d.set("bubble_point_c",t);if let Some(y)=y{d.set("vapor_ethanol_pct",y);}}d.set("capacity",v.kind.capacity());d.set("volume",v.volume());d.set("liquid_ml",v.liquid_ml());d.set("temperature",if self.jet_id==Some(v.id)&&self.jet_source_valid(){self.jet.as_ref().map_or(v.temperature,|j|j.outlet_c)}else{v.temperature});d.set("pressure",v.gas_pressure());d.set("closure",v.closure as i32);
+ let physical_visual=chemlab_sim::phase_visual::PhaseVisual::from_vessel(v,self.world.surface.wall(v.id));
+ let mut visual=VarDictionary::new();visual.set("bands",&PackedFloat32Array::from(physical_visual.wall_saturation.as_slice()));
+ visual.set("gas_ml",physical_visual.vapor_liquid_ml);visual.set("supersaturation",physical_visual.max_saturation_ratio);
+ visual.set("dominant",physical_visual.dominant_vapor.as_str());visual.set("condensing_material",physical_visual.condensing_material.as_str());
+ visual.set("water_partial_kpa",physical_visual.water_partial_kpa);visual.set("vent_out_mmol_s",physical_visual.vent_out_mmol_s);
+ visual.set("vent_water_mmol_s",physical_visual.vent_water_mmol_s);visual.set("headspace_water_mist",physical_visual.headspace_water_mist);
+ visual.set("vent_water_mist",physical_visual.vent_water_mist);d.set("phase_visual",&visual);
  let mut born=PackedStringArray::new();
  for (name,a) in &v.inv.generated{if a.iter().any(|q|*q>1e-10){born.push(name.as_str());}}
  d.set("generated_species",&born);

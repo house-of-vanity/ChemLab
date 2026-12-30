@@ -42,6 +42,12 @@ var steam_pulse=0.
 var steam_plumes:Array[Dictionary]=[]
 var plume_mesh:MultiMeshInstance3D
 var steam_hot_active=false
+var vent_mist:MultiMeshInstance3D
+var vent_mist_target=0.
+var vent_mist_density=0.
+var vent_mist_clock=0.
+var vent_mouth=0.
+var vent_mist_tick=0.
 var bulk_thermal_source:PackedByteArray
 var wet_target=0.
 var runoff_target=0.
@@ -366,6 +372,12 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 	mist=instances(quad,6 if mobile else 12,mm,r,lo,hi)
 	var plume_mat=material(tex,lo,hi,r,true);plume_mat.set_shader_parameter("stateful_plume",true);plume_mat.set_shader_parameter("activity",.20)
 	plume_mesh=instances(quad,4,plume_mat,r,lo,hi)
+	if kind not in [4,5]:
+		var vm=material(tex,lo,hi,r,true);vm.set_shader_parameter("stateful_plume",true)
+		vent_mist=instances(quad,4 if mobile else 8,vm,r,lo,hi)
+		vent_mist.name="Moisture aerosol at open vent"
+		vent_mist.custom_aabb=AABB(Vector3(-.8,hi,-.8),Vector3(1.6,1.8,1.6))
+
 
 func ray_batch(mesh:Mesh,m:Material,count:int)->MultiMeshInstance3D:
 	var node=MultiMeshInstance3D.new();var batch=MultiMesh.new();batch.transform_format=MultiMesh.TRANSFORM_3D;batch.mesh=mesh;batch.use_colors=true;batch.instance_count=count;batch.visible_instance_count=0
@@ -445,19 +457,43 @@ func instances(mesh:Mesh,count:int,mat:ShaderMaterial,r:float,lo:float,hi:float)
 	batch.visible_instance_count=0;node.multimesh=batch;node.material_override=mat;node.custom_aabb=AABB(Vector3(-r,lo,-r),Vector3(2.*r,hi-lo,2.*r));node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(node);node.hide();return node
 
 static func cues(d:Dictionary)->Vector3:
-	var q=d.get("amounts",[]);var keys=d.get("keys",[]);var phases=d.get("phases",[])
-	var water_gas=0.
-	for i in mini(keys.size(),mini(q.size(),phases.size())):
-		if keys[i]=="Water" and phases[i]==2:water_gas+=float(q[i])
-	var t=clampf(float(d.get("temperature",25.)),5.,120.)
-	var headspace=maxf(1.,float(d.get("capacity",1.))-float(d.get("volume",0.)))
-	var vapour_pressure=water_gas*8.314462618*(t+273.15)/headspace
-	# Vapor generation and the nucleate-boiling gate come from the Rust solver.
 	var exchange=float(d.get("condensing",0.))
 	var bubbling=clampf(float(d.get("boiling_visual",0.)),0.,1.)
 	var condensation=1.-exp(-maxf(0.,exchange)/.035)
-	var cloud=smoothstep(3.,48.,vapour_pressure)*smoothstep(48.,78.,t)*maxf(bubbling,condensation)*.55 if water_gas>.0001 else 0.
-	return Vector3(bubbling,cloud,condensation)
+	var physical:Dictionary=d.get("phase_visual",{})
+	return Vector3(bubbling,clampf(float(physical.get("headspace_water_mist",0.)),0.,1.),condensation)
+
+# The normal scene shows only cooling moisture, not dry gases, pressure
+# values or schematic arrows. Geometry stays outside the vent and is fixed
+# capacity, with cheaper populations in the Web presets.
+func update_vent_mist(dt:float):
+	if vent_mist==null:return
+	if vent_mist_target<.001 and vent_mist_density<.001:
+		if vent_mist.visible:vent_mist.hide();vent_mist.multimesh.visible_instance_count=0
+		return
+	vent_mist_density=lerpf(vent_mist_density,vent_mist_target,1.-exp(-dt*3.))
+	vent_mist_clock+=dt*lerpf(.18,.48,vent_mist_density)
+	vent_mist_tick+=dt
+	if vent_mist_tick<.05:return
+	vent_mist_tick=0.
+	var batch=vent_mist.multimesh
+	var count=batch.instance_count
+	if OS.has_feature("web"):count=[0,2,3,4][LabShell.web_quality]
+	if count==0:vent_mist.hide();batch.visible_instance_count=0;return
+	var camera=get_viewport().get_camera_3d()
+	var face=global_basis.inverse()*camera.global_basis if camera!=null else Basis.IDENTITY
+	for i in count:
+		var seed=fposmod(float(i+1)*.618034,1.)
+		var age=fposmod(float(i)/count+vent_mist_clock,1.)
+		var angle=seed*TAU+age*.9
+		var lateral=age*age*lerpf(.14,.46,vent_mist_density)
+		var pos=Vector3(cos(angle)*lateral,vent_mouth+.10+age*lerpf(.37,.95,vent_mist_density),sin(angle)*lateral)
+		var size=lerpf(.11,.49,age)
+		batch.set_instance_transform(i,Transform3D(face*Basis.from_scale(Vector3(size,size*1.35,size)),pos))
+		batch.set_instance_custom_data(i,Color(seed,0.,age,1.))
+	vent_mist.material_override.set_shader_parameter("activity",vent_mist_density*.8)
+	vent_mist.material_override.set_shader_parameter("effect_clock",vent_mist_clock)
+	batch.visible_instance_count=count;vent_mist.show()
 
 func update_steam_plumes(dt:float):
 	if plume_mesh==null:return
@@ -479,10 +515,11 @@ func update_steam_plumes(dt:float):
 func update_wall_drops(alpha:float):
 	if drop_mesh==null:return
 	# Vapor condensate is a microfilm; geometry is reserved for a real wall inlet.
-	if wall_feed_flux<=0.:
+	if wall_field.drops.is_empty():
 		drop_mesh.hide();drop_mesh.multimesh.visible_instance_count=0;return
 	var batch=drop_mesh.multimesh;var count=0
 	for d in wall_field.drops:
+		if OS.has_feature("web") and count>=[0 if wall_feed_flux<=0. else 2,5,8,10][LabShell.web_quality]:break
 		var sample=wall_field.render_drop(d,alpha);var uv=Vector2(sample.x,sample.y);var y=uv.y*condensation_extent
 		var volume=sample.z
 		if volume<=.00000005:continue
@@ -524,6 +561,8 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	if bubble_target>.65 and previous_target<.20:spawn_credit=maxf(spawn_credit,5.)
 	haze_target=c.y if enabled and not wall_only and hi-level>.06 else 0.
 	var vapor=COND_FIELD.vapor_bands(d,wall)
+	vent_mist_target=clampf(float(vapor.get("vent_water_mist",0.)),0.,1.) if enabled and bool(d.get("normal_phase_visual",false)) and int(d.get("closure",1))==0 else 0.
+	vent_mouth=float(d.get("vent_mouth_y",hi))
 	condensation_bands=vapor["bands"]
 	var maximum=0.
 	for x in condensation_bands:maximum=maxf(maximum,x)
@@ -576,7 +615,8 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	condensation_flux=(actual_cond+vapor_ml*maximum*.13)*ml_to_scene if enabled else 0.
 	wall_feed_flux=maxf(0.,float(d.get("wall_feed_ml_s",0.)))*ml_to_scene
 	var feed_name=str(d.get("wall_feed_material",""))
-	var candidate=feed_name if not feed_name.is_empty() else str(vapor.get("dominant",""))
+	var candidate=feed_name if wall_feed_flux>0. and not feed_name.is_empty() else str(vapor.get("condensing_material",""))
+	if candidate.is_empty():candidate=str(vapor.get("dominant",""))
 	if not candidate.is_empty():drop_name=candidate
 	var pure={"keys":[drop_name],"phases":[0],"amounts":[1.]}
 	var ref=BULK.bulk_reference(pure)
@@ -663,6 +703,7 @@ func tick(dt:float,paused:bool,rate:float):
 	if not paused:
 		var visual_step=minf(dt*1.25,dt*maxf(.20,rate))
 		steam_pulse=maxf(0.,steam_pulse-visual_step*.48)
+		update_vent_mist(visual_step)
 		haze=lerpf(haze,haze_target,1.-exp(-visual_step/0.55))
 		steam_density=lerpf(steam_density,minf(.85,haze+steam_pulse*.085),1.-exp(-visual_step/.32))
 		# The RTX pass integrates this continuous density through the actual

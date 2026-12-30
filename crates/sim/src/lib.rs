@@ -968,6 +968,7 @@ mod tests {
 pub mod compartment;
 
 pub mod sandbox;
+pub mod phase_visual;
 pub mod nearfield;
 pub mod jet_foil;
 

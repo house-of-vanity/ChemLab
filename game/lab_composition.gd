@@ -138,13 +138,20 @@ static func reference_solid_ml(name:String)->float:
 static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,phase_layer:bool):
 	var names:PackedStringArray=d["keys"]
 	var phases:PackedInt32Array=d["phases"]
-	var amounts:PackedFloat32Array=d["amounts"]
+	var amounts:PackedFloat32Array=d["amounts"].duplicate()
 	var total_ml=0.
 	var indexes:Array[int]=[]
 	var liquid_density=density_reference(d);var liquid_level=GEOM.level(profile,clampf(float(d.get("liquid_ml",0.))/maxf(.001,float(d["capacity"])),0.,.9))
 	var key:Array=[phase_layer,snappedf(liquid_level,.005),snappedf(liquid_density,1.)]
 	for i in names.size():
 		if phases[i]!=1 or names[i] in ["Sodium chloride","Sucrose","Potassium sulfate"] or amounts[i]<=0.:continue
+		# The Normal/Motion scene divides representative solid inventory
+		# between haze and bed. The Composition diagnostic still shows all.
+		var suspended:Dictionary=d.get("particle_suspended",{})
+		if not phase_layer and suspended.has(names[i]):
+			var fraction=clampf(float(suspended[names[i]])/amounts[i],0.,1.)
+			amounts[i]*=1.-snappedf(fraction,.02)
+		if amounts[i]<=.000001:continue
 		indexes.append(i)
 		key.append(names[i]);key.append(amounts[i])
 		total_ml+=amounts[i]*reference_solid_ml(names[i])

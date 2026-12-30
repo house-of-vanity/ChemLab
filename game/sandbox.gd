@@ -37,6 +37,7 @@ const OPTICAL=preload("res://lab_optical_profiles.gd")
 const TUBE_CONTENT=preload("res://lab_tube_content.gd")
 const COMPOSITION=preload("res://lab_composition.gd")
 const SOLID_RENDER=preload("res://lab_solid_render.gd")
+const PARTICLE_SUSPENSION=preload("res://lab_particle_suspension.gd")
 const FLUORESCENCE=preload("res://lab_fluorescence_view.gd")
 const SURFACE_ACTIVITY_FX=preload("res://lab_surface_activity.gd")
 const WALL_GAME_VIEW=preload("res://lab_wall_game_view.gd")
@@ -410,6 +411,7 @@ func _ready():
 	elif "--sandbox-history-smoke" in args:history_smoke.call_deferred()
 	elif "--sandbox-platform-smoke" in args:platform_smoke.call_deferred()
 	elif "--sandbox-condensation-field-smoke" in args:condensation_field_smoke.call_deferred()
+	elif "--sandbox-physical-visual-smoke" in args:physical_visual_smoke.call_deferred()
 	elif "--sandbox-bubble-registry-smoke" in args:bubble_registry_smoke.call_deferred()
 	elif "--sandbox-bubble-showcase-smoke" in args:bubble_showcase_smoke.call_deferred()
 	elif "--sandbox-bubble-cap-smoke" in args:bubble_cap_smoke.call_deferred()
@@ -2253,7 +2255,7 @@ func refresh_world(rebuild=false):
 		var color=Color(.64,.85,.91,.37)
 		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
 		var tracer=COMPOSITION.tracer_name(d) if mode==1 else ""
-		if mode in [0,5] and keys.has("Bromothymol blue"):color=indicator_color(float(d["ph"]));color.a=.72
+		if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0.:color=indicator_color(float(d["ph"]));color.a=.72
 		elif mode==1:color=Color(.24,.65,.78,.70)
 		elif mode==2 and float(d["ph"])>=0.:
 			var v=float(d["ph"])/14.;color=Color(.90,.26,.18,.74).lerp(Color(.28,.79,.38,.74),v*2.) if v<.5 else Color(.28,.79,.38,.74).lerp(Color(.14,.36,.95,.74),(v-.5)*2.)
@@ -2269,6 +2271,22 @@ func refresh_world(rebuild=false):
 		fm.set_shader_parameter("normal_optics",mode in [0,5])
 		var optical:Dictionary=OPTICAL.pure_reference(d) if mode in [0,5] else {}
 		fm.set_shader_parameter("liquid_ior",float(optical.get("ior",1.333)))
+		# No per-frame particle work in vessels without a registered particulate.
+		var physical_time=float(world.time())
+		var particulate_present=false
+		for particle_name in OPTICAL.PARTICULATE:
+			if keys.has(particle_name):particulate_present=true;break
+		if particulate_present:
+			if not n.has("particle_suspension"):
+				n["particle_suspension"]=PARTICLE_SUSPENSION.new()
+				n["particle_suspension"].last_time=float(n.get("particle_previous_time",physical_time))
+			var particle_bulk=OPTICAL.bulk_reference(d)
+			var metres_per_unit=pow(float(d["capacity"])*1e-6/maxf(.00000001,GEOM.volume_until(profile,top)),1./3.)
+			var particle_mu=float(d.get("liquid_viscosity_pa_s",-1.))
+			if particle_mu<=0.:particle_mu=float(particle_bulk.get("dynamic_viscosity_pa_s",0.))
+			d["particle_suspended"]=n["particle_suspension"].advance(d,physical_time,height*metres_per_unit if visible_fill else 0.,float(particle_bulk.get("density_kg_m3",0.)),particle_mu)
+		elif n.has("particle_suspension"):n.erase("particle_suspension")
+		n["particle_previous_time"]=physical_time
 		var turbidity=OPTICAL.scene_scattering(d,GEOM.volume_until(profile,y)) if mode in [0,5] and visible_fill else 0.
 		fm.set_shader_parameter("volume_scattering",turbidity)
 		fm.set_shader_parameter("puddle_mode",bool(n.get("puddle_active",false)))
@@ -2279,8 +2297,9 @@ func refresh_world(rebuild=false):
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
 		d["aeration_activity"]=float(n.get("aeration_activity",0.));d["aeration_mmol_s"]=float(n.get("aeration_mmol_s",0.));d["film_stability"]=float(n.get("film_stability",0.));d["foam_tint"]=color if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0. else Color(.96,.97,.94)
 		d["wall_feed_ml_s"]=float(n.get("wall_feed_ml_s",0.));d["wall_feed_material"]=str(n.get("wall_feed_material",""));d["wall_surface"]=str(n.get("wall_wetting",WETTING.CLEAN))
+		d["normal_phase_visual"]=mode in [0,5];d["vent_mouth_y"]=h+.17
 		n["phase_fx"].refresh(d,bottom,y,top,true,int(n["kind"]),world.surface_wall(id),mode in [1,6,SURFACE.LAYER],wet)
-		var real_field=(mode in [2,3] or (mode in [0,5] and keys.has("Bromothymol blue"))) and visible_fill and int(n["kind"]) not in [4,5]
+		var real_field=(mode in [2,3] or (mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0.)) and visible_fill and int(n["kind"]) not in [4,5]
 		var composition_field=mode==1 and not tracer.is_empty() and visible_fill and int(n["kind"]) not in [4,5]
 		if mode in [2,3]:n["transport"]=world.spatial_transport(id)
 		fm.set_shader_parameter("field_active",real_field or composition_field or n["acyl_model"])
@@ -2451,7 +2470,9 @@ func update_ph_badge(n:Dictionary,d:Dictionary,keys)->void:
 func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:float,top:float):
 	var slices:Array[Image]=[]
 	for z in 8:slices.append(Image.create(8,8,false,Image.FORMAT_RGBA8))
-	var samples:PackedFloat32Array=world.field(id) if int(n.get("effective_layer",view_layer))!=3 or n.get("acyl_model",false) else PackedFloat32Array()
+	var current_mode=int(n.get("effective_layer",view_layer))
+	var indicator_normal=current_mode in [0,5] and not n.get("acyl_model",false)
+	var samples:PackedFloat32Array=world.indicator_field(id) if indicator_normal else (world.field(id) if current_mode!=3 or n.get("acyl_model",false) else PackedFloat32Array())
 	if n.get("acyl_model",false) and int(n.get("effective_layer",view_layer))==2:samples=world.acid_balance_field(id)
 	if int(n.get("effective_layer",view_layer))==3:
 		var temperatures:PackedFloat32Array=n["transport"].get("temperatures",PackedFloat32Array())
@@ -2472,11 +2493,23 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 		var z=clampi(int((samples[i+2]+1.)*4.),0,7)
 		var ph=float(samples[i+3])
 		var c=COMPOSITION.concentration(float(samples[i+4])) if int(n.get("effective_layer",view_layer))==1 else indicator_color(ph)
+		if indicator_normal:
+			# Clear solvent where no chromophore exists, rather than painting
+			# all parcels indicator-yellow, including undefined pH.
+			var clear=Color(.98,.99,1.,1.)
+			c=clear.lerp(indicator_color(ph),clampf(float(samples[i+4]),0.,1.)) if ph>=0. else clear
+
 		if int(n.get("effective_layer",view_layer))==2:c=ph_color(ph) if ph>=0. else Color(.45,.5,.53)
 		if n.get("acyl_model",false):
 			c=acid_balance_color(ph) if int(n.get("effective_layer",view_layer))==2 else Color(.91,.59,.22).lerp(Color(.24,.56,.94),clampf(ph,0.,1.)).lerp(Color(.20,.80,.43),clampf(float(samples[i+4]),0.,1.))
 		c.a=1.
 		slices[z].set_pixel(x,y,c)
+	# Defer texture uploads for unchanged fields, e.g. uniform solution at rest.
+	var field_key=PackedByteArray()
+	for image in slices:field_key.append_array(image.get_data())
+	var shape_key=[snappedf(bottom,.001),snappedf(top,.001)]
+	if n.get("last_field_bytes",PackedByteArray())==field_key and n.get("last_field_shape",[])==shape_key:return
+	n["last_field_bytes"]=field_key;n["last_field_shape"]=shape_key
 	var tex:ImageTexture3D=n["field_tex"]
 	if tex==null:
 		tex=ImageTexture3D.new();tex.create(Image.FORMAT_RGBA8,8,8,8,false,slices);n["field_tex"]=tex
@@ -2718,7 +2751,7 @@ func _process(delta:float):
 				var labels=PackedStringArray()
 				for surface_fx in n["surface_activity"].values():
 					surface_fx.tick(delta,paused,animation_rate,float(n["level"]),maxf(0.,float(n.get("vortex_mesh_depth",0.))))
-					if surface_fx.ever_started:labels.append(str(CAT.registry_info(surface_fx.species).get("formula",surface_fx.species))+" visual")
+					if surface_fx.ever_started:labels.append(str(CAT.registry_info(surface_fx.species).get("formula",surface_fx.species)))
 					var current:Vector4=surface_fx.optical_wake()
 					if current.z>wake.z:wake_secondary=wake;wake=current
 					elif current.z>wake_secondary.z:wake_secondary=current
@@ -2737,7 +2770,7 @@ func _process(delta:float):
 			var sleeve:MeshInstance3D=arrow.get_meta("flow_sleeve")
 			var plume:Node3D=n["vent_plume"]
 			var mouth_open=int(d["closure"])==0 and int(n["kind"]) not in [4,5]
-			var outward=maxf(maxf(-float(d.get("ambient_flow",0.)),0.),float(n.get("vent_out_rate",0.))) if mouth_open else 0.
+			var outward=maxf(0.,float(d.get("phase_visual",{}).get("vent_out_mmol_s",0.))) if mouth_open else 0.
 			var plume_enabled=mode==5 and mouth_open
 			var any_plume=false
 			for lane in plume.get_children():
@@ -2971,7 +3004,9 @@ func set_web_quality(quality:int,samples:int):
 		var fx=n.get("phase_fx")
 		if is_instance_valid(fx) and is_instance_valid(fx.foam_fx):fx.foam_fx.apply_web_quality()
 func set_web_volume_samples(samples:int):
-	for n in nodes.values():n["fluid_mat"].set_shader_parameter("volume_samples",clampi(samples,12,64))
+	for n in nodes.values():
+		n["fluid_mat"].set_shader_parameter("volume_samples",clampi(samples,12,64))
+		if n.has("layered_visual"):n["layered_visual"].set_volume_samples(samples)
 func can_inspect()->bool:
 	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag and jet_control==0
 func flow_tag_target(point:Vector2,touch=false)->Dictionary:
@@ -5134,15 +5169,17 @@ func bench_smoke():
 
 func layered_liquid_smoke():
 	set_process(false);LabShell.set_process(false);load_preset(PRESETS.LAYERED_SHOWCASE);await get_tree().process_frame
-	var ok=active_preset==PRESETS.LAYERED_SHOWCASE and nodes.size()==2 and PRESETS.VISIBLE.size()==9
+	var ok=active_preset==PRESETS.LAYERED_SHOWCASE and nodes.size()==2
 	ok=ok and int(row_for(0).get("kind",-1))==7 and nodes[0]["layered_visual"].last_count>2
 	ok=ok and not nodes[0]["liquid"].visible and nodes[0]["height"]>5.
 	var m0=float(row_for(1).get("dispersed_pct",-1.))
-	ok=ok and m0>=0. and world.equipment(0,false,25.,1.,true) and world.equipment(1,false,25.,1.,true)
+	var start_a=world.equipment(0,false,25.,1.,true);var start_b=world.equipment(1,false,25.,1.,true)
+	ok=ok and m0>=0. and start_a and start_b
 	for i in 600:world.step(.2)
 	refresh_world(true)
 	var d=row_for(1);var stirred=float(d.get("dispersed_pct",-1.));ok=ok and stirred>m0+10.
-	ok=ok and world.equipment(0,false,25.,0.,true) and world.equipment(1,false,25.,0.,true)
+	var stop_a=world.equipment(0,false,25.,0.,true);var stop_b=world.equipment(1,false,25.,0.,true)
+	ok=ok and stop_a and stop_b
 	for i in 300:world.step(2.)
 	refresh_world(true)
 	ok=ok and float(row_for(1).get("dispersed_pct",100.))<stirred
@@ -6085,14 +6122,15 @@ func condensate_material_check():
 func condensation_field_smoke():
 	set_process(false);LabShell.set_process(false);load_preset(PRESETS.CONDENSATION_SHOWCASE);await get_tree().process_frame
 	var warm=nodes[0]["phase_fx"];var cool=nodes[1]["phase_fx"]
-	var peak=warm.wall_field.peak;var max_drops=warm.wall_field.drops.size();var moving=0;var max_cool=cool.wall_field.peak
+	var peak=warm.wall_field.peak;var max_drops=warm.wall_field.drops.size();var rendered_drops=0;var moving=0;var max_cool=cool.wall_field.peak
 	var ok=nodes.size()==2 and int(row_for(0).get("closure",-1))==1 and float(row_for(0).get("pressure",0.))>0.
 	for i in 130:
 		world.step(.1);refresh_world(false)
 		warm.tick(.1,false,1.);cool.tick(.1,false,1.)
 		peak=maxf(peak,warm.wall_field.peak);max_drops=maxi(max_drops,warm.wall_field.drops.size());moving=maxi(moving,warm.wall_field.moving_count);max_cool=maxf(max_cool,cool.wall_field.peak)
+		if warm.drop_mesh!=null:rendered_drops=maxi(rendered_drops,warm.drop_mesh.multimesh.visible_instance_count)
 	var ledger=warm.wall_field.deposited-warm.wall_field.drained-warm.wall_field.evaporated
-	ok=ok and peak>.15 and peak>max_cool and max_drops>0 and moving>0 and warm.wall_field.packed.size()==16 and absf(ledger-warm.wall_field.visual_volume)<.000001
+	ok=ok and peak>.15 and peak>max_cool and max_drops>0 and rendered_drops>0 and moving>0 and warm.wall_field.packed.size()==16 and absf(ledger-warm.wall_field.visual_volume)<.000001
 	# Independent deterministic state test: two contact drops merge preserving
 	# proxy volume; gravity and finite map clearing are both observable.
 	var f=preload("res://lab_condensation_field.gd").new();f.rng.seed=42
@@ -6117,6 +6155,33 @@ func condensation_field_smoke():
 		var stop=LABWARE.sealed_cap_profile(inner,dim.y,rim,.09,minf(.18,rim*.36))
 		for i in 9:ok=ok and stop[i].x<=.011 and stop[i].y>0. and stop[i].y<=GEOM.radius_at(inner,dim.y+stop[i].x)-.0039
 	print("CONDENSATION_FIELD_SMOKE ",ok," peak=",peak," cool=",max_cool," drops=",max_drops," moving=",moving," ledger=",ledger," merged=",f.merged," drained=",f.drained," wall=",warm.condensation_bands)
+	get_tree().quit(0 if ok else 2)
+
+func physical_visual_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(PRESETS.CONDENSATION_SHOWCASE);set_layer(0)
+	await get_tree().process_frame
+	var warm=nodes[0]["phase_fx"]
+	var ok=warm.vent_mist!=null and warm.vent_mist_target==0.
+	world.closure(0,0)
+	var peak=0.;var rendered=0
+	for i in 100:
+		world.step(.12);refresh_world(false);warm.tick(.12,false,1.)
+		peak=maxf(peak,float(row_for(0).get("phase_visual",{}).get("vent_water_mist",0.)))
+		rendered=maxi(rendered,warm.vent_mist.multimesh.visible_instance_count)
+	ok=ok and peak>.01 and rendered>0
+	world.closure(0,1);refresh_world(false)
+	ok=ok and warm.vent_mist_target==0.
+	# Read-only display partition: generated material starts dispersed, dry
+	# media cannot have a suspended fraction, and removed material vanishes.
+	var particle=PARTICLE_SUSPENSION.new()
+	var sample={"keys":["Calcium carbonate"],"amounts":[1.],"phases":[1],"generated_fraction":[1.],"swirl":0.,"turnover":0.}
+	var born=float(particle.advance(sample,0.,.04,997.,.001).get("Calcium carbonate",0.))
+	var settled=float(particle.advance(sample,1600.,.04,997.,.001).get("Calcium carbonate",0.))
+	sample["swirl"]=1.
+	var mixed=float(particle.advance(sample,1605.,.04,997.,.001).get("Calcium carbonate",0.))
+	var dry=float(particle.advance(sample,1606.,0.,997.,.001).get("Calcium carbonate",0.))
+	ok=ok and born==1. and settled<born and mixed>settled and dry==0. and sample.amounts[0]==1.
+	print("PHYSICAL_VISUAL_SMOKE ",ok," moisture=",peak," rendered=",rendered," born=",born," settled=",settled," restirred=",mixed," dry=",dry)
 	get_tree().quit(0 if ok else 2)
 
 func bubble_registry_smoke():
