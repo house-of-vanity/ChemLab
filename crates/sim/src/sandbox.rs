@@ -146,7 +146,7 @@ pub struct Vessel{
  pub acyl_lesson:Option<crate::chemistry::reference_acyl::AcylLesson>,
  pub temperature:f64,pub thermal:crate::sandbox_thermal::ThermalColumn,pub heat_target:Option<f64>,pub stir:f64,pub motion:LiquidMotion,pub layered:Option<crate::layered_liquid::LayeredLiquid>,
  pub salt:CrystalPopulation,pub extra_crystals:BTreeMap<String,CrystalPopulation>,pub field:VesselField,pub ph:Option<f64>,pub ph_outside:bool,
- pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub vapor_phase_rates:[f64;2],pub volatile_rates:BTreeMap<String,f64>,pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub boiling_memory:f64,pub boiling_latent_j:f64,pub nearfield:crate::nearfield::NearField,
+ pub indicator:f64,pub notice:String,pub chemistry:bool,pub ambient_flow_mmol_s:f64,pub condensing_mmol_s:f64,pub vapor_phase_rates:[f64;2],pub volatile_rates:BTreeMap<String,f64>,pub column_deposition:[f64;crate::sandbox_thermal::N],pub ambient_species:BTreeMap<String,f64>,pub boiling_memory:f64,pub boiling_latent_j:f64,pub classroom_gas_mmol_s:f64,pub nearfield:crate::nearfield::NearField,
 }
 impl Vessel{
  // All current vessel kinds have the same bulk wall material. The wetting
@@ -154,7 +154,7 @@ impl Vessel{
  pub fn wall_material_id(&self)->&'static str{crate::wall_materials::LAB_GLASS_ID}
  pub fn wall_contacts(&self)->Vec<crate::wall_materials::WallContact<'_>>{crate::wall_materials::potential_contacts(&self.inv)}
  fn new(id:u32,kind:VesselKind)->Self{
- let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),layered:None,salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,nearfield:Default::default()};
+ let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),layered:None,salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,classroom_gas_mmol_s:0.,nearfield:Default::default()};
  v
  }
  pub fn volume(&self)->f64{
@@ -371,6 +371,7 @@ impl Vessel{
   if self.kind==VesselKind::Column{self.thermal.volume_ml=volume;}else{self.thermal.resize(volume,temperature);}
  }
  fn advance(&mut self,dt:f64){
+ self.classroom_gas_mmol_s=0.;
  if let Some(m)=&mut self.acyl_lesson{
   self.motion.advance(dt,self.stir,self.temperature);
   m.advance(dt,self.motion.swirl.max(self.motion.turnover));
@@ -474,7 +475,11 @@ impl Vessel{
  if self.chemistry{
  // This illustrative classroom rule throttles its own gas release at the room-air reference; it does not model pressure-generating chemistry.
  let gas_room=(self.reference_air_mmol()-self.inv.phase_total(Phase::Gas)).max(0.);
- if crate::chemistry::classroom::wet_contact(&mut self.inv,self.closure,dt,gas_room)>0.{
+ let extent=crate::chemistry::classroom::wet_contact(&mut self.inv,self.closure,dt,gas_room);
+ // Current wet-contact classroom rule produces three CO2 per formal extent.
+ // Expose the accepted source only; subsequent exchange/venting is unchanged.
+ self.classroom_gas_mmol_s=if dt>0. {3.*extent/dt}else{0.};
+ if extent>0.{
  self.notice="Virtual wet-contact carbonate ledger; kinetics/speciation illustrative".into();
  }
  }

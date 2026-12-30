@@ -363,8 +363,8 @@ func _ready():
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
 		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
-			load_preset(PRESETS.POTASSIUM_SHOWCASE if "--potassium-preview" in args else PRESETS.LAYERED_SHOWCASE if "--layered-showcase-preview" in args else PRESETS.CONDENSATION_SHOWCASE if "--condensation-preview" in args else PRESETS.BUBBLE_SHOWCASE if "--bubble-showcase-preview" in args else PRESETS.SURFACE_ACTIVITY if ("--surface-activity-preview" in args or OS.has_feature("web")) else PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
-			set_layer(0 if OS.has_feature("web") or "--potassium-preview" in args or "--layered-showcase-preview" in args or "--condensation-preview" in args or "--bubble-showcase-preview" in args or "--surface-activity-preview" in args or "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
+			load_preset(PRESETS.FOAM_SHOWCASE if "--foam-preview" in args else PRESETS.POTASSIUM_SHOWCASE if "--potassium-preview" in args else PRESETS.LAYERED_SHOWCASE if "--layered-showcase-preview" in args else PRESETS.CONDENSATION_SHOWCASE if "--condensation-preview" in args else PRESETS.BUBBLE_SHOWCASE if "--bubble-showcase-preview" in args else PRESETS.SURFACE_ACTIVITY if ("--surface-activity-preview" in args or OS.has_feature("web")) else PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
+			set_layer(0 if OS.has_feature("web") or "--foam-preview" in args or "--potassium-preview" in args or "--layered-showcase-preview" in args or "--condensation-preview" in args or "--bubble-showcase-preview" in args or "--surface-activity-preview" in args or "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
 			print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 	preset_select.select(preset_select.get_item_index(active_preset))
 	rebuild_notes()
@@ -383,6 +383,7 @@ func _ready():
 		if "--rt-surface-activity-check" in args:rt_surface_activity_check.call_deferred()
 		if "--rt-optical-medium-check" in args:rt_optical_medium_check.call_deferred()
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
+	if "--foam-check" in args:foam_showcase_check.call_deferred()
 	if "--condensate-material-check" in args:condensate_material_check.call_deferred()
 	if "--condensate-boiloff-check" in args:condensate_boiloff_check.call_deferred()
 	if "--reaction-card-smoke" in args:reaction_card_smoke.call_deferred()
@@ -2262,7 +2263,7 @@ func refresh_world(rebuild=false):
 		if int(n["kind"])!=4 and n["root"].has_meta("render_glass_material"):
 			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
-		d["aeration_activity"]=float(n.get("aeration_activity",0.));d["film_stability"]=float(n.get("film_stability",0.))
+		d["aeration_activity"]=float(n.get("aeration_activity",0.));d["aeration_mmol_s"]=float(n.get("aeration_mmol_s",0.));d["film_stability"]=float(n.get("film_stability",0.));d["foam_tint"]=color if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0. else Color(.96,.97,.94)
 		d["wall_feed_ml_s"]=float(n.get("wall_feed_ml_s",0.));d["wall_feed_material"]=str(n.get("wall_feed_material",""));d["wall_surface"]=str(n.get("wall_wetting",WETTING.CLEAN))
 		n["phase_fx"].refresh(d,bottom,y,top,true,int(n["kind"]),world.surface_wall(id),mode in [1,6,SURFACE.LAYER],wet)
 		var real_field=(mode in [2,3] or (mode in [0,5] and keys.has("Bromothymol blue"))) and visible_fill and int(n["kind"]) not in [4,5]
@@ -2555,6 +2556,7 @@ func advance_aerators(dt:float):
 				accepted+=world.dose(id,component[0],2,wanted*float(component[1]))
 		n["aerator_remaining"]=maxf(0.,remaining-dt)
 		n["aeration_activity"]=clampf(accepted/maxf(.000001,.085*dt),0.,1.)*.62
+		n["aeration_mmol_s"]=accepted/maxf(.000001,dt)
 		if n.has("aerator_led"):n["aerator_led"].emission_energy_multiplier=1.4 if accepted>0. else 0.
 func advance_wall_feeds(dt:float):
 	for id in nodes:
@@ -3327,6 +3329,7 @@ func load_preset(index:int):
 		ids.append(id)
 		if id>=0 and bool(v.get("wall_game_sample",false)):nodes[id]["wall_game_sample"]=true
 		if id>=0 and bool(v.get("aerator",false)):build_aerator(id)
+		if id>=0 and v.has("foam_film_proxy"):nodes[id]["film_stability"]=clampf(float(v["foam_film_proxy"]),0.,1.)
 		if id>=0 and WETTING.valid_surface(str(v.get("wall_wetting",""))):nodes[id]["wall_wetting"]=str(v["wall_wetting"])
 		if id>=0 and experiment_integer(v.get("view_pin",-1),0,LAYERS.size()-1):vessel_view_pins[str(id)]=int(v["view_pin"])
 		if id>=0 and v.get("water",0.)>0.:
@@ -3376,7 +3379,7 @@ func load_preset(index:int):
 		# fixed steps so the selectable experiment has live activity on entry.
 		for i in ids.size():
 			if bool(spec["vessels"][i].get("aerator_start",false)):
-				perform_action({"kind":12,"target":ids[i],"film_proxy":bool(spec["vessels"][i].get("film_proxy",false))},[],true)
+				perform_action({"kind":12,"target":ids[i],"film_proxy":bool(spec["vessels"][i].get("film_proxy",false)),"foam_film_proxy":float(spec["vessels"][i].get("foam_film_proxy",.94 if bool(spec["vessels"][i].get("film_proxy",false)) else 0.))},[],true)
 			if spec["vessels"][i].has("wall_feed_start"):
 				perform_action({"kind":13,"target":ids[i],"material":spec["vessels"][i]["wall_feed_start"],"amount_ml":.28},[],true)
 		for i in clampi(int(spec.get("warmup_steps",12)),0,60):
@@ -3578,7 +3581,7 @@ func perform_action(a:Dictionary,ids:Array=[],animate=true)->bool:
 			var n:Dictionary=nodes[target]
 			if n["kind"] in [4,5] or float(row_for(target).get("liquid_ml",0.))<1.:return false
 			build_aerator(target);n["aerator_id"]=target;n["aerator_remaining"]=14.
-			n["film_stability"]=.94 if bool(a.get("film_proxy",false)) else 0.
+			n["film_stability"]=clampf(float(a.get("foam_film_proxy",.94 if bool(a.get("film_proxy",false)) else 0.)),0.,1.)
 			message("Air pump started.");refresh_world(true);return true
 		11:
 			if not animate or not bool(nodes[target].get("wall_game_sample",false)) or not world.has_method("start_wall_game_demo"):return false
@@ -6951,3 +6954,35 @@ func curated_showcase_visual():
 		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/curated-desktop-"+str(id)+".png"))
 	print("CURATED_VISUAL_DONE")
 	get_tree().quit(0)
+
+func foam_showcase_check():
+	set_process(false);LabShell.set_process(false);paused=true
+	if active_preset!=PRESETS.FOAM_SHOWCASE:load_preset(PRESETS.FOAM_SHOWCASE)
+	set_layer(0);await get_tree().process_frame
+	var peak=[0.,0.,0.,0.];var cap_peak=[0,0,0,0];var gas_peak=[0.,0.,0.,0.]
+	var ids=nodes.keys();ids.sort()
+	for i in 120:
+		advance_aerators(.10);world.step(.10);refresh_world(false)
+		for j in ids.size():
+			var fx=nodes[ids[j]]["phase_fx"];fx.tick(.10,false,1.)
+			var f=fx.foam_fx
+			peak[j]=maxf(peak[j],f.held_ml);cap_peak[j]=maxi(cap_peak[j],f.domes.multimesh.visible_instance_count)
+			gas_peak[j]=maxf(gas_peak[j],f.gas_rate)
+		if i in [9,49,119]:
+			print("FOAM_STEP ",i," gas=",gas_peak," holdup=",peak," caps=",cap_peak)
+	var hardware=rt_preview!=null and rt_preview.enabled
+	for j in ids.size():
+		var f=nodes[ids[j]]["phase_fx"].foam_fx
+		print("FOAM_STATE ",j," gas=",f.gas_rate," ml=",f.held_ml," cover=",f.coverage," level=",f.level," top=",f.top," colour=",f.tint," visible=",f.body.visible)
+	var ok=ids.size()==4 and cap_peak[0]>0 and cap_peak[1]>0 and cap_peak[2]>0 and cap_peak[3]>0 and peak[3]>peak[2]
+	if DisplayServer.get_name()!="headless":
+		if is_instance_valid(rt_preview):rt_preview.sync_meshes()
+		pivot=Vector3(0.,1.15,0.);zoom=12.;yaw=.04;pitch=.12;update_camera()
+		await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/foam-overview-"+("rtx" if hardware else "raster")+".png"))
+		for j in [0,3]:
+			pivot=nodes[ids[j]]["root"].position+Vector3(0.,1.05,0.);zoom=3.1;yaw=.14;pitch=.13;update_camera()
+			await get_tree().create_timer(1.4).timeout;await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/foam-close-"+str(j)+"-"+("rtx" if hardware else "raster")+".png"))
+	print("FOAM_CHECK ",ok," hardware=",hardware," caps=",cap_peak," peak=",peak)
+	get_tree().quit(0 if ok else 2)

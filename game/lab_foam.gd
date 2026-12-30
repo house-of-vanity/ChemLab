@@ -1,0 +1,277 @@
+extends Node3D
+## Reduced optical foam phase, driven by accepted solver gas transfers.
+## No new chemical matter, heat, pressure, or actual flow is manufactured.
+const GEOM=preload("res://vessel_geometry.gd")
+const CAP=preload("res://shaders/lab_bubble_cap.gdshader")
+const BODY_SHADER=preload("res://shaders/lab_foam.gdshader")
+const WALL_COUNT=128
+const TOP_COUNT=64
+var profile:PackedVector2Array
+var body:MeshInstance3D
+var domes:MultiMeshInstance3D
+var contact_rims:MultiMeshInstance3D
+var rim_mat:StandardMaterial3D
+var base_mat:StandardMaterial3D
+var raster_body_mat:ShaderMaterial
+var ray_mat:StandardMaterial3D
+var raster_mat:ShaderMaterial
+var capacity=350.
+var liquid_ml=0.
+var bottom=0.
+var level=0.
+var rim=0.
+var hi=0.
+var clock=0.
+var gas_rate=0.
+var film=0.
+var mu=.001
+var sigma=.072
+var wetting=.5
+var tint=Color(.96,.97,.94)
+var ior=1.333
+var held_ml=0.
+var liquid_fraction=.16
+var coverage=0.
+var top=0.
+var cell=.045
+var last_mesh=Vector2(-1.,-1.)
+var last_cell=-1.
+var timer=0.
+var active=false
+var rt=false
+var mobile=false
+
+static func hash01(i:int,salt:int)->float:
+	return fposmod(sin(float(i)*127.1+float(salt)*311.7)*43758.5453,1.)
+static func relaxation(value:float,source:float,tau:float,dt:float)->float:
+	var e=exp(-maxf(0.,dt)/maxf(.001,tau))
+	return value*e+source*tau*(1.-e)
+static func foam_tint(source:Color,wet:float)->Color:
+	# Bubble films transmit the parent liquid colour; repeated gas-liquid
+	# interfaces desaturate it. White/neutral is the unknown optical fallback.
+	var white=Color(.96,.97,.94)
+	var saturation=lerpf(.18,.62,clampf(wet/.24,0.,1.))
+	return white.lerp(Color(source.r,source.g,source.b),saturation)
+func build(shape:PackedVector2Array):
+	profile=shape
+	mobile=OS.has_feature("web") or OS.has_feature("mobile")
+	body=MeshInstance3D.new();body.name="Continuous foam volume"
+	base_mat=StandardMaterial3D.new();base_mat.albedo_color=Color(.93,.95,.90)
+	base_mat.roughness=.28;base_mat.metallic_specular=.60;base_mat.set_meta("rt_foam",true)
+	raster_body_mat=ShaderMaterial.new();raster_body_mat.shader=BODY_SHADER
+	body.material_override=raster_body_mat;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(body);body.hide()
+	var dome=SphereMesh.new();dome.radius=.5;dome.height=.5;dome.is_hemisphere=true
+	dome.radial_segments=12 if mobile else 20;dome.rings=5 if mobile else 9
+	var batch=MultiMesh.new();batch.transform_format=MultiMesh.TRANSFORM_3D
+	batch.use_colors=true;batch.use_custom_data=true;batch.mesh=dome
+	batch.instance_count=72 if mobile else WALL_COUNT+TOP_COUNT;batch.visible_instance_count=0
+	domes=MultiMeshInstance3D.new();domes.name="Meniscus and wall film caps"
+	domes.multimesh=batch;domes.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	raster_mat=ShaderMaterial.new();raster_mat.shader=CAP;raster_mat.render_priority=3
+	ray_mat=StandardMaterial3D.new();ray_mat.albedo_color=Color(.99,1.,1.,.04)
+	ray_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;ray_mat.roughness=.025
+	ray_mat.set_meta("rt_bubble_dome",true);ray_mat.set_meta("rt_bubble_ior",ior)
+	domes.material_override=raster_mat;add_child(domes);domes.hide()
+	# Narrow Plateau-border rims make the actual glass-contact footprints
+	# readable even when the film is almost transparent.
+	if not mobile:
+		var ring=TorusMesh.new();ring.inner_radius=.458;ring.outer_radius=.502;ring.rings=18;ring.ring_segments=5
+		var rings=MultiMesh.new();rings.transform_format=MultiMesh.TRANSFORM_3D;rings.mesh=ring
+		rings.instance_count=WALL_COUNT;rings.visible_instance_count=0
+		contact_rims=MultiMeshInstance3D.new();contact_rims.name="Wet wall contact borders"
+		contact_rims.multimesh=rings;contact_rims.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rim_mat=StandardMaterial3D.new();rim_mat.roughness=.16;rim_mat.metallic_specular=.85
+		contact_rims.material_override=rim_mat;add_child(contact_rims);contact_rims.hide()
+
+func set_rt_enabled(on:bool):
+	rt=on
+	if domes!=null:
+		domes.layers=0 if on else 1
+		domes.material_override=ray_mat if on else raster_mat
+	if contact_rims!=null:contact_rims.layers=0 if on else 1
+	if body!=null:
+		body.layers=0 if on else 1
+		body.material_override=base_mat if on else raster_body_mat
+
+func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled:bool,film_strength:float,viscosity:float,surface_tension:float,contact:float,liquid_ior:float):
+	active=enabled and profile.size()>1 and y-lo>.018 and head-y>.008
+	capacity=maxf(.01,float(d.get("capacity",350.)))
+	liquid_ml=maxf(0.,float(d.get("liquid_ml",0.)))
+	bottom=lo;level=y;rim=maxf(y,meniscus_rim);hi=head
+	film=clampf(film_strength,0.,1.)
+	mu=clampf(viscosity,.00008,4.) if viscosity>0. else .001
+	sigma=clampf(surface_tension,.008,.12);wetting=clampf(contact,0.,1.)
+	ior=clampf(liquid_ior,1.01,2.5)
+	var c:Variant=d.get("foam_tint",Color(.96,.97,.94));tint=c if c is Color else Color(.96,.97,.94)
+	# R [kPa mL/(mmol K)], pressure in kPa. The actual accepted reaction
+	# and air-inlet rates and evaporation are already in the solver's ledger.
+	var k=maxf(5.,float(d.get("temperature",25.)))+273.15
+	var pressure=maxf(1.,float(d.get("pressure",101.325)))
+	if int(d.get("closure",0))==0:pressure=101.325
+	var mmol=maxf(0.,float(d.get("reaction_gas_mmol_s",0.)))+maxf(0.,float(d.get("aeration_mmol_s",0.)))+maxf(0.,float(d.get("evaporation_mmol_s",0.)))
+	gas_rate=clampf(mmol*8.314462618*k/pressure,0.,capacity*2.) if active else 0.
+	# Thermal gross-nucleation cue is only a transient surface-film seed;
+	# it cannot create a foam column without a mass-ledger gas source.
+	if ray_mat!=null:ray_mat.set_meta("rt_bubble_ior",ior)
+	if raster_mat!=null:raster_mat.set_shader_parameter("film_ior",ior)
+	if not active:
+		held_ml=0.;coverage=0.;top=level
+		body.hide();domes.hide();domes.multimesh.visible_instance_count=0
+		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
+
+func advance(dt:float,boil:float,spin:float):
+	if not active:return
+	clock+=dt
+	# Five continuously varying optical controls: gas source, film retention,
+	# liquid viscosity, capillary scale/wetting and parent-liquid colour.
+	# These coefficients are bounded qualitative approximations of formation,
+	# drainage and coarsening, not calibrated kinetics or chemical properties.
+	var visc=clampf(pow(mu/.001,.20),.55,3.8)
+	var tau=lerpf(.14,28.,pow(film,1.6))*visc
+	var capture=lerpf(.003,.83,pow(film,1.15))
+	var source=gas_rate*capture
+	held_ml=relaxation(held_ml,source,tau,dt)
+	var target_wet=lerpf(.085,.24,clampf(source/(source+2.),0.,1.))
+	liquid_fraction=lerpf(liquid_fraction,target_wet,1.-exp(-dt/maxf(.25,visc*2.6)))
+	var max_foam=maxf(0.,capacity*0.94-liquid_ml)
+	held_ml=clampf(held_ml,0.,max_foam*(1.-liquid_fraction))
+	var foam_ml=held_ml/maxf(.1,1.-liquid_fraction)
+	# At first the available gas occupies only a single film/collar. The
+	# ring advances inward before surplus volume forms the higher cap.
+	var full_profile=GEOM.volume_until(profile,profile[-1].x)
+	var scene_per_ml=full_profile/maxf(.01,capacity)
+	var radius=maxf(.025,GEOM.radius_at(profile,rim))
+	var sigma_ratio=sqrt(sigma/.072)
+	var want_cell=clampf(.063*sigma_ratio*lerpf(1.40,.59,film)*pow(visc,.15),.018,.095)
+	cell=lerpf(cell,want_cell,1.-exp(-dt/.7))
+	var monolayer_ml=PI*radius*radius*maxf(.012,cell*.45)/maxf(.000001,scene_per_ml)
+	var cover_target=clampf(foam_ml/maxf(.03,monolayer_ml),0.,1.)
+	# Brief collar even for clean water; no persistent foam without retention.
+	var transient=clampf(boil*.22+gas_rate*.035,0.,.24)*(1.-film*.7)
+	coverage=lerpf(coverage,maxf(cover_target,transient),1.-exp(-dt*.95))
+	var raised_ml=maxf(0.,foam_ml-monolayer_ml*.72)
+	var fraction=clampf((GEOM.volume_until(profile,level)+raised_ml*scene_per_ml)/maxf(.000001,full_profile),0.,1.)
+	top=clampf(GEOM.level(profile,fraction),level,maxf(level,hi-.012))
+	timer+=dt
+	if timer>=.085:
+		timer=0.;update_body()
+	render_caps(spin)
+
+func update_body():
+	# One bounded analytic envelope, quantised to avoid a new RT BLAS each
+	# frame. Individual liquid volume is not inflated in the solver.
+	var height=top-level
+	if not active or coverage<.94 or height<cell*.45:
+		body.hide();last_mesh=Vector2(-1.,-1.);return
+	var quant=maxf(.012,cell*.42)
+	var now=Vector2(snappedf(level,quant),snappedf(top,quant))
+	now.x=clampf(now.x,bottom+.001,hi-.015)
+	now.y=clampf(now.y,now.x+.002,hi-.012)
+	if not body.visible or now.distance_to(last_mesh)>.001 or absf(last_cell-cell)>.007:
+		var shape=GEOM.interval(profile,now.x,now.y)
+		for i in shape.size():
+			# Leave a narrow space for wall-contact caps, all inside the bore.
+			shape[i].y=maxf(.002,shape[i].y-cell*.68-.006)
+		# A real slightly undulating upper surface: not a perfectly cylindrical
+		# solid disk. Respect glass interior and the meniscus.
+		var cap=PackedVector2Array()
+		for j in 13:
+			var u=float(j)/12.
+			cap.append(Vector2(shape[-1].y*u,now.y+cell*.18*sin(u*13.)*sin(u*PI)))
+		var mesh=GEOM.lathe(shape,true,true,0.,cap)
+		var arrays=mesh.surface_get_arrays(0)
+		var pts:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+		var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+		for j in pts.size():
+			var v=pts[j]
+			if v.y<now.y-cell*.40:continue
+			var w=clampf((v.y-(now.y-cell*.40))/maxf(.001,cell*.4),0.,1.)
+			var rough=sin(v.x*41.+v.z*23.)*.32+sin(v.z*58.-v.x*19.)*.19+sin(v.x*12.+v.z*15.)*.35
+			v.y=clampf(v.y+rough*cell*w,now.x+.002,hi-.008);pts[j]=v
+			if normals[j].y>.5:
+				normals[j]=(normals[j]+Vector3(cos(v.x*41.+v.z*23.)*.16*w,0.,cos(v.z*58.-v.x*19.)*.13*w)).normalized()
+		arrays[Mesh.ARRAY_VERTEX]=pts;arrays[Mesh.ARRAY_NORMAL]=normals
+		var envelope=ArrayMesh.new();envelope.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		body.mesh=envelope;last_mesh=now;last_cell=cell
+	base_mat.albedo_color=foam_tint(tint,liquid_fraction)
+	base_mat.roughness=lerpf(.43,.19,clampf(liquid_fraction/.24,0.,1.))
+	base_mat.set_meta("rt_foam_cell",cell)
+	base_mat.set_meta("rt_foam_wet",liquid_fraction)
+	base_mat.set_meta("rt_foam_clock",clock)
+	raster_body_mat.set_shader_parameter("tint",base_mat.albedo_color)
+	raster_body_mat.set_shader_parameter("cell_size",cell)
+	raster_body_mat.set_shader_parameter("liquid_fraction",liquid_fraction)
+	raster_body_mat.set_shader_parameter("clock",clock)
+	body.show()
+
+func render_caps(spin:float):
+	var batch=domes.multimesh;var count=0;var rim_count=0
+	if coverage<.007:
+		domes.hide();batch.visible_instance_count=0
+		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
+		return
+	var wall_max=48 if mobile else WALL_COUNT
+	var top_max=24 if mobile else TOP_COUNT
+	var wall_height=maxf(0.,top-rim)
+	var near_ring=clampi(ceili(float(wall_max)*lerpf(.18,.37,wetting)*sqrt(coverage)),1,wall_max)
+	var upper=clampi(ceili(float(wall_max-near_ring)*smoothstep(cell*.45,.45,wall_height)),0,wall_max-near_ring)
+	var wall_amount=near_ring+upper
+	for i in wall_amount:
+		var seed=hash01(i,1);var phase=hash01(i,2)
+		var lifetime=lerpf(.65,5.5,film)*clampf(pow(mu/.001,.10),.65,2.2)*lerpf(.70,1.50,seed)
+		var t=fposmod(clock/maxf(.20,lifetime)+phase,1.)
+		var envelope=smoothstep(.00,.09,t)*(1.-smoothstep(.85,1.,t))
+		if envelope<.025:continue
+		var diam=cell*lerpf(.55,1.7,hash01(i,4))*lerpf(.55,1.15,smoothstep(.0,.75,t))*envelope
+		if i<near_ring:diam*=lerpf(.55,.88,coverage)
+		var quantile=fposmod(float(i)*.618034+seed*.035,1.)
+		var a=TAU*quantile+clock*(.035+.16*spin)+.055*sin(clock*.9+seed*TAU)
+		var y=rim+diam*.12+sin(phase*TAU+clock*.33)*diam*.28
+		if i>=near_ring:
+			var u=fposmod(hash01(i,3)+clock*lerpf(.053,.020,wetting)/maxf(.5,mu/.005+1.),1.)
+			y=lerpf(rim+diam*.3,top, u)+sin(clock*.65+seed*8.)*diam*.2
+		y=clampf(y,bottom+diam*.55,hi-diam*.55)
+		var rr=GEOM.radius_at(profile,y)
+		diam=minf(diam,rr*.26)
+		if diam<.002:continue
+		var radial=Vector3(cos(a),0.,sin(a))
+		var tangent=Vector3(-sin(a),0.,cos(a))
+		var slope=(GEOM.radius_at(profile,minf(hi,y+.009))-GEOM.radius_at(profile,maxf(bottom,y-.009)))/.018
+		var inward=(-radial+Vector3.UP*clampf(slope,-3.,3.)).normalized()
+		var z=tangent.cross(inward).normalized()
+		var stretch=lerpf(.83,1.18,seed)
+		var pose=Transform3D(Basis(tangent,inward,z)*Basis.from_scale(Vector3(diam*stretch,diam*.67,diam/stretch)),radial*maxf(.002,rr-.004)+Vector3.UP*y)
+		batch.set_instance_transform(count,pose)
+		batch.set_instance_color(count,Color(t,film,seed,1.))
+		batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
+		if contact_rims!=null:
+			var border=Transform3D(pose.basis,pose.origin+inward*.004)
+			contact_rims.multimesh.set_instance_transform(rim_count,border);rim_count+=1
+		count+=1
+	# Surface film fills inward from the rim. Only the largest visible cells
+	# get optical geometry; the dense component is shaded analytically.
+	var across=clampi(ceili(float(top_max)*smoothstep(.13,1.,coverage)),0,top_max)
+	for i in across:
+		var seed=hash01(i,51);var phase=hash01(i,53)
+		var t=fposmod(clock/maxf(.25,lerpf(.75,4.8,film)*lerpf(.6,1.5,phase))+seed,1.)
+		var envelope=smoothstep(.0,.10,t)*(1.-smoothstep(.82,1.,t))
+		if envelope<.025:continue
+		var diam=cell*lerpf(.65,1.75,phase)*envelope
+		var a=float(i)*2.39996323+clock*(.04+spin*.22)
+		var height=top if body.visible else level
+		var rr=maxf(.01,GEOM.radius_at(profile,height)-diam*.75-.006)
+		var rad=rr*sqrt(lerpf(1.-coverage,1.,hash01(i,54)))
+		height=minf(hi-diam*.52,height+sin(clock*.85+seed*TAU)*diam*.20)
+		var pos=Vector3(cos(a)*rad,height,sin(a)*rad)
+		var pose=Transform3D(Basis(Vector3.UP,a)*Basis.from_scale(Vector3(diam,diam*.76,diam)),pos)
+		batch.set_instance_transform(count,pose)
+		batch.set_instance_color(count,Color(t,film,seed,1.))
+		batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
+		count+=1
+	batch.visible_instance_count=count
+	domes.visible=count>0
+	if contact_rims!=null:
+		rim_mat.albedo_color=foam_tint(tint,.21).darkened(.18)
+		contact_rims.multimesh.visible_instance_count=rim_count
+		contact_rims.visible=rim_count>0

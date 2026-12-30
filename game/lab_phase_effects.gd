@@ -55,6 +55,8 @@ var rt_domes:MultiMeshInstance3D
 var web_domes:MultiMeshInstance3D
 var pop_rings:MultiMeshInstance3D
 const CAP_SHADER=preload("res://shaders/lab_bubble_cap.gdshader")
+const FOAM=preload("res://lab_foam.gd")
+var foam_fx:Node3D
 var surface_pos:PackedVector2Array
 var surface_age:PackedFloat32Array
 var surface_life:PackedFloat32Array
@@ -332,6 +334,8 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 		var batch=MultiMesh.new();batch.transform_format=MultiMesh.TRANSFORM_3D;batch.mesh=shape;batch.instance_count=COND_FIELD.DROP_LIMIT;batch.visible_instance_count=0
 		drop_mesh.multimesh=batch;drop_mesh.material_override=m;add_child(drop_mesh);drop_mesh.hide()
 	if kind==4:return
+	if kind not in [5]:
+		foam_fx=FOAM.new();add_child(foam_fx);foam_fx.build(profile)
 	var lo=profile[0].x;var hi=profile[-1].x;var r=0.
 	for p in profile:r=maxf(r,p.y)
 	var image=Image.create(128,1,false,Image.FORMAT_R8)
@@ -370,6 +374,7 @@ func ray_batch(mesh:Mesh,m:Material,count:int)->MultiMeshInstance3D:
 func set_rt_enabled(on:bool):
 	if rt_enabled==on:return
 	rt_enabled=on
+	if foam_fx!=null:foam_fx.set_rt_enabled(on)
 	# The existing RTX volume integrator already traces headspace extinction.
 	# Raster mist cards would be composited on top of that volume, without
 	# the dielectric path or proper glass depth. Use one representation only.
@@ -514,7 +519,7 @@ func render_wall_film(alpha:float):
 func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wall:PackedFloat32Array=PackedFloat32Array(),wall_only=false,wetting:Dictionary={}):
 	var c=cues(d);shown=enabled;fill_lo=lo;fill_level=level;var previous_target=bubble_target
 	glass_mat.set_shader_parameter("bulk_floor",lo)
-	boil_target=c.x;pump_target=float(d.get("aeration_activity",0.))
+	boil_target=c.x;pump_target=maxf(float(d.get("aeration_activity",0.)),clampf(float(d.get("reaction_gas_mmol_s",0.))*6.,0.,1.))
 	bubble_target=maxf(boil_target,pump_target) if enabled and not wall_only and level-lo>.025 and bubbles!=null else 0.
 	if bubble_target>.65 and previous_target<.20:spawn_credit=maxf(spawn_credit,5.)
 	haze_target=c.y if enabled and not wall_only and hi-level>.06 else 0.
@@ -559,6 +564,8 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	var lc_scene=maxf(.0001,float(wetting.get("length_scene",lc_m/physical_scale)))
 	var scene_to_m=float(wetting.get("capillary_length_m",lc_m))/lc_scene
 	bulk_sigma=sigma;bulk_density=density;bulk_length_scene=lc_scene;bulk_scene_to_m=scene_to_m;bulk_contact_angle=float(wetting.get("angle",34.))
+	if foam_fx!=null:
+		foam_fx.refresh(d,lo,level,hi,vortex_rim if vortex_depth>.0001 else level,enabled and not wall_only and kind not in [4,5],film_strength,liquid_viscosity,sigma,wall_attraction,surface_ior)
 	condensation_radius=maxf(.08,GEOM.radius_at(profile,lerpf(level,hi,.5))) if not profile.is_empty() else .5
 	var ml_to_scene=.000001/maxf(.000000001,pow(scene_to_m,3.))
 	var actual_cond=maxf(0.,float(d.get("condensing_ml_s",0.)))
@@ -651,6 +658,8 @@ func tick(dt:float,paused:bool,rate:float):
 		rt_tick=0.
 		if not paused and (bubble_target>.015 or bubble_alive>0):advance_bubble_flow(flow_dt)
 		flow_dt=0.;update_ray_bubbles()
+	if not paused and foam_fx!=null:
+		foam_fx.advance(minf(dt*1.25,dt*maxf(.20,rate)),boil_target,spin_surface)
 	if not paused:
 		var visual_step=minf(dt*1.25,dt*maxf(.20,rate))
 		steam_pulse=maxf(0.,steam_pulse-visual_step*.48)
