@@ -74,6 +74,7 @@ func build(owner:Node3D,env:WorldEnvironment):
 	if "--nvidia-pt-preview" in OS.get_cmdline_user_args():
 		if native_pt.supported:set_native_pt(true)
 		else:print("LAB_PT_UNAVAILABLE stock RTX retained")
+	if "--nvidia-pt-smoke" in OS.get_cmdline_user_args():native_pt_smoke.call_deferred()
 
 func add_softbox(p:Vector3,size:Vector3,tint:Color,energy:float):
 	var m=StandardMaterial3D.new();m.albedo_color=tint;m.emission_enabled=true;m.emission=tint;m.emission_energy_multiplier=energy;m.roughness=.55
@@ -373,4 +374,26 @@ func update_native_pt_status():
 	var count=native_pt.tlas_instances();pt_ready=count>0
 	if is_instance_valid(pt_status):pt_status.text=native_pt.description(pt_ready)
 	print("LAB_PT_STATS requested=true TLAS=",count," fps=",Engine.get_frames_per_second()," ",native_pt.description(pt_ready))
+
+# Opt-in desktop GPU smoke, never called during normal play. A positive native
+# TLAS count is evidence of PT geometry submission, not DLSS image quality.
+func native_pt_smoke():
+	if not pt_active:
+		print("LAB_PT_SMOKE false unsupported")
+		get_tree().quit(2)
+		return
+	var limit=Time.get_ticks_msec()+90000
+	while native_pt.tlas_instances()<=0 and Time.get_ticks_msec()<limit:
+		await get_tree().create_timer(.2).timeout
+	var submitted=native_pt.tlas_instances()
+	if submitted>0:
+		for i in range(10):await RenderingServer.frame_post_draw
+		var image=get_viewport().get_texture().get_image()
+		if image!=null and not image.is_empty():image.save_png("user://nvidia-pt-smoke.png")
+	var requested_mode=int(native_pt.mode)
+	set_native_pt(false)
+	await get_tree().process_frame
+	var fallback=enabled and not pt_active and not bool(environment.environment.call("is_pathtracing_enabled"))
+	print("LAB_PT_SMOKE ",submitted>0 and fallback," TLAS=",submitted," dlss_requested_mode=",requested_mode," restored_rtx=",fallback)
+	get_tree().quit(0 if submitted>0 and fallback else 2)
 
