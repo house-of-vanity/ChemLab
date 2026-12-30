@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.0-rc14
+
+- Passive, pressure- and gravity-driven transfer through ordinary side ports, including gas exchange when those ports are above the liquid surface.
+- Smooth receding shallow films and realistic condensate microdroplets with gravity-wiped tracks, based on the physical vapor/wall film model; preserve clear dry glass at low liquid volumes.
+- More stable glass seating, dielectric boundaries, bubbles, boiling surfaces and translucent vapor without synthetic normal interference, plus explicit separation of RTX glass and liquid descriptors.
+- Adaptive Balanced RTX optical sampling and shared instanced material descriptors reduce rendering overhead; the web renderer uses the same lightweight condensate pattern.
+
 ## v0.1.0-rc13
 
 - Rebuild the web Registry as a browser-native responsive catalog with compact cards, real scrolling, search/filter, lazy canonical evidence records and desktop browse/detail layout. The native app has a matching compact responsive catalog.
