@@ -23,6 +23,9 @@ var hover_tick=0.
 var sample_tick=0.
 var mouse_inspect_press:Dictionary={}
 var web_volume_samples=24
+var web_quality=1
+const WEB_QUALITY_NAMES=["Low","Balanced","High","Ultra"]
+const WEB_QUALITY_VOLUME=[12,24,40,64]
 var hover_queries=0
 var sample_queries=0
 const PICK_INTERVAL=.065
@@ -92,8 +95,29 @@ var debug_suspended=false
 var debug_refresh_clock:int=0
 
 
+# Four web-only, real rendering budgets. Balanced uses the existing
+# device-specific adaptive policy (including iPad 65% and desktop 100%).
+func apply_web_quality(index:int,remember:bool=true):
+	if not OS.has_feature("web"):return
+	web_quality=clampi(index,0,3)
+	web_volume_samples=WEB_QUALITY_VOLUME[web_quality]
+	if web_quality==1:
+		web_render_budget.configure(get_window())
+	else:
+		var scales=[65,100,100,125]
+		var steps=[8,24,32,48]
+		web_render_budget.select_scale(get_window(),scales[web_quality])
+		web_render_budget.select_reflections(get_window(),steps[web_quality])
+	var scene=get_tree().current_scene
+	if is_instance_valid(scene) and scene.has_method("set_web_volume_samples"):scene.call("set_web_volume_samples",web_volume_samples)
+	JavaScriptBridge.eval("window.chemlabWebQuality="+JSON.stringify({"preset":WEB_QUALITY_NAMES[web_quality],"volume_samples":web_volume_samples}))
+	if remember:JavaScriptBridge.eval("try {localStorage.setItem('chemlab.webQuality',"+str(web_quality)+")} catch (_) {}")
+
 func _ready():
 	web_render_budget.configure(get_window())
+	if OS.has_feature("web"):
+		var saved=int(JavaScriptBridge.eval("(()=>{try{return Number(localStorage.getItem('chemlab.webQuality') ?? 1)}catch(_){return 1}})()"))
+		apply_web_quality(clampi(saved,0,3),false)
 	layer=20
 	var canvas=full_canvas(self)
 	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.offset_left=0.;bar.offset_top=0.;bar.offset_right=116.;bar.offset_bottom=51.;bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -165,35 +189,11 @@ func build_compute_overlay(canvas:Control):
 			solver_settings_button.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 			var gear=Image.new();gear.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="#a9e1ed" stroke-width="1.7" stroke-linejoin="round"><path d="M10 3h4l.6 2.7 2 .9 2.4-1.4 2.8 2.8-1.4 2.4.9 2 2.7.6v4l-2.7.6-.9 2 1.4 2.4-2.8 2.8-2.4-1.4-2 .9-.6 2.7h-4l-.6-2.7-2-.9-2.4 1.4-2.8-2.8 1.4-2.4-.9-2-2.7-.6v-4l2.7-.6.9-2-1.4-2.4 2.8-2.8 2.4 1.4 2-.9Z" transform="translate(2 0) scale(.83)"/><circle cx="12" cy="12" r="3.1"/></g></svg>')
 			solver_settings_button.icon=ImageTexture.create_from_image(gear)
-			var render_label=Label.new();render_label.text="3D resolution";settings.add_child(render_label)
-			var render_choice=OptionButton.new();settings.add_child(render_choice)
-			var output_pct=roundi(get_window().scaling_3d_scale*100.)
-			if web_render_budget.mobile:render_choice.add_item("Auto (Android)",0)
-			for pct in [50,65,72,80,90,100,125,150]:
-				render_choice.add_item(str(pct)+"%",pct)
-				if pct==output_pct:render_choice.select(render_choice.item_count-1)
-			if web_render_budget.auto_scale:render_choice.select(0)
-			render_choice.item_selected.connect(func(index:int):
-				web_render_budget.select_scale(get_window(),render_choice.get_item_id(index)))
-			var sample_label=Label.new();sample_label.text="Volume optics samples";settings.add_child(sample_label)
-			var sample_choice=OptionButton.new();settings.add_child(sample_choice)
-			for samples in [24,40,64]:sample_choice.add_item("%d (%s)"%[samples,"Standard" if samples==24 else ("High" if samples==40 else "Ultra")],samples)
-			sample_choice.item_selected.connect(func(index:int):
-				web_volume_samples=sample_choice.get_item_id(index)
-				var scene=get_tree().current_scene
-				if is_instance_valid(scene) and scene.has_method("set_web_volume_samples"):scene.call("set_web_volume_samples",web_volume_samples))
-			var reflection_label=Label.new();reflection_label.text="Screen-space reflections";settings.add_child(reflection_label)
-			var reflection_choice=OptionButton.new();settings.add_child(reflection_choice)
-			# OptionButton supports only non-negative item IDs; a separate ID
-			# represents automatic budgeting, while zero remains real SSR off.
-			if web_render_budget.mobile:reflection_choice.add_item("Auto (Android)",100)
-			for steps in [0,8,12,16,24]:
-				reflection_choice.add_item("Off (analytic)" if steps==0 else "%d steps"%steps,steps)
-				if steps==web_render_budget.reflection_steps:reflection_choice.select(reflection_choice.item_count-1)
-			if web_render_budget.auto_reflection:reflection_choice.select(0)
-			reflection_choice.item_selected.connect(func(index:int):
-				var id=reflection_choice.get_item_id(index)
-				web_render_budget.select_reflections(get_window(),-1 if id==100 else id))
+			var quality_label=Label.new();quality_label.text="Graphics quality";settings.add_child(quality_label)
+			var quality_choice=OptionButton.new();quality_choice.custom_minimum_size=Vector2(220.,42.);settings.add_child(quality_choice)
+			for quality in WEB_QUALITY_NAMES:quality_choice.add_item(quality)
+			quality_choice.select(web_quality)
+			quality_choice.item_selected.connect(func(index:int):apply_web_quality(index))
 			settings.add_child(preload("res://lab_web_install.gd").new())
 		elif compute_device_available:add_compute_setting(settings)
 		solver_settings_button.pressed.connect(func():solver_settings_dialog.popup_centered())

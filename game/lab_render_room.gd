@@ -58,6 +58,7 @@ static func change_optics_quality(scene:Node,on:bool):
 		var m=mesh.material_override
 		if not m is ShaderMaterial or not is_instance_valid(m.shader) or seen.has(m.get_instance_id()):continue
 		seen[m.get_instance_id()]=true
+		if bool(m.get_meta("web_nested_core",false)):continue
 		var source:Shader=m.shader;var destination:Shader
 		if source==GLASS_MOBILE or source==GLASS_HYBRID:destination=GLASS_HYBRID if on else GLASS_MOBILE
 		elif source==STATIC_LIQUID or source==HYBRID_LIQUID:destination=HYBRID_LIQUID if on else STATIC_LIQUID
@@ -397,7 +398,7 @@ func build(environment:Environment):
 	if not forward_quality:
 		desk_lamp.lamp_energy=1.80 if hybrid_optics() else 1.25;desk_lamp.set_power(true);desk_lamp.light.shadow_enabled=hybrid_optics();desk_lamp.uv_light.shadow_enabled=hybrid_optics()
 	var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,10.9,18.0);fill.omni_range=34.;fill.omni_attenuation=.8;fill.light_energy=1.6 if forward_quality else 1.3;fill.light_color=Color("ffd295");fill.light_size=.82 if forward_quality else .28;add_child(fill)
-	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=0.0;window.shadow_enabled=not forward_quality;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70
+	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=0.0;window.shadow_enabled=false;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70
 	if forward_quality:window.light_angular_distance=6.0
 	add_child(window)
 	environment.ambient_light_color=Color("f3e9da") if hybrid_optics() else Color("dfdfd3");environment.ambient_light_energy=.08 if forward_quality else .15

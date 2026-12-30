@@ -25,9 +25,9 @@ func enable(on:bool):
 
 func _process(delta:float):
 	elapsed+=delta;shadow_elapsed+=delta
-	if shadow_elapsed>=.25:
+	if shadow_elapsed>=.40:
 		shadow_elapsed=0.;sync_transmission_casters()
-	if elapsed<.10:return
+	if elapsed<.125:return
 	elapsed=0.;refresh()
 
 ## Raster shadow maps cannot transmit ordinary blended surfaces. Use the same
@@ -56,6 +56,7 @@ func material_opacity(source:MeshInstance3D)->float:
 	var m=source.material_override
 	if m==null and source.mesh!=null and source.mesh.get_surface_count()>0:m=source.get_active_material(0)
 	if not m is ShaderMaterial or m.shader==null:return -1.
+	if bool(m.get_meta("web_nested_core",false)):return -1.
 	var shader_path=m.shader.resource_path
 	if shader_path.contains("lab_glass_"):
 		var ior=scalar_uniform(m,"ior",1.47);var r=(ior-1.)/maxf(ior+1.,.001)
@@ -79,7 +80,7 @@ func sync_transmission_casters():
 	if not enabled or not is_instance_valid(room):return
 	var scene=room.get_parent();if not is_instance_valid(scene):return
 	var keep:Dictionary={}
-	# Scan the small scene at 4 Hz, reuse the exact mesh and cached material;
+	# Scan the small scene at 2.5 Hz, reuse the exact mesh and cached material;
 	# the shadow map gets the live parent transform with no per-frame copying.
 	for mesh_node in scene.find_children("*","MeshInstance3D",true,false):
 		var source=mesh_node as MeshInstance3D

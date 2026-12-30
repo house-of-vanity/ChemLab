@@ -17,7 +17,7 @@ uniform bool fluorescence_active=false;
 uniform sampler3D field_tex : filter_linear, repeat_disable;
 uniform sampler2D radius_tex : filter_linear, repeat_disable;
 uniform bool field_active=false;
-uniform int volume_samples : hint_range(24,64)=24;
+uniform int volume_samples : hint_range(12,64)=24;
 uniform float fill_bottom=.2;
 uniform float fill_top=1.;
 uniform float extent=2.;

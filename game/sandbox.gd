@@ -587,6 +587,17 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		var direction=PORT_GEOMETRY.condenser_axis()
 		var jacket=RENDER_ROOM.glass(Color(.77,.90,.96,.08),.56)
 		vessel=add_mesh(root,LABWARE.straight_glass(2.35,.30,.029,true),PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
+		# Both optical shells share a center, so transparent distance sorting
+		# is ambiguous on WebGL. Draw the refractive jacket before its contents;
+		# the actual central glass tube uses analytic Fresnel, never repainting
+		# the opaque scene over the moving flow. RTX interfaces are unchanged.
+		if not RENDER_ROOM.desktop_quality():
+			jacket.render_priority=0
+			glass.shader=RENDER_ROOM.GLASS_MOBILE
+			glass.render_priority=3
+			glass.set_meta("web_nested_core",true)
+			glass.set_shader_parameter("face_alpha",.065)
+			glass.set_shader_parameter("edge_alpha",.58)
 		glass.set_shader_parameter("wet_axis",-1.)
 		var core=add_mesh(root,LABWARE.straight_glass(PORT_GEOMETRY.CONDENSER_CORE_LENGTH,PORT_GEOMETRY.CONDENSER_CORE_RADIUS,.017),PORT_GEOMETRY.CONDENSER_CENTER,glass);core.basis=Basis(Quaternion(Vector3.UP,direction));outline_internal.append(core)
 		# Two stand feet with a slim support.
@@ -2953,7 +2964,7 @@ func render_diagnostics()->Dictionary:
 	if is_instance_valid(rt_preview) and rt_preview.has_method("diagnostics"):return rt_preview.diagnostics()
 	return {}
 func set_web_volume_samples(samples:int):
-	for n in nodes.values():n["fluid_mat"].set_shader_parameter("volume_samples",clampi(samples,24,64))
+	for n in nodes.values():n["fluid_mat"].set_shader_parameter("volume_samples",clampi(samples,12,64))
 func can_inspect()->bool:
 	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag and jet_control==0
 func flow_tag_target(point:Vector2,touch=false)->Dictionary:
