@@ -2,34 +2,58 @@ name: Build and publish Windows desktop
 on:
   push:
     tags: ['v[0-9]*']
+  workflow_dispatch:
 permissions:
   contents: read
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc15' || github.ref_name }}
 concurrency:
-  group: chemlab-windows-${{ github.ref }}
+  group: chemlab-windows-${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc15' || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.event.deleted != true && !startsWith(github.ref_name, 'v-ci-')
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.event.deleted != true && !startsWith(github.ref_name, 'v-ci-'))
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Checkout the immutable original RC15 for backfill
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v0.1.0-rc15
+          path: release-source
+          persist-credentials: false
+      - name: Verify the original RC15 source and overlay packaging only
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $expected = '3739cdebaaeaa3db81acd0a7e4ad49e0f1b371c6'
+          $actual = (& git -C release-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Original RC15 tag changed: $actual" }
+          foreach ($file in @('tools/build_windows.ps1','tools/build_windows_installer.ps1','tools/chemlab.iss','tools/pack_windows.py','tools/stage_windows_notices.py','tools/test_pack_windows.py','docs/windows-package.md','game/export_presets.cfg')) {
+            Copy-Item -LiteralPath $file -Destination (Join-Path 'release-source' $file) -Force
+          }
+          $changed = @(git -C release-source diff --name-only)
+          if ($changed.Count -ne 1 -or $changed[0] -ne 'game/export_presets.cfg') { throw "Unexpected source changes: $changed" }
       - name: Verify release archive and checksum fixtures
         shell: pwsh
         run: python -m unittest discover -s tools -p test_pack_windows.py -v
       - name: Build exact tagged native source and smoke-test the exported package
         shell: pwsh
-        run: ./tools/build_windows.ps1 -Tag $env:GITHUB_REF_NAME
+        working-directory: ${{ github.event_name == 'workflow_dispatch' && 'release-source' || '.' }}
+        run: ./tools/build_windows.ps1 -Tag $env:RELEASE_TAG
       - name: Build and verify user-scope Windows installer
         shell: pwsh
-        run: ./tools/build_windows_installer.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1)) -VerifyInstall
+        working-directory: ${{ github.event_name == 'workflow_dispatch' && 'release-source' || '.' }}
+        run: ./tools/build_windows_installer.ps1 -Version ($env:RELEASE_TAG.Substring(1)) -VerifyInstall
       - uses: actions/upload-artifact@v7
         with:
           name: chemlab-windows-x86_64
-          path: target/windows-release/*
+          path: ${{ github.event_name == 'workflow_dispatch' && 'release-source/target/windows-release/*' || 'target/windows-release/*' }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -45,7 +69,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc15' || github.ref_name }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -85,10 +109,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      # Central publisher polls every 5 minutes, no producer PAT or signing key.
       - uses: house-of-vanity/arch_repo/.github/actions/wait-publication@dc574acaf74a7b65d3dc95995981d5189f98ee40
         with:
           repository: ${{ github.repository }}
-          tag: ${{ github.ref_name }}
+          tag: ${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc15' || github.ref_name }}
           release-id: ${{ needs.publish.outputs.release_id }}
           format: winget
+
