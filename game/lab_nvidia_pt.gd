@@ -108,7 +108,7 @@ func configure(quality: int,requested_dlss: int,requested_rr: bool,bounce_overri
 	environment.call("set_pathtracing_samples_per_pixel",spp)
 	environment.call("set_pathtracing_max_bounces",bounces)
 	if streamline!=null and streamline.has_method("set_rt_peel_budget"):
-		var fast=fast_secondary_budget and quality==0 and mode==5
+		var fast=fast_secondary_budget and quality==0 and mode in [3,5]
 		streamline.call("set_rt_peel_budget",8,4 if fast else 6,1 if fast else 2,2)
 		print("LAB_PT_PEEL_BUDGET ",streamline.call("get_rt_peel_budget"))
 	# These scale presets request conventional DLSS SR ratios; the fork chooses

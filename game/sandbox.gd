@@ -391,6 +391,13 @@ func _ready():
 		if resume is Dictionary:
 			var error=restore_experiment_scene(resume)
 			if error.is_empty():
+				var handoff:Variant=resume.get("renderer_handoff",{})
+				if handoff is Dictionary:
+					if handoff.get("paused") is bool:paused=handoff["paused"];play_button.icon=ICON.icon("play" if paused else "pause")
+					if experiment_number(handoff.get("rate"),.05,MAX_RATE):set_rate(float(handoff["rate"]))
+					if experiment_vector(handoff.get("pivot"),32.) and experiment_number(handoff.get("zoom"),.1,100.) and experiment_number(handoff.get("yaw"),-10000.,10000.) and experiment_number(handoff.get("pitch"),-PI,PI):
+						pivot=experiment_vector3(handoff["pivot"]);zoom=float(handoff["zoom"]);yaw=float(handoff["yaw"]);pitch=float(handoff["pitch"]);update_camera()
+				print("LAB_RENDERER_HANDOFF_RESTORED vessels=",nodes.size()," paused=",paused," rate=",rate)
 				DirAccess.remove_absolute(ProjectSettings.globalize_path("user://renderer-resume.json"));message("Renderer changed; your experiment was restored.")
 			else:message("Could not restore renderer handoff; saved copy remains: "+error)
 	if OS.has_feature("web"):LabShell.notify_lab_playable.call_deferred(self)
