@@ -417,19 +417,72 @@
     {
       "name": "Triacetin",
       "id": "triacetin",
-      "method": "clausius_clapeyron",
+      "method": "heat_capacity_clapeyron",
       "status": "approximate",
-      "source": "https://chemicalsafety.ilo.org/dyn/icsc/showcard.display?p_card_id=1203&p_version=2; https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=4",
-      "segments": [],
-      "t_min_k": 284.0,
-      "t_max_k": 319.0,
-      "continuation_k": 0.0,
-      "note": "Local Clausius-Clapeyron estimate from ILO/WHO ICSC reference pressure 0.33 Pa at 298.15 K and NIST evaluated enthalpy at 299 K over 284–319 K. Does not extend to atmospheric boiling.",
-      "anchor_k": 298.15,
-      "anchor_kpa": 0.00033,
-      "enthalpy_j_mol": 82000.0,
-      "evaluation_kind": "bounded_estimate",
-      "uncertainty": "Local reference-based approximation; model error not independently quantified. No extrapolation beyond declared temperatures."
+      "source": "https://doi.org/10.3390/thermo2030018; https://www.mdpi.com/article/10.3390/thermo2030018/s1; https://chemicalsafety.ilo.org/dyn/icsc/showcard.display?p_card_id=1203&p_version=2; https://pubchem.ncbi.nlm.nih.gov/compound/Triacetin",
+      "segments": [
+        [
+          318.1,
+          362.9,
+          346.3,
+          106392.2,
+          -88.0
+        ]
+      ],
+      "t_min_k": 298.15,
+      "t_max_k": 373.15,
+      "continuation_k": 20.0,
+      "note": "Verevkin and Nagrimanov (2022), supplement Eq. S2 and Table S1, R ln(p/Pa)=a-b/T+deltaCp*ln(T/298.15). Measured 318.1–362.9 K, bounded continuation only to the 298.15 K and 373.15 K independent reference pressures. Atmospheric boiling outside this domain.",
+      "evaluation_kind": "formula_with_bounded_estimate",
+      "uncertainty": "Table S1 standard pressure uncertainty ~0.06–1.92 Pa over measured points; expanded latent uncertainty ±0.9 kJ/mol at 298.15 K. Continuation assessed against independent reference pressure points within 20%.",
+      "measured_pressure_points": {
+        "unit_temperature": "K",
+        "unit_pressure": "Pa",
+        "unit_pressure_uncertainty": "Pa",
+        "source": "https://www.mdpi.com/article/10.3390/thermo2030018/s1",
+        "rows": [
+          [
+            318.1,
+            2.13,
+            0.06
+          ],
+          [
+            327.5,
+            4.84,
+            0.13
+          ],
+          [
+            335.9,
+            9.58,
+            0.26
+          ],
+          [
+            341.4,
+            15.1,
+            0.4
+          ],
+          [
+            347.9,
+            24.62,
+            0.64
+          ],
+          [
+            354.9,
+            41.98,
+            1.07
+          ],
+          [
+            360.9,
+            65.35,
+            1.66
+          ],
+          [
+            362.9,
+            75.74,
+            1.92
+          ]
+        ]
+      }
     }
   ],
   "pairs": [

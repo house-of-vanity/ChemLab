@@ -7719,14 +7719,16 @@
           "uncertainty_kind": "reported_plus_minus"
         },
         "enthalpy_vaporization_j_mol": {
-          "value": 82000.0,
+          "value": 80200.0,
           "unit": "J/mol",
-          "temperature_k": 299,
+          "temperature_k": 298.15,
           "pressure_pa": null,
-          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=4",
+          "source": "https://doi.org/10.3390/thermo2030018",
           "evidence": "validated",
-          "notes": "Stephenson and Malanowski (1987), reference derived from Woodman and Adicoff (1963) data over 284–319 K. Pure-phase reference only, not a constant over all temperatures or mixtures.",
-          "provenance": "reference"
+          "provenance": "measured",
+          "uncertainty": 900.0,
+          "uncertainty_kind": "expanded_k2",
+          "notes": "Verevkin and Nagrimanov (2022) Table S1, reference adjusted from transpiration measurements; expanded uncertainty k=2."
         },
         "vapor_pressure_pa": {
           "value": 0.33,

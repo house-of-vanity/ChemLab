@@ -65,6 +65,10 @@ pub fn pure_psat_kpa(name:&str,t:f64)->Option<f64>{
   let f=m.segments.iter().find(|f|f.len()==5&&(f[0]..=f[1]).contains(&k))?;
   Some(0.133322368*10f64.powf(f[2]-f[3]/k-f[4]*k.log10()))
  },
+ "heat_capacity_clapeyron"=>{
+ let f=m.segments.iter().find(|f|f.len()==5&&((f[0]-k).max(k-f[1]).max(0.))<=m.continuation_k+0.001)?;
+ Some(((f[2]-f[3]/k+f[4]*(k/298.15).ln())/8.314462618).exp()/1000.)
+ },
  "tabulated"=>crate::property_curve::interpolate_rows(k,&m.segments,|r|if r.len()==2{Some((r[0],r[1]))}else{None},crate::property_curve::Interpolation::LogReciprocal),
  "clausius_clapeyron"=>Some(m.anchor_kpa?*(-m.enthalpy_j_mol?/8.314462618*(1./k-1./m.anchor_k?)).exp()),
  "antoine"=>{
@@ -289,7 +293,12 @@ mod registry_liquid_tests{
    let predicted=pure_psat_kpa("Glycerol",k-273.15).unwrap();
    assert!((predicted/actual-1.).abs()<0.20,"{k}: {predicted} vs {actual}");
   }
-  assert!((pure_psat_kpa("Triacetin",25.).unwrap()-0.00033).abs()<1e-10);
-  assert!(pure_psat_kpa("Triacetin",50.).is_none());
+  // Verevkin & Nagrimanov (2022), Table S1 independent observations.
+  for (k,pa) in [(318.1,2.13),(335.9,9.58),(347.9,24.62),(362.9,75.74)]{
+   assert!((pure_psat_kpa("Triacetin",k-273.15).unwrap()*1000./pa-1.).abs()<0.05);
+  }
+  assert!((pure_psat_kpa("Triacetin",25.).unwrap()/0.00033-1.).abs()<0.20);
+  assert!((pure_psat_kpa("Triacetin",100.).unwrap()/0.133322368-1.).abs()<0.20);
+  assert!(pure_psat_kpa("Triacetin",101.).is_none());
  }
 }

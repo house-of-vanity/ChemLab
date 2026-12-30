@@ -29,7 +29,7 @@ for model in pure.values():
     method = model["method"]
     if not model.get("source") or not model.get("note") or model["t_min_k"] >= model["t_max_k"]:
         raise SystemExit(f"Invalid phase evidence/domain: {model['id']}")
-    if method not in {"iapws", "antoine", "antoine_anchor", "clausius_clapeyron", "log_temperature", "tabulated", "unavailable"}:
+    if method not in {"iapws", "antoine", "antoine_anchor", "clausius_clapeyron", "log_temperature", "heat_capacity_clapeyron", "tabulated", "unavailable"}:
         raise SystemExit(f"Unknown saturation method: {model['id']}")
     if method == "unavailable" and model.get("status") != "not_modeled":
         raise SystemExit(f"Unavailable saturation requires explicit limitation: {model['id']}")
