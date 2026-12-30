@@ -1430,6 +1430,26 @@ float wet_cell(float words[16],ivec2 c){
  int i=c.y*8+c.x;uint word=uint(words[i/4]);
  return float((word>>uint((i%4)*6))&63u)/63.;
 }
+// Subpixel fog is diffuse scatter, not a displacement of the glass wall.
+// Local bead density/size grows with the cumulative visual film; gravity
+// moves only bounded visible drops. Cells stay fixed in material space.
+float condensate_hash(vec2 p){vec3 v=fract(p.xyx*.1031);v+=dot(v,v.yzx+33.33);return fract((v.x+v.y)*v.z);}
+vec3 condensate_optics(vec2 uv,float coverage,out vec2 slope){
+ float fog=smoothstep(.025,.88,coverage);
+ vec2 uv_cells=vec2(uv.x*96.,uv.y*40.);
+ vec2 cell=floor(uv_cells);cell.x=mod(cell.x,96.);
+ float a=condensate_hash(cell+vec2(21.,7.));float b=condensate_hash(cell+vec2(51.,19.));
+ float threshold=.16+.72*condensate_hash(cell+vec2(7.,23.));
+ float presence=smoothstep(threshold,threshold+.14,coverage);
+ vec2 offset=fract(uv_cells)-vec2(.26+.48*a,.26+.48*b);
+ float radius=mix(.055,.245,coverage)*mix(.65,1.15,b);
+ float dist=length(offset);
+ float bead=presence*(1.-smoothstep(radius*.76,radius+.025,dist));
+ float edge=presence*smoothstep(radius*.60,radius*.92,dist)*(1.-smoothstep(radius*.98,radius+.035,dist));
+ slope=offset/max(radius,.035)*bead*.0015;
+ return vec3(fog*(1.-bead*.53),bead,edge);
+}
+
 vec3 wet_film(vec3 p,float wet,float axis,float extent,vec3 cold,float words[16],bool mapped,out vec2 slope){
  float h=clamp(p.y/max(extent,.1)+(axis<0.? .5:0.),0.,1.);
  float lon=(atan(p.z,p.x)+3.14159265)/6.2831853;
@@ -1439,9 +1459,7 @@ vec3 wet_film(vec3 p,float wet,float axis,float extent,vec3 cold,float words[16]
   ivec2 c=ivec2(floor(xy));vec2 b=fract(xy);
   f=mix(mix(wet_cell(words,c),wet_cell(words,c+ivec2(1,0)),b.x),mix(wet_cell(words,c+ivec2(0,1)),wet_cell(words,c+ivec2(1,1)),b.x),b.y);
  }else f*=wet;
- float grain=sin(p.x*23.+p.y*31.+sin(p.z*21.))*sin(p.y*27.-p.z*25.);
- slope=vec2(grain,sin(p.z*22.+p.y*23.))*f*.014;
- return vec3(clamp(f*(.98+.02*grain),0.,1.),0.,0.);
+ return condensate_optics(vec2(lon,h),clamp(f,0.,1.),slope);
 }
 vec3 normal_atlas_raw(vec3 encoded){
 	return mix(encoded*12.92,1.055*pow(max(encoded,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),encoded));
@@ -1643,7 +1661,8 @@ void main() {
 			float words[16]=float[16](inst.diag0.w,inst.diag1.x,inst.diag1.y,inst.diag1.z,inst.diag1.w,inst.diag2.x,inst.diag2.y,inst.diag2.z,inst.diag2.w,inst.diag3.x,inst.diag3.y,inst.diag3.z,inst.diag3.w,inst.emission.r,inst.emission.g,inst.emission.b);
 			vec2 wet_slope;vec3 w=wet_film(lp,wet,axis,extent,inst.emission.rgb,words,inst.diag0.x<-.5,wet_slope);
 			float wet_zone=vertical*smoothstep(floor_y,floor_y+.10,world_y);
-            w.x*=(1.-clamp(-inst.diag0.x-1.,0.,1.)*.78)*wet_zone;
+            w.x*=(1.-clamp(-inst.diag0.x-1.,0.,1.)*.82)*wet_zone;
+            w.yz*=wet_zone;
 			vec3 tangent=vec3(-lp.z,0.,lp.x)/max(.001,length(lp.xz));
 			vec3 up=normalize(cross(local_normal,tangent));
 			vec3 tilt=(tangent*wet_slope.x+up*wet_slope.y)*wet_zone;
@@ -1651,8 +1670,8 @@ void main() {
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			world_normal=front_face ? wn : -wn;
             if(dot(world_normal,gl_WorldRayDirectionEXT)>=0.) world_normal=front_face ? normalize(raw_world) : -normalize(raw_world);
-			scatter=clamp(w.x*.32,0.,.36);
-			optic_rough=.045+w.x*.30;
+			scatter=clamp(w.x*.37+w.z*.025,0.,.40);
+			optic_rough=.045+w.x*.43;
 		}
 		// Back face of the inner wall transmits into headspace.
 		if (inside && !front_face && world_y>floor_y) {
@@ -2535,7 +2554,7 @@ func _collect_mesh_surfaces(
 				if cold is Vector3:emission=Color(cold.x,cold.y,cold.z,1.)
 				else:emission=Color(.65,.65,.65,1.)
 				diag0.x=rt_float(sm,"wet_runoff",0.)
-				diag0.y=rt_float(sm,"glass_irregularity",.010)
+				diag0.y=rt_float(sm,"glass_irregularity",.0025)
 				diag0.z=rt_float(sm,"glass_seed",0.)
 				var packed_wet:Variant=sm.get_meta("rt_condensation_grid",PackedFloat32Array())
 				if packed_wet is PackedFloat32Array and packed_wet.size()==16:

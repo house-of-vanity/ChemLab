@@ -32,7 +32,7 @@ varying vec3 glass_axis_x;
 varying vec3 glass_axis_y;
 varying vec3 glass_axis_z;
 // Low-frequency wall-form error; stable in object coordinates, never animated.
-uniform float glass_irregularity : hint_range(0., .04)=.010;
+uniform float glass_irregularity : hint_range(0., .04)=.0025;
 uniform float glass_seed=0.;
 vec4 glass_form(vec3 p){
  float a=p.y*5.7+glass_seed,b=p.y*9.1+glass_seed*1.7;
@@ -40,20 +40,36 @@ vec4 glass_form(vec3 p){
  // Horizontal bands change slowly with height. Small azimuthal variation
  // breaks symmetry but is an order of magnitude weaker.
  vec3 slope=vec3(.055*cos(c),.68*cos(a)+.24*cos(b)+.035*cos(c),-.045*cos(c));
- return vec4(slope*glass_irregularity,.025*(sin(a)*.70+sin(b)*.23+sin(c)*.07));
+ return vec4(slope*glass_irregularity,.008*(sin(a)*.70+sin(b)*.23+sin(c)*.07));
 }
 
-// Quantized cumulative wetness; texture is a tiny 8×8 film map. No
-// high-contrast procedural beads or periodic long tails.
+// Subpixel fog is diffuse scatter, not a displacement of the glass wall.
+// Local bead density/size grows with the cumulative visual film; gravity
+// moves only bounded visible drops. Cells stay fixed in material space.
+float condensate_hash(vec2 p){vec3 v=fract(p.xyx*.1031);v+=dot(v,v.yzx+33.33);return fract((v.x+v.y)*v.z);}
+vec3 condensate_optics(vec2 uv,float coverage,out vec2 slope){
+ float fog=smoothstep(.025,.88,coverage);
+ vec2 uv_cells=vec2(uv.x*96.,uv.y*40.);
+ vec2 cell=floor(uv_cells);cell.x=mod(cell.x,96.);
+ float a=condensate_hash(cell+vec2(21.,7.));float b=condensate_hash(cell+vec2(51.,19.));
+ float threshold=.16+.72*condensate_hash(cell+vec2(7.,23.));
+ float presence=smoothstep(threshold,threshold+.14,coverage);
+ vec2 offset=fract(uv_cells)-vec2(.26+.48*a,.26+.48*b);
+ float radius=mix(.055,.245,coverage)*mix(.65,1.15,b);
+ float dist=length(offset);
+ float bead=presence*(1.-smoothstep(radius*.76,radius+.025,dist));
+ float edge=presence*smoothstep(radius*.60,radius*.92,dist)*(1.-smoothstep(radius*.98,radius+.035,dist));
+ slope=offset/max(radius,.035)*bead*.0015;
+ return vec3(fog*(1.-bead*.53),bead,edge);
+}
 vec3 wet_pattern(vec3 p,float amount,out vec2 wet_slope){
  float height=clamp(p.y/max(wet_extent,.1)+(wet_axis<0.? .5:0.),0.,1.);
  float lon=(atan(p.z,p.x)+3.14159265)/6.2831853;
  float cold=height<.5?mix(wet_cold.x,wet_cold.y,height*2.):mix(wet_cold.y,wet_cold.z,height*2.-1.);
  float fog=wet_field_ready?texture(wet_field,vec2(lon,clamp(height,.0625,.9375))).r:amount*cold;
- float grain=sin(p.x*23.+p.y*31.+sin(p.z*21.))*sin(p.y*27.-p.z*25.);
- // Fine optical slope only: no visible dots, no cyan emission.
- wet_slope=vec2(grain,sin(p.z*22.+p.y*23.))*fog*.014;
- return vec3(clamp(fog*(.98+.02*grain)*(1.-wet_film_clear*.78),0.,1.),0.,0.);
+ vec3 optical=condensate_optics(vec2(lon,height),clamp(fog,0.,1.),wet_slope);
+ optical.x*=1.-wet_film_clear*.82;
+ return optical;
 }
 
 void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;glass_axis_x=normalize(MODELVIEW_MATRIX[0].xyz);glass_axis_y=normalize(MODELVIEW_MATRIX[1].xyz);glass_axis_z=normalize(MODELVIEW_MATRIX[2].xyz);}
