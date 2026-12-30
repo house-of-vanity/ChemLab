@@ -30,6 +30,7 @@ var warmup_seen_pending=false
 var warmup_peak=0
 var warmup_progress:ProgressBar
 var benchmark_requested=false
+var recommended_2k=false
 var benchmark_finished=false
 var pt_last_report=0
 var last_history_camera:Camera3D
@@ -83,7 +84,9 @@ func build(owner:Node3D,env:WorldEnvironment):
 	native_pt=NVIDIA_PT.new();native_pt.probe(env.environment,get_viewport(),RT.hardware_supported())
 	pt_profile=PT_RENDER_STATE.active()
 	benchmark_requested=pt_profile and "--pt-benchmark" in OS.get_cmdline_user_args()
-	if pt_profile or native_pt.api_available:quality_index=1 if benchmark_requested else 0
+	recommended_2k=pt_profile and ("--pt-recommended-2k" in OS.get_cmdline_user_args() or get_window().mode==Window.MODE_FULLSCREEN) and not "--pt-matrix" in OS.get_cmdline_user_args()
+	if recommended_2k:get_window().content_scale_aspect=Window.CONTENT_SCALE_ASPECT_EXPAND
+	if pt_profile or native_pt.api_available:quality_index=1 if benchmark_requested and not recommended_2k else 0
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
 	rt_switch=CheckButton.new();rt_switch.text="Path tracing" if pt_profile else "Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(not pt_profile);rt_switch.toggled.connect(func(_value:bool):toggle())
@@ -423,11 +426,15 @@ func build_native_pt_settings(col:VBoxContainer):
 	graphics_row(col,"Renderer",pt_mode);pt_mode.item_selected.connect(func(i):set_native_pt(i==1))
 	pt_dlss=OptionButton.new()
 	for entry in ["Off - Native", "Quality", "Balanced", "Performance", "Auto - recommended"]:pt_dlss.add_item(entry)
-	pt_dlss.select((1 if benchmark_requested else 4) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
+	pt_dlss.select((2 if recommended_2k else (1 if benchmark_requested else 4)) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
 	graphics_row(col,"PT DLSS Super Resolution",pt_dlss)
 	pt_dlss.item_selected.connect(func(_i):apply_native_pt_quality())
 	pt_rr=CheckButton.new();pt_rr.text="DLSS Ray Reconstruction";pt_rr.set_pressed_no_signal(native_pt.rr_supported);pt_rr.disabled=true;col.add_child(pt_rr)
 	pt_rr.toggled.connect(func(_on):apply_native_pt_quality())
+	var recommended=Button.new();recommended.text="Recommended 2K · Interactive + DLSS Balanced";recommended.tooltip_text="Measured 71 FPS median, 15.53 ms p95 on RTX 4070 Ti, full-screen four-vessel foam fixture; actual speed varies by scene and hardware.";recommended.disabled=not native_pt.rr_supported
+	col.add_child(recommended);recommended.pressed.connect(func():
+		if not pt_active:set_native_pt(true)
+		quality_index=0;quality_control.select(0);pt_dlss.select(2);pt_rr.set_pressed_no_signal(true);apply_native_pt_quality())
 	pt_status=Label.new();pt_status.custom_minimum_size.x=390.;pt_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;pt_status.add_theme_font_size_override("font_size",12);col.add_child(pt_status)
 	pt_status.text="Native PT available; legacy custom RTX is not supported in this engine." if native_pt.supported else "Path tracing unavailable on this renderer/device."
 	settings_panel.custom_minimum_size.y=590.
@@ -583,7 +590,7 @@ func run_pt_benchmark():
 	if not pt_active:return
 	var args=OS.get_cmdline_user_args()
 	var matrix="--pt-matrix" in args
-	if matrix:
+	if matrix or recommended_2k:
 		get_window().mode=Window.MODE_FULLSCREEN
 		# Use the full physical output rather than the desktop's 16:10 letterbox.
 		get_window().content_scale_aspect=Window.CONTENT_SCALE_ASPECT_EXPAND
@@ -591,7 +598,7 @@ func run_pt_benchmark():
 		print("LAB_PT_MATRIX_SCREEN physical=",DisplayServer.screen_get_size()," window=",get_window().size)
 	warmup_saved_pause=true;lab.paused=true;lab.render_warmup_hold=true
 	lab.prepare_native_pt_benchmark()
-	var cases=[[2,1],[2,2],[2,3],[1,1],[1,2],[1,3]] if matrix else [[2,1]]
+	var cases=[[2,1],[2,2],[2,3],[1,1],[1,2],[1,3]] if matrix else ([[1,2]] if recommended_2k else [[2,1]])
 	var results:Array=[]
 	for entry in cases:
 		quality_index=1 if entry[0]==2 else 0

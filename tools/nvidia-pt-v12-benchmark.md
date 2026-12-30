@@ -23,3 +23,18 @@ Measurements and screenshot paths are local in target/nvidia-pt-v11 and target/n
 
 V13 experimental exact shadow preflight + fused SER was **rejected**, not shipped as preferred. User maximized during warm-up, then fixed state: output2161×1351, input1442×902, 749 frames, pending0, frame median41.461ms =24.12fps, p95 41.820, Pathtracer37.617ms. Comparable near-size output, worse than V12; engine commit reverted. This illustrates why shadow queries are not automatically faster. V14 candidate preserves V12 and tests unbiased higher Russian roulette threshold only after diffuse scattering, not singular glass/specular paths. It preserves 2 primary samples and4 maximum bounces, but can change variance: require screenshot validation before adoption.
 -V14 2156×1348 input1439×900, 2 spp/4 bounce Quality RR, 1073 frames, zero pending, frame p50 28.051ms =35.65 FPS, p95 29.438ms, Pathtracer24.134ms, DLSS2.843ms. Relative V12 +13.5% FPS, matching scene crop MAE0.89/255 RMSE1.63/255; screenshot remained visually equivalent. Keep this higher diffuse-path roulette threshold with unbiased weighting; singular optical paths retain old thresholds.
+
+## True fullscreen 2560×1440 preset matrix (V15, V14 engine)
+
+Physical monitor/window and actual SDK output all 2560×1440, aspect EXPAND. Same fixed four-vessel foam snapshot, 4 bounces, independently evaluated RR true, no frame generation. 30 seconds per case, no pending frames:
+
+| Samples | DLSS SR | Internal pixels | Frames | Median FPS | Frame p95 ms |
+|---:|---|---:|---:|---:|---:|
+|2|Quality|1708×961|894|29.62|34.262|
+|2|Balanced|1485×836|1150|37.70|26.834|
+|2|Performance|1280×720|1448|49.25|21.625|
+|1|Quality|1708×961|1626|55.69|19.373|
+|1|Balanced|1485×836|2077|71.09|15.528|
+|1|Performance|1280×720|2580|88.99|13.026|
+
+**Recommendation: 1 spp / 4 bounces, DLSS Balanced + RR.** Highest detail qualifying both median and p95 ≤16.667ms in this matrix. Screenshot inspected at `target/nvidia-pt-v15-matrix/benchmark-1spp-Balanced-2560x1440.png`. Full comparison screenshots and log in the same folder. True output resolution, no frame generation; static simulation fixture isolated GPU render. Active-simulation follow-up must be labeled separately and other scenes may vary. Legacy RTX + DLSS and all native PT tiers remain selectable.
