@@ -9,6 +9,7 @@ const LIMIT=8
 var sources:Array=[]
 var previous_volume=0.
 var bulk=false
+var drying=false
 var active=false
 var visual_height=0.
 var volume_error=0.
@@ -42,7 +43,7 @@ func deposit(point:Vector2,amount:float):
 func build(volume:float,radius:float,bottom:float,wet:Dictionary,viscosity:float,inlets:Array,dt:float)->ArrayMesh:
 	active=false;visual_height=bottom;volume_error=0.
 	if volume<=1e-12:
-		sources.clear();previous_volume=0.;bulk=false;return null
+		sources.clear();previous_volume=0.;bulk=false;drying=false;return null
 	if radius<.025:return null
 	# Capillary length sets the scale of the final shallow film; partial wetting
 	# needs a deeper layer than a readily wettable floor.
@@ -50,11 +51,16 @@ func build(volume:float,radius:float,bottom:float,wet:Dictionary,viscosity:float
 	var capillary=maxf(.008,float(wet.get("length_scene",.028)))
 	var depth=clampf(capillary*(.42+.85*(1.-cos(deg_to_rad(angle)))),.006,radius*.18)
 	var capacity=PI*radius*radius*depth
-	if bulk and volume>capacity*.45:return null
+	if bulk and volume>capacity*.45:
+		previous_volume=volume;return null
 	if volume>=capacity:
-		bulk=true;sources.clear();previous_volume=volume;return null
+		bulk=true;drying=false;sources.clear();previous_volume=volume;return null
 	if bulk:
-		bulk=false;sources.clear();previous_volume=0.
+		bulk=false;drying=true;sources.clear();previous_volume=0.
+	elif previous_volume>0. and volume<previous_volume-maxf(1e-12,previous_volume*1e-6):
+		drying=true
+	elif volume>previous_volume+maxf(1e-12,previous_volume*.05):
+		drying=false
 	active=true
 	var added=maxf(0.,volume-previous_volume)
 	if sources.is_empty():added=volume
@@ -81,9 +87,16 @@ func build(volume:float,radius:float,bottom:float,wet:Dictionary,viscosity:float
 		var target=clampf(equilibrium/radius,1.35/RINGS,2.)
 		if float(s["radius"])<=0.:s["radius"]=minf(target,1.35/RINGS)
 		s["radius"]=lerpf(float(s["radius"]),target,1.-exp(-maxf(.025,dt)*speed))
+	# A receding floor film is not a newly dispensed spherical cap. Keep a
+	# shallow, rounded-edged footprint whose area and height both decrease
+	# with the solver volume; use the same volume integral for both meshes.
+	# The fourth-root footprint gives height proportional to sqrt(volume).
+	var draw_radius=radius*pow(clampf(volume/maxf(capacity*.45,1e-12),0.,1.),.25) if drying else radius
 	var heights=PackedFloat32Array();heights.resize(grid.size())
 	for i in grid.size():
 		var p=grid[i];var value=0.
+		if drying:
+			heights[i]=1.-smoothstep(.72,1.,p.length());continue
 		for j in sources.size():
 			var s=sources[j];var center=Vector2(s["point"])*(1.-blend)
 			var r=lerpf(float(s["radius"]),1.22,blend)
@@ -100,7 +113,7 @@ func build(volume:float,radius:float,bottom:float,wet:Dictionary,viscosity:float
 	var integral=0.
 	for i in range(0,tris.size(),3):
 		var a=tris[i];var b=tris[i+1];var c=tris[i+2]
-		var area=absf((grid[b]-grid[a]).cross(grid[c]-grid[a]))*.5*radius*radius
+		var area=absf((grid[b]-grid[a]).cross(grid[c]-grid[a]))*.5*draw_radius*draw_radius
 		integral+=area*(heights[a]+heights[b]+heights[c])/3.
 	if integral<=1e-30:return null
 	var scale=volume/integral
@@ -108,7 +121,7 @@ func build(volume:float,radius:float,bottom:float,wet:Dictionary,viscosity:float
 	var count=grid.size()
 	vertices.resize(count*2);normals.resize(count*2)
 	for i in count:
-		var p=grid[i]*radius;var h=maxf(0.,heights[i]*scale)
+		var p=grid[i]*draw_radius;var h=maxf(0.,heights[i]*scale)
 		heights[i]=h;vertices[i]=Vector3(p.x,bottom+h,p.y);vertices[i+count]=Vector3(p.x,bottom,p.y)
 		normals[i]=Vector3.ZERO;normals[i+count]=Vector3.DOWN
 		visual_height=maxf(visual_height,bottom+h)

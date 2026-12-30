@@ -2143,7 +2143,9 @@ func refresh_world(rebuild=false):
 		n["acyl_model"]=bool(d.get("acyl_model",false))
 		var y=GEOM.level(profile,f);var height=maxf(.001,y-bottom)
 		n["level"]=y
-		var visible_fill=f>1e-8 and (y>bottom+.000001 or (int(n["kind"]) not in [4,5] and not n["acyl_model"]))
+		# Cull sub-microlitre remnants visually only; the Rust inventory and
+		# phase calculations retain their full precision.
+		var visible_fill=f>1e-8 and (n["acyl_model"] or int(n["kind"]) in [4,5] or float(d["liquid_ml"])>=.0005) and (y>bottom+.000001 or (int(n["kind"]) not in [4,5] and not n["acyl_model"]))
 		var previous_visible=float(n["drawn_fill"])>0.
 		var wet=WETTING.profile(d,str(n.get("wall_wetting",WETTING.CLEAN)),GEOM.volume_until(profile,top)) if visible_fill and int(n["kind"]) not in [4,5] and not n["acyl_model"] else {}
 		# Quantize only the geometric edge length to avoid remeshing for tiny
