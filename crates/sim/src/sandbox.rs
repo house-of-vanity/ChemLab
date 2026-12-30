@@ -970,7 +970,7 @@ impl Sandbox{
  let mut lo=0.;let mut hi=available;
  for _ in 0..32{
  let n=(lo+hi)*0.5;
- let incoming=src.inv.phase_total(Phase::Gas)*(n/src.headspace()).min(1.);
+ let incoming=if src.kind.always_open(){0.}else{src.inv.phase_total(Phase::Gas)*(n/src.headspace()).min(1.)};
  let temp=(dst.temperature*dst.volume()+src.temperature*n)/(dst.volume()+n).max(1e-12);
  let p=(dst.inv.phase_total(Phase::Gas)+incoming)*IDEAL_GAS_R_J_MOL_K*(temp+273.15)/(dst.headspace()-n).max(1.);
  if p<=MAX_INPUT_PRESSURE_KPA{lo=n;}else{hi=n;}
@@ -991,7 +991,7 @@ impl Sandbox{
  let f=n/volume;
  let items:Vec<_>=src.inv.species.iter().map(|(s,p)|(s.clone(),p[0]*f)).collect();
  let source_temp=src.temperature;let dst_volume=dst.volume();let dst_liquid=dst.liquid_ml();
- let gas_moves:Vec<_>=if sweep{let frac=(n/src.headspace()).min(1.);src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*frac)).collect()}else{Vec::new()};
+ let gas_moves:Vec<_>=if sweep&&!src.kind.always_open(){let frac=(n/src.headspace()).min(1.);src.inv.species.iter().map(|(s,p)|(s.clone(),p[2]*frac)).collect()}else{Vec::new()};
  for (s,q) in gas_moves{self.move_species(a,b,&s,Phase::Gas,q);}
  for(s,q)in items{self.move_species(a,b,&s,Phase::Liquid,q);}
  let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.sync_layered();dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.resize_thermal(dst_liquid,dst.temperature);dst.resize_thermal(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
@@ -1269,7 +1269,7 @@ mod expanded_phase_tests{
   assert_eq!(w.vessels[&a].closure,Closure::Open);assert!(!w.closure(a,Closure::Sealed));assert!(!w.closure(a,Closure::Vacuum));assert!(!w.connect(a,0,b,0));assert!(!w.connect(a,1,b,1));
   w.closure(b,Closure::Open);w.closure(c,Closure::Open);w.add(a,"Water",Phase::Liquid,300.*WATER_MMOL_PER_ML);let ledger=water_ledger(&w);
   assert!(w.connect(a,2,b,2));assert!(w.connect(a,3,c,3));assert!(w.set_link_port_geometry(0,0.05,12.,0.1,10.));assert!(w.set_link_port_geometry(1,0.05,12.,0.1,10.));
-  assert!(w.set_pump(0,20.));assert!(w.set_pump(1,20.));for _ in 0..200{w.step(0.1);}
+  assert!(w.set_pump(0,20.));assert!(w.set_pump(1,20.));for _ in 0..200{w.step(0.1);assert!(w.links.iter().all(|l|l.last_species.values().all(|rates|rates[2].abs()<1e-10)));}
   assert!(w.vessels[&b].water_ml()>20.&&w.vessels[&c].water_ml()>20.);assert!((w.vessels[&a].liquid_ml()-110.).abs()<1.);assert!((water_ledger(&w)-ledger).abs()<1e-6);
   let saved=w.scenario_state();assert!(Sandbox::from_scenario(saved.clone(),None).is_ok());let mut invalid=saved;invalid.vessels[0].closure=Closure::Sealed;assert!(Sandbox::from_scenario(invalid,None).is_err());
  }
