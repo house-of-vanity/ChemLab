@@ -20,5 +20,10 @@
   "installer_license_approved": false,
   "approval_reference": null,
   "release_source_commit": null,
-  "scons_sha256": "454cef364348053422696e3d2ecb4fa593c96a624f955842eaaea64f95c8d11d"
+  "scons_sha256": "454cef364348053422696e3d2ecb4fa593c96a624f955842eaaea64f95c8d11d",
+  "zstandard": "0.26.0",
+  "zstandard_sha256": [
+    "9e8bab3f46895deceff6f1476d06023c691ba4915d3b40f593a93af30621212a",
+    "48e60b83d172f2f47223d906937d8a82e59c03cee79edea749e2cd90cb679f9d"
+  ]
 }

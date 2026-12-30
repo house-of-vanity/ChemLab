@@ -79,6 +79,15 @@ try {
 if ($lock.scons -ne '4.11.1' -or $lock.scons_sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Unexpected build tool version/hash' }
 $requirements = Join-Path $work 'scons-requirements.txt'
 "scons==$($lock.scons) --hash=sha256:$($lock.scons_sha256)" | Set-Content -Encoding ascii $requirements
+# Godot's pinned generator requires zstandard before Python 3.14; match the
+# locally verified engine toolchain and restrict to audited Windows wheels.
+$pyMinor = (& python -c 'import sys; print(sys.version_info.minor)' | Out-String).Trim()
+Check-Exit 'Determine Python generator runtime'
+if ([int]$pyMinor -lt 14) {
+    if ([int]$pyMinor -notin @(12,13) -or $lock.zstandard -ne '0.26.0' -or @($lock.zstandard_sha256).Count -ne 2) { throw 'Require audited Python 3.12/3.13 zstandard wheel, or Python 3.14+' }
+    $hashes = ($lock.zstandard_sha256 | ForEach-Object { '--hash=sha256:' + $_ }) -join ' '
+    "zstandard==$($lock.zstandard) $hashes" | Add-Content -Encoding ascii $requirements
+}
 & python -m pip install --disable-pip-version-check --no-deps --force-reinstall --require-hashes -r $requirements
 Check-Exit 'Pinned SCons install'
 $jobs = [Math]::Max(1,[Math]::Min(6,[int]$env:NUMBER_OF_PROCESSORS))
