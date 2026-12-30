@@ -1950,13 +1950,14 @@ void main() {
         // Dense foam is one real volume. Resolve sub-cell film curvature on
         // its envelope rather than tracing thousands of dielectric spheres.
         bool top_face=abs(local_normal.y)>.68;
-        float size=max(.008,inst.diag0.x);
+        bool underside=local_normal.y<-.68;
+        float size=max(.008,inst.diag0.x)*(underside?.32:1.);
         float procedural=clamp(inst.diag1.y,0.,1.);
         float stability=clamp(inst.diag1.z,0.,1.);
         float stir=clamp(inst.diag1.w,0.,1.);
         vec3 foam_p=vec3(lp.x*max(.001,inst.diag3.x),lp.y*max(.001,inst.diag3.y)+inst.diag3.z,lp.z*max(.001,inst.diag3.x));
         vec2 surface_p=top_face?foam_p.xz:vec2(atan(foam_p.z,foam_p.x)*max(.04,length(foam_p.xz)),foam_p.y);
-        vec2 grid=surface_p/size+vec2((.055+.09*stir*procedural)*inst.diag0.z,-.12*inst.diag0.z);
+        vec2 grid=surface_p/size+vec2((.055+.09*stir*procedural)*inst.diag0.z,-.12*inst.diag0.z)*(underside?0.:1.);
         grid=mat2(.866,-.5,.5,.866)*grid;
         grid+=vec2(sin(grid.y*.39+grid.x*.13),cos(grid.x*.32-grid.y*.19))*.24;
         vec2 bucket=floor(grid);vec2 f=fract(grid);
@@ -1966,8 +1967,8 @@ void main() {
             float h=bench_hash(id+vec2(13.7,31.2));
             vec2 center=vec2(bench_hash(id+7.),bench_hash(id+53.));
             // Phase-stable motion and shrinkage at rupture, no frame noise.
-            float life=fract(inst.diag0.z*(.14+.24*h)*mix(1.,.52,procedural*stability)+h);
-            center=.035+.93*center+vec2(sin(inst.diag0.z*.62+h*17.),cos(inst.diag0.z*.43+h*11.))*.045;
+            float life=underside?.45:fract(inst.diag0.z*(.14+.24*h)*mix(1.,.52,procedural*stability)+h);
+            center=.035+.93*center+vec2(sin(inst.diag0.z*.62+h*17.),cos(inst.diag0.z*.43+h*11.))*(underside?0.:.045);
             vec2 q=off+center-f;
             float d=dot(q,q)+.22*smoothstep(.82,1.,life)+.12*(h-.5);
             if(d<first){second=first;first=d;to_cell=q;seed=h;cell_life=life;}else if(d<second)second=d;
@@ -1997,7 +1998,7 @@ void main() {
         // independent of material alpha. No stochastic branch at .06.
         scatter=1.+(front_face?clamp(mix(.88-.24*wet,.08,clear)+rim*.06*(1.-clear),0.,.98):0.);
 
-        float spot=top_face && inst.diag2.z>.003 ? (1.-smoothstep(0.,max(.01,inst.diag2.w),length(foam_p.xz-inst.diag2.xy)))*inst.diag2.z : 0.;
+        float spot=top_face && !underside && inst.diag2.z>.003 ? (1.-smoothstep(0.,max(.01,inst.diag2.w),length(foam_p.xz-inst.diag2.xy)))*inst.diag2.z : 0.;
         base_albedo.rgb=mix(base_albedo.rgb,body_col*.78,spot*.55);
         optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail-clear*.065-procedural*lens*.035*young,.035,.45);
         vec3 tu=top_face?vec3(1.,0.,0.):normalize(vec3(-lp.z,0.,lp.x)+vec3(.00001));
@@ -2007,11 +2008,11 @@ void main() {
         // The nearest-site direction changes across a Voronoi boundary.
         // Taper it continuously to zero at that boundary, and limit
         // shading-normal slope to prevent faceted spikes and TIR flips.
-        float bend=(.32+.18*wet)+procedural*(.26+.18*wet)*young*lens;
+        float bend=underside?.045:(.32+.18*wet)+procedural*(.26+.18*wet)*young*lens;
         float contact_blend=smoothstep(.018,.19,edge);
         vec3 tangent_slope=(tu*to_cell.x+tv*to_cell.y)*bend*detail*(1.-spot)*contact_blend;
         tangent_slope*=min(1.,.28/max(.001,length(tangent_slope)));
-        vec3 perturbed=normalize(local_normal-tangent_slope);
+        vec3 perturbed=normalize(local_normal-tangent_slope*(underside?-1.:1.));
         vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*perturbed);
         world_normal=front_face?wn:-wn;
         // Wet optically clear cell films retain restrained angle-dependent

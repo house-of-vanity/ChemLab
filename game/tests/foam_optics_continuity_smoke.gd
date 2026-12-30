@@ -31,16 +31,16 @@ func run():
 		assert(state.x>=1.018 and state.y<.98)
 		assert(absf(f.base_mat.get_meta("rt_foam_clear")-f.optical_clear)<.00001)
 	assert(retained>min_clear and min_clear>.20 and delta<.03)
-	# Geometry invariant: negative-Y lower cap is never lifted/displaced.
+	# Geometry invariant: stationary microrelief on underside remains microscopic.
 	var arr=f.body.mesh.surface_get_arrays(0)
 	var pts:PackedVector3Array=arr[Mesh.ARRAY_VERTEX];var ns:PackedVector3Array=arr[Mesh.ARRAY_NORMAL]
 	var bottom_count=0;var top_max=0.
 	for i in pts.size():
 		if ns[i].y<-.95:
-			assert(absf(pts[i].y-f.last_mesh.x)<.00001)
+			assert(pts[i].y<=f.last_mesh.x+.000001 and pts[i].y>=f.last_mesh.x-.000081)
 			bottom_count+=1
 		if ns[i].y>.5:top_max=maxf(top_max,absf(pts[i].y-f.last_mesh.y))
-	assert(bottom_count>2 and top_max<f.cell*.18)
+	assert(bottom_count>2 and top_max<=minf(.005,f.cell*.19)+.000001)
 	print("FOAM_OPTICS_CONTINUITY true max_delta=",delta," clear=",retained,"->",min_clear," bottom=",bottom_count," top_deviation=",top_max)
 	f.queue_free()
 	quit()

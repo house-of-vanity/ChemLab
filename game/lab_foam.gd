@@ -29,6 +29,7 @@ var contact_rims:MultiMeshInstance3D
 var rim_mat:StandardMaterial3D
 var base_mat:StandardMaterial3D
 var raster_body_mat:ShaderMaterial
+var native_body_mat:ShaderMaterial
 var ray_mat:StandardMaterial3D
 var raster_mat:ShaderMaterial
 var capacity=350.
@@ -54,6 +55,7 @@ var top=0.
 var cell=.045
 var last_mesh=Vector2(-1.,-1.)
 var last_cell=-1.
+var last_lower_meniscus=0.
 var timer=0.
 var active=false
 var rt=false
@@ -158,7 +160,9 @@ func build(shape:PackedVector2Array):
 	base_mat=StandardMaterial3D.new();base_mat.albedo_color=Color(.93,.95,.90)
 	base_mat.roughness=.28;base_mat.metallic_specular=.60;base_mat.set_meta("rt_foam",true)
 	raster_body_mat=ShaderMaterial.new();raster_body_mat.shader=BODY_SHADER
-	body.material_override=raster_body_mat;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if PT_RENDER_STATE.active():
+		native_body_mat=ShaderMaterial.new();native_body_mat.shader=preload("res://shaders/lab_foam_pt.gdshader")
+	body.material_override=native_body_mat if native_body_mat!=null else raster_body_mat;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(body);body.hide()
 	var dome=preload("res://lab_assets.gd").open_cap(12 if mobile else 20,5 if mobile else 9)
 	var batch=MultiMesh.new();batch.transform_format=MultiMesh.TRANSFORM_3D
@@ -201,7 +205,7 @@ func set_rt_enabled(on:bool):
 	if contact_rims!=null:contact_rims.layers=0 if on else 1
 	if body!=null:
 		body.layers=0 if on else 1
-		body.material_override=base_mat if on else raster_body_mat
+		body.material_override=base_mat if on else (native_body_mat if native_body_mat!=null else raster_body_mat)
 		apply_web_quality()
 
 func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled:bool,film_strength:float,viscosity:float,surface_tension:float,contact:float,liquid_ior:float):
@@ -352,39 +356,43 @@ func update_body():
 	var now=Vector2(snappedf(display_bottom,quant),snappedf(maxf(top,display_bottom+quant),quant))
 	now.x=clampf(now.x,bottom+.001,hi-.015)
 	now.y=clampf(now.y,now.x+.002,hi-.012)
-	var proc_mesh=false # One stable reference inset; procedural mode expands its affine radius continuously.
-	if not body.visible or now.distance_to(last_mesh)>.001 or absf(last_cell-cell)>.007:
+	var proc_mesh=false # One stable reference inset.
+	var lower_meniscus=0. if mobile else minf(.018,minf(maxf(0.,rim-level),(now.y-now.x)*.20))
+	if not body.visible or now.distance_to(last_mesh)>.001 or absf(last_cell-cell)>.007 or absf(last_lower_meniscus-lower_meniscus)>.004:
 		var shape=GEOM.interval(profile,now.x,now.y)
 		for i in shape.size():
-			# Leave a narrow space for wall-contact caps, all inside the bore.
-			shape[i].y=maxf(.002,shape[i].y-cell*(.38 if proc_mesh else .68)-.006)
-		# A low-amplitude closed upper boundary. The bottom cap remains
-		# exactly planar, and duplicate side/top rim vertices stay sealed.
-		var cap=PackedVector2Array()
-		for j in 17:
-			var u=float(j)/16.
-			cap.append(Vector2(shape[-1].y*u,now.y+cell*.065*sin(u*7.)*sin(u*PI)))
-		var mesh=GEOM.lathe(shape,true,true,0.,cap)
-		var arrays=mesh.surface_get_arrays(0)
-		var pts:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
-		var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
-		# Only top interior vertices: no high-frequency triangular lift
-		# of a thin bottom cap, vertical wall, or shared rim.
-		var radius=maxf(.002,shape[-1].y)
-		var amplitude=minf(cell*.065,maxf(.001,(now.y-now.x)*.14))
-		for j in pts.size():
-			var v=pts[j]
-			if normals[j].y<=.50 or v.y<now.y-cell*.20:continue
-			var u=Vector2(v.x,v.z).length()/radius
-			var w=(1.-smoothstep(.76,1.,u))
-			var a=v.x*16.+v.z*11.;var b=v.z*18.-v.x*9.
-			var rough=(sin(a)*.56+sin(b)*.44)*amplitude*w
-			v.y=clampf(v.y+rough,now.x+.002,hi-.008);pts[j]=v
-			var slope=Vector3(cos(a)*16.*.56-cos(b)*9.*.44,0.,cos(a)*11.*.56+cos(b)*18.*.44)*amplitude*w
-			normals[j]=(normals[j]-slope).normalized()
-		arrays[Mesh.ARRAY_VERTEX]=pts;arrays[Mesh.ARRAY_NORMAL]=normals
-		var envelope=ArrayMesh.new();envelope.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		body.mesh=envelope;last_mesh=now;last_cell=cell;mesh_updates+=1;previous_proc_mesh=proc_mesh
+			shape[i].y=maxf(.002,shape[i].y-shell_inset())
+		if mobile:
+			var cap=PackedVector2Array()
+			for j in 17:
+				var u=float(j)/16.
+				cap.append(Vector2(shape[-1].y*u,now.y+cell*.065*sin(u*7.)*sin(u*PI)))
+			var mesh=GEOM.lathe(shape,true,true,0.,cap)
+			var arr=mesh.surface_get_arrays(0)
+			var pts:PackedVector3Array=arr[Mesh.ARRAY_VERTEX]
+			var normals:PackedVector3Array=arr[Mesh.ARRAY_NORMAL]
+			var radius=maxf(.002,shape[-1].y)
+			var amplitude=minf(cell*.065,maxf(.001,(now.y-now.x)*.14))
+			for j in pts.size():
+				var v=pts[j]
+				if normals[j].y<=.50 or v.y<now.y-cell*.20:continue
+				var u=Vector2(v.x,v.z).length()/radius
+				var w=1.-smoothstep(.76,1.,u)
+				var a=v.x*16.+v.z*11.;var b=v.z*18.-v.x*9.
+				v.y=clampf(v.y+(sin(a)*.56+sin(b)*.44)*amplitude*w,now.x+.002,hi-.008);pts[j]=v
+				var slope=Vector3(cos(a)*16.*.56-cos(b)*9.*.44,0.,cos(a)*11.*.56+cos(b)*18.*.44)*amplitude*w
+				normals[j]=(normals[j]-slope).normalized()
+			arr[Mesh.ARRAY_VERTEX]=pts;arr[Mesh.ARRAY_NORMAL]=normals
+			var envelope=ArrayMesh.new();envelope.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr)
+			body.mesh=envelope
+		else:
+			# Match the liquid meniscus at the wetted rim, not a free
+			# plane through it. It remains one watertight optical shell.
+			lower_meniscus=minf(lower_meniscus,(shape[1].x-shape[0].x)*.45)
+			shape[0].x+=lower_meniscus
+			shape[0].y=minf(shape[0].y,maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,shape[0].x)-shell_inset()))
+			body.mesh=desktop_envelope(shape,now,lower_meniscus)
+		last_mesh=now;last_cell=cell;last_lower_meniscus=lower_meniscus;mesh_updates+=1;previous_proc_mesh=proc_mesh
 	base_mat.albedo_color=foam_tint(tint,liquid_fraction)
 	base_mat.roughness=lerpf(.43,.19,clampf(liquid_fraction/.24,0.,1.))
 	base_mat.set_meta("rt_foam_cell",cell)
@@ -397,13 +405,79 @@ func update_body():
 	raster_body_mat.set_shader_parameter("cell_size",cell)
 	raster_body_mat.set_shader_parameter("liquid_fraction",liquid_fraction)
 	raster_body_mat.set_shader_parameter("clock",clock)
+	if native_body_mat!=null:
+		native_body_mat.set_shader_parameter("tint",base_mat.albedo_color)
+		native_body_mat.set_shader_parameter("cell_size",cell)
+		native_body_mat.set_shader_parameter("liquid_fraction",liquid_fraction)
+		native_body_mat.set_shader_parameter("optical_clear",optical_clear)
 	body.show()
+
+# A real closed shell follows the bore. A small optical clearance prevents
+# coincident glass triangles and leaves room for attached wet cell films.
+func shell_inset()->float:
+	return cell*.68+.006 if mobile else .006+cell*.10
+
+# Smooth stationary rounded lobes, far coarser than the shader's sub-cell
+# field. Near-wall amplitude tapers to a shared sealed contact edge.
+static func cap_relief(p:Vector2,r:float,cell_d:float,thickness:float,upper:bool)->float:
+	var u=clampf(p.length()/maxf(.002,r),0.,1.)
+	var edge=1.-smoothstep(.76,1.,u)
+	var pitch=maxf(cell_d*1.9,r*.22)
+	var q=p.rotated(.37)/pitch
+	var a=.5+.5*cos(q.x*TAU+.34*sin(q.y*3.))
+	var b=.5+.5*cos(q.y*TAU+.31*sin(q.x*3.))
+	var lobe=pow(a*b,.72)
+	if not upper:
+		# Microscopic relief is bounded independently of bubble diameter.
+		return -minf(.00008,thickness*.008)*edge*lobe
+	var amp=minf(.005,minf(cell_d*.19,thickness*.12))
+	return amp*(lobe*edge+.48*smoothstep(.76,.95,u)*(1.-smoothstep(.95,1.,u)))
+
+func boundary_relief(p:Vector2,r:float,thickness:float,upper:bool,meniscus:float)->float:
+	return cap_relief(p,r,cell,thickness,upper)+(0. if upper else meniscus*smoothstep(.72,1.,p.length()/maxf(.002,r)))
+
+func desktop_envelope(shape:PackedVector2Array,span:Vector2,meniscus:float)->ArrayMesh:
+	var arr=GEOM.lathe(shape,false,false).surface_get_arrays(0)
+	var pts:PackedVector3Array=arr[Mesh.ARRAY_VERTEX]
+	var ns:PackedVector3Array=arr[Mesh.ARRAY_NORMAL]
+	var idx:PackedInt32Array=arr[Mesh.ARRAY_INDEX]
+	const sides=48
+	for k in 2:
+		var upper=k==1
+		var r=shape[-1].y if upper else shape[0].y
+		var y=span.y if upper else span.x
+		var rings=16 if upper else 8
+		var sign_y=1. if upper else -1.
+		var center=pts.size()
+		pts.append(Vector3(0.,y+boundary_relief(Vector2.ZERO,r,span.y-span.x,upper,meniscus),0.));ns.append(Vector3.UP*sign_y)
+		for ring in range(1,rings+1):
+			var base=pts.size()
+			for j in sides:
+				var a=float(j)*TAU/sides
+				var p=Vector2(cos(a),sin(a))*r*float(ring)/rings
+				var h=boundary_relief(p,r,span.y-span.x,upper,meniscus)
+				# Shared cap perimeter has precisely the same coordinates as
+				# the lathe. Finite differences only at coarse mesh rebuild.
+				if ring==rings:h=0. if upper else meniscus
+				var e=.0008
+				var dx=(boundary_relief(p+Vector2(e,0.),r,span.y-span.x,upper,meniscus)-boundary_relief(p-Vector2(e,0.),r,span.y-span.x,upper,meniscus))/(2.*e)
+				var dz=(boundary_relief(p+Vector2(0.,e),r,span.y-span.x,upper,meniscus)-boundary_relief(p-Vector2(0.,e),r,span.y-span.x,upper,meniscus))/(2.*e)
+				pts.append(Vector3(p.x,y+h,p.y));ns.append(Vector3(-dx,1.,-dz).normalized()*sign_y)
+			for j in sides:
+				var v=base+j;var w=base+(j+1)%sides
+				if ring==1:idx.append_array(PackedInt32Array([center,v,w] if upper else [center,w,v]))
+				else:
+					var iv=v-sides;var iw=w-sides
+					idx.append_array(PackedInt32Array([iv,v,w,iv,w,iw] if upper else [iv,w,v,iv,iw,w]))
+	arr=[];arr.resize(Mesh.ARRAY_MAX);arr[Mesh.ARRAY_VERTEX]=pts;arr[Mesh.ARRAY_NORMAL]=ns;arr[Mesh.ARRAY_INDEX]=idx
+	var result=ArrayMesh.new();result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr);return result
 
 func envelope_top_at(pos:Vector2)->float:
 	if body==null or not body.visible or last_mesh.x<0.:return maxf(level,top)
 	var scale=maxf(.002,body.scale.x)
 	var local=pos/scale
-	var r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)-cell*.68-.006)
+	var r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)-shell_inset())
+	if not mobile:return top+cap_relief(local,r,cell,last_mesh.y-last_mesh.x,true)*body.scale.y
 	var u=clampf(local.length()/r,0.,1.)
 	var amp=minf(cell*.065,maxf(.001,(last_mesh.y-last_mesh.x)*.14))
 	var wave=cell*.065*sin(u*7.)*sin(u*PI)
@@ -418,11 +492,15 @@ func update_body_transform():
 	# new destination intersects a narrower bore (never protrude glass).
 	var scale_y=height/ref_height
 	var sx=1.
-	if GEOM.radius_at_cached(profile,profile_prefix,last_mesh.x)>GEOM.radius_at_cached(profile,profile_prefix,display_bottom)+.006 or GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)>GEOM.radius_at_cached(profile,profile_prefix,top)+.006:
+	if not mobile:
+		var relief=minf(.005,minf(cell*.19,ref_height*.12))*scale_y
+		var allowed_top=GEOM.radius_at_cached(profile,profile_prefix,minf(hi,top+relief))
+		sx=minf(sx,allowed_top/maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)))
+	if not mobile or GEOM.radius_at_cached(profile,profile_prefix,last_mesh.x)>GEOM.radius_at_cached(profile,profile_prefix,display_bottom)+.006 or GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)>GEOM.radius_at_cached(profile,profile_prefix,top)+.006:
 		for i in 5:
 			var u=float(i)/4.
 			sx=minf(sx,GEOM.radius_at_cached(profile,profile_prefix,lerpf(display_bottom,top,u))/maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,lerpf(last_mesh.x,last_mesh.y,u))))
-	if rt and procedural_mix>.001:
+	if rt and mobile and procedural_mix>.001:
 		var min_ref=maxf(.01,minf(GEOM.radius_at_cached(profile,profile_prefix,last_mesh.x),GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y))-cell*.68-.006)
 		var gain=1.+cell*.30*procedural_mix/min_ref
 		var safe=10.
@@ -510,7 +588,7 @@ func render_caps(spin:float):
 	if procedural_mix>.01 and boundary_active and body.visible:
 		# Sample the exact sealed envelope; retained real caps add their
 		# visible nonplanar footprints below.
-		var r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)-cell*.68-.006)*body.scale.x
+		var r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)-shell_inset())*body.scale.x
 		for j in 6:
 			var a=float(j)*TAU/6.
 			boundary_target[j]=clampf(envelope_top_at(Vector2(cos(a),sin(a))*r*.92)-top,0.,.112)
@@ -577,7 +655,7 @@ func render_caps(spin:float):
 		var inward_depth=diam*.67
 		if body_visible and y>display_bottom and y<top:
 			var ref_y=clampf((y-body_y)/maxf(.001,body_scale.y),last_mesh.x,last_mesh.y)
-			var envelope_r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,ref_y)-cell*.68-.006)*body_scale.x
+			var envelope_r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,ref_y)-shell_inset())*body_scale.x
 			inward_depth=minf(inward_depth,maxf(.004,(rr-envelope_r-.008)*1.75))
 		var pose=Transform3D(Basis(tangent,inward,z)*Basis.from_scale(Vector3(diam*stretch,inward_depth,diam/stretch)),radial*maxf(.002,rr-.004)+Vector3.UP*y)
 		mark_boundary(a,y+diam*.35)
