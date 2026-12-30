@@ -1,0 +1,16 @@
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+index f9ff905..512e322 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+@@ -4646,7 +4646,10 @@ bool RTTlasBuilder::_reuse_mesh_plan(const Instance &p_inst, RTPlanArena &r_aren
+ 	}
+ 	const RTPlanArena &prev = _rt_prev_plan_arena(*state);
+ 	const RTPlanInstance &cached = prev.instances[prev_index];
+-	if (cached.flags & RT_PLAN_INSTANCE_DYNAMIC) {
++	// A record with deferred custom material surfaces is not complete. It must
++	// be re-planned even when a paused scene otherwise has identical keys;
++	// otherwise the readiness overlay can wait forever on a stale plan.
++	if ((cached.flags & RT_PLAN_INSTANCE_DYNAMIC) || cached.pending_surfaces > 0) {
+ 		return false;
+ 	}
+ 	const RTPlanKeyMatch match = rt_plan_key_match(cached.key, prev.versions, r_arena.instances[p_index].key, r_arena.versions);

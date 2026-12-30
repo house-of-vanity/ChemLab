@@ -1,0 +1,84 @@
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl
+index 3dc65de..99e15ca 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl
+@@ -316,6 +316,14 @@ vec3 lights_shadow_transmittance(RTLightData light, vec3 origin, vec3 direction,
+ 	if (light.shadow_opacity <= 0.001 || shadow_mask == 0u || max_dist <= 0.002) {
+ 		return vec3(1.0);
+ 	}
++#ifndef USE_RAY_QUERY_SHADOWS
++	// Do not dispatch a full payload/any-hit pipeline for known opaque or
++	// empty visibility. A nontrivial optical path retains the exact tracer.
++	int definite = ray_query_definite_shadow(origin, direction, 0.001, max_dist - 0.001, shadow_mask);
++	if (definite >= 0) {
++		return vec3(definite == 0 ? 1.0 - light.shadow_opacity : 1.0);
++	}
++#endif
+ 	vec3 traced = lights_trace_shadow_ray(origin, direction, max_dist, shadow_mask, rng_state);
+ 	return mix(vec3(1.0), traced, light.shadow_opacity);
+ }
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_shadow_query_inc.glsl b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_shadow_query_inc.glsl
+index 78c34b9..21ed9a4 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_shadow_query_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_shadow_query_inc.glsl
+@@ -29,6 +29,33 @@ bool ray_query_alpha_test(uint geometry_idx, uint primitive_id, vec2 candidate_b
+ 	return ray_query_alpha(geometry_idx, primitive_id, candidate_bary) >= 0.5;
+ }
+ 
++// Exact visibility preflight for ordinary opaque or empty shadow paths.
++// A definite opaque triangle blocks irrespective of the intervening media.
++// Transparent, scissored or procedural hits are not approximated: request
++// the existing full material any-hit trace if no opaque blocker was found.
++int ray_query_definite_shadow(vec3 origin, vec3 direction, float t_min, float t_max, uint mask) {
++	rayQueryEXT rq;
++	bool uncertain = false;
++	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsNoOpaqueEXT, mask, origin, t_min, direction, t_max);
++	while (rayQueryProceedEXT(rq)) {
++		if (rayQueryGetIntersectionTypeEXT(rq, false) != gl_RayQueryCandidateIntersectionTriangleEXT) {
++			uncertain = true;
++			continue;
++		}
++		uint flags = rt_entry_material_flags(RT_RQ_GEOMETRY_IDX(rq, false));
++		if ((flags & (RT_MAT_FLAG_TRANSPARENT | RT_MAT_FLAG_ALPHA_SCISSOR)) == 0u) {
++			// The actual any-hit shader accepts precisely these flags immediately.
++			rayQueryConfirmIntersectionEXT(rq);
++		} else {
++			uncertain = true;
++		}
++	}
++	if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
++		return 0;
++	}
++	return uncertain ? -1 : 1;
++}
++
+ // Colored transmittance along the ray, 0 when an opaque caster is hit. Transparent casters tint the light
+ // stochastically by coverage, so all candidates must be visited (no opaque traversal flags).
+ vec3 ray_query_shadow_transmittance(vec3 origin, vec3 direction, float t_min, float t_max, uint mask, float lod, inout uint rng_state) {
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl b/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
+index 7d30b60..3be814d 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
+@@ -234,9 +234,7 @@ void main() {
+ 
+ #ifdef USE_SER
+ 			hitObjectEXT hitObject;
+-			hitObjectTraceRayEXT(hitObject, tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, t_far, 0);
+-			reorderThreadEXT(hitObject);
+-			hitObjectExecuteShaderEXT(hitObject, 0);
++			hitObjectTraceReorderExecuteEXT(hitObject, tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, t_far, 0);
+ #else
+ 			traceRayEXT(tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, t_far, 0);
+ #endif
+@@ -311,10 +309,8 @@ void main() {
+ 					// Identical closest-hit traversal; regroup diverging transparent
+ 					// material lanes before their expensive glass/liquid/foam shaders.
+ 					hitObjectEXT peel_hit;
+-					hitObjectTraceRayEXT(peel_hit, tlas_transparent, RT_RAY_FLAGS, RT_TMASK_TRANSPARENT,
++					hitObjectTraceReorderExecuteEXT(peel_hit, tlas_transparent, RT_RAY_FLAGS, RT_TMASK_TRANSPARENT,
+ 							0, 0, 0, ray_origin, peel_tmin, ray_dir, seg_end, 0);
+-					reorderThreadEXT(peel_hit);
+-					hitObjectExecuteShaderEXT(peel_hit, 0);
+ #else
+ 					traceRayEXT(tlas_transparent, RT_RAY_FLAGS, RT_TMASK_TRANSPARENT,
+ 							0, 0, 0, ray_origin, peel_tmin, ray_dir, seg_end, 0);

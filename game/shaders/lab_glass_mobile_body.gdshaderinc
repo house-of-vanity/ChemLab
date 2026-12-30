@@ -25,10 +25,19 @@ void fragment(){
  vec3 w=vec3(0.);
  vec2 wet_slope=vec2(0.);
  if(condensation>.002){
-  float wet_zone=smoothstep(condensation_floor+.01,condensation_floor+.09,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
-  w=wet_pattern(glass_local,condensation,wet_slope)*wet_zone;
-  wet_slope*=wet_zone;
-  n=normalize(n+vec3(wet_slope*.18,0.));
+  float floor_at_cell=condensation_floor+foam_boundary_offset(glass_local);
+  float wet_zone=smoothstep(floor_at_cell+.01,floor_at_cell+.065,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
+#ifdef LAB_NATIVE_PT_GLASS
+  // A dry or foam-covered hit has exactly zero condensate contribution.
+  // Avoid the expensive drop/flow field evaluation for that entire layer.
+  if(wet_zone>0.){
+#endif
+   w=wet_pattern(glass_local,condensation,wet_slope)*wet_zone;
+   wet_slope*=wet_zone;
+   n=normalize(n+vec3(wet_slope*.18,0.));
+#ifdef LAB_NATIVE_PT_GLASS
+  }
+#endif
  }
  NORMAL=n;
  vec3 v=normalize(VIEW);
@@ -50,6 +59,39 @@ void fragment(){
  METALLIC=0.;
  SPECULAR=.43*reflection_scale;
  ALPHA=clamp(.025+face_alpha*.55+edge_alpha*(f*.48+rim*.62)+glint*.25,0.,.66);
+#ifdef LAB_NATIVE_PT_GLASS
+ // The NVIDIA renderer alpha-peels transparents (no refracted ray). Avoid
+ // injecting unavailable screen pixels into emission. Real light drives the
+ // low-roughness wet glass highlight; Fresnel controls thin-wall opacity.
+ // Premultiplied transparent layers retain the full native specular
+ // contribution instead of attenuating it twice by the glass opacity.
+ // Low diffuse and Fresnel transmission preserve clear face/silhouette.
+ ALBEDO=mix(glass_tint*.008,glass_tint*.075,rim*.65);
+ EMISSION=vec3(.0);
+ ROUGHNESS=max(.035,glass_roughness);
+ SPECULAR=.52;
+ ALPHA=clamp(face_alpha*.65+f*.65+edge_alpha*rim*.58+.016,0.,.78);
+ if(refined_dielectric){
+  // The actual lathed shell contains both faces, its rolled lip and thick
+  // base. Each interface contributes Fresnel reflectance and the bounded
+  // optical path through the wall; do not draw a fake emissive outline.
+  float f0=pow((ior-1.)/(ior+1.),2.);
+  float wall=max(.001,glass_wall_thickness*(1.+form.w));
+  float curvature_limit=sqrt(max(1.,2.*glass_wall_radius/wall));
+  float optical_path=min(1./max(.045,nv),curvature_limit);
+  float absorption=1.-exp(-min(.014,face_alpha*.18)*optical_path);
+  SPECULAR=clamp(sqrt(f0/.16),.0,1.);
+  // Thick oblique edges have a tiny neutral/greenish scattering term, not emission.
+  float edge_path=smoothstep(1.7,curvature_limit,optical_path);
+  ALBEDO=glass_tint*mix(.004,.035,absorption)+vec3(.023,.037,.031)*edge_path;
+  float polished_rim=smoothstep(.55,.93,abs(dot(n,glass_axis_y)));
+  ROUGHNESS=mix(max(.024,glass_roughness*.72),max(.018,glass_roughness*.49),polished_rim);
+  ALPHA=clamp(f+(1.-f)*absorption,0.,.98);
+  // The native renderer still composes straight peels, not refracted paths.
+  // Fresnel and shell geometry are physical; transmission direction is not
+  // replaced by a fabricated screen-space reflection in this PT mode.
+ }
+#endif
 #ifdef LAB_HYBRID_OPTICS
  // A single opaque-scene sample shared across all transmissive surfaces.
  // The bounded Snell deviation uses each optical material's actual IOR.
@@ -75,10 +117,18 @@ void fragment(){
 #endif
  if(condensation>.002){
   ALBEDO=mix(ALBEDO,vec3(.77,.79,.80),w.x*.57);
+  #ifdef LAB_NATIVE_PT_GLASS
+  EMISSION=vec3(0.);
+#else
   EMISSION=EMISSION*(1.-w.x*.66)+vec3(.14)*w.x+vec3(.11)*w.z*(.28+glint);
+#endif
   ROUGHNESS=mix(ROUGHNESS,.69,w.x*.90);
   ALPHA=clamp(ALPHA+w.x*.56+w.z*.06-w.y*.03,0.,.91);
  }
  // Back faces are a weaker secondary optical interface, not another full exposed wall.
+ #ifdef LAB_NATIVE_PT_GLASS
+ if(!refined_dielectric)ALPHA*=FRONT_FACING?1.:.48;
+#else
  ALPHA*=FRONT_FACING?1.:.48;
+#endif
 }

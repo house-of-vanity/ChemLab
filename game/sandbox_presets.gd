@@ -32,8 +32,11 @@ const BUBBLE_SHOWCASE=33
 const CONDENSATION_SHOWCASE=34
 const LAYERED_SHOWCASE=35
 const POTASSIUM_SHOWCASE=36
-const VISIBLE=[0,SURFACE_ACTIVITY,THERMAL_SHOWCASE,AMBIENT_SHOWCASE,ACID_SHOWCASE,4,ORGANIC_SHOWCASE,TRANSFER_SHOWCASE,BUBBLE_SHOWCASE]
-const VISIBLE_TITLES={0:"Free lab",SURFACE_ACTIVITY:"Surface motion & optics",FLUID_SHOWCASE:"Fluid motion & wetting",THERMAL_SHOWCASE:"Heat, vapor & separation",AMBIENT_SHOWCASE:"Air, gases & pH",ACID_SHOWCASE:"Acid/base & diffusion",4:"Solubility & crystals",ORGANIC_SHOWCASE:"Organic / reaction origin",TRANSFER_SHOWCASE:"Transfer & wall stress (game)",BUBBLE_SHOWCASE:"Bubbles, condensation & wetting",CONDENSATION_SHOWCASE:"Condensation & wet glass"}
+const FOAM_SHOWCASE=37
+const SOAP_BUBBLES=38
+const THIN_FILM_SHOWCASE=39
+const VISIBLE=[0,SURFACE_ACTIVITY,THERMAL_SHOWCASE,AMBIENT_SHOWCASE,ACID_SHOWCASE,4,ORGANIC_SHOWCASE,TRANSFER_SHOWCASE,BUBBLE_SHOWCASE,FOAM_SHOWCASE,SOAP_BUBBLES,THIN_FILM_SHOWCASE]
+const VISIBLE_TITLES={0:"Free lab",SURFACE_ACTIVITY:"Surface motion & optics",FLUID_SHOWCASE:"Fluid motion & wetting",THERMAL_SHOWCASE:"Heat, vapor & separation",AMBIENT_SHOWCASE:"Air, gases & pH",ACID_SHOWCASE:"Acid/base & diffusion",4:"Solubility & crystals",ORGANIC_SHOWCASE:"Organic / reaction origin",TRANSFER_SHOWCASE:"Transfer & wall stress (game)",BUBBLE_SHOWCASE:"Bubbles, condensation & wetting",CONDENSATION_SHOWCASE:"Condensation & wet glass",FOAM_SHOWCASE:"Foam: reaction, heat & gas"}
 static func visible_name(index:int, fallback:String)->String:
 	return str(VISIBLE_TITLES.get(index,fallback))
 static func all()->Array:
@@ -79,7 +82,7 @@ static func all()->Array:
 	items.append(bubble_showcase())
 	items.append(condensation_showcase())
 	items.append(layered_showcase())
-	items.append(potassium_showcase())
+	items.append(potassium_showcase());items.append(foam_showcase());items.append(soap_bubbles());items.append(thin_film_showcase())
 	return items
 
 # Compose independent stations into a single graph. All local vessel references
@@ -311,3 +314,31 @@ static func transfer_showcase(wall:Dictionary)->Dictionary:
 	append_station(out,{"vessels":[vessel(0,-3.3,180.),vessel(2,0.,0.)],"notes":[note("Choose source, Pour, then the tube. Use Fit to respect capacity.",-3.3,2.2),note("Compare source and receiver inventories. Volume transfers, not duplication.",0.,2.2)]},Vector3.ZERO)
 	append_station(out,wall,Vector3(3.3,0.,0.))
 	return out
+
+# Four comparative virtual film-stability samples. Film strengths are
+# illustrative controls, not measured surfactant concentrations or reaction
+# rates. The carbonate ledger and air inlet are existing ordinary operations.
+static func foam_showcase()->Dictionary:
+	var yellow=vessel(0,-4.5,90.);yellow["foam_film_proxy"]=.91
+	var green=vessel(0,-1.5,95.);green["foam_film_proxy"]=.65;green["initial_temperature"]=101.;green["initial_bottom"]=106.
+	var blue=vessel(0,1.5,95.);blue["foam_film_proxy"]=.37;blue["aerator"]=true;blue["aerator_start"]=true
+	var thick=vessel(0,4.5,35.);thick["foam_film_proxy"]=.93;thick["aerator"]=true;thick["aerator_start"]=true
+	return {"name":"Foam: reaction, heat & gas","vessels":[yellow,green,blue,thick],"warmup_steps":0,
+		"setup":[air(0,0),air(1,0),air(2,0),air(3,0),
+			dose(0,"Bromothymol blue",0,.001),dose(0,"Acetic acid",0,.05),
+			dose(0,"Calcium carbonate",1,2.4),dose(1,"Bromothymol blue",0,.001),dose(1,"Sodium hydroxide",0,.001),equipment(1,true,107.,.12),
+			dose(2,"Bromothymol blue",0,.001),dose(2,"Sodium hydroxide",0,.01),
+			dose(3,"Glycerol",0,900.)],
+		"autostart":[dose(0,"Citric acid",1,1.6)],
+		"notes":[
+			note("Acidic yellow sample: actual wet-contact CO2 ledger, stabilized-film visual proxy.",-4.5,2.15,"Release CO2",dose(0,"Citric acid",1,1.6)),
+			note("Heated near-neutral indicator, intermediate film retention. Turn heat off to see collapse.",-1.5,2.15,"Stop heating",equipment(1,false,25.,0.)),
+			note("Blue alkaline sample, weak film retention; compare coarse, rapidly popping cells.",1.5,2.15,"Restart air",{"kind":12,"target":2,"film_proxy":true,"foam_film_proxy":.37}),
+			note("Water/glycerol, actual viscous slip; high illustrative film retention, white microfoam.",4.5,2.15,"Restart air",{"kind":12,"target":3,"film_proxy":true,"foam_film_proxy":.93})]}
+
+static func soap_bubbles()->Dictionary:
+	var stable=vessel(0,-1.7,140.);stable["aerator"]=true;stable["film_proxy"]=true;stable["foam_film_proxy"]=.86;stable["soaplike_bubbles"]=true
+	var brief=vessel(0,1.7,160.);brief["aerator"]=true
+	return {"name":"Thin films: soaplike bubbles","vessels":[stable,brief],"setup":[air(0,0),air(1,0),dose(0,"Glycerol",0,850.)],"notes":[note("Stable, draining liquid films: changing bands in reflected light.",-1.7,2.1,"Start air",{"kind":12,"target":0,"film_proxy":true,"foam_film_proxy":.86}),note("Compare brief air bubbles on water.",1.7,2.1,"Start air",{"kind":12,"target":1,"film_proxy":false})]}
+static func thin_film_showcase()->Dictionary:
+	return {"name":"Thin films: spreading oil","vessels":[vessel(8,0.,300.)],"setup":[air(0,0)],"notes":[note("Observe the thin surface film as it spreads and changes interference colors.",0.,2.2,"Release film",{"kind":1,"target":0,"material":"Silicone oil","phase":0,"amount":.055,"single_delivery":true}),note("Disperse and then let recover.",-2.,2.2,"Stir",equipment(0,false,25.,.45)),note("Let the layer recover.",2.,2.2,"Stop stirring",equipment(0,false,25.,0.))]}

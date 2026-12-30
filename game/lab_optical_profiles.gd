@@ -12,6 +12,15 @@ const REFERENCE={
 # Particle transport proxy, separate from a pure liquid's optical constants.
 # Effective diameter and transport efficiency describe a representative fine
 # powder, not all forms of the chemical identity. Unknown particles remain unknown.
+const SOLID_APPEARANCE={
+	"Calcium carbonate":{"class":"chalk","evidence":"white crystalline powder; representative wet agglomerate","source":"https://pubchem.ncbi.nlm.nih.gov/compound/Calcium-Carbonate"},
+	"Calcium citrate (formal ledger)":{"class":"precipitate","evidence":"illustrative, hydration and size unresolved; white powder reference for hydrated calcium citrate only","source":"https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph4/additive-077-m4.pdf"},
+	"Sodium hydroxide":{"class":"crystal","evidence":"white solid reference; granule morphology representative","source":"https://pubchem.ncbi.nlm.nih.gov/compound/Sodium-hydroxide"},
+	"Citric acid":{"class":"crystal","evidence":"white or colourless crystals; geometric size illustrative","source":"https://pubchem.ncbi.nlm.nih.gov/compound/Citric-acid"},
+	"Iron":{"class":"iron","evidence":"silvery-gray metal and reddish-brown corrosion appearance; no modeled oxide amount","source":"https://pubchem.ncbi.nlm.nih.gov/element/Fe"},
+	"Magnesium":{"class":"magnesium","evidence":"neutral metallic reference, no oxide identity/amount inferred from appearance","source":"https://pubchem.ncbi.nlm.nih.gov/element/Mg"},
+	"Iodine":{"class":"iodine","evidence":"bluish-black solid; no metallic identity assigned","source":"https://pubchem.ncbi.nlm.nih.gov/element/Iodine"},
+}
 const PARTICULATE={
 	"Calcium carbonate":{"density_kg_m3":2710.,"molar_mass_g_mol":100.09,"diameter_m":1.9e-6,"transport_efficiency":.7,"evidence":"illustrative transport efficiency; measured example size and density","source":"https://pmc.ncbi.nlm.nih.gov/articles/PMC9545571/; https://handbookofmineralogy.org/wp-content/uploads/2022/07/calcite.pdf"}
 }
@@ -26,8 +35,10 @@ static func scattering_per_m(d:Dictionary)->float:
 	for i in mini(keys.size(),mini(phases.size(),amounts.size())):
 		if int(phases[i])!=1 or not PARTICULATE.has(str(keys[i])):continue
 		var q:Dictionary=PARTICULATE[str(keys[i])]
-		var mass_concentration=maxf(0.,float(amounts[i]))*float(q.molar_mass_g_mol)/ml
-		coefficient+=3.*float(q.transport_efficiency)*mass_concentration/(2.*float(q.density_kg_m3)*float(q.diameter_m))*suspension
+		var amount=maxf(0.,float(amounts[i]))
+		var suspended=float(d.get("particle_suspended",{}).get(str(keys[i]),amount*suspension))
+		var mass_concentration=clampf(suspended,0.,amount)*float(q.molar_mass_g_mol)/ml
+		coefficient+=3.*float(q.transport_efficiency)*mass_concentration/(2.*float(q.density_kg_m3)*float(q.diameter_m))
 	return maxf(0.,coefficient)
 static func scene_scattering(d:Dictionary, geometric_volume:float)->float:
 	# Convert the simulated liquid volume to graphical vessel length units.

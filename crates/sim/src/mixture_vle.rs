@@ -41,12 +41,35 @@ pub fn phase_registry()->Option<&'static PhaseEquilibria>{
  static REG:std::sync::OnceLock<Option<PhaseEquilibria>>=std::sync::OnceLock::new();
  REG.get_or_init(||<PhaseEquilibria as nanoserde::DeJson>::deserialize_json(PHASE_EQUILIBRIA_JSON).ok().filter(|r|r.schema_version==1)).as_ref()
 }
+/// Shared evaluator for registered pure pressure curves. Dispatch only on an
+/// explicit evidence-backed method; missing/unsupported inputs return None.
+/// The solver sees the same SI result regardless of formula/table/estimate.
 pub fn pure_psat_kpa(name:&str,t:f64)->Option<f64>{
  let k=t+273.15;let m=phase_registry()?.pure.iter().find(|m|m.name==name)?;
  if !k.is_finite()||!(m.t_min_k..=m.t_max_k).contains(&k){return None;}
  match m.method.as_str(){
  "iapws"=>Some(crate::sandbox::Vessel::water_vapor_pressure(t)),
- "antoine_anchor"=>pg_psat_kpa(t),
+ "antoine_anchor"=>{
+ let first=m.segments.first().filter(|f|f.len()==5)?;
+ if k>=first[0] {
+  if k>first[1]+m.continuation_k{return None;}
+  Some(100.*10f64.powf(first[2]-first[3]/(k+first[4])))
+ }else{
+  let a=m.anchor_k?;let pa=m.anchor_kpa?;
+  let pf=100.*10f64.powf(first[2]-first[3]/(first[0]+first[4]));
+  let f=(1./k-1./a)/(1./first[0]-1./a);
+  Some((pa.ln()+f*(pf.ln()-pa.ln())).exp())
+ }
+ },
+ "log_temperature"=>{
+  let f=m.segments.iter().find(|f|f.len()==5&&(f[0]..=f[1]).contains(&k))?;
+  Some(0.133322368*10f64.powf(f[2]-f[3]/k-f[4]*k.log10()))
+ },
+ "heat_capacity_clapeyron"=>{
+ let f=m.segments.iter().find(|f|f.len()==5&&((f[0]-k).max(k-f[1]).max(0.))<=m.continuation_k+0.001)?;
+ Some(((f[2]-f[3]/k+f[4]*(k/298.15).ln())/8.314462618).exp()/1000.)
+ },
+ "tabulated"=>crate::property_curve::interpolate_rows(k,&m.segments,|r|if r.len()==2{Some((r[0],r[1]))}else{None},crate::property_curve::Interpolation::LogReciprocal),
  "clausius_clapeyron"=>Some(m.anchor_kpa?*(-m.enthalpy_j_mol?/8.314462618*(1./k-1./m.anchor_k?)).exp()),
  "antoine"=>{
  let gap=|f:&&Vec<f64>|(f[0]-k).max(k-f[1]).max(0.);
@@ -114,22 +137,78 @@ pub fn boiling_cue(psat_bottom:f64,psat_bulk:f64,pressure:f64,heated:bool,evap:f
  let ratio=psat_bottom.max(psat_bulk)/pressure.max(0.01);
  let x=((ratio-1.0)/0.055).clamp(0.,1.);let gate=x*x*(3.-2.*x);
  let turnover=1.-(-evap.max(0.)/(0.001+liquid_ml*0.00035)).exp();
- gate*(0.32+0.68*turnover)
+ // Finite numerical/display onset: when the local saturation pressure
+ // just reaches mechanical pressure during heating, permit one rare
+ // marker instead of abruptly suppressing nucleation. Below saturation
+ // remains exactly zero; this is a visual cue, not a measured rate.
+ let onset:f64=if ratio>=1.{0.020}else{0.};
+ onset.max(gate*(0.32+0.68*turnover))
 }
-/// Invert only the registered pure saturation curve and thermal domain.
+/// Bounded virtual pure solvent heater domain, not a laboratory equipment
+/// recommendation. Legacy low-boiling solvents retain their 110 C ceiling.
+pub fn pure_thermal_limit_c(name:&str)->Option<f64>{
+ // The reference registry is immutable for the life of this binary.
+ // Cache the exact limit, including unsupported/unknown cases.
+ static LIMITS:std::sync::OnceLock<std::collections::BTreeMap<&'static str,Option<f64>>>=std::sync::OnceLock::new();
+ LIMITS.get_or_init(||phase_registry().into_iter().flat_map(|r|r.pure.iter()).map(|r|(r.name.as_str(),compute_pure_thermal_limit_c(&r.name))).collect()).get(name).copied().flatten()
+}
+fn compute_pure_thermal_limit_c(name:&str)->Option<f64>{
+ let spec=phase_registry()?.pure.iter().find(|r|r.name==name)?;
+ if spec.method=="unavailable"{return None;}
+ let bp=crate::substance_registry::registry().ok()?.property(name,"boiling_point_k")?.value-273.15;
+ let top=(spec.t_max_k-273.15).min(200.).min(if name=="Water"{200.}else if bp<110.{110.}else{bp+12.});
+ if pure_psat_kpa(name,top).is_some(){return Some(top);}
+ // Some legacy declarations have a broad outer window but gaps at edges.
+ (0..=200).map(|i|top-i as f64).take_while(|t|*t>=5.).find(|t|pure_psat_kpa(name,*t).is_some())
+}
+/// Invert the registered pure saturation curve within its bounded domain.
+/// A scan is used only if the legacy outer window has an unsupported endpoint.
 pub fn saturation_temperature(name:&str,p_kpa:f64)->Option<f64>{
  if !p_kpa.is_finite()||p_kpa<=0.{return None;}
+ // Atmospheric pressure is exact and constant for every open vessel.
+ // Cache the actual inversion, not the rounded catalog boiling point.
+ // Closed-vessel pressure still uses the original bounded solver.
+ if p_kpa==101.325{
+  static NORMAL:std::sync::OnceLock<std::collections::BTreeMap<&'static str,Option<f64>>>=std::sync::OnceLock::new();
+  return NORMAL.get_or_init(||phase_registry().into_iter().flat_map(|r|r.pure.iter()).map(|r|(r.name.as_str(),solve_saturation_temperature(&r.name,101.325))).collect()).get(name).copied().flatten();
+ }
+ solve_saturation_temperature(name,p_kpa)
+}
+fn solve_saturation_temperature(name:&str,p_kpa:f64)->Option<f64>{
  let spec=phase_registry()?.pure.iter().find(|r|r.name==name)?;
- let mut lo=spec.t_min_k-273.15;let mut hi=(spec.t_max_k-273.15).min(110.);
- if pure_psat_kpa(name,lo)?>p_kpa||pure_psat_kpa(name,hi)?<p_kpa{return None;}
+ let mut lo=(spec.t_min_k-273.15).max(5.);let mut hi=pure_thermal_limit_c(name)?;
+ if hi<lo{return None;}
+ // Most data have a contiguous domain; skip invalid low-temperature ends.
+ while lo<hi&&pure_psat_kpa(name,lo).is_none(){lo=(lo+1.).min(hi);}
+ let p_lo=pure_psat_kpa(name,lo)?;let p_hi=pure_psat_kpa(name,hi)?;
+ if p_lo>p_kpa||p_hi<p_kpa{return None;}
  for _ in 0..28{let mid=(lo+hi)*0.5;if pure_psat_kpa(name,mid)?>p_kpa{hi=mid;}else{lo=mid;}}
  Some((lo+hi)*0.5)
 }
+/// Reduced pure phase latent estimate. Prefer the evaluated reference near
+/// its reported temperature; otherwise derive a local Clausius-Clapeyron
+/// slope from the registered saturation curve at low pressure only.
+/// This does not claim a calibrated high-pressure or mixture enthalpy.
+pub fn pure_latent_j_mmol(name:&str,t_c:f64)->Option<f64>{
+ if name=="Water"{return water_latent_j_mmol(t_c);}
+ let psat=pure_psat_kpa(name,t_c)?;
+ if !(0.001..=200.).contains(&psat){return None;}
+ let t=t_c+273.15;
+ if let Some(p)=crate::substance_registry::registry().ok()?.property(name,"enthalpy_vaporization_j_mol"){
+  if p.temperature_k.is_some_and(|k|(k-t).abs()<=10.){return Some(p.value/1000.);}
+ }
+ // Acetic acid has strongly associated vapor; a generic ideal vapor
+ // Clausius-Clapeyron slope is not a defensible latent enthalpy there.
+ if name=="Acetic acid"{return None;}
+ let p0=pure_psat_kpa(name,t_c-0.1)?;let p1=pure_psat_kpa(name,t_c+0.1)?;
+ let h=8.314462618*t*t*(p1.ln()-p0.ln())/0.2/1000.;
+ (h.is_finite()&&h>0.).then_some(h)
+}
 /// NISTIR 5078 Table 1: IAPWS-95 saturated liquid-vapor enthalpy
-/// difference in kJ/kg. Interpolate only the tabulated 40-110 C range.
+/// difference in kJ/kg. 40-200 C, interpolate between 10 C table entries.
 /// https://doi.org/10.6028/NIST.IR.5078
 pub fn water_latent_j_mmol(t_c:f64)->Option<f64>{
- const TABLE:[(f64,f64);8]=[(40.,2406.0),(50.,2381.9),(60.,2357.7),(70.,2333.0),(80.,2308.0),(90.,2282.5),(100.,2256.4),(110.,2229.6)];
+ const TABLE:[(f64,f64);17]=[(40.,2406.0),(50.,2381.9),(60.,2357.7),(70.,2333.0),(80.,2308.0),(90.,2282.5),(100.,2256.4),(110.,2229.6),(120.,2202.1),(130.,2173.7),(140.,2144.3),(150.,2113.7),(160.,2082.0),(170.,2048.8),(180.,2014.2),(190.,1977.9),(200.,1939.7)];
  Some(crate::mixture::tabulated_solubility(t_c,&TABLE)?*1000.*crate::mixture::WATER_KG_PER_MMOL)
 }
 /// For finite totals N_i and pure-saturation gas capacities C_i, ideal
@@ -184,5 +263,69 @@ mod azeotrope_tests {
    assert!(bubble_point(names,[0.5,0.5],50.).is_none());
   }
   assert!(binary_model(["Benzene","Water"]).is_none());
+ }
+}
+
+
+#[cfg(test)]
+mod registry_liquid_tests{
+ use super::*;
+ #[test]fn cached_atmospheric_inversion_is_exact_and_pressure_specific(){
+  for spec in &phase_registry().unwrap().pure{
+   let name=spec.name.as_str();
+   assert_eq!(pure_thermal_limit_c(name).map(f64::to_bits),compute_pure_thermal_limit_c(name).map(f64::to_bits));
+   for pressure in [101.325,35.,130.,101.325]{
+    assert_eq!(saturation_temperature(name,pressure).map(f64::to_bits),solve_saturation_temperature(name,pressure).map(f64::to_bits));
+   }
+  }
+  assert!(saturation_temperature("not registered",101.325).is_none());
+  assert!(saturation_temperature("Water",f64::NAN).is_none());
+ }
+ #[test]fn ordinary_liquids_have_explicit_saturation_domains_and_latent_references(){
+  let registry=crate::substance_registry::registry().unwrap();
+  let state=phase_registry().unwrap();
+  let mut normal=0;let mut restricted=0;
+  for spec in &state.pure{
+   let name=spec.name.as_str();
+   if spec.method=="unavailable"{
+    assert!(!spec.source.is_empty());
+    assert!(pure_psat_kpa(name,25.).is_none());
+    restricted+=1;continue;
+   }
+   let bp=registry.property(name,"boiling_point_k").unwrap().value-273.15;
+   assert!(registry.property(name,"enthalpy_vaporization_j_mol").unwrap().value>0.);
+   let cap=pure_thermal_limit_c(name).unwrap();
+   assert!(cap<=200.);
+   if bp>cap{
+    assert!(saturation_temperature(name,101.325).is_none());
+    assert!(pure_psat_kpa(name,cap).unwrap()>0.);
+    restricted+=1;continue;
+   }
+   let t=saturation_temperature(name,101.325).unwrap_or_else(||panic!("{name}: normal boiling outside curve limit {cap}"));
+   assert!((t-bp).abs()<3., "{name}: model {t} reference {bp}");
+   assert!(t<cap,"{name}: insufficient heater range");
+   let latent=pure_latent_j_mmol(name,t).unwrap();
+   assert!((10. ..120.).contains(&latent),"{name}: {latent} J/mmol");
+   assert!(pure_psat_kpa(name,spec.t_max_k-273.15+1.).is_none());
+   normal+=1;
+  }
+  assert!(normal>=15);assert_eq!(normal+restricted,state.pure.len());
+ }
+ #[test]fn glycerol_measured_ambient_curve_and_tri_acetin_local_estimate(){
+  // Cammenga et al. (1977), Table I: 0.187 mTorr at 298.75 K and
+  // 14.8 mTorr at 341.35 K. Check the paper's broad correlation against
+  // these observed points at the low-temperature end.
+  for (k,mtorr) in [(298.75,0.187),(341.35,14.8)]{
+   let actual=mtorr*0.000133322368;
+   let predicted=pure_psat_kpa("Glycerol",k-273.15).unwrap();
+   assert!((predicted/actual-1.).abs()<0.20,"{k}: {predicted} vs {actual}");
+  }
+  // Verevkin & Nagrimanov (2022), Table S1 independent observations.
+  for (k,pa) in [(318.1,2.13),(335.9,9.58),(347.9,24.62),(362.9,75.74)]{
+   assert!((pure_psat_kpa("Triacetin",k-273.15).unwrap()*1000./pa-1.).abs()<0.05);
+  }
+  assert!((pure_psat_kpa("Triacetin",25.).unwrap()/0.00033-1.).abs()<0.20);
+  assert!((pure_psat_kpa("Triacetin",100.).unwrap()/0.133322368-1.).abs()<0.20);
+  assert!(pure_psat_kpa("Triacetin",101.).is_none());
  }
 }

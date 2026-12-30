@@ -106,9 +106,9 @@ func build():
 	var brass=_material(Color("#bda174"),.31,.84)
 	var polished=_material(Color("#d7c49a"),.21,.90)
 	var enamel=_material(Color("#eee9d8"),.48)
-	var ink=_material(Color("#273331"),.42,.11)
+	var ink=_material(Color("#273331"),.42,0. if preload("res://lab_pt_atlas.gd").active() else .11)
 	var dark_metal=_material(Color("#252c2d"),.32,.68)
-	var red=_material(Color("#a62f29"),.29,.32)
+	var red=_material(Color("#a62f29"),.29,0. if preload("res://lab_pt_atlas.gd").active() else .32)
 	# Cylindrical housing, face and two rolled metallic rims are actual solids.
 	_disk("Clock housing back",.535,.112,.015,shell)
 	_disk("Clock enamel dial",.482,.026,FACE_Z,enamel)

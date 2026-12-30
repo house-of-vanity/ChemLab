@@ -3,6 +3,9 @@ extends Node3D
 ## placement, volume or flow calculations.
 const VIS=preload("res://lab_visuals.gd")
 const AUTHORED=preload("res://lab_authored_materials.gd")
+const PT_ATLAS=preload("res://lab_pt_atlas.gd")
+const GLASS_PT=preload("res://shaders/lab_glass_pt.gdshader")
+const LIQUID_PT=preload("res://shaders/sandbox_liquid_pt.gdshader")
 const GLASS_DESKTOP=preload("res://shaders/lab_glass_refractive.gdshader")
 const GLASS_HYBRID=preload("res://shaders/lab_glass_hybrid.gdshader")
 const GLASS_MOBILE=preload("res://shaders/lab_glass_mobile.gdshader")
@@ -24,7 +27,9 @@ const ROOM_LAYER=512
 const WEB_TRANSMISSION=preload("res://lab_web_optical_shadows.gd")
 const DESK_LAMP=preload("res://lab_desk_lamp.gd")
 const NEON_SIGN=preload("res://lab_neon_sign.gd")
+const DAYLIGHT=preload("res://lab_fluorescent_daylight.gd")
 var desk_lamp:Node3D
+var daylight_lamp:Node3D
 var rear:Node3D
 var side:Node3D
 var right_wall:Node3D
@@ -33,6 +38,7 @@ var ceiling:Node3D
 var forward_quality=false
 var room_environment:Environment
 var optical_projection:Node3D
+var native_pt_saved:Dictionary={}
 static var _hybrid_preference=-1
 static var _palette:Dictionary={}
 static var _finish_normals:Dictionary={}
@@ -44,7 +50,7 @@ static func hybrid_optics()->bool:
 	if desktop_quality():return false
 	# Public web rendering always uses the enhanced optics path. The native
 	# command-line benchmark may still exercise the previous path internally.
-	if OS.has_feature("web"):return true
+	if OS.has_feature("web"):return LabShell.web_quality>0 or LabShell.web_reflection_override>0
 	if _hybrid_preference<0:_hybrid_preference=0 if "--web-optics-lite" in OS.get_cmdline_user_args() else 1
 	return _hybrid_preference==1
 
@@ -58,6 +64,7 @@ static func change_optics_quality(scene:Node,on:bool):
 		var m=mesh.material_override
 		if not m is ShaderMaterial or not is_instance_valid(m.shader) or seen.has(m.get_instance_id()):continue
 		seen[m.get_instance_id()]=true
+		if bool(m.get_meta("web_nested_core",false)):continue
 		var source:Shader=m.shader;var destination:Shader
 		if source==GLASS_MOBILE or source==GLASS_HYBRID:destination=GLASS_HYBRID if on else GLASS_MOBILE
 		elif source==STATIC_LIQUID or source==HYBRID_LIQUID:destination=HYBRID_LIQUID if on else STATIC_LIQUID
@@ -76,11 +83,12 @@ static func change_optics_quality(scene:Node,on:bool):
 	print("LAB_OPTICS_QUALITY ", "enhanced" if on else "lite")
 
 static func optical_liquid_shader()->Shader:
+	if PT_ATLAS.active():return LIQUID_PT
 	return HYBRID_LIQUID if hybrid_optics() else STATIC_LIQUID
 
 static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMaterial:
 	var m=ShaderMaterial.new()
-	m.shader=GLASS_DESKTOP if desktop_quality() else (GLASS_HYBRID if hybrid_optics() else GLASS_MOBILE)
+	m.shader=GLASS_PT if PT_ATLAS.active() else (GLASS_DESKTOP if desktop_quality() else (GLASS_HYBRID if hybrid_optics() else GLASS_MOBILE))
 	m.render_priority=3
 	m.set_shader_parameter("glass_tint",Vector3(tint.r,tint.g,tint.b))
 	m.set_shader_parameter("face_alpha",tint.a)
@@ -88,6 +96,7 @@ static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMateri
 	m.set_shader_parameter("glass_seed",float(m.get_instance_id()%997)*.017)
 	m.set_shader_parameter("optical_glass_tint",Color(.985,.995,1.,.035))
 	m.set_shader_parameter("ior",1.47);m.set_shader_parameter("glass_roughness",.045)
+	if PT_ATLAS.active() and (PT_ATLAS.installed_desktop() or "--pt-glass-v2" in OS.get_cmdline_user_args()):m.set_shader_parameter("refined_dielectric",true);m.set_shader_parameter("ior",1.473)
 	m.set_shader_parameter("refraction_strength",.016 if tint.a>.07 else .045 if hybrid_optics() else .028)
 	return m
 
@@ -329,6 +338,8 @@ func _lab_details(parent:Node3D):
 	var neon=NEON_SIGN.new();parent.add_child(neon);neon.position=Vector3(-.10,4.02,-5.35)
 	var acrylic=glass(Color(.97,.99,1.,.023),.25);acrylic.set_shader_parameter("ior",1.49);acrylic.set_shader_parameter("glass_roughness",.025)
 	neon.build(acrylic,forward_quality)
+	# Visible fixture follows the backdrop cutaway, its actual lights do not.
+	daylight_lamp=DAYLIGHT.new();daylight_lamp.name="Fluorescent cool daylight";add_child(daylight_lamp);daylight_lamp.position=Vector3(-.14,5.72,-5.36);daylight_lamp.build()
 	_clock(parent,Vector3(2.53,5.05,-5.32))
 
 func _cabinet(parent:Node3D,x:float):
@@ -397,7 +408,7 @@ func build(environment:Environment):
 	if not forward_quality:
 		desk_lamp.lamp_energy=1.80 if hybrid_optics() else 1.25;desk_lamp.set_power(true);desk_lamp.light.shadow_enabled=hybrid_optics();desk_lamp.uv_light.shadow_enabled=hybrid_optics()
 	var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,10.9,18.0);fill.omni_range=34.;fill.omni_attenuation=.8;fill.light_energy=1.6 if forward_quality else 1.3;fill.light_color=Color("ffd295");fill.light_size=.82 if forward_quality else .28;add_child(fill)
-	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=0.0;window.shadow_enabled=not forward_quality;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70
+	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=0.0;window.shadow_enabled=false;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70
 	if forward_quality:window.light_angular_distance=6.0
 	add_child(window)
 	environment.ambient_light_color=Color("f3e9da") if hybrid_optics() else Color("dfdfd3");environment.ambient_light_energy=.08 if forward_quality else .15
@@ -458,6 +469,12 @@ func build(environment:Environment):
 			_box(rear,Vector3(.045,.13,.012),Vector3(x+dx,.41,-5.369),slot)
 	_lab_details(rear)
 	_batch_static(self);_batch_static(rear);_batch_static(side)
+	# The old full custom RTX scans the entire lab every rendered frame. Only
+	# immutable built room meshes are eligible for a material/geometry cache.
+	# Apparatus, simulation, doors, and the adjustable lamp remain live.
+	if PT_ATLAS.fork_available() and not PT_ATLAS.active():
+		for room_mesh in find_children("*","MeshInstance3D",true,false):
+			if not desk_lamp.is_ancestor_of(room_mesh) and not (is_instance_valid(daylight_lamp) and daylight_lamp.is_ancestor_of(room_mesh)):room_mesh.add_to_group(&"rt_room_static_cache")
 	# Only one static-room reflection capture, never updated during the sim.
 	# Dynamic vessels are excluded from the probe's cull mask.
 	if forward_quality:
@@ -468,29 +485,85 @@ func build(environment:Environment):
 		add_child(probe)
 	if not forward_quality:
 		optical_projection=WEB_TRANSMISSION.new();optical_projection.name="Optical bench transmission";add_child(optical_projection);optical_projection.setup(self);optical_projection.enable(hybrid_optics())
+	if OS.has_feature("web"):apply_optics_lighting()
 	print("LAB_RENDER_PROFILE ", "Desktop" if forward_quality else "Compatibility", " method=",op)
 
 func apply_optics_lighting():
 	if forward_quality or not is_instance_valid(room_environment):return
 	var enhanced=hybrid_optics()
-	if is_instance_valid(optical_projection):optical_projection.enable(enhanced)
+	var quality=LabShell.web_quality if OS.has_feature("web") else (2 if enhanced else 0)
+	var shadows=quality>=2
+	if is_instance_valid(optical_projection):optical_projection.enable(shadows)
 	# Same actual light objects and poses; exposure calibration for Compatibility.
 	if is_instance_valid(desk_lamp):
-		desk_lamp.lamp_energy=1.8 if enhanced else 1.25
+		desk_lamp.lamp_energy=[.45,1.55,1.80,2.0][quality] if OS.has_feature("web") else (1.80 if enhanced else 1.25)
 		desk_lamp.set_power(desk_lamp.enabled)
-		desk_lamp.light.shadow_enabled=enhanced;desk_lamp.uv_light.shadow_enabled=enhanced
+		desk_lamp.light.shadow_enabled=shadows;desk_lamp.uv_light.shadow_enabled=shadows
 	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
-	if is_instance_valid(fill):fill.light_energy=1.3
+	if is_instance_valid(fill):fill.light_energy=[0.,1.15,1.30,1.55][quality] if OS.has_feature("web") else 1.3
 	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
-	if is_instance_valid(window):window.light_energy=0.0;window.shadow_opacity=.42 if enhanced else .70
+	if is_instance_valid(window):window.light_energy=.24 if quality==3 else 0.;window.shadow_opacity=.42 if enhanced else .70
 	room_environment.ambient_light_color=Color("f3e9da") if enhanced else Color("dfdfd3")
-	room_environment.ambient_light_energy=.15
+	room_environment.ambient_light_energy=[.52,.20,.15,.18][quality] if OS.has_feature("web") else .15
 
 func update_view(camera_position:Vector3):
 	# A wall nearest an orbiting camera should not obscure the working area.
 	# This is visual culling only, independent of geometry/physics.
 	if rear!=null:rear.visible=camera_position.z>-5.37
+	if is_instance_valid(daylight_lamp):daylight_lamp.set_fixture_visible(rear==null or rear.visible)
 	if side!=null:side.visible=camera_position.x>-8.65
 	if right_wall!=null:right_wall.visible=camera_position.x<8.65
 	if front_wall!=null:front_wall.visible=camera_position.z<22.0
 	if ceiling!=null:ceiling.visible=camera_position.y<13.35
+
+
+func set_native_pt_lighting(on:bool):
+	if not PT_ATLAS.active() or room_environment==null:return
+	if is_instance_valid(daylight_lamp):daylight_lamp.set_native_pt(on)
+	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
+	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
+	if on and native_pt_saved.is_empty():
+		native_pt_saved={"background":room_environment.background_color,"background_energy":room_environment.background_energy_multiplier,"sky":room_environment.sky,"ambient_source":room_environment.ambient_light_source,"ambient":room_environment.ambient_light_energy,"reflected_source":room_environment.reflected_light_source,"fill_energy":fill.light_energy,"fill_position":fill.position,"fill_range":fill.omni_range,"fill_attenuation":fill.omni_attenuation,"fill_size":fill.light_size,"fill_shadow":fill.shadow_enabled,"window_energy":window.light_energy,"desk_energy":desk_lamp.lamp_energy,"desk_size":desk_lamp.light.light_size,"desk_specular":desk_lamp.light.light_specular,"fill_specular":fill.light_specular,"desk_position":desk_lamp.light.position,"desk_base":desk_lamp.position,"desk_angle":desk_lamp.light.spot_angle,"desk_attenuation":desk_lamp.light.spot_angle_attenuation,"desk_uv_scale":desk_lamp.visible_uv_scale,"bulb_glow_energy":desk_lamp.bulb_glow_energy,"glow_intensity":room_environment.glow_intensity,"glow_strength":room_environment.glow_strength,"glow_hdr_threshold":room_environment.glow_hdr_threshold,"emission":[],"neon_lights":[]}
+		# Three lighting groups: adjustable desk lamp, dim neon, weak existing
+		# pendant behind the viewing position. No synthetic task lights or sky.
+		window.light_energy=0.
+		fill.position.y=10.63;fill.light_energy=.42;fill.omni_range=24.;fill.omni_attenuation=1.25;fill.light_size=.82;fill.shadow_enabled=true;fill.light_specular=1.
+		desk_lamp.bulb_glow_energy=7.0;desk_lamp.lamp_energy=6.0;desk_lamp.light.light_size=.22;desk_lamp.light.light_specular=1.;desk_lamp.light.position.z=-.49;desk_lamp.light.spot_angle=49.;desk_lamp.light.spot_angle_attenuation=1.55;desk_lamp.set_power(desk_lamp.enabled)
+		# Keep UV excitation in the model, with the lamp's broad visible violet
+		# leakage disabled for the low-light PT art direction.
+		desk_lamp.visible_uv_scale=0.;desk_lamp.set_uv_power(desk_lamp.uv_enabled)
+		desk_lamp.position=Vector3(-6.75,1.58,-2.95)
+		room_environment.glow_intensity=.14;room_environment.glow_strength=.29;room_environment.glow_hdr_threshold=1.55
+		var neon=find_child("ChemLab neon wall installation",true,false)
+		if is_instance_valid(neon):
+			for mesh in neon.find_children("*","MeshInstance3D",true,false):
+				var mat=mesh.material_override
+				if not mat is StandardMaterial3D or not mat.emission_enabled:continue
+				native_pt_saved.emission.append([mat,mat.emission_energy_multiplier])
+				mat.emission_energy_multiplier=.38 if "Magenta" in mesh.name else .27
+			for node in neon.find_children("*","OmniLight3D",true,false):
+				native_pt_saved.neon_lights.append([node,node.light_energy])
+		# Visible face of the weak rear pendant is already modelled on the
+		# front wall. Its luminous geometry must not be a fourth bright source.
+		for mesh in front_wall.find_children("*","MeshInstance3D",true,false):
+			var mat=mesh.material_override
+			if mat is StandardMaterial3D and mat.emission_enabled:
+				native_pt_saved.emission.append([mat,mat.emission_energy_multiplier]);mat.emission_energy_multiplier=.14
+		# Existing six room surfaces enclose visible geometry. The camera may
+		# open a wall for orbit controls; black ray miss radiance prevents any
+		# opening from leaking the bright authored studio panorama into the lab.
+		room_environment.background_color=Color.BLACK;room_environment.background_energy_multiplier=0.;room_environment.sky=null
+		room_environment.ambient_light_source=Environment.AMBIENT_SOURCE_DISABLED;room_environment.ambient_light_energy=0.
+		room_environment.reflected_light_source=Environment.REFLECTION_SOURCE_DISABLED
+	elif not on and not native_pt_saved.is_empty():
+		fill.position=native_pt_saved.fill_position;fill.light_energy=native_pt_saved.fill_energy;fill.omni_range=native_pt_saved.fill_range;fill.omni_attenuation=native_pt_saved.fill_attenuation;fill.light_size=native_pt_saved.fill_size;fill.shadow_enabled=native_pt_saved.fill_shadow;fill.light_specular=native_pt_saved.fill_specular
+		window.light_energy=native_pt_saved.window_energy
+		desk_lamp.bulb_glow_energy=native_pt_saved.bulb_glow_energy;desk_lamp.lamp_energy=native_pt_saved.desk_energy;desk_lamp.light.light_size=native_pt_saved.desk_size;desk_lamp.light.light_specular=native_pt_saved.desk_specular;desk_lamp.light.position=native_pt_saved.desk_position;desk_lamp.light.spot_angle=native_pt_saved.desk_angle;desk_lamp.light.spot_angle_attenuation=native_pt_saved.desk_attenuation;desk_lamp.set_power(desk_lamp.enabled)
+		desk_lamp.visible_uv_scale=native_pt_saved.desk_uv_scale;desk_lamp.set_uv_power(desk_lamp.uv_enabled)
+		desk_lamp.position=native_pt_saved.desk_base
+		room_environment.glow_intensity=native_pt_saved.glow_intensity;room_environment.glow_strength=native_pt_saved.glow_strength;room_environment.glow_hdr_threshold=native_pt_saved.glow_hdr_threshold
+		for entry in native_pt_saved.emission:entry[0].emission_energy_multiplier=entry[1]
+		for entry in native_pt_saved.neon_lights:entry[0].light_energy=entry[1]
+		room_environment.background_color=native_pt_saved.background;room_environment.background_energy_multiplier=native_pt_saved.background_energy;room_environment.sky=native_pt_saved.sky
+		room_environment.ambient_light_source=native_pt_saved.ambient_source;room_environment.ambient_light_energy=native_pt_saved.ambient;room_environment.reflected_light_source=native_pt_saved.reflected_source
+		native_pt_saved.clear()

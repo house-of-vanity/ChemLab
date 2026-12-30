@@ -71,6 +71,7 @@ static func animate(sleeve:MeshInstance3D,amount:float,floor:float,reference:flo
 	sleeve.show()
 	return true
 static func clear(sleeve:MeshInstance3D)->void:
+	if not sleeve.visible and float(sleeve.get_meta("flow_alpha",-1.))==0.:return
 	sleeve.set_meta("flow_alpha",0.)
 	sleeve.material_override.set_shader_parameter("visibility",0.)
 	sleeve.hide()

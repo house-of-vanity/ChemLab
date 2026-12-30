@@ -2,8 +2,8 @@
 //! Room-temperature water reference: IAPWS SR6-08(2011), 0.1 MPa;
 //! NIST reference correlations doi:10.1063/1.3043575 Table 8 at 298.15 K:
 //! conductivity 0.607198237 W/m/K; cp 4181.44618 J/kg/K; rho ~997 kg/m³.
-//! Other liquids use a declared water-equivalent heat capacity proxy.
-//! No resolved buoyancy flow, heat losses or reaction enthalpy. Pure water has a bounded latent debit when boiling; other matrices retain the sensible proxy.
+//! The constant water-equivalent heat capacity is a declared sensible proxy throughout the virtual range, including high-temperature water; it is not a temperature-dependent enthalpy model.
+//! No resolved buoyancy flow, heat losses or reaction enthalpy. Water and the bounded dilute aqueous limit have a bounded latent debit when boiling; other matrices retain the sensible proxy.
 //! The existing external thermostat is a sensible-energy boundary reservoir.
 pub const N:usize=8;
 const CP_VOL:f64=997.*4181.44618;

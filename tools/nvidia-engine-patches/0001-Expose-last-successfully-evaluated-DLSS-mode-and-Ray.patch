@@ -1,0 +1,131 @@
+From b42b240750fda2d4ff2448df036c3d63ffb31454 Mon Sep 17 00:00:00 2001
+From: AB <ab@hexor.cy>
+Date: Wed, 30 Dec 2026 22:04:20 +0200
+Subject: [PATCH 01/18] Expose last successfully evaluated DLSS mode and Ray
+ Reconstruction
+
+---
+ drivers/streamline/streamline.cpp             | 30 +++++++++++++++++++
+ drivers/streamline/streamline.h               |  2 ++
+ .../rendering/renderer_rd/effects/dlss.cpp    | 18 +++++++++++
+ 3 files changed, 50 insertions(+)
+
+diff --git a/drivers/streamline/streamline.cpp b/drivers/streamline/streamline.cpp
+index fc59045..21b98ba 100644
+--- a/drivers/streamline/streamline.cpp
++++ b/drivers/streamline/streamline.cpp
+@@ -33,8 +33,12 @@
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+ #include "core/object/object.h"
++#include "core/os/os.h"
++#include "core/variant/dictionary.h"
+ #ifdef STREAMLINE_ENABLED
+ #include "drivers/streamline/streamline_context.h"
++extern uint64_t chemlab_get_dlss_last_success();
++extern void chemlab_reset_dlss_last_success();
+ #endif
+ 
+ Streamline *Streamline::singleton = nullptr;
+@@ -42,6 +46,8 @@ Streamline *Streamline::singleton = nullptr;
+ void Streamline::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_parameter", "parameter_type", "value"), &Streamline::set_parameter);
+ 	ClassDB::bind_method(D_METHOD("get_capability", "capability_type"), &Streamline::get_capability);
++	ClassDB::bind_method(D_METHOD("get_runtime_dlss_status"), &Streamline::get_runtime_dlss_status);
++	ClassDB::bind_method(D_METHOD("reset_runtime_dlss_status"), &Streamline::reset_runtime_dlss_status);
+ 
+ 	BIND_ENUM_CONSTANT(STREAMLINE_PARAM_REFLEX_MODE);
+ 	BIND_ENUM_CONSTANT(STREAMLINE_PARAM_REFLEX_FRAME_LIMIT_US);
+@@ -262,6 +268,30 @@ bool Streamline::get_capability(StreamlineCapabilityType p_capability_type) {
+ #endif
+ 	return false;
+ }
++Dictionary Streamline::get_runtime_dlss_status() const {
++	Dictionary status;
++	status["evaluated"] = false;
++#ifdef STREAMLINE_ENABLED
++	const uint64_t value = chemlab_get_dlss_last_success();
++	if (value) {
++		const uint64_t stamp = (value >> 8) - 1;
++		const uint64_t now = OS::get_singleton()->get_ticks_msec();
++		const uint64_t age = now >= stamp ? now - stamp : 0;
++		status["evaluated"] = age < 3000;
++		status["age_ms"] = age;
++		status["mode"] = int(value & 0x7f);
++		status["ray_reconstruction"] = bool(value & 0x80);
++	}
++#endif
++	return status;
++}
++
++void Streamline::reset_runtime_dlss_status() {
++#ifdef STREAMLINE_ENABLED
++	chemlab_reset_dlss_last_success();
++#endif
++}
++
+ void Streamline::set_internal_parameter(const char *key, void *value) {
+ #ifdef STREAMLINE_ENABLED
+ 	_THREAD_SAFE_METHOD_
+diff --git a/drivers/streamline/streamline.h b/drivers/streamline/streamline.h
+index ef29bf8..e901297 100644
+--- a/drivers/streamline/streamline.h
++++ b/drivers/streamline/streamline.h
+@@ -51,6 +51,8 @@ public:
+ 	void emit_marker(StreamlineMarkerType p_marker);
+ 	void set_parameter(StreamlineParameterType p_parameter_type, const Variant &p_value);
+ 	bool get_capability(StreamlineCapabilityType p_capability_type);
++	Dictionary get_runtime_dlss_status() const;
++	void reset_runtime_dlss_status();
+ 
+ 	void set_internal_parameter(const char *p_key, void *p_value);
+ 	void *get_internal_parameter(StreamlineInternalParameterType p_internal_parameter_type);
+diff --git a/servers/rendering/renderer_rd/effects/dlss.cpp b/servers/rendering/renderer_rd/effects/dlss.cpp
+index 66181d6..4fd9c27 100644
+--- a/servers/rendering/renderer_rd/effects/dlss.cpp
++++ b/servers/rendering/renderer_rd/effects/dlss.cpp
+@@ -36,6 +36,8 @@
+ 
+ #ifdef ENABLE_DLSS
+ #include "drivers/streamline/streamline_context.h"
++#include "core/os/os.h"
++#include <atomic>
+ #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+ #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+ #endif
+@@ -44,6 +46,20 @@ using namespace RendererRD;
+ 
+ #ifdef ENABLE_DLSS
+ 
++// ChemLab prototype telemetry: one coherent atomic value, set only after
++// successful Streamline slEvaluateFeature, never a requested configuration.
++static std::atomic<uint64_t> chemlab_dlss_last_success{ 0 };
++uint64_t chemlab_get_dlss_last_success() {
++	return chemlab_dlss_last_success.load(std::memory_order_relaxed);
++}
++void chemlab_reset_dlss_last_success() {
++	chemlab_dlss_last_success.store(0, std::memory_order_relaxed);
++}
++static void chemlab_note_dlss_success(sl::DLSSMode mode, bool rr) {
++	const uint64_t stamp = OS::get_singleton()->get_ticks_msec() + 1;
++	chemlab_dlss_last_success.store((stamp << 8) | (rr ? 0x80 : 0) | uint64_t(mode), std::memory_order_relaxed);
++}
++
+ // Texture layout/state constants (avoid including Vulkan/D3D12 headers here).
+ static constexpr uint64_t DLSS_VK_IMAGE_LAYOUT_SHADER_READ_ONLY = 5;
+ static constexpr uint64_t DLSS_D3D12_RESOURCE_STATE_NON_PIXEL_SR = 0x40;
+@@ -547,12 +563,14 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 			if (result != sl::Result::eOk) {
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Ray Reconstruction. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
++			chemlab_note_dlss_success(context->currentDlssDOptions.mode, true);
+ 		} else if (StreamlineContext::get().streamline_capabilities.dlss_available) {
+ 			// Use regular DLSS
+ 			result = StreamlineContext::get().slEvaluateFeature(sl::kFeatureDLSS, *StreamlineContext::get().render_token, inputs, 1, nativeCmdlist);
+ 			if (result != sl::Result::eOk) {
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Super Resolution. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
++			chemlab_note_dlss_success(context->currentDlssOptions.mode, false);
+ 		}
+ 	}
+ 

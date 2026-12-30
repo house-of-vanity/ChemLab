@@ -45,6 +45,24 @@ static func radius_at(p:PackedVector2Array,y:float)->float:
 			var a=p[i-1];var b=p[i]
 			return lerpf(a.y,b.y,clampf((y-a.x)/maxf(.000001,b.x-a.x),0.,1.))
 	return p[p.size()-1].y
+# Prefix maxima preserve the original first segment even for a nonmonotone
+# authored profile; prebuild once and use lower-bound during animated caps.
+static func radius_prefix(p:PackedVector2Array)->PackedFloat32Array:
+	var prefix=PackedFloat32Array();prefix.resize(p.size())
+	var high=-INF
+	for i in p.size():high=maxf(high,p[i].x);prefix[i]=high
+	return prefix
+static func radius_at_cached(p:PackedVector2Array,prefix:PackedFloat32Array,y:float)->float:
+	if p.is_empty():return 0.
+	if y<=p[0].x:return p[0].y
+	if y>prefix[-1]:return p[-1].y
+	var lo=1;var hi=p.size()-1
+	while lo<hi:
+		var mid=(lo+hi)>>1
+		if y<=prefix[mid]:hi=mid
+		else:lo=mid+1
+	var a=p[lo-1];var b=p[lo]
+	return lerpf(a.y,b.y,clampf((y-a.x)/maxf(.000001,b.x-a.x),0.,1.))
 static func segment_volume(a:Vector2,b:Vector2)->float:
 	return PI*(b.x-a.x)*(a.y*a.y+a.y*b.y+b.y*b.y)/3.
 static func volume_until(p:PackedVector2Array,y:float)->float:

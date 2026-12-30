@@ -103,6 +103,27 @@ func _mount(builder:SurfaceTool,p:Vector2,center_z:float,radius:float,length:flo
 
 func _omni(n:String,p:Vector3,color:Color,energy:float,r:float,size:float):
 	var light=OmniLight3D.new();light.name=n;light.position=p;light.light_color=color;light.light_energy=energy;light.omni_range=r;light.omni_attenuation=1.35;light.light_size=size;light.shadow_enabled=false;add_child(light)
+	# Native fork raster area-light specular highlights are visible as solid
+	# disks on the sign acrylic. Use tube material for specular, not proxies.
+	if preload("res://lab_pt_atlas.gd").fork_available():light.light_specular=0.;light.light_energy*=.24
+
+# Compatibility has no reliable diffuse emissive GI. One static, soft
+# additive irradiance field follows the actual tube strokes.
+# Placed just above the acrylic and behind the luminous tubes, it avoids
+# the refractive screen-copy erasing the interior glow; no RTX light changes.
+func _web_wall_halo():
+	var quad=QuadMesh.new();quad.size=Vector2(6.4,3.2)
+	var material=StandardMaterial3D.new()
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.blend_mode=BaseMaterial3D.BLEND_MODE_ADD
+	material.render_priority=2
+	material.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED
+	material.albedo_texture=preload("res://assets/lab_render/neon_wall_halo.png")
+	material.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var halo=_mesh("Soft neon wall irradiance",quad,material)
+	halo.position.z=.021
+	halo.layers=1
 
 func build(acrylic:Material,desktop:bool):
 	name="ChemLab neon wall installation"
@@ -112,6 +133,7 @@ func build(acrylic:Material,desktop:bool):
 	var plate=_backplate(outline);_mesh("Polished acrylic cutout",plate,acrylic)
 	var pink=_material(Color(1.,.035,.32),.24,0.,4.5)
 	var white=_material(Color(.73,.91,1.),.21,0.,3.85)
+	if preload("res://lab_pt_atlas.gd").fork_available():pink.emission_energy_multiplier=.38;white.emission_energy_multiplier=.27
 	_mesh("Magenta outline - emissive glass tube",_tubes([outline],.028,true),pink)
 	# Handwritten 'ChemLab': each stroke is a physical glass tube.
 	var paths:Array=[]
@@ -143,13 +165,12 @@ func build(acrylic:Material,desktop:bool):
 	# Emissive mesh is directly traced by RTX. These few area-light samples
 	# supply near-wall and table irradiance because the fast RTX path leaves
 	# expensive stochastic emissive GI disabled. No global fake pink ambient.
-	var magenta=Color(1.,.035,.28)
-	_omni("Neon left irradiance",Vector3(-1.27,.20,.16),magenta,.52,3.2,.42)
-	_omni("Neon right irradiance",Vector3(1.54,.15,.16),magenta,.49,3.2,.42)
-	_omni("Neon underline wash",Vector3(.26,-.68,.19),magenta,.37,4.8,.58)
-	_omni("Neon cool lettering irradiance",Vector3(-.03,.19,.19),Color(.63,.83,1.),.015,1.2,.22)
-	if not desktop:
-		# Same recognizable sign on lower-end devices, softer low-cost lights.
-		for child in get_children():
-			if child is OmniLight3D:child.light_energy*=.68
-	print("LAB_NEON_READY tubes=",tube_count," triangles=",triangle_count," emitters=4")
+	if desktop:
+		var magenta=Color(1.,.035,.28)
+		_omni("Neon left irradiance",Vector3(-1.27,.20,.16),magenta,.52,3.2,.42)
+		_omni("Neon right irradiance",Vector3(1.54,.15,.16),magenta,.49,3.2,.42)
+		_omni("Neon underline wash",Vector3(.26,-.68,.19),magenta,.37,4.8,.58)
+		_omni("Neon cool lettering irradiance",Vector3(-.03,.19,.19),Color(.63,.83,1.),.015,1.2,.22)
+	else:
+		_web_wall_halo()
+	print("LAB_NEON_READY tubes=",tube_count," triangles=",triangle_count," emitters=",4 if desktop else 0)

@@ -1,0 +1,46 @@
+From 84dec95d32f2da42ef03e8fcc40984fdcc581076 Mon Sep 17 00:00:00 2001
+From: AB <ab@hexor.cy>
+Date: Wed, 30 Dec 2026 22:20:55 +0200
+Subject: [PATCH 03/18] Keep single-resource custom ray pipelines monolithic to
+ preserve app-defined payload ABI
+
+---
+ .../vulkan/rendering_device_driver_vulkan.cpp  | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+index 5ff2eae..66d7670 100644
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -6970,6 +6970,20 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::_rt_get_or_build_hit_grou
+ 
+ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_create(VectorView<PipelineShader> p_shaders, VectorView<uint32_t> p_raygen_shader_indices, VectorView<uint32_t> p_miss_shader_indices, VectorView<HitGroup> p_hit_groups, uint32_t p_max_trace_recursion_depth, ShaderID p_layout_defining_shader) {
+ #if VULKAN_RAYTRACING_ENABLED
++	// A script can submit one shader resource containing every RT stage. Its
++	// payload is not constrained by the native renderer's 36-byte library ABI.
++	// Keep small single-resource pipelines monolithic: no library interface,
++	// no artificial native payload cap, unchanged SBT group ordering.
++	bool single_shader_resource = p_shaders.size() > 0;
++	for (uint32_t i = 1; i < p_shaders.size(); i++) {
++		if (p_shaders[i].shader.id != p_shaders[0].shader.id) {
++			single_shader_resource = false;
++			break;
++		}
++	}
++	if (single_shader_resource) {
++		return _rt_pipeline_link(p_shaders, p_raygen_shader_indices, p_miss_shader_indices, p_hit_groups, VectorView<RaytracingPipelineID>(), p_max_trace_recursion_depth, p_layout_defining_shader);
++	}
+ 	// Own groups (raygen + miss only): deduped subset of p_shaders, remapped to fresh indices.
+ 	// Hit groups never end up here directly — each is content-cached as its own library below,
+ 	// so an unchanged hit group across calls is a cache hit, not a recompile.
+@@ -7197,8 +7211,8 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::_rt_pipeline_link(VectorV
+ 	pipeline_create_info.groupCount = own_group_count;
+ 	pipeline_create_info.pGroups = shader_groups;
+ 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
+-	pipeline_create_info.pLibraryInfo = &library_info;
+-	pipeline_create_info.pLibraryInterface = &library_interface;
++	pipeline_create_info.pLibraryInfo = p_libraries.size() > 0 ? &library_info : nullptr;
++	pipeline_create_info.pLibraryInterface = p_libraries.size() > 0 ? &library_interface : nullptr;
+ 
+ 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
+ 	VkResult err = device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, pipelines_cache.vk_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline);

@@ -4,6 +4,9 @@ uniform float edge_alpha : hint_range(0.,1.)=.46;
 uniform float ior=1.47;
 uniform vec4 optical_glass_tint : source_color=vec4(.985,.995,1.,.035);
 uniform float glass_roughness=.045;
+uniform bool refined_dielectric=false;
+uniform float glass_wall_thickness=.035;
+uniform float glass_wall_radius=.9;
 uniform float reflection_scale : hint_range(.2,1.)=1.;
 uniform float wet_axis=1.;
 uniform float refraction_strength : hint_range(0.,.05)=.025;
@@ -16,6 +19,14 @@ uniform vec4 aperture_2=vec4(0.);
 uniform vec4 aperture_3=vec4(0.);
 uniform float wet_runoff=0.;
 uniform float condensation_floor=-100.;
+uniform vec3 foam_boundary_a=vec3(0.);
+uniform vec3 foam_boundary_b=vec3(0.);
+float foam_boundary_offset(vec3 p){
+ float u=mod(atan(p.z,p.x)+6.2831853,6.2831853)*.95492966;
+ int i=int(floor(u));
+ float v[6]=float[6](foam_boundary_a.x,foam_boundary_a.y,foam_boundary_a.z,foam_boundary_b.x,foam_boundary_b.y,foam_boundary_b.z);
+ return mix(v[i],v[(i+1)%6],fract(u));
+}
 uniform float effect_clock=0.;
 uniform float bulk_swirl=0.;
 uniform float bulk_boil=0.;

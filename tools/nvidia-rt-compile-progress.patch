@@ -1,0 +1,162 @@
+From a6eedc3c9437e4e2308397eff8db20d292869b1b Mon Sep 17 00:00:00 2001
+From: AB <ab@hexor.cy>
+Date: Wed, 30 Dec 2026 23:43:23 +0200
+Subject: [PATCH] Expose atomic per-hit-group material compilation progress and
+ link stage
+
+---
+ drivers/streamline/streamline.cpp             | 14 +++++++++
+ drivers/streamline/streamline.h               |  1 +
+ .../scene_shader_raytracing.cpp               | 30 ++++++++++++++++++-
+ 3 files changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/streamline/streamline.cpp b/drivers/streamline/streamline.cpp
+index bfa34cc..ccacf5f 100644
+--- a/drivers/streamline/streamline.cpp
++++ b/drivers/streamline/streamline.cpp
+@@ -39,6 +39,7 @@
+ #include "drivers/streamline/streamline_context.h"
+ extern uint64_t chemlab_get_dlss_last_success();
+ extern uint64_t chemlab_get_dlss_sizes();
++extern uint64_t chemlab_get_rt_compile_status();
+ extern void chemlab_reset_dlss_last_success();
+ #endif
+ 
+@@ -48,6 +49,7 @@ void Streamline::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_parameter", "parameter_type", "value"), &Streamline::set_parameter);
+ 	ClassDB::bind_method(D_METHOD("get_capability", "capability_type"), &Streamline::get_capability);
+ 	ClassDB::bind_method(D_METHOD("get_runtime_dlss_status"), &Streamline::get_runtime_dlss_status);
++	ClassDB::bind_method(D_METHOD("get_rt_compile_progress"), &Streamline::get_rt_compile_progress);
+ 	ClassDB::bind_method(D_METHOD("get_supported_dlss_modes", "width", "height", "ray_reconstruction"), &Streamline::get_supported_dlss_modes);
+ 	ClassDB::bind_method(D_METHOD("reset_runtime_dlss_status"), &Streamline::reset_runtime_dlss_status);
+ 
+@@ -270,6 +272,18 @@ bool Streamline::get_capability(StreamlineCapabilityType p_capability_type) {
+ #endif
+ 	return false;
+ }
++Dictionary Streamline::get_rt_compile_progress() const {
++	Dictionary result;
++#ifdef STREAMLINE_ENABLED
++	const uint64_t status = chemlab_get_rt_compile_status();
++	result["total"] = int(status & 0xffff);
++	result["completed"] = int((status >> 16) & 0xffff);
++	result["failed"] = int((status >> 32) & 0xffff);
++	result["stage"] = int((status >> 48) & 0xffff);
++#endif
++	return result;
++}
++
+ Dictionary Streamline::get_runtime_dlss_status() const {
+ 	Dictionary status;
+ 	status["evaluated"] = false;
+diff --git a/drivers/streamline/streamline.h b/drivers/streamline/streamline.h
+index 6144104..1869368 100644
+--- a/drivers/streamline/streamline.h
++++ b/drivers/streamline/streamline.h
+@@ -52,6 +52,7 @@ public:
+ 	void set_parameter(StreamlineParameterType p_parameter_type, const Variant &p_value);
+ 	bool get_capability(StreamlineCapabilityType p_capability_type);
+ 	Dictionary get_runtime_dlss_status() const;
++	Dictionary get_rt_compile_progress() const;
+ 	Array get_supported_dlss_modes(int p_width, int p_height, bool p_rr) const;
+ 	void reset_runtime_dlss_status();
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp b/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp
+index 475834e..bbd1885 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp
+@@ -46,6 +46,16 @@
+ 
+ using namespace RendererSceneRenderImplementation;
+ 
++// One atomic snapshot from the single RT pipeline compilation lane. Jobs are
++// unique custom shader hit groups (not scene surface instances), so progress
++// remains meaningful before the linked pipeline publishes all surfaces.
++static SafeNumeric<uint64_t> chemlab_rt_compile_status;
++uint64_t chemlab_get_rt_compile_status() { return chemlab_rt_compile_status.get(); }
++static void chemlab_report_rt_compile(uint32_t p_total, uint32_t p_done, uint32_t p_failed, uint32_t p_stage) {
++	chemlab_rt_compile_status.set((uint64_t(p_stage) << 48) | (uint64_t(p_failed & 0xffff) << 32) | (uint64_t(p_done & 0xffff) << 16) | uint64_t(p_total & 0xffff));
++}
++
++
+ // Inserted right after #version, so defines appended to it are visible to every include.
+ static constexpr const char *RT_CUSTOM_HIT_GROUP_DEFINE = "#define RT_CUSTOM_HIT_GROUP\n";
+ 
+@@ -1407,7 +1417,18 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 	auto check_abort = [p_task]() {
+ 		return p_task->abort_requested.is_set();
+ 	};
+-	auto finish = [p_task]() {
++	uint32_t jobs_total = 0, jobs_done = 0, jobs_failed = 0;
++	for (uint32_t i = 1; i < p_task->slots.size(); i++) {
++		if (p_task->slots[i].needs_compile && p_task->slots[i].existing_per_hg_shader.is_null()) { jobs_total++; }
++	}
++	chemlab_report_rt_compile(jobs_total, 0, 0, 1);
++	auto report_job = [&](bool p_ok) {
++		jobs_done++;
++		if (!p_ok) { jobs_failed++; }
++		chemlab_report_rt_compile(jobs_total, jobs_done, jobs_failed, 1);
++	};
++	auto finish = [&]() {
++		chemlab_report_rt_compile(jobs_total, jobs_done, jobs_failed, p_task->failed ? 4 : 3);
+ 		p_task->done.set();
+ 	};
+ 
+@@ -1469,6 +1490,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 			_dump_failed_shader(si.ch_src, vformat("hg%d_v%x_closest_hit", i, p_task->rt_flags), error);
+ 			p_task->new_per_hg_shaders[i] = RID();
+ 			p_task->new_ready_mask[i] = false;
++			report_job(false);
+ 			continue;
+ 		}
+ 		{
+@@ -1489,6 +1511,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 				_dump_failed_shader(si.ah_src, vformat("hg%d_v%x_any_hit", i, p_task->rt_flags), error);
+ 				p_task->new_per_hg_shaders[i] = RID();
+ 				p_task->new_ready_mask[i] = false;
++				report_job(false);
+ 				continue;
+ 			}
+ 			RD::ShaderStageSPIRVData sd;
+@@ -1510,6 +1533,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 				_dump_failed_shader(si.is_src, vformat("hg%d_v%x_intersection", i, p_task->rt_flags), error);
+ 				p_task->new_per_hg_shaders[i] = RID();
+ 				p_task->new_ready_mask[i] = false;
++				report_job(false);
+ 				continue;
+ 			}
+ 			RD::ShaderStageSPIRVData sd;
+@@ -1527,6 +1551,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 		if (binary.is_empty()) {
+ 			p_task->new_per_hg_shaders[i] = RID();
+ 			p_task->new_ready_mask[i] = false;
++			report_job(false);
+ 			continue;
+ 		}
+ 
+@@ -1534,12 +1559,14 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 		if (!rid.is_valid()) {
+ 			p_task->new_per_hg_shaders[i] = RID();
+ 			p_task->new_ready_mask[i] = false;
++			report_job(false);
+ 			continue;
+ 		}
+ 		RD::get_singleton()->set_resource_name(rid, vformat("RT hit group shader [hg=%d, flags=0x%x]", i, p_task->rt_flags));
+ 		p_task->new_per_hg_shaders[i] = rid;
+ 		p_task->new_ready_mask[i] = true;
+ 		created_here.push_back(rid);
++		report_job(true);
+ 	}
+ 
+ 	if (check_abort()) {
+@@ -1579,6 +1606,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 	}
+ 	hit_groups[n] = empty_hg;
+ 
++	chemlab_report_rt_compile(jobs_total, jobs_done, jobs_failed, 2);
+ 	RID new_pipeline = RD::get_singleton()->raytracing_pipeline_create(
+ 			{ &base_ps, 1 }, { &base_ps, 1 },
+ 			{ hit_groups.ptr(), (uint64_t)hit_groups.size() },
+-- 
+2.50.1.vfs.0.2
+

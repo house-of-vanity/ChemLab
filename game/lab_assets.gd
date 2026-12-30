@@ -65,6 +65,21 @@ static func sphere(radius:float,segments:int=32,rings:int=16)->SphereMesh:
 	if cache!=null:return cache as SphereMesh
 	var g=SphereMesh.new();g.radius=radius;g.height=radius*2.;g.radial_segments=segments;g.rings=rings
 	return remember(key,g) as SphereMesh
+# Open liquid/foam cap: Godot's hemisphere includes a triangulated base
+# disk (192 of 432 triangles at 24x8). A gas film spans the free interface,
+# not a second opaque disk. Reuse shared indexed curved surface only.
+static func open_cap(segments:int=24,rings:int=8)->ArrayMesh:
+	var key=["open_cap",segments,rings];var cached=lookup(key)
+	if cached!=null:return cached as ArrayMesh
+	var dome=SphereMesh.new();dome.radius=.5;dome.height=.5;dome.radial_segments=segments;dome.rings=rings;dome.is_hemisphere=true
+	var arrays=dome.get_mesh_arrays();var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX];var src:PackedInt32Array=arrays[Mesh.ARRAY_INDEX];var indices=PackedInt32Array()
+	for i in range(0,src.size(),3):
+		var a=src[i];var b=src[i+1];var c=src[i+2]
+		if absf(vertices[a].y)<.00001 and absf(vertices[b].y)<.00001 and absf(vertices[c].y)<.00001:continue
+		indices.append(a);indices.append(b);indices.append(c)
+	arrays[Mesh.ARRAY_INDEX]=indices
+	var mesh=ArrayMesh.new();mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return remember(key,mesh) as ArrayMesh
 static func torus(inner:float,outer:float,rings:int=48,segments:int=12)->TorusMesh:
 	var key=["torus",inner,outer,rings,segments];var cache=lookup(key)
 	if cache!=null:return cache as TorusMesh

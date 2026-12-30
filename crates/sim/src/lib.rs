@@ -14,6 +14,7 @@ pub mod gas_exchange;
 pub mod crystallization;
 pub mod materials;
 pub mod substance_registry;
+pub mod property_curve;
 pub mod wall_materials;
 pub mod wall_gameplay;
 pub mod mixture;
@@ -967,9 +968,12 @@ mod tests {
 pub mod compartment;
 
 pub mod sandbox;
+pub mod phase_visual;
 pub mod nearfield;
 pub mod jet_foil;
 
 pub mod stage_column;
 
 pub mod mixture_vle;
+
+pub mod thin_film;

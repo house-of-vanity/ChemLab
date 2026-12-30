@@ -9,6 +9,7 @@ var group:Node3D
 var sides:Array[MeshInstance3D]=[]
 var faces:Array[MeshInstance3D]=[]
 var last_count=0
+var layer_boundary_cache:Dictionary={}
 
 func clear():
 	if is_instance_valid(group):group.hide()
@@ -49,6 +50,7 @@ func get_mesh(items:Array[MeshInstance3D],index:int)->MeshInstance3D:
 		mat.set_shader_parameter("field_active",false)
 		mat.set_shader_parameter("geometric_meniscus",true)
 		mat.set_shader_parameter("liquid_roughness",.032)
+		if OS.has_feature("web"):mat.set_shader_parameter("volume_samples",LabShell.web_volume_samples)
 		node.material_override=mat
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		group.add_child(node);items.append(node)
@@ -73,6 +75,7 @@ func refresh(n:Dictionary,d:Dictionary,profile:PackedVector2Array,top:float,mode
 	if mode not in [0,5] or values.size()<STRIDE*2 or values.size()%STRIDE!=0:
 		clear();return false
 	var volume=GEOM.volume_until(profile,top)
+	var full_volume=maxf(GEOM.volume_until(profile,profile[-1].x),.000001)
 	var stack=bands(values,volume)
 	if stack.is_empty() or (stack.size()==1 and float(stack[0].haze)<.001 and int(n.kind)!=7):
 		clear();return false
@@ -92,8 +95,17 @@ func refresh(n:Dictionary,d:Dictionary,profile:PackedVector2Array,top:float,mode
 	for i in stack.size():
 		var b:Dictionary=stack[i];cumulative+=float(b.ml)
 		var target=volume*cumulative/total
-		var h=top if i==stack.size()-1 else GEOM.level(profile,target/maxf(GEOM.volume_until(profile,profile[-1].x),.000001))
-		if h<=y+.00001:continue
+		var fraction=target/full_volume
+		# Geometry has the same .004 height quantization below. Store a
+		# bounded inverse-volume lookup per renderer, not repeated 24 iterations.
+		var bucket=fraction
+		if layer_boundary_cache.size()>128:layer_boundary_cache.clear()
+		if not layer_boundary_cache.has(bucket):layer_boundary_cache[bucket]=GEOM.level(profile,bucket)
+		var h=top if i==stack.size()-1 else minf(top,float(layer_boundary_cache[bucket]))
+		if h<=y+.00001:
+			if i<sides.size():sides[i].hide()
+			if i<faces.size():faces[i].hide()
+			continue
 		var q0=snappedf(y,.004);var q1=snappedf(h,.004)
 		# Never produce coincident internal caps: the side surfaces stop at
 		# shared boundaries, and one explicit liquid/liquid interface covers each.
@@ -129,3 +141,12 @@ func refresh(n:Dictionary,d:Dictionary,profile:PackedVector2Array,top:float,mode
 	for i in range(maxi(0,stack.size()-1),faces.size()):faces[i].hide()
 	last_count=stack.size()
 	return true
+
+func set_volume_samples(samples:int):
+	for node in sides+faces:
+		if is_instance_valid(node):node.material_override.set_shader_parameter("volume_samples",clampi(samples,12,64))
+
+func apply_surface_film(state:Vector4,angle:float=0.,wall:Vector2=Vector2.ZERO):
+	for i in sides.size():
+		if is_instance_valid(sides[i]):
+			preload("res://lab_thin_film.gd").apply(sides[i].material_override,state if i==last_count-1 and sides[i].visible else Vector4.ZERO,angle,wall)

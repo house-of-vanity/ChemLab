@@ -1,5 +1,6 @@
 extends RefCounted
 ## Shared local excitation field; exact 8^3 raster cells, compact 4^3 RTX cells.
+const PT_ATLAS=preload("res://lab_pt_atlas.gd")
 const GEOM=preload("res://vessel_geometry.gd")
 const CAT=preload("res://molecule_catalog.gd")
 static func clear(fm:ShaderMaterial):
@@ -32,9 +33,8 @@ static func refresh(world:Object,id:int,n:Dictionary,d:Dictionary,lamp):
 		coarse_sum[coarse]+=strength;coarse_peak[coarse]=maxf(coarse_peak[coarse],strength);coarse_n[coarse]+=1.
 		color_sum+=rgb;peak=maxf(peak,strength)
 	if peak<.00001:clear(fm);return
-	var tex:ImageTexture3D=n.get("fluorescence_tex")
-	if tex==null:tex=ImageTexture3D.new();tex.create(Image.FORMAT_RGBA8,8,8,8,false,slices);n["fluorescence_tex"]=tex
-	else:tex.update(slices)
+	var tex:Texture=PT_ATLAS.upload(n.get("fluorescence_tex"),slices)
+	n["fluorescence_tex"]=tex
 	var radius_img=Image.create(64,1,false,Image.FORMAT_RF)
 	for x in 64:radius_img.set_pixel(x,0,Color(GEOM.radius_at(profile,lerpf(bottom,top,float(x)/63.)),0.,0.))
 	var radius_tex:ImageTexture=n["radius_tex"]

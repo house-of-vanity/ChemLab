@@ -1,0 +1,76 @@
+From 1c550e77358aea193affa780d30fc41a7d013441 Mon Sep 17 00:00:00 2001
+From: AB <ab@hexor.cy>
+Date: Wed, 30 Dec 2026 23:18:14 +0200
+Subject: [PATCH] Keep primary transmission guides coherent and avoid adjacent
+ glass interfaces as reflected hitT
+
+---
+ .../raytracing_closest_hit_common_inc.glsl    | 35 +++++++++++++------
+ 1 file changed, 24 insertions(+), 11 deletions(-)
+
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
+index b6a0366..1d57f2c 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
+@@ -914,10 +914,16 @@ vec2 dlss_rr_specular_motion_vector(vec3 p_hit_pos, vec3 p_prev_hit_pos, vec3 p_
+ 	// virtual image. Keep the existing faster approximate query on ordinary
+ 	// opaque guides; do not make a traversal-order-dependent depth for glass.
+ 	uint query_flags = RT_RAY_FLAGS;
+-	if ((p_mask & RT_TMASK_TRANSPARENT) == 0u) {
++	const bool optical_peel = (p_mask & RT_TMASK_TRANSPARENT) != 0u;
++	if (!optical_peel) {
+ 		query_flags |= gl_RayFlagsTerminateOnFirstHitEXT;
+ 	}
+-	rayQueryInitializeEXT(spec_rq, tlas, query_flags, p_mask, spec_origin, 0.001, spec_dir, 10000.0);
++	// Thin transparent layers are not the refracted virtual image. Prefer the
++	// actual nearest opaque reflected surface as the stable guide, instead
++	// of an immediately adjacent inner wall with near-zero reflected hitT.
++	// The radiance path still evaluates every transparent reflection peel.
++	uint guide_mask = optical_peel ? RT_VIS_MASK : p_mask;
++	rayQueryInitializeEXT(spec_rq, tlas, query_flags, guide_mask, spec_origin, 0.001, spec_dir, 10000.0);
+ 	while (rayQueryProceedEXT(spec_rq)) {
+ 		if (rayQueryGetIntersectionTypeEXT(spec_rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+ 				ray_query_alpha_test(
+@@ -1018,23 +1024,30 @@ void dlss_rr_composite_peel_guides(HitData h, MaterialResult m, vec3 N, vec3 V,
+ 	float source_weight = p_premultiplied ? 1.0 : p_cover;
+ 	float behind = 1.0 - p_cover;
+ 
+-	vec3 diffuse = imageLoad(dlss_rr_diffuse_albedo, pixel).rgb * behind +
+-			DLSSRR_computeDiffuseAlbedo(m.albedo, m.metalness) * source_weight;
++	vec3 layer_diffuse = DLSSRR_computeDiffuseAlbedo(m.albedo, m.metalness) * source_weight;
++	vec3 diffuse = imageLoad(dlss_rr_diffuse_albedo, pixel).rgb * behind + layer_diffuse;
+ 	vec3 layer_specular = source_weight * dlss_rr_compute_specular_albedo(m, NdotV);
+ 	vec3 specular = imageLoad(dlss_rr_specular_albedo, pixel).rgb * behind + layer_specular;
+ 	dlss_rr_write_albedo_guides(diffuse, specular);
+ 
+-	float share = p_premultiplied ? luminance(layer_specular) / max(luminance(specular), 1e-4) : p_cover;
++	// Transmission through a clear glass face normally dominates diffuse
++	// background + reflection energy. Do not select its normal merely because
++	// glass owns the small *specular* component. Keep primary depth, normal
++	// and motion coherent, and choose reflected motion separately.
++	float primary_share = p_premultiplied ? luminance(layer_diffuse + layer_specular) / max(luminance(diffuse + specular), 1e-4) : p_cover;
++	float specular_share = p_premultiplied ? luminance(layer_specular) / max(luminance(specular), 1e-4) : p_cover;
+ 	vec4 prev_nr = imageLoad(dlss_rr_normal_roughness, pixel);
+-	// Sky stores a zero normal, so the blend can be zero when share is 0.
+-	// A normal between two unrelated optical surfaces cannot describe either
+-	// BRDF. Use the same dominant lobe as the specular motion guide.
+-	if (share >= 0.5 || dot(prev_nr.xyz, prev_nr.xyz) < 1e-6) {
++	if (primary_share >= 0.5 || dot(prev_nr.xyz, prev_nr.xyz) < 1e-6) {
+ 		imageStore(dlss_rr_normal_roughness, pixel, vec4(normalize(N), m.roughness));
++		if (p_premultiplied) {
++			rt_store_ndc_depth(h.hit_pos);
++			rt_store_velocity(h.hit_pos);
++		}
+ 	}
+ 
+-	// Blended motion vectors would point at neither surface, so the larger share owns them.
+-	if (share >= 0.5) {
++	// Blended motion vectors would point at neither surface, so the larger
++	// reflected-lobe share owns the separate specular guide.
++	if (specular_share >= 0.5) {
+ 		float spec_t;
+ 		vec2 specular_mv = dlss_rr_specular_motion_vector(h.hit_pos, rt_hit_prev_world_pos(h.hit_pos), h.geometry_normal, h.curvature, V, m.roughness, RT_VIS_MASK | RT_TMASK_TRANSPARENT, spec_t);
+ 		dlss_rr_write_specular_motion_vector(specular_mv);
+-- 
+2.50.1.vfs.0.2
+

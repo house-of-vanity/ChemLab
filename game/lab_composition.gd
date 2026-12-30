@@ -125,19 +125,36 @@ static func floating_center(profile:PackedVector2Array,level:float,bound:float,r
 	var radial=sqrt(clampf(fraction,0.,1.))*clear*.80
 	return Vector3(cos(angle)*radial,y,sin(angle)*radial)
 
+# Registered mass/density for visual size where present; an unresolved formal
+# ledger or material family retains the existing schematic estimate.
+static func reference_solid_ml(name:String)->float:
+	if SOLID_ML.has(name):return float(SOLID_ML[name])
+	var record=CATALOG.registry_info(name)
+	var density=float(record.get("properties",{}).get("density_kg_m3",{}).get("value",-1.))
+	var molar:Variant=record.get("molar_mass_g_mol")
+	if density>0. and molar!=null and float(molar)>0.:return float(molar)/density
+	return .02
+
 static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,phase_layer:bool):
 	var names:PackedStringArray=d["keys"]
 	var phases:PackedInt32Array=d["phases"]
-	var amounts:PackedFloat32Array=d["amounts"]
+	var amounts:PackedFloat32Array=d["amounts"].duplicate()
 	var total_ml=0.
 	var indexes:Array[int]=[]
 	var liquid_density=density_reference(d);var liquid_level=GEOM.level(profile,clampf(float(d.get("liquid_ml",0.))/maxf(.001,float(d["capacity"])),0.,.9))
 	var key:Array=[phase_layer,snappedf(liquid_level,.005),snappedf(liquid_density,1.)]
 	for i in names.size():
 		if phases[i]!=1 or names[i] in ["Sodium chloride","Sucrose","Potassium sulfate"] or amounts[i]<=0.:continue
+		# The Normal/Motion scene divides representative solid inventory
+		# between haze and bed. The Composition diagnostic still shows all.
+		var suspended:Dictionary=d.get("particle_suspended",{})
+		if not phase_layer and suspended.has(names[i]):
+			var fraction=clampf(float(suspended[names[i]])/amounts[i],0.,1.)
+			amounts[i]*=1.-snappedf(fraction,.02)
+		if amounts[i]<=.000001:continue
 		indexes.append(i)
 		key.append(names[i]);key.append(amounts[i])
-		total_ml+=amounts[i]*float(SOLID_ML.get(names[i],.02))
+		total_ml+=amounts[i]*reference_solid_ml(names[i])
 	if mm.has_meta("composition_key") and mm.get_meta("composition_key")==key:return
 	mm.set_meta("composition_key",key)
 	var total_units=GEOM.volume_until(profile,profile[-1].x)
@@ -147,15 +164,20 @@ static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,pha
 	var bed_top=GEOM.level(profile,clampf(total_ml/maxf(capacity,.001)/.55,0.,.85))
 	var out=0
 	var transforms:Array[Transform3D]=[]
+	var visible_species:Array[String]=[]
 	for i in indexes:
 		var species=names[i]
-		var volume=amounts[i]*float(SOLID_ML.get(species,.02))
+		var volume=amounts[i]*reference_solid_ml(species)
 		var units=total_units*volume/maxf(capacity,.001)
 		# Representative grains: as inventory rises, both number and total
 		# visible grain volume rise; capped count keeps rendering inexpensive.
 		var count=clampi(int(ceil(units/maxf(.00001,pow(max_r*.10,3.)))),1,48)
+		# Fine mineral agglomerates display multiple grains rather than a single
+		# metal-looking lump, still sharing the same total representative volume.
+		if species in ["Calcium carbonate","Calcium citrate (formal ledger)"] and units>.000015:
+			count=clampi(maxi(count,5),1,48)
 		count=mini(count,maxi(1,int(MAX_GRANULES/maxi(indexes.size(),1))))
-		var diameter=clampf(pow(maxf(units,.000001)/(float(count)*.40),1./3.),.018,max_r*.28)
+		var diameter=clampf(pow(maxf(units,.000001)/(float(count)*.40),1./3.),.008,max_r*.28)
 		var seed=absi(species.hash())%997
 		for k in count:
 			if out>=mm.instance_count:break
@@ -170,12 +192,14 @@ static func fill_solids(mm:MultiMesh,d:Dictionary,profile:PackedVector2Array,pha
 			var rotation=Basis(Vector3.UP,theta)*Basis(Vector3.RIGHT,sin(u*1.3)*.65)
 			var transform=Transform3D(rotation*Basis.from_scale(size),position)
 			transforms.append(transform)
+			visible_species.append(species)
 			mm.set_instance_transform(out,transform)
 			var clr=SOLID_COLOR if phase_layer else tint(species)
 			mm.set_instance_color(out,clr.lightened(.10*fposmod(u*.414214,1.)))
 			out+=1
 	mm.visible_instance_count=out
 	mm.set_meta("composition_transforms",transforms)
+	mm.set_meta("composition_species",visible_species)
 static var crystal_meshes:Dictionary={}
 static func faceted_crystal(kind:String)->ArrayMesh:
 	if crystal_meshes.has(kind):return crystal_meshes[kind]

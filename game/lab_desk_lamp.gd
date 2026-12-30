@@ -12,6 +12,8 @@ var uv_bulb:MeshInstance3D
 var uv_bulb_mat:StandardMaterial3D
 var uv_light:SpotLight3D
 var uv_enabled=true
+var visible_uv_scale=1.
+var bulb_glow_energy=2.15
 const UV_WAVELENGTH_NM=365.
 var bulb:MeshInstance3D
 var light:SpotLight3D
@@ -47,7 +49,7 @@ func cylinder(parent:Node3D,r0:float,r1:float,h:float,p:Vector3,m:Material)->Mes
 	var c=CylinderMesh.new();c.top_radius=r0;c.bottom_radius=r1;c.height=h;c.radial_segments=32;c.rings=2;return mesh(parent,c,p,m)
 func build():
 	filament_rng.randomize();next_dip=filament_rng.randf_range(12.,24.)
-	var enamel=material(Color("354641"),.29,.35);var nickel=material(Color("8c9892"),.29,.78);var rubber=material(Color("242824"),.73)
+	var enamel=material(Color("354641"),.29,0. if preload("res://lab_pt_atlas.gd").active() else .35);var nickel=material(Color("8c9892"),.29,.78);var rubber=material(Color("242824"),.73)
 	cylinder(self,.46,.51,.08,Vector3(0,.01,0),rubber)
 	cylinder(self,.44,.49,.13,Vector3(0,.102,0),enamel)
 	cylinder(self,.12,.19,.16,Vector3(0,.216,0),nickel)
@@ -76,15 +78,15 @@ func build():
 func set_power(on:bool):
 	enabled=on;light.light_energy=lamp_energy if on else 0.
 	filament_flux=1.;light.light_color=LAMP_WARM
-	bulb_mat.emission_energy_multiplier=2.15 if on else 0.
+	bulb_mat.emission_energy_multiplier=bulb_glow_energy if on else 0.
 	bulb_mat.albedo_color=Color("fce4c5") if on else Color("8a8275")
 	button_mat.emission_energy_multiplier=.42 if on else 0.
 	button_mat.albedo_color=Color("c38a46") if on else Color("514535")
 func set_uv_power(on:bool):
 	uv_enabled=on
-	if is_instance_valid(uv_light):uv_light.light_energy=.30 if on else 0.
+	if is_instance_valid(uv_light):uv_light.light_energy=.30*visible_uv_scale if on else 0.
 	if uv_switch_mat!=null:uv_switch_mat.emission_energy_multiplier=.70 if on else 0.
-	if uv_bulb_mat!=null:uv_bulb_mat.emission_energy_multiplier=1.5 if on else 0.
+	if uv_bulb_mat!=null:uv_bulb_mat.emission_energy_multiplier=1.5*visible_uv_scale if on else 0.
 func uv_irradiance(point:Vector3)->float:
 	if not uv_enabled or not is_instance_valid(uv_light):return 0.
 	var offset=point-uv_light.global_position;var distance=offset.length()
@@ -251,7 +253,7 @@ func _process(dt:float):
 		var envelope=1.+.017*sin(TAU*.78*filament_clock)+.008*sin(TAU*.41*filament_clock+1.1)+.004*sin(TAU*.19*filament_clock+2.)-dip
 		filament_flux=lerpf(filament_flux,envelope,1.-exp(-dt/.16))
 		if filament_update>=.12:
-			filament_update=0.;light.light_energy=lamp_energy*filament_flux;bulb_mat.emission_energy_multiplier=2.15*filament_flux
+			filament_update=0.;light.light_energy=lamp_energy*filament_flux;bulb_mat.emission_energy_multiplier=bulb_glow_energy*filament_flux
 			light.light_color=LAMP_WARM.lerp(LAMP_DIM,clampf((1.-filament_flux)*1.6,0.,.42))
 	if aim.distance_to(desired_aim)<.001:return
 	aim=aim.slerp(desired_aim,1.-exp(-dt*9.)).normalized()

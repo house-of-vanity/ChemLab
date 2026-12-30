@@ -1,0 +1,101 @@
+diff --git a/servers/rendering/renderer_rd/effects/dlss.cpp b/servers/rendering/renderer_rd/effects/dlss.cpp
+index 39af303..aac3eb1 100644
+--- a/servers/rendering/renderer_rd/effects/dlss.cpp
++++ b/servers/rendering/renderer_rd/effects/dlss.cpp
+@@ -64,7 +64,9 @@ static void chemlab_note_dlss_success(sl::DLSSMode mode, bool rr) {
+ 
+ // Texture layout/state constants (avoid including Vulkan/D3D12 headers here).
+ static constexpr uint64_t DLSS_VK_IMAGE_LAYOUT_SHADER_READ_ONLY = 5;
++static constexpr uint64_t DLSS_VK_IMAGE_LAYOUT_GENERAL = 1;
+ static constexpr uint64_t DLSS_D3D12_RESOURCE_STATE_NON_PIXEL_SR = 0x40;
++static constexpr uint64_t DLSS_D3D12_RESOURCE_STATE_UNORDERED_ACCESS = 0x8;
+ static constexpr float DLSS_OPTIMAL_MODE_MAX_DISTANCE = 1000000.0f;
+ namespace RendererRD {
+ class DLSSContextInner : public DLSSContext {
+@@ -313,7 +315,9 @@ void DLSSEffect::upscale(const DLSSContext::Parameters &p_params) {
+ 	}
+ 
+ 	for (int i = 0; i < num_resources; i++) {
+-		res[i].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
++		// Streamline writes the upscaled output. The graph must track the write
++		// hazard and transition the output from GENERAL before post-processing.
++		res[i].usage = i == 1 ? RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE : RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
+ 	}
+ 	RD::get_singleton()->driver_callback_add((RDD::DriverCallback)DLSSEffect::_upscale_internal_graph_callback, p_params.context, VectorView<RD::CallbackResource>(res, num_resources));
+ }
+@@ -333,9 +337,10 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 		uint64_t texture_image = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE, textureRID);
+ 		uint64_t texture_view = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_VIEW, textureRID);
+ 		uint64_t texture_device_memory = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_DEVICE_MEMORY, textureRID);
+-		uint64_t texture_state = DLSS_VK_IMAGE_LAYOUT_SHADER_READ_ONLY;
++		const bool output = bufferType == sl::kBufferTypeScalingOutputColor;
++		uint64_t texture_state = output ? DLSS_VK_IMAGE_LAYOUT_GENERAL : DLSS_VK_IMAGE_LAYOUT_SHADER_READ_ONLY;
+ 		if (context->is_d3d12) {
+-			texture_state = DLSS_D3D12_RESOURCE_STATE_NON_PIXEL_SR;
++			texture_state = output ? DLSS_D3D12_RESOURCE_STATE_UNORDERED_ACCESS : DLSS_D3D12_RESOURCE_STATE_NON_PIXEL_SR;
+ 		}
+ 		uint64_t texture_vkformat = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, textureRID);
+ 		uint64_t texture_usage_flags = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_USAGE_FLAGS, textureRID);
+@@ -451,9 +456,9 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 		context->constants.prevClipToClip = sl_convert_matrix(p_params.reprojection.inverse()); // inverted reprojection matrix
+ 
+ 		context->constants.cameraPos = sl_convert_vector(p_params.cam_transform.get_origin());
+-		context->constants.cameraFwd = sl_convert_vector(-p_params.cam_transform.get_basis().rows[2]);
+-		context->constants.cameraUp = sl_convert_vector(p_params.cam_transform.get_basis().rows[1]);
+-		context->constants.cameraRight = sl_convert_vector(p_params.cam_transform.get_basis().rows[0]);
++		context->constants.cameraFwd = sl_convert_vector(-p_params.cam_transform.get_basis().get_column(2));
++		context->constants.cameraUp = sl_convert_vector(p_params.cam_transform.get_basis().get_column(1));
++		context->constants.cameraRight = sl_convert_vector(p_params.cam_transform.get_basis().get_column(0));
+ 
+ 		context->constants.cameraNear = p_params.z_near;
+ 		context->constants.cameraFar = p_params.z_far;
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+index 0dff263..f9ff905 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+@@ -756,7 +756,8 @@ void RenderRaytracing::dlss_rr_ensure_buffers(RenderSceneBuffersRD *p_render_buf
+ 	// Specular Albedo: RGB specular reflection color (RGBA16F; needs the accuracy, fixes banding artifacts).
+ 	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_SPECULAR_ALBEDO, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1);
+ 	// Normal + Roughness: World space normals (RGB) + roughness (A).
+-	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R8G8B8A8_SNORM, usage_bits, RD::TEXTURE_SAMPLES_1);
++	// Match the rgba16f image qualifier in raytracing_common_inc.glsl.
++	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1);
+ 	// Specular Motion Vectors: same RG16F UV-delta convention as the main velocity buffer.
+ 	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_SPECULAR_MOTION_VECTORS, RD::DATA_FORMAT_R16G16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1);
+ }
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
+index cf5ebdd..b6a0366 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
+@@ -910,8 +910,14 @@ vec2 dlss_rr_specular_motion_vector(vec3 p_hit_pos, vec3 p_prev_hit_pos, vec3 p_
+ 	vec3 spec_dir = reflect(-V, N);
+ 	vec3 spec_origin = offset_ray_origin(p_hit_pos, spec_dir);
+ 	rayQueryEXT spec_rq;
+-	// NOTE: TerminateOnFirstHit stops at whichever hit traversal finds first, not the closest. This is incorrect, but it seems to work well enough for a sizable perf boost.
+-	rayQueryInitializeEXT(spec_rq, tlas, RT_RAY_FLAGS | gl_RayFlagsTerminateOnFirstHitEXT, p_mask, spec_origin, 0.001, spec_dir, 10000.0);
++	// Transparent curved glass needs the nearest reflected hit for a stable
++	// virtual image. Keep the existing faster approximate query on ordinary
++	// opaque guides; do not make a traversal-order-dependent depth for glass.
++	uint query_flags = RT_RAY_FLAGS;
++	if ((p_mask & RT_TMASK_TRANSPARENT) == 0u) {
++		query_flags |= gl_RayFlagsTerminateOnFirstHitEXT;
++	}
++	rayQueryInitializeEXT(spec_rq, tlas, query_flags, p_mask, spec_origin, 0.001, spec_dir, 10000.0);
+ 	while (rayQueryProceedEXT(spec_rq)) {
+ 		if (rayQueryGetIntersectionTypeEXT(spec_rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+ 				ray_query_alpha_test(
+@@ -1021,9 +1027,11 @@ void dlss_rr_composite_peel_guides(HitData h, MaterialResult m, vec3 N, vec3 V,
+ 	float share = p_premultiplied ? luminance(layer_specular) / max(luminance(specular), 1e-4) : p_cover;
+ 	vec4 prev_nr = imageLoad(dlss_rr_normal_roughness, pixel);
+ 	// Sky stores a zero normal, so the blend can be zero when share is 0.
+-	vec3 blended_n = mix(prev_nr.xyz, N, share);
+-	blended_n = dot(blended_n, blended_n) > 0.0 ? normalize(blended_n) : blended_n;
+-	imageStore(dlss_rr_normal_roughness, pixel, vec4(blended_n, mix(prev_nr.w, m.roughness, share)));
++	// A normal between two unrelated optical surfaces cannot describe either
++	// BRDF. Use the same dominant lobe as the specular motion guide.
++	if (share >= 0.5 || dot(prev_nr.xyz, prev_nr.xyz) < 1e-6) {
++		imageStore(dlss_rr_normal_roughness, pixel, vec4(normalize(N), m.roughness));
++	}
+ 
+ 	// Blended motion vectors would point at neither surface, so the larger share owns them.
+ 	if (share >= 0.5) {

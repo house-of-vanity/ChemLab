@@ -1,0 +1,105 @@
+diff --git a/drivers/streamline/streamline.cpp b/drivers/streamline/streamline.cpp
+index 21b98ba..71a8f1f 100644
+--- a/drivers/streamline/streamline.cpp
++++ b/drivers/streamline/streamline.cpp
+@@ -38,6 +38,7 @@
+ #ifdef STREAMLINE_ENABLED
+ #include "drivers/streamline/streamline_context.h"
+ extern uint64_t chemlab_get_dlss_last_success();
++extern uint64_t chemlab_get_dlss_sizes();
+ extern void chemlab_reset_dlss_last_success();
+ #endif
+ 
+@@ -281,6 +282,9 @@ Dictionary Streamline::get_runtime_dlss_status() const {
+ 		status["age_ms"] = age;
+ 		status["mode"] = int(value & 0x7f);
+ 		status["ray_reconstruction"] = bool(value & 0x80);
++		const uint64_t sizes = chemlab_get_dlss_sizes();
++		status["input_size"] = Vector2i(sizes & 0xFFFF, (sizes >> 16) & 0xFFFF);
++		status["output_size"] = Vector2i((sizes >> 32) & 0xFFFF, (sizes >> 48) & 0xFFFF);
+ 	}
+ #endif
+ 	return status;
+diff --git a/servers/rendering/renderer_rd/effects/dlss.cpp b/servers/rendering/renderer_rd/effects/dlss.cpp
+index aac3eb1..3ddbf7f 100644
+--- a/servers/rendering/renderer_rd/effects/dlss.cpp
++++ b/servers/rendering/renderer_rd/effects/dlss.cpp
+@@ -50,6 +50,8 @@ using namespace RendererRD;
+ // successful Streamline slEvaluateFeature, never a requested configuration.
+ static std::atomic<uint64_t> chemlab_dlss_last_success{ 0 };
+ static std::atomic<uint64_t> chemlab_dlss_reset_epoch{ 0 };
++static std::atomic<uint64_t> chemlab_dlss_sizes{ 0 };
++uint64_t chemlab_get_dlss_sizes() { return chemlab_dlss_sizes.load(std::memory_order_relaxed); }
+ uint64_t chemlab_get_dlss_last_success() {
+ 	return chemlab_dlss_last_success.load(std::memory_order_relaxed);
+ }
+@@ -57,7 +59,8 @@ void chemlab_reset_dlss_last_success() {
+ 	chemlab_dlss_last_success.store(0, std::memory_order_relaxed);
+ 	chemlab_dlss_reset_epoch.fetch_add(1, std::memory_order_relaxed);
+ }
+-static void chemlab_note_dlss_success(sl::DLSSMode mode, bool rr) {
++static void chemlab_note_dlss_success(sl::DLSSMode mode, bool rr, const Size2i &input, uint32_t width, uint32_t height) {
++	chemlab_dlss_sizes.store(uint64_t(input.x & 0xFFFF) | uint64_t(input.y & 0xFFFF) << 16 | uint64_t(width & 0xFFFF) << 32 | uint64_t(height & 0xFFFF) << 48, std::memory_order_relaxed);
+ 	const uint64_t stamp = OS::get_singleton()->get_ticks_msec() + 1;
+ 	chemlab_dlss_last_success.store((stamp << 8) | (rr ? 0x80 : 0) | uint64_t(mode), std::memory_order_relaxed);
+ }
+@@ -578,7 +581,7 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 			if (result != sl::Result::eOk) {
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Ray Reconstruction. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
+-			chemlab_note_dlss_success(context->currentDlssDOptions.mode, true);
++			chemlab_note_dlss_success(context->currentDlssDOptions.mode, true, p_params.internal_size, context->currentDlssDOptions.outputWidth, context->currentDlssDOptions.outputHeight);
+ 			context->chemlab_has_evaluated = true;
+ 			context->chemlab_prev_rr = true;
+ 			context->chemlab_prev_mode = context->currentDlssOptions.mode;
+@@ -589,7 +592,7 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 			if (result != sl::Result::eOk) {
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Super Resolution. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
+-			chemlab_note_dlss_success(context->currentDlssOptions.mode, false);
++			chemlab_note_dlss_success(context->currentDlssOptions.mode, false, p_params.internal_size, context->currentDlssOptions.outputWidth, context->currentDlssOptions.outputHeight);
+ 			context->chemlab_has_evaluated = true;
+ 			context->chemlab_prev_rr = false;
+ 			context->chemlab_prev_mode = context->currentDlssOptions.mode;
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+index 8617476..7b5d9f9 100644
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -3605,6 +3605,9 @@ void RenderingServer::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_render_loop_enabled", "enabled"), &RenderingServer::set_render_loop_enabled);
+ 
+ 	ClassDB::bind_method(D_METHOD("get_frame_setup_time_cpu"), &RenderingServer::get_frame_setup_time_cpu);
++	ClassDB::bind_method(D_METHOD("set_frame_profiling_enabled", "enabled"), &RenderingServer::set_frame_profiling_enabled);
++	ClassDB::bind_method(D_METHOD("get_frame_profile_frame"), &RenderingServer::get_frame_profile_frame);
++	ClassDB::bind_method(D_METHOD("chemlab_get_frame_profile"), &RenderingServer::chemlab_get_frame_profile);
+ 
+ 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "render_loop_enabled"), "set_render_loop_enabled", "is_render_loop_enabled");
+ 
+@@ -3939,3 +3942,15 @@ void RenderingServer::init() {
+ RenderingServer::~RenderingServer() {
+ 	singleton = nullptr;
+ }
++
++Array RenderingServer::chemlab_get_frame_profile() {
++	Array result;
++	for (const RenderingServerTypes::FrameProfileArea &area : get_frame_profile()) {
++		Dictionary sample;
++		sample["name"] = area.name;
++		sample["gpu_ms"] = area.gpu_msec;
++		sample["cpu_ms"] = area.cpu_msec;
++		result.push_back(sample);
++	}
++	return result;
++}
+diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
+index 5d10bf9..badf6e0 100644
+--- a/servers/rendering/rendering_server.h
++++ b/servers/rendering/rendering_server.h
+@@ -1023,6 +1023,7 @@ public:
+ 	virtual void set_frame_profiling_enabled(bool p_enable) = 0;
+ 	virtual Vector<RenderingServerTypes::FrameProfileArea> get_frame_profile() = 0;
+ 	virtual uint64_t get_frame_profile_frame() = 0;
++	Array chemlab_get_frame_profile();
+ 
+ 	virtual double get_frame_setup_time_cpu() const = 0;
+ 

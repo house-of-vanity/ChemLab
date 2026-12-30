@@ -1,0 +1,21 @@
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl b/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
+index 7d30b60..68e19fb 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
+@@ -84,7 +84,15 @@ const float RT_RUSSIAN_ROULETTE_THRESHOLDS[2] = float[](0.1, 0.25);
+ // up to the threshold, never above it, so they cannot become fireflies.
+ bool russian_roulette_survives(uint p_next_bounce, inout PathState ps) {
+ 	uint threshold_idx = min(p_next_bounce, uint(RT_RUSSIAN_ROULETTE_THRESHOLDS.length())) - 1u;
+-	float survival = max(ps.throughput.x, max(ps.throughput.y, ps.throughput.z)) / RT_RUSSIAN_ROULETTE_THRESHOLDS[threshold_idx];
++	float threshold = RT_RUSSIAN_ROULETTE_THRESHOLDS[threshold_idx];
++	// Use a higher survival threshold only after diffuse scattering. Paths
++	// with coherent/singular optics retain the original behavior. A surviving
++	// diffuse path is divided by its probability below: expected radiance is
++	// unchanged, both primary samples and the full four-bounce limit remain.
++	if (get_diffuse_bounces(ps.packed_bounces_flags) > 0u && !is_singular_path(ps.packed_bounces_flags)) {
++		threshold = p_next_bounce == 1u ? 0.20 : 0.55;
++	}
++	float survival = max(ps.throughput.x, max(ps.throughput.y, ps.throughput.z)) / threshold;
+ 	if (survival >= 1.0) {
+ 		return true;
+ 	}

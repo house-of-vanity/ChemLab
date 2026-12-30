@@ -4,6 +4,8 @@ extends Node3D
 const HOSE=preload("res://lab_hose.gd")
 const PICKING=preload("res://lab_picking.gd")
 const MOTION=preload("res://lab_motion.gd")
+const PT_ATLAS=preload("res://lab_pt_atlas.gd")
+const GAS_PT_SHADER=preload("res://shaders/jet_heat_pt.gdshader")
 const GAS_SHADER=preload("res://shaders/jet_heat.gdshader")
 const SCALE=.045
 const HEIGHT=.07/SCALE
@@ -21,7 +23,7 @@ var foil:MeshInstance3D
 var thermal_mat:StandardMaterial3D
 var normal_mat:StandardMaterial3D
 var foil_tex:ImageTexture
-var gas_tex:ImageTexture3D
+var gas_tex:Texture
 var plume:MeshInstance3D
 var read:Label3D
 var source_read:Label3D
@@ -93,7 +95,7 @@ func setup(world,id:int,vessel:Dictionary):
 	read=label_at(plate,Vector3(0,.35,-.84),"Thin stainless foil",34)
 	var plume_mesh=BoxMesh.new();plume_mesh.size=Vector3.ONE*CUBE
 	plume=MeshInstance3D.new();plume.mesh=plume_mesh;plume.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var pm=ShaderMaterial.new();pm.shader=GAS_SHADER;pm.set_shader_parameter("side",CUBE);plume.material_override=pm;add_child(plume)
+	var pm=ShaderMaterial.new();pm.shader=GAS_PT_SHADER if PT_ATLAS.active() else GAS_SHADER;pm.set_shader_parameter("side",CUBE);plume.material_override=pm;add_child(plume)
 	for i in 3:arrows.append(arrow(self,Color("f74235")))
 	for i in 2:internal.append(arrow(self,Color("f74235")))
 	for i in 4:radial.append(arrow(self,Color("f9a74b")))
@@ -197,8 +199,7 @@ func refresh(world,layer:int):
 					var f=clampf((gas[x+5*(y+5*z)]-25.)/175.,0.,1.)
 					im.set_pixel(x,y,Color(f,0.,0.,1.))
 			slices.append(im)
-		if gas_tex==null:gas_tex=ImageTexture3D.new();gas_tex.create(Image.FORMAT_RGBA8,5,5,5,false,slices)
-		else:gas_tex.update(slices)
+		gas_tex=PT_ATLAS.upload(gas_tex,slices)
 		plume.material_override.set_shader_parameter("heat",gas_tex)
 	flow_layer=layer in [4,5]
 	var active=flow_layer and absf(float(snapshot["actual_flow"]))>.00000001

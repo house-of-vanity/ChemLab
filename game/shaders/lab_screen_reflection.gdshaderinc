@@ -41,13 +41,12 @@ vec4 lab_ssr_trace(vec3 position,vec3 normal,vec3 view,vec2 screen_uv,mat4 proje
  // Trace with finer short steps and increasing reach. Never cast through
  // the eye plane, or accept a ray already buried behind opaque geometry.
  float max_distance=mix(13.,6.,clamp(roughness*2.,0.,1.));
- int steps=clamp(lab_reflection_steps,8,24);
- if(fresnel<.10) steps=min(steps,12);
+ int steps=clamp(lab_reflection_steps,8,48);
+ if(fresnel<.10) steps=min(steps,lab_reflection_steps>24?lab_reflection_steps/2:12);
  if(budgeted&&fresnel<.15) steps=min(steps,8);
  float prev_t=0.;
  bool was_front=false;
- for(int i=1;i<=24;i++){
-  if(i>steps) break;
+ for(int i=1;i<=steps;i++){
   float progress=float(i)/float(steps);
   float t=.035+max_distance*progress*progress;
   float ray_z=origin.z+direction.z*t;

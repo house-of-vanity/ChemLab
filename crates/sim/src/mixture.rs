@@ -32,17 +32,8 @@ pub fn binary_solubility_target(total_mmol: f64, water_kg: f64,
 
 /// Interpolate a measured binary solubility curve, never extrapolate.
 pub fn tabulated_solubility(temp_c: f64, points: &[(f64,f64)]) -> Option<f64> {
-    if !temp_c.is_finite() || points.len()<2 ||
-       points.iter().any(|p| !p.0.is_finite()||!p.1.is_finite()||p.1<0.) ||
-       points.windows(2).any(|p|p[0].0>=p[1].0) ||
-       temp_c<points.first()?.0 || temp_c>points.last()?.0 {return None;}
-    for p in points.windows(2) {
-        if (p[0].0..=p[1].0).contains(&temp_c) {
-            let f=(temp_c-p[0].0)/(p[1].0-p[0].0);
-            return Some(p[0].1+(p[1].1-p[0].1)*f);
-        }
-    }
-    None
+    crate::property_curve::interpolate_rows(temp_c,points,
+        |p|(p.1>=0.).then_some(*p),crate::property_curve::Interpolation::Linear)
 }
 
 // Pure sucrose-water reference: USDA AIB 48 table 9, reproducing NBS
