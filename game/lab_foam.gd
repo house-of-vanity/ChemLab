@@ -43,6 +43,9 @@ var mobile=false
 var web_dt=0.
 var last_ior=-1.
 var full_profile=0.
+var dose_center=Vector2.ZERO
+var dose_intensity=0.
+var dose_radius=.1
 
 static func hash01(i:int,salt:int)->float:
 	return fposmod(sin(float(i)*127.1+float(salt)*311.7)*43758.5453,1.)
@@ -133,6 +136,20 @@ func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled
 		body.hide();domes.hide();domes.multimesh.visible_instance_count=0
 		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
 
+func set_dose_spot(center:Vector2,intensity:float,reach:float):
+	dose_center=center;dose_intensity=clampf(intensity,0.,1.);dose_radius=maxf(.025,reach)
+func clear_dose_spot():
+	dose_intensity=0.
+	if base_mat!=null:base_mat.set_meta("rt_foam_impact",Vector4.ZERO)
+	if raster_body_mat!=null:raster_body_mat.set_shader_parameter("dose_spot",Vector4.ZERO)
+func update_dose_spot(dt:float):
+	if dose_intensity<=.001:return
+	dose_intensity*=exp(-dt*2.15)
+	if dose_intensity<.003:clear_dose_spot();return
+	var state=Vector4(dose_center.x,dose_center.y,dose_intensity,dose_radius)
+	base_mat.set_meta("rt_foam_impact",state)
+	raster_body_mat.set_shader_parameter("dose_spot",state)
+
 func advance(dt:float,boil:float,spin:float):
 	if not active:return
 	# Idle vessels must not execute a geometry solve or write a MultiMesh.
@@ -146,6 +163,7 @@ func advance(dt:float,boil:float,spin:float):
 		if web_dt<interval:return
 		dt=web_dt;web_dt=0.
 	clock+=dt
+	update_dose_spot(dt)
 	# Five continuously varying optical controls: gas source, film retention,
 	# liquid viscosity, capillary scale/wetting and parent-liquid colour.
 	# These coefficients are bounded qualitative approximations of formation,
@@ -289,6 +307,15 @@ func render_caps(spin:float):
 		var rad=rr*sqrt(lerpf(1.-coverage,1.,hash01(i,54)))
 		height=minf(hi-diam*.56,height+sin(clock*.85+seed*TAU)*diam*.20+(diam*.20 if rt and body.visible else 0.))
 		var pos=Vector3(cos(a)*rad,height,sin(a)*rad)
+		if dose_intensity>.003:
+			var displacement=Vector2(pos.x,pos.z)-dose_center
+			var distance=displacement.length()
+			var disturbance=(1.-smoothstep(0.,dose_radius,distance))*dose_intensity
+			if disturbance>.65:continue
+			var offset=displacement.normalized()*(dose_radius-distance)*disturbance*.33
+			var pushed=(Vector2(pos.x,pos.z)+offset).limit_length(rr)
+			pos.x=pushed.x;pos.z=pushed.y;pos.y-=minf(diam*.4,disturbance*cell*.6)
+			diam*=1.-disturbance*.65
 		var pose=Transform3D(Basis(Vector3.UP,a)*Basis.from_scale(Vector3(diam,diam*.76,diam)),pos)
 		batch.set_instance_transform(count,pose)
 		batch.set_instance_color(count,Color(t,film,seed,1.))

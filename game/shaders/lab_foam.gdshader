@@ -5,6 +5,7 @@ uniform vec4 tint:source_color=vec4(.94,.96,.93,1.);
 uniform float cell_size=.045;
 uniform float liquid_fraction=.16;
 uniform float clock=0.;
+uniform vec4 dose_spot=vec4(0.);
 varying vec3 p;
 varying vec3 n;
 float hash(vec2 q){return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453);}
@@ -32,10 +33,11 @@ void fragment(){
  float lens=1.-smoothstep(.02,.65,sqrt(first));
  vec3 cavity=tint.rgb*(.55+.28*seed)+vec3(.035)*lens;
  vec3 rim=mix(tint.rgb,vec3(.98,.995,1.),.38+wet*.28);
- ALBEDO=mix(tint.rgb,mix(cavity,rim,edge),detail);
+ float spot=abs(n.y)>.68 && dose_spot.z>.003?(1.-smoothstep(0.,max(.01,dose_spot.w),length(p.xz-dose_spot.xy)))*dose_spot.z:0.;
+ ALBEDO=mix(mix(tint.rgb,mix(cavity,rim,edge),detail),tint.rgb*.78,spot*.55);
  ROUGHNESS=clamp(mix(.43,.19,wet)+lens*.07-edge*.10*detail,.10,.55);
  SPECULAR=.62;
  // Small inexpensive optical relief; no screen-space refraction layers.
- NORMAL_MAP=vec3(.5+nearest.x*.18*detail,.5+nearest.y*.18*detail,1.);
+ NORMAL_MAP=vec3(.5+nearest.x*.18*detail*(1.-spot),.5+nearest.y*.18*detail*(1.-spot),1.);
  NORMAL_MAP_DEPTH=.75;
 }

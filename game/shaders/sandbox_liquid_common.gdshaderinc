@@ -47,6 +47,19 @@ void vertex(){
  local_camera=(inverse(MODEL_MATRIX)*vec4(CAMERA_POSITION_WORLD,1.)).xyz;
 }
 #include "res://shaders/lab_camera_fade.gdshaderinc"
+// A dose impulse is a localized radial slope, not a periodic surface lattice.
+// A negative strength marks a one-shot wave with elapsed age in w.
+vec2 optical_wake(vec4 state,vec2 point,float depth){
+ vec2 d=point-state.xy;float r=length(d);vec2 axis=d/max(r,.001);
+ if(state.z<-.003){
+  float age=max(0.,state.w),ring=r-age*.34;
+  float width=.045+age*.028;float x=ring/max(.001,width);
+  float crest=x*exp(-x*x*1.7);
+  float depression=exp(-r*r/.009)*exp(-age*9.)*min(1.,r/.07);
+  return axis*(crest*1.6-depression)*(-state.z)*exp(-depth*4.);
+ }
+ return axis*sin(r*34.-state.w*13.)*exp(-r*4.-depth*2.)*state.z;
+}
 void fragment(){
  lab_camera_clip(VERTEX,FRAGCOORD.xy);
  vec3 col=base_tint.rgb;
@@ -102,17 +115,13 @@ void fragment(){
   bulk=vec2(sin(phase),cos(phase+local_pos.y*3.))*bulk_swirl*.022;
   bulk+=vec2(sin(local_pos.y*24.+local_pos.x*15.-effect_clock*5.),cos(local_pos.y*19.-local_pos.z*17.+effect_clock*4.))*boil_strength*.012;
  }
- if(surface_wake.z>.003){
-  vec2 d=local_pos.xz-surface_wake.xy;
-  float dist=length(d);
-  vec2 pulse=d/max(dist,.001)*sin(dist*34.-surface_wake.w*13.)*exp(-dist*4.-wet_depth*2.)*surface_wake.z;
-  ripples+=pulse*.050*on_top;bulk+=pulse*.020;
+ if(abs(surface_wake.z)>.003){
+  vec2 pulse=optical_wake(surface_wake,local_pos.xz,wet_depth);
+  ripples+=pulse*(surface_wake.z<0.?.095:.050)*on_top;bulk+=pulse*.020;
  }
- if(surface_wake_secondary.z>.003){
-  vec2 d=local_pos.xz-surface_wake_secondary.xy;
-  float dist=length(d);
-  vec2 pulse=d/max(dist,.001)*sin(dist*34.-surface_wake_secondary.w*13.)*exp(-dist*4.-wet_depth*2.)*surface_wake_secondary.z;
-  ripples+=pulse*.050*on_top;bulk+=pulse*.020;
+ if(abs(surface_wake_secondary.z)>.003){
+  vec2 pulse=optical_wake(surface_wake_secondary,local_pos.xz,wet_depth);
+  ripples+=pulse*(surface_wake_secondary.z<0.?.095:.050)*on_top;bulk+=pulse*.020;
  }
  ripples+=bulk*depth_mask;
  NORMAL=normalize(NORMAL-radial_view*((geometric_meniscus?0.:wet_edge*.34)+(vortex_depth>.0001?0.:surface_swirl*radial*.20)*on_top)+view_x*ripples.x+view_z*ripples.y);

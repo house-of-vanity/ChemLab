@@ -42,6 +42,10 @@ var steam_pulse=0.
 var steam_plumes:Array[Dictionary]=[]
 var plume_mesh:MultiMeshInstance3D
 var steam_hot_active=false
+var dose_impacts:Array[Dictionary]=[]
+var dose_was_active=false
+var dose_impact_count=0
+var dose_burst_count=0
 var vent_mist:MultiMeshInstance3D
 var vent_mist_target=0.
 var vent_mist_density=0.
@@ -666,9 +670,54 @@ func configure(node:MultiMeshInstance3D,mat:ShaderMaterial,lo:float,hi:float,val
 	if count==0:return
 	mat.set_shader_parameter("phase_bottom",lo);mat.set_shader_parameter("phase_top",hi);mat.set_shader_parameter("activity",value)
 
+# Surface events only accompany an accepted condensed-phase delivery into
+# an existing liquid. Two bounded wakes share the existing optical payload.
+func dose_impact(center:Vector2,intensity:float,solid:bool):
+	if fill_level-fill_lo<=.00005:return
+	var radius=GEOM.radius_at(profile,fill_level)
+	if radius<=.002:return
+	var position=center.limit_length(radius*.75)
+	var strength=clampf(intensity,.02,1.)
+	var reach=minf(radius*.82,lerpf(.085,.24,strength))
+	if dose_impacts.size()>=2:dose_impacts.pop_front()
+	dose_impacts.append({"center":position,"strength":strength,"age":0.,"reach":reach,"life":1.8 if solid else 1.25})
+	dose_was_active=true;dose_impact_count+=1
+	# Only the closest existing surface bubbles are burst or displaced.
+	# The solver-produced gas source and normal birth population are unchanged.
+	if bubbles!=null and bubble_alive>0:
+		var popped=0
+		for i in bubble_cycles.size():
+			if bubble_cycles[i]<.78125 or bubble_cycles[i]>=.9375:continue
+			var d=surface_pos[i]-position;var distance=d.length()
+			if distance<reach*.48 and popped<4:
+				bubble_cycles[i]=.9375;popped+=1
+			elif distance<reach:
+				var axis=d.normalized() if distance>.001 else Vector2.RIGHT
+				surface_pos[i]=(surface_pos[i]+axis*(reach-distance)*.55).limit_length(maxf(0.,radius-surface_diam[i]*.65-.01))
+		dose_burst_count+=popped
+	if foam_fx!=null:foam_fx.set_dose_spot(position,strength,reach)
+
+func has_dose_wake()->bool:return dose_was_active or not dose_impacts.is_empty()
+func dose_wakes()->Array:
+	var values=[]
+	for d in dose_impacts:
+		var age=float(d.age);var life=float(d.life);var center:Vector2=d.center
+		var amplitude=float(d.strength)*exp(-age*1.9)*(1.-smoothstep(life*.65,life,age))
+		# Negative amplitude encodes an impulse, rather than a continuously
+		# travelling skater wake, in the shared four-float material payload.
+		values.append(Vector4(center.x,center.y,-amplitude,age))
+	dose_was_active=not dose_impacts.is_empty()
+	return values
+func age_dose_wakes(dt:float):
+	if dose_impacts.is_empty():return
+	for d in dose_impacts:d.age=float(d.age)+dt
+	dose_impacts=dose_impacts.filter(func(d):return float(d.age)<float(d.life))
+	if foam_fx!=null and dose_impacts.is_empty():foam_fx.clear_dose_spot()
+
 func tick(dt:float,paused:bool,rate:float):
 	if not shown:return
 	if not paused:
+		age_dose_wakes(dt)
 		# Two cascaded relaxation stages transmit rotor momentum upward.
 		var step=minf(dt*1.25,dt*maxf(.20,rate))
 		spin_mid=lerpf(spin_mid,spin_target,1.-exp(-step/0.55))

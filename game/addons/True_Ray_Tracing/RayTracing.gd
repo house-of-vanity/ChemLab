@@ -1611,6 +1611,27 @@ void main() {
 		// Reduce hard mirror contrast on the lower liquid interface without changing top highlights.
 		float bottom_weight=smoothstep(.55,.95,-local_normal.y)*(1.-smoothstep(inst.diag1.y+.015,inst.diag1.y+.16,lp.y));
 		optic_rough=mix(optic_rough,.14,bottom_weight);
+        // A short localized injection ripple: perturb only the top interface,
+        // never the broad time-varying sinusoidal lattice previously removed.
+        if(!fluorescent && inst.diag3.w>-.5 && local_normal.y>.65){
+            vec2 slope=vec2(0.);float wave=0.;
+            for(int wi=0;wi<2;wi++){
+                vec4 wake=wi==0?inst.diag0:inst.diag2;
+                if(wake.z>=-.003)continue;
+                vec2 d=lp.xz-wake.xy;float dist=length(d),age=max(0.,wake.w);
+                float x=(dist-age*.34)/(.045+age*.028);
+                float crest=x*exp(-x*x*1.7),dip=exp(-dist*dist/.009-age*9.)*min(1.,dist/.07);
+                slope+=d/max(.001,dist)*(crest*1.6-dip)*(-wake.z);
+                wave+=abs(crest)*(-wake.z);
+            }
+            // High-angle refraction is especially sensitive. Keep this
+            // impulse relief shallow and confined to the accepted contact.
+            if(wave>.001 || length(slope)>.001){
+                vec3 normal=normalize(local_normal+vec3(slope.x,0.,slope.y)*.028);
+                vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*normal);
+                world_normal=front_face?wn:-wn;optic_rough=mix(optic_rough,.09,clamp(wave,0.,1.));
+            }
+        }
 		haze=front_face ? .012+max(0.,1.0-dot(base_albedo.rgb,vec3(.333)))*.32+max(0.,inst.diag1.z) : 0.0;
         if(fluorescent){
             // 4^3 actual local solution cells, each 6-bit, packed as 16
@@ -1769,10 +1790,12 @@ void main() {
         vec3 cavity=body_col*(.62+.23*seed)+vec3(.035)*lens;
         vec3 edge_col=mix(body_col,vec3(.98,.995,1.),.45+wet*.30);
         base_albedo.rgb=mix(body_col,mix(cavity,edge_col,rim)+vec3(gleam*.19),detail);
+        float spot=top_face && inst.diag2.z>.003 ? (1.-smoothstep(0.,max(.01,inst.diag2.w),length(lp.xz-inst.diag2.xy)))*inst.diag2.z : 0.;
+        base_albedo.rgb=mix(base_albedo.rgb,body_col*.78,spot*.55);
         optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail,.065,.45);
         vec3 tu=top_face?vec3(1.,0.,0.):normalize(vec3(-lp.z,0.,lp.x)+vec3(.00001));
         vec3 tv=top_face?vec3(0.,0.,1.):vec3(0.,1.,0.);
-        vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*(.42+.32*wet)*detail);
+        vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*(.42+.32*wet)*detail*(1.-spot));
         vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*perturbed);
         world_normal=front_face?wn:-wn;
 	} else if (inst.uv_transform.z < -90.0) {
@@ -2753,6 +2776,7 @@ func _collect_mesh_surfaces(
 		if mat!=null and bool(mat.get_meta("rt_foam",false)):
 			uv_offset=Vector2(-93.,0.)
 			diag0=Vector4(float(mat.get_meta("rt_foam_cell",.043)),float(mat.get_meta("rt_foam_wet",.16)),float(mat.get_meta("rt_foam_clock",0.)),0.)
+			diag2=mat.get_meta("rt_foam_impact",Vector4.ZERO)
 		if mat!=null and bool(mat.get_meta("rt_rubber",false)) and not bool(mat.get_meta("rt_authored_triplanar",false)):
 			uv_offset=Vector2(-91.,0.)
 		albedo *= extra_tint

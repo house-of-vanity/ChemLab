@@ -313,6 +313,7 @@ var note_jet:CheckButton
 var note_error:Label
 var note_target_label:Label
 var flow_jobs:Array=[]
+var flow_visuals:Array=[]
 var transfer_dialog:ConfirmationDialog
 var transfer_mode:OptionButton
 var transfer_mode_hint:Label
@@ -402,6 +403,7 @@ func _ready():
 	if "--fluorescence-visual" in args:fluorescence_smoke.call_deferred(true)
 	if "--optical-medium-smoke" in args:optical_medium_smoke.call_deferred()
 	if "--dose-units-smoke" in args:dose_units_smoke.call_deferred()
+	if "--dose-impact-smoke" in args:dose_impact_smoke.call_deferred()
 	if "--sandbox-smoke" in args:smoke.call_deferred()
 	elif "--sandbox-preview" in args:preview.call_deferred()
 	elif "--sandbox-shape-smoke" in args:shape_smoke.call_deferred()
@@ -2720,6 +2722,7 @@ func _process(delta:float):
 	update_object_outline()
 	if is_instance_valid(jet_foil):jet_foil.sync_geometry(world)
 	var advanced=advance_model(delta) if not paused else 0.
+	update_flow_visuals(delta)
 	refresh_wall_game(delta)
 	animation_credit=minf(MAX_MODEL_BACKLOG,animation_credit+advanced)
 	var visual_delta=minf(animation_credit,delta*rate) if not paused else 0.
@@ -2746,18 +2749,26 @@ func _process(delta:float):
 			update_motion_appearance(n,d,delta)
 			n["phase_fx"].tick(delta,paused,animation_rate)
 			update_vortex_surface(n)
-			if n.has("surface_activity"):
+			if n.has("surface_activity") or n["phase_fx"].has_dose_wake():
+				var wakes:Array=n["phase_fx"].dose_wakes()
 				var wake=Vector4.ZERO;var wake_secondary=Vector4.ZERO
 				var labels=PackedStringArray()
-				for surface_fx in n["surface_activity"].values():
+				for surface_fx in n.get("surface_activity",{}).values():
 					surface_fx.tick(delta,paused,animation_rate,float(n["level"]),maxf(0.,float(n.get("vortex_mesh_depth",0.))))
 					if surface_fx.ever_started:labels.append(str(CAT.registry_info(surface_fx.species).get("formula",surface_fx.species)))
 					var current:Vector4=surface_fx.optical_wake()
-					if current.z>wake.z:wake_secondary=wake;wake=current
-					elif current.z>wake_secondary.z:wake_secondary=current
+					wakes.append(current)
 				if not labels.is_empty():n["read"].text=" + ".join(labels)
+				wakes.sort_custom(func(a,b):return absf(a.z)>absf(b.z))
+				if wakes.size()>0:wake=wakes[0]
+				if wakes.size()>1:wake_secondary=wakes[1]
 				n["fluid_mat"].set_shader_parameter("surface_wake",wake)
 				n["fluid_mat"].set_shader_parameter("surface_wake_secondary",wake_secondary)
+				if n.has("layered_visual"):
+					var layered=n["layered_visual"]
+					if layered.last_count>0 and layered.last_count<=layered.sides.size():
+						var cap_mat=layered.sides[layered.last_count-1].material_override
+						cap_mat.set_shader_parameter("surface_wake",wake);cap_mat.set_shader_parameter("surface_wake_secondary",wake_secondary)
 				n["phase_fx"].glass_mat.set_shader_parameter("surface_wake",wake)
 			if int(n["kind"])==4:
 				n["condenser_vapor"].tick(delta,paused,animation_rate);n["condenser_liquid"].tick(delta,paused,animation_rate)
@@ -3349,9 +3360,9 @@ func clear_lab():
 	if is_instance_valid(jet_foil):jet_foil.queue_free();jet_foil=null
 	jet_drag=false;jet_touch=false;jet_power_drag=false;jet_control=0;equipment_drag=Vector2i(-1,-1)
 	LabShell.hide_touch_summary()
-	for job in flow_jobs:
+	for job in flow_visuals:
 		if is_instance_valid(job.get("visual")):job["visual"].queue_free()
-	flow_jobs.clear()
+	flow_visuals.clear();flow_jobs.clear()
 	local_probe=Vector2i(-1,-1)
 	notes.clear()
 	if not batch_preset:rebuild_notes()
@@ -3936,8 +3947,9 @@ func start_dose(id:int,name:String,p:int,q:float)->bool:
 	if CAT.visual_profile(name)=="surface-skater":return start_surface_activity(id,name,q) if p==1 else false
 	var visual:MeshInstance3D=null
 	if p!=2:
-		visual=sphere(self,.075,Vector3.ZERO,mat(Color("93d3ed") if p==0 else Color("ddd9c6"),.18))
-	flow_jobs.append({"target":id,"name":name,"phase":p,"requested":q,"accepted":0.,"time":0.,"visual":visual,"source":-1,"sealed":false})
+		visual=make_dose_visual(name,p,.075)
+	var job={"target":id,"name":name,"phase":p,"requested":q,"accepted":0.,"time":0.,"visual":visual,"source":-1,"sealed":false}
+	flow_jobs.append(job);register_flow_visual(job)
 	message("Adding "+name+"…")
 	return true
 # One virtual sample, routed through the common registered formal ledger where applicable.
@@ -3982,14 +3994,103 @@ func start_pour(from:int,to:int,ml:float,sealed:bool):
 	var q=minf(ml,limit)
 	if q<=0.:message("No transfer available — check capacity or connection");return
 	var visual:MeshInstance3D=null
-	if not sealed:visual=sphere(self,.095,Vector3.ZERO,mat(Color("83c7e9"),.14))
-	flow_jobs.append({"target":to,"name":"liquid","phase":0,"requested":q,"accepted":0.,"time":0.,"visual":visual,"source":from,"sealed":sealed})
+	if not sealed:visual=make_dose_visual("Water",0,.095)
+	var job={"target":to,"name":"liquid","phase":0,"requested":q,"accepted":0.,"time":0.,"visual":visual,"source":from,"sealed":sealed}
+	flow_jobs.append(job);register_flow_visual(job)
 	message("Transferring liquid…")
+# Accepted batches remain on the fixed solver clock. A separate bounded
+# render playback follows completed model intervals, without predicting a
+# delivery or altering its amount. It can finish after the job is booked.
+func make_dose_visual(name:String,p:int,radius:float)->MeshInstance3D:
+	var m:StandardMaterial3D
+	var node:MeshInstance3D
+	if p==0:
+		m=mat(Color(.91,.97,.99,.20),.045)
+		m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.set_meta("rt_crystal_ior",float(OPTICAL.pure_reference({"keys":[name],"phases":[0],"amounts":[1.]}).get("ior",1.333)))
+		node=sphere(self,radius,Vector3.ZERO,m)
+	else:
+		var shape=SOLID_RENDER.kind_for(name)
+		m=mat(SOLID_RENDER.solid_color(name),.40);m.set_meta("rt_solid_surface",shape)
+		node=add_mesh(self,SOLID_RENDER.mesh_for(shape,OS.has_feature("web")),Vector3.ZERO,m);node.scale=Vector3.ONE*radius*2.
+	node.hide();node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+func register_flow_visual(job:Dictionary):
+	var v:MeshInstance3D=job.get("visual")
+	if not is_instance_valid(v):return
+	if flow_visuals.size()>=16:v.queue_free();job["visual"]=null;return
+	# Four previous representative parcels maximum, one for single delivery.
+	# Accepted amounts are apportioned into the same clock windows as the
+	# existing twelve inventory deliveries, without extra solver calls.
+	job["visual_time"]=0.;job["visual_cycle"]=0;job["accepted_cycles"]=[0.,0.,0.,0.]
+	job["wet_cycles"]=[false,false,false,false]
+	job["solver_finished"]=false;job["visual_base_scale"]=v.scale
+	flow_visuals.append(job)
+func record_flow_visual(job:Dictionary,prior:float,desired:float,accepted:float,one:bool,wet:bool):
+	if not job.has("accepted_cycles") or accepted<=0.:return
+	var amounts:Array=job["accepted_cycles"];var wet_cycles:Array=job["wet_cycles"]
+	if one:
+		amounts[0]+=accepted;wet_cycles[0]=wet;return
+	var span=maxf(.000001,desired-prior)
+	for k in 4:
+		var overlap=maxf(0.,minf(desired,float(k+1)/4.)-maxf(prior,float(k)/4.))
+		if overlap<=0.:continue
+		# Snapshot wetness is captured before booking, not a fictional surface
+		# generated by a first dose into a previously empty vessel.
+		if amounts[k]<=0.:wet_cycles[k]=wet
+		amounts[k]+=accepted*overlap/span
+func flow_impact(job:Dictionary,cycle:int,position:Vector2):
+	var id=int(job["target"])
+	if not nodes.has(id) or cycle<0 or cycle>=4:return
+	var n:Dictionary=nodes[id]
+	if n["kind"] in [4,5] or not bool(job["wet_cycles"][cycle]) or float(job["accepted_cycles"][cycle])<=0.:return
+	if float(n["drawn_fill"])<=0.:return
+	var amount=float(job["accepted_cycles"][cycle]);var requested=maxf(.000001,float(job["requested"]))
+	var p=int(job["phase"]);var count=1 if bool(job.get("single_delivery",false)) else 4
+	var ml=amount if int(job["source"])>=0 else amount*(COMPOSITION.reference_solid_ml(str(job["name"])) if p==1 else float(world.molar_volume(str(job["name"]))))
+	var actual_strength=clampf(pow(maxf(.000001,ml)/maxf(.001,float(row_for(id).get("capacity",350.)))*90.,.33),.045,1.)
+	var intensity=clampf(sqrt(amount*count/requested),.08,1.)*actual_strength*(1. if p==1 else .62)
+	n["phase_fx"].dose_impact(position,intensity,p==1)
+func update_flow_visuals(delta:float):
+	for i in range(flow_visuals.size()-1,-1,-1):
+		var job:Dictionary=flow_visuals[i];var v:MeshInstance3D=job.get("visual");var id=int(job["target"]);var source=int(job["source"])
+		if not is_instance_valid(v) or not nodes.has(id) or (source>=0 and not nodes.has(source)):
+			if is_instance_valid(v):v.queue_free()
+			flow_visuals.remove_at(i);continue
+		var old=float(job["visual_time"])
+		var now=minf(float(job["time"]),old+maxf(0.,delta)/.85) if not paused else old
+		job["visual_time"]=now
+		var cycles=1 if bool(job.get("single_delivery",false)) and source<0 else 4
+		var n:Dictionary=nodes[id];var target:Node3D=n["root"]
+		var fx=n["phase_fx"]
+		var finish_cycle=mini(cycles,floori(now*cycles+.000001))
+		while int(job["visual_cycle"])<finish_cycle:
+			flow_impact(job,int(job["visual_cycle"]),Vector2.ZERO)
+			job["visual_cycle"]=int(job["visual_cycle"])+1
+		if now>=1.-.000001 and bool(job["solver_finished"]):
+			v.queue_free();flow_visuals.remove_at(i);continue
+		# Freefall acceleration and a mild arc for the vessel-to-vessel path.
+		# The current modeled liquid/foam plane is the contact height.
+		var t=clampf(now*cycles-float(finish_cycle),0.,1.)
+		var y=maxf(float(n["profile"][0].x)+.065,fx.surface_height(0.)) if float(n["drawn_fill"])>0. else float(n["profile"][0].x)+.065
+		if fx.foam_fx!=null and fx.foam_fx.coverage>.94:y=maxf(y,fx.foam_fx.top)
+		var end=target.to_global(Vector3(0.,y+.035,0.))
+		var start=target.to_global(Vector3(0.,float(n["height"])+.38,0.))
+		if source>=0:
+			start=nodes[source]["root"].to_global(Vector3(0.,float(nodes[source]["height"])+.35,0.))
+			v.global_position=start.lerp(end,t)+Vector3.UP*(.30*4.*t*(1.-t))
+		else:v.global_position=start.lerp(end,t*t)
+		var base:Vector3=job["visual_base_scale"]
+		if int(job["phase"])==0:
+			var stretch=lerpf(1.,1.5,t);v.scale=base*Vector3(1./sqrt(stretch),stretch,1./sqrt(stretch))
+		else:v.scale=base;v.rotation=Vector3(.8*t,1.3*t,.55*t)
+		v.visible=(now>0. or paused and v.visible) and now<1.
+
 func advance_flow(delta:float):
 	for i in range(flow_jobs.size()-1,-1,-1):
 		var j:Dictionary=flow_jobs[i];var id=int(j["target"]);var source=int(j["source"])
 		if not nodes.has(id) or (source>=0 and not nodes.has(source)):
-			if is_instance_valid(j["visual"]):j["visual"].queue_free()
+			j["solver_finished"]=true
 			flow_jobs.remove_at(i);continue
 		var old=float(j["time"]);var now=minf(1.,old+delta/.85)
 		j["time"]=now
@@ -4000,21 +4101,14 @@ func advance_flow(delta:float):
 			var q=float(j["requested"])*(desired-delivered)
 			var dt_model=maxf((desired-delivered)*.85*rate,.001)
 			var accepted=0.
+			var wet=float(nodes[id].get("drawn_fill",0.))>0.
 			if source>=0:
 				var result:Dictionary=world.pour_with_flux(source,id,q,j["sealed"],dt_model);accepted=float(result["accepted"]);j["flux"]=result["flux"]
 			else:accepted=world.dose(id,j["name"],j["phase"],q)
 			j["accepted"]+=accepted;j["delivered"]=desired;j["accepted_rate"]=accepted/dt_model
-		var v:MeshInstance3D=j["visual"]
-		if is_instance_valid(v):
-			v.visible=now<1. if one else float(j["accepted"])>0.
-			var n=nodes[id];var p:Vector3=n["root"].position
-			var end=p+Vector3.UP*maxf(.3,float(n["level"]))
-			var start=p+Vector3.UP*(float(n["height"])+.38)
-			if source>=0:start=nodes[source]["root"].position+Vector3.UP*(float(nodes[source]["height"])+.35)
-			var t=now if one else fmod(now*4.,1.);v.position=start.lerp(end,t)+Vector3.UP*(sin(PI*t)*.30 if source>=0 else 0.)
-			v.scale=Vector3(.83,1.6,.83) if int(j["phase"])==0 else Vector3.ONE
+			record_flow_visual(j,delivered,desired,accepted,one,wet)
 		if now>=1.:
-			if is_instance_valid(v):v.queue_free()
+			j["solver_finished"]=true
 			var acc=float(j["accepted"])
 			message(("Transferred %.2f mL" if source>=0 else "Added %.3f mmol "+str(j["name"]))%acc if acc>0. else "Nothing transferred - check capacity or connection")
 			if bool(j.get("editor_dose",false)) and is_instance_valid(dose_feedback):dose_feedback.text="Accepted %.6f / %.6f mmol"%[acc,float(j["requested"])]
@@ -6921,6 +7015,60 @@ func rt_surface_activity_check():
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/rt-surface-swirl.png"))
 	get_tree().quit(0 if spin>.05 else 2)
+
+func dose_impact_smoke():
+	set_process(false);LabShell.set_process(false);load_preset(0);set_layer(0);paused=false
+	var wet_id=place_vessel(0,Vector3.ZERO);var dry_id=place_vessel(0,Vector3(2.,0.,0.))
+	world.closure(wet_id,0);world.closure(dry_id,0);world.dose(wet_id,"Water",0,80./world.molar_volume("Water"));refresh_world(true)
+	var fx=nodes[wet_id]["phase_fx"];var dry_fx=nodes[dry_id]["phase_fx"]
+	var ok=start_dose(wet_id,"Water",0,300.)
+	var job:Dictionary=flow_jobs[-1];job["single_delivery"]=true
+	advance_flow(.20);refresh_world(false)
+	var v:MeshInstance3D=job.visual;var samples=[]
+	for i in 8:update_flow_visuals(.016);samples.append(v.global_position.y)
+	ok=ok and samples[0]>samples[-1] and fx.dose_impact_count==0 and float(job.accepted)==0.
+	var y=v.global_position.y;paused=true;update_flow_visuals(.3)
+	ok=ok and v.global_position.y==y and float(job.accepted)==0.;paused=false
+	var previous_model=float(world.time())
+	# Model and visual advances are independent: rendering cannot dose or step.
+	advance_flow(.65);refresh_world(false)
+	var accepted=float(job.accepted)
+	for i in 65:update_flow_visuals(.016)
+	ok=ok and accepted>299.999 and float(job.accepted)==accepted and float(world.time())==previous_model and flow_jobs.is_empty() and flow_visuals.is_empty()
+	ok=ok and fx.dose_impact_count==1 and fx.has_dose_wake() and fx.dose_wakes()[0].z<0.
+	var age=float(fx.dose_impacts[0].age);fx.tick(.12,true,1.)
+	ok=ok and float(fx.dose_impacts[0].age)==age
+	for i in 150:fx.tick(.016,false,1.)
+	fx.dose_wakes();ok=ok and fx.dose_impacts.is_empty() and not fx.has_dose_wake()
+	# First solid dose into a dry flask never emits a liquid ripple.
+	start_dose(dry_id,"Sodium chloride",1,1.);flow_jobs[-1]["single_delivery"]=true
+	advance_flow(.85);refresh_world(false)
+	for i in 65:update_flow_visuals(.016)
+	ok=ok and dry_fx.dose_impact_count==0
+	# Refused material/zero accepted and gas are never impact events.
+	start_dose(wet_id,"",1,1.);flow_jobs[-1]["single_delivery"]=true
+	advance_flow(.85);refresh_world(false)
+	for i in 65:update_flow_visuals(.016)
+	ok=ok and fx.dose_impact_count==1
+	start_dose(wet_id,"Nitrogen",2,1.);advance_flow(.85)
+	ok=ok and flow_visuals.is_empty() and fx.dose_impact_count==1
+	# Different model speed still advances the same .85 s delivery clock.
+	rate=4.;start_dose(wet_id,"Water",0,60.)
+	var multi_job:Dictionary=flow_jobs[-1]
+	for i in 34:advance_flow(.1/rate);update_flow_visuals(.025)
+	refresh_world(false)
+	for i in 10:update_flow_visuals(.016)
+	ok=ok and absf(float(multi_job.accepted)-60.)<.00001 and fx.dose_impact_count==5 and flow_visuals.is_empty()
+	rate=1.
+	# Controlled surface population: positive accepted impact pops only nearby
+	# existing caps; the rest of the boiling population remains untouched.
+	fx.bubble_alive=2;fx.bubble_cycles[0]=.80;fx.bubble_cycles[1]=.80
+	fx.surface_pos[0]=Vector2.ZERO;fx.surface_pos[1]=Vector2(GEOM.radius_at(fx.profile,fx.fill_level)*.8,0.)
+	var old_cycles=fx.bubble_cycles[1];fx.dose_impact(Vector2.ZERO,1.,true)
+	ok=ok and fx.bubble_cycles[0]>=.9375 and fx.bubble_cycles[1]==old_cycles and fx.dose_burst_count==1
+	ok=ok and fx.foam_fx.dose_intensity>.9
+	print("DOSE_IMPACT_SMOKE ",ok," smooth=",samples," accepted=",accepted," impacts=",fx.dose_impact_count," dry=",dry_fx.dose_impact_count," burst=",fx.dose_burst_count)
+	get_tree().quit(0 if ok else 2)
 
 func dose_units_smoke():
 	set_process(false);load_preset(0);apply_compact(false)
