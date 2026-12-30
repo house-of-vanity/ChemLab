@@ -80,6 +80,8 @@ var previous_proc_mesh=false
 var explicit_caps=0
 var explicit_rims=0
 var cap_sync_usec=0
+var fast_cap_bucket=-1
+var fast_cap_offset=0.
 var cap_bulk=PackedFloat32Array()
 var rim_bulk=PackedFloat32Array()
 
@@ -148,6 +150,7 @@ func procedural_weight()->float:
 	return smoothstep(.78,.97,coverage)*smoothstep(cell*.7,cell*2.0,maxf(0.,top-display_bottom))
 func build(shape:PackedVector2Array):
 	profile=shape;profile_prefix=GEOM.radius_prefix(profile)
+	fast_cap_offset=fposmod(float(get_instance_id()%997)*.61803398875,1.)
 	full_profile=GEOM.volume_until(profile,profile[-1].x) if profile.size()>1 else 0.
 	mobile=OS.has_feature("web") or OS.has_feature("mobile")
 	procedural_enabled=not "--foam-legacy-geometry" in OS.get_cmdline_user_args()
@@ -327,6 +330,15 @@ func advance(dt:float,boil:float,spin:float):
 		var interval=[.15,.10,.066,.033][LabShell.web_quality]
 		if web_dt<interval:return
 		web_dt=0.
+	# Ultra Performance only: detailed cap instance motion has a staggered
+	# 60Hz visual upload. Envelope, clock, solver and interaction continue on
+	# their original cadence, and cap advancement uses elapsed physical time.
+	# Every other graphics mode retains per-frame cap motion.
+	if PT_RENDER_STATE.native_render_active and PT_RENDER_STATE.native_fast_optics:
+		var bucket=floori(clock*60.+fast_cap_offset)
+		if bucket==fast_cap_bucket and domes.visible:
+			cap_sync_usec=0;return
+		fast_cap_bucket=bucket
 	render_caps(spin)
 
 func update_body():

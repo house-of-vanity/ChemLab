@@ -4,6 +4,7 @@ extends RefCounted
 ## XY bilinear interpolation and explicit Z interpolation in the shader.
 static var native_render_active=false
 static var native_detail=0
+static var native_fast_optics=false
 static func fork_available()->bool:
 	return not OS.has_feature("web") and Engine.has_singleton("Streamline") and ClassDB.class_has_method(&"Environment",&"set_pathtracing_enabled")
 

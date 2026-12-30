@@ -598,6 +598,7 @@ func apply_native_pt_quality():
 	if (native_pt.rr_requested!=new_rr or native_pt.spp!=wanted_spp or native_pt.bounces!=wanted_bounces) and not warmup_visible:start_warmup()
 	native_pt.configure(quality_index,mode,rr,pt_bounce_override)
 	PT_RENDER_STATE.native_detail=clampi(quality_index,0,3)
+	PT_RENDER_STATE.native_fast_optics=quality_index==0 and mode==5
 	ensure_native_effects();set_fallback_denoiser(not native_pt.rr_requested)
 	if is_instance_valid(pt_rr):pt_rr.disabled=not native_pt.rr_supported or mode==0
 	if is_instance_valid(quality_description):quality_description.text="Path tracing: %d spp, %d bounces. No frame generation."%[native_pt.spp,native_pt.bounces]
