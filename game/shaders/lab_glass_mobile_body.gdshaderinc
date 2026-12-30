@@ -25,10 +25,19 @@ void fragment(){
  vec3 w=vec3(0.);
  vec2 wet_slope=vec2(0.);
  if(condensation>.002){
-  float wet_zone=smoothstep(condensation_floor+foam_boundary_offset(glass_local)+.01,condensation_floor+foam_boundary_offset(glass_local)+.065,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
-  w=wet_pattern(glass_local,condensation,wet_slope)*wet_zone;
-  wet_slope*=wet_zone;
-  n=normalize(n+vec3(wet_slope*.18,0.));
+  float floor_at_cell=condensation_floor+foam_boundary_offset(glass_local);
+  float wet_zone=smoothstep(floor_at_cell+.01,floor_at_cell+.065,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
+#ifdef LAB_NATIVE_PT_GLASS
+  // A dry or foam-covered hit has exactly zero condensate contribution.
+  // Avoid the expensive drop/flow field evaluation for that entire layer.
+  if(wet_zone>0.){
+#endif
+   w=wet_pattern(glass_local,condensation,wet_slope)*wet_zone;
+   wet_slope*=wet_zone;
+   n=normalize(n+vec3(wet_slope*.18,0.));
+#ifdef LAB_NATIVE_PT_GLASS
+  }
+#endif
  }
  NORMAL=n;
  vec3 v=normalize(VIEW);

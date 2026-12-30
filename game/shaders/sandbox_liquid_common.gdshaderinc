@@ -78,7 +78,19 @@ void fragment(){
   vec3 dir=normalize(local_pos-local_camera);
   vec3 sum=vec3(0.);
   float weight=0.;
-  for(int i=0;i<volume_samples;i++){
+  int first_sample=0,last_sample=volume_samples;
+#ifdef LAB_NATIVE_PT_ATLAS
+  // Bound the loop to the vertical liquid interval. Preserve the exact old
+  // sample grid and per-sample shape tests; just skip guaranteed empty steps.
+  float spacing=extent/float(volume_samples);
+  if(abs(dir.y)>.00001 && spacing>.000001){
+   float t0=(fill_bottom-local_pos.y)/dir.y;
+   float t1=(fill_top-local_pos.y)/dir.y;
+   first_sample=int(clamp(ceil(min(t0,t1)/spacing-.5001),0.,float(volume_samples)));
+   last_sample=int(clamp(floor(max(t0,t1)/spacing-.4999)+1.,0.,float(volume_samples)));
+  }
+#endif
+  for(int i=first_sample;i<last_sample;i++){
    vec3 p=local_pos+dir*((float(i)+.5)*extent/float(volume_samples));
    float y=(p.y-fill_bottom)/max(.00001,fill_top-fill_bottom);
    if(y<0.||y>1.)continue;
