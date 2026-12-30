@@ -1,0 +1,799 @@
+diff --git a/drivers/streamline/streamline.cpp b/drivers/streamline/streamline.cpp
+index fc59045..ccacf5f 100644
+--- a/drivers/streamline/streamline.cpp
++++ b/drivers/streamline/streamline.cpp
+@@ -33,8 +33,14 @@
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+ #include "core/object/object.h"
++#include "core/os/os.h"
++#include "core/variant/dictionary.h"
+ #ifdef STREAMLINE_ENABLED
+ #include "drivers/streamline/streamline_context.h"
++extern uint64_t chemlab_get_dlss_last_success();
++extern uint64_t chemlab_get_dlss_sizes();
++extern uint64_t chemlab_get_rt_compile_status();
++extern void chemlab_reset_dlss_last_success();
+ #endif
+ 
+ Streamline *Streamline::singleton = nullptr;
+@@ -42,6 +48,10 @@ Streamline *Streamline::singleton = nullptr;
+ void Streamline::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_parameter", "parameter_type", "value"), &Streamline::set_parameter);
+ 	ClassDB::bind_method(D_METHOD("get_capability", "capability_type"), &Streamline::get_capability);
++	ClassDB::bind_method(D_METHOD("get_runtime_dlss_status"), &Streamline::get_runtime_dlss_status);
++	ClassDB::bind_method(D_METHOD("get_rt_compile_progress"), &Streamline::get_rt_compile_progress);
++	ClassDB::bind_method(D_METHOD("get_supported_dlss_modes", "width", "height", "ray_reconstruction"), &Streamline::get_supported_dlss_modes);
++	ClassDB::bind_method(D_METHOD("reset_runtime_dlss_status"), &Streamline::reset_runtime_dlss_status);
+ 
+ 	BIND_ENUM_CONSTANT(STREAMLINE_PARAM_REFLEX_MODE);
+ 	BIND_ENUM_CONSTANT(STREAMLINE_PARAM_REFLEX_FRAME_LIMIT_US);
+@@ -262,6 +272,77 @@ bool Streamline::get_capability(StreamlineCapabilityType p_capability_type) {
+ #endif
+ 	return false;
+ }
++Dictionary Streamline::get_rt_compile_progress() const {
++	Dictionary result;
++#ifdef STREAMLINE_ENABLED
++	const uint64_t status = chemlab_get_rt_compile_status();
++	result["total"] = int(status & 0xffff);
++	result["completed"] = int((status >> 16) & 0xffff);
++	result["failed"] = int((status >> 32) & 0xffff);
++	result["stage"] = int((status >> 48) & 0xffff);
++#endif
++	return result;
++}
++
++Dictionary Streamline::get_runtime_dlss_status() const {
++	Dictionary status;
++	status["evaluated"] = false;
++#ifdef STREAMLINE_ENABLED
++	const uint64_t value = chemlab_get_dlss_last_success();
++	if (value) {
++		const uint64_t stamp = (value >> 8) - 1;
++		const uint64_t now = OS::get_singleton()->get_ticks_msec();
++		const uint64_t age = now >= stamp ? now - stamp : 0;
++		status["evaluated"] = age < 3000;
++		status["age_ms"] = age;
++		status["mode"] = int(value & 0x7f);
++		status["ray_reconstruction"] = bool(value & 0x80);
++		const uint64_t sizes = chemlab_get_dlss_sizes();
++		status["input_size"] = Vector2i(sizes & 0xFFFF, (sizes >> 16) & 0xFFFF);
++		status["output_size"] = Vector2i((sizes >> 32) & 0xFFFF, (sizes >> 48) & 0xFFFF);
++	}
++#endif
++	return status;
++}
++
++Array Streamline::get_supported_dlss_modes(int p_width, int p_height, bool p_rr) const {
++	Array result;
++#ifdef STREAMLINE_ENABLED
++	if (p_width <= 0 || p_height <= 0) { return result; }
++	const sl::DLSSMode modes[] = { sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced, sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance, sl::DLSSMode::eUltraQuality, sl::DLSSMode::eDLAA };
++	for (sl::DLSSMode mode : modes) {
++		uint32_t width = 0, height = 0;
++		if (p_rr && StreamlineContext::get().streamline_capabilities.dlss_rr_available && StreamlineContext::get().slDLSSDGetOptimalSettings) {
++			sl::DLSSDOptions options{};
++			options.mode = mode; options.outputWidth = p_width; options.outputHeight = p_height;
++			sl::DLSSDOptimalSettings optimal{};
++			if (StreamlineContext::get().slDLSSDGetOptimalSettings(options, optimal) == sl::Result::eOk) {
++				width = optimal.optimalRenderWidth; height = optimal.optimalRenderHeight;
++			}
++		} else if (!p_rr && StreamlineContext::get().streamline_capabilities.dlss_available && StreamlineContext::get().slDLSSGetOptimalSettings) {
++			sl::DLSSOptions options{};
++			options.mode = mode; options.outputWidth = p_width; options.outputHeight = p_height;
++			sl::DLSSOptimalSettings optimal{};
++			if (StreamlineContext::get().slDLSSGetOptimalSettings(options, optimal) == sl::Result::eOk) {
++				width = optimal.optimalRenderWidth; height = optimal.optimalRenderHeight;
++			}
++		}
++		if (width > 0 && height > 0) {
++			Dictionary entry;
++			entry["mode"] = int(mode); entry["input_size"] = Vector2i(width, height);
++			result.push_back(entry);
++		}
++	}
++#endif
++	return result;
++}
++
++void Streamline::reset_runtime_dlss_status() {
++#ifdef STREAMLINE_ENABLED
++	chemlab_reset_dlss_last_success();
++#endif
++}
++
+ void Streamline::set_internal_parameter(const char *key, void *value) {
+ #ifdef STREAMLINE_ENABLED
+ 	_THREAD_SAFE_METHOD_
+diff --git a/drivers/streamline/streamline.h b/drivers/streamline/streamline.h
+index ef29bf8..1869368 100644
+--- a/drivers/streamline/streamline.h
++++ b/drivers/streamline/streamline.h
+@@ -51,6 +51,10 @@ public:
+ 	void emit_marker(StreamlineMarkerType p_marker);
+ 	void set_parameter(StreamlineParameterType p_parameter_type, const Variant &p_value);
+ 	bool get_capability(StreamlineCapabilityType p_capability_type);
++	Dictionary get_runtime_dlss_status() const;
++	Dictionary get_rt_compile_progress() const;
++	Array get_supported_dlss_modes(int p_width, int p_height, bool p_rr) const;
++	void reset_runtime_dlss_status();
+ 
+ 	void set_internal_parameter(const char *p_key, void *p_value);
+ 	void *get_internal_parameter(StreamlineInternalParameterType p_internal_parameter_type);
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+index 5ff2eae..66d7670 100644
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -6970,6 +6970,20 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::_rt_get_or_build_hit_grou
+ 
+ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_create(VectorView<PipelineShader> p_shaders, VectorView<uint32_t> p_raygen_shader_indices, VectorView<uint32_t> p_miss_shader_indices, VectorView<HitGroup> p_hit_groups, uint32_t p_max_trace_recursion_depth, ShaderID p_layout_defining_shader) {
+ #if VULKAN_RAYTRACING_ENABLED
++	// A script can submit one shader resource containing every RT stage. Its
++	// payload is not constrained by the native renderer's 36-byte library ABI.
++	// Keep small single-resource pipelines monolithic: no library interface,
++	// no artificial native payload cap, unchanged SBT group ordering.
++	bool single_shader_resource = p_shaders.size() > 0;
++	for (uint32_t i = 1; i < p_shaders.size(); i++) {
++		if (p_shaders[i].shader.id != p_shaders[0].shader.id) {
++			single_shader_resource = false;
++			break;
++		}
++	}
++	if (single_shader_resource) {
++		return _rt_pipeline_link(p_shaders, p_raygen_shader_indices, p_miss_shader_indices, p_hit_groups, VectorView<RaytracingPipelineID>(), p_max_trace_recursion_depth, p_layout_defining_shader);
++	}
+ 	// Own groups (raygen + miss only): deduped subset of p_shaders, remapped to fresh indices.
+ 	// Hit groups never end up here directly — each is content-cached as its own library below,
+ 	// so an unchanged hit group across calls is a cache hit, not a recompile.
+@@ -7197,8 +7211,8 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::_rt_pipeline_link(VectorV
+ 	pipeline_create_info.groupCount = own_group_count;
+ 	pipeline_create_info.pGroups = shader_groups;
+ 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
+-	pipeline_create_info.pLibraryInfo = &library_info;
+-	pipeline_create_info.pLibraryInterface = &library_interface;
++	pipeline_create_info.pLibraryInfo = p_libraries.size() > 0 ? &library_info : nullptr;
++	pipeline_create_info.pLibraryInterface = p_libraries.size() > 0 ? &library_interface : nullptr;
+ 
+ 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
+ 	VkResult err = device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, pipelines_cache.vk_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline);
+diff --git a/servers/rendering/renderer_rd/effects/dlss.cpp b/servers/rendering/renderer_rd/effects/dlss.cpp
+index 66181d6..45a46c4 100644
+--- a/servers/rendering/renderer_rd/effects/dlss.cpp
++++ b/servers/rendering/renderer_rd/effects/dlss.cpp
+@@ -36,6 +36,8 @@
+ 
+ #ifdef ENABLE_DLSS
+ #include "drivers/streamline/streamline_context.h"
++#include "core/os/os.h"
++#include <atomic>
+ #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+ #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+ #endif
+@@ -44,9 +46,30 @@ using namespace RendererRD;
+ 
+ #ifdef ENABLE_DLSS
+ 
++// ChemLab prototype telemetry: one coherent atomic value, set only after
++// successful Streamline slEvaluateFeature, never a requested configuration.
++static std::atomic<uint64_t> chemlab_dlss_last_success{ 0 };
++static std::atomic<uint64_t> chemlab_dlss_reset_epoch{ 0 };
++static std::atomic<uint64_t> chemlab_dlss_sizes{ 0 };
++uint64_t chemlab_get_dlss_sizes() { return chemlab_dlss_sizes.load(std::memory_order_relaxed); }
++uint64_t chemlab_get_dlss_last_success() {
++	return chemlab_dlss_last_success.load(std::memory_order_relaxed);
++}
++void chemlab_reset_dlss_last_success() {
++	chemlab_dlss_last_success.store(0, std::memory_order_relaxed);
++	chemlab_dlss_reset_epoch.fetch_add(1, std::memory_order_relaxed);
++}
++static void chemlab_note_dlss_success(sl::DLSSMode mode, bool rr, const Size2i &input, uint32_t width, uint32_t height) {
++	chemlab_dlss_sizes.store(uint64_t(input.x & 0xFFFF) | uint64_t(input.y & 0xFFFF) << 16 | uint64_t(width & 0xFFFF) << 32 | uint64_t(height & 0xFFFF) << 48, std::memory_order_relaxed);
++	const uint64_t stamp = OS::get_singleton()->get_ticks_msec() + 1;
++	chemlab_dlss_last_success.store((stamp << 8) | (rr ? 0x80 : 0) | uint64_t(mode), std::memory_order_relaxed);
++}
++
+ // Texture layout/state constants (avoid including Vulkan/D3D12 headers here).
+ static constexpr uint64_t DLSS_VK_IMAGE_LAYOUT_SHADER_READ_ONLY = 5;
++static constexpr uint64_t DLSS_VK_IMAGE_LAYOUT_GENERAL = 1;
+ static constexpr uint64_t DLSS_D3D12_RESOURCE_STATE_NON_PIXEL_SR = 0x40;
++static constexpr uint64_t DLSS_D3D12_RESOURCE_STATE_UNORDERED_ACCESS = 0x8;
+ static constexpr float DLSS_OPTIMAL_MODE_MAX_DISTANCE = 1000000.0f;
+ namespace RendererRD {
+ class DLSSContextInner : public DLSSContext {
+@@ -56,6 +79,10 @@ public:
+ 	sl::DLSSOptions currentDlssOptions;
+ 	sl::DLSSOptimalSettings currentOptimalSettings;
+ 	sl::DLSSDOptions currentDlssDOptions; // DLSS Ray Reconstruction options
++	bool chemlab_has_evaluated = false;
++	bool chemlab_prev_rr = false;
++	sl::DLSSMode chemlab_prev_mode = sl::DLSSMode::eOff;
++	uint64_t chemlab_prev_reset_epoch = 0;
+ 
+ 	DLSSContextInner();
+ 	virtual ~DLSSContextInner();
+@@ -72,7 +99,7 @@ public:
+ 			}
+ 		}
+ 
+-		sl::DLSSMode modes[] = { sl::DLSSMode::eDLAA, sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced, sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance };
++		sl::DLSSMode modes[] = { sl::DLSSMode::eDLAA, sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced, sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance, sl::DLSSMode::eUltraQuality };
+ 		sl::DLSSOptimalSettings settings[sizeof(modes) / sizeof(modes[0])];
+ 		bool validSettings[sizeof(modes) / sizeof(modes[0])];
+ 		Vector2 distance[sizeof(modes) / sizeof(modes[0])];
+@@ -291,7 +318,9 @@ void DLSSEffect::upscale(const DLSSContext::Parameters &p_params) {
+ 	}
+ 
+ 	for (int i = 0; i < num_resources; i++) {
+-		res[i].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
++		// Streamline writes the upscaled output. The graph must track the write
++		// hazard and transition the output from GENERAL before post-processing.
++		res[i].usage = i == 1 ? RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE : RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
+ 	}
+ 	RD::get_singleton()->driver_callback_add((RDD::DriverCallback)DLSSEffect::_upscale_internal_graph_callback, p_params.context, VectorView<RD::CallbackResource>(res, num_resources));
+ }
+@@ -311,9 +340,10 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 		uint64_t texture_image = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE, textureRID);
+ 		uint64_t texture_view = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_VIEW, textureRID);
+ 		uint64_t texture_device_memory = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_DEVICE_MEMORY, textureRID);
+-		uint64_t texture_state = DLSS_VK_IMAGE_LAYOUT_SHADER_READ_ONLY;
++		const bool output = bufferType == sl::kBufferTypeScalingOutputColor;
++		uint64_t texture_state = output ? DLSS_VK_IMAGE_LAYOUT_GENERAL : DLSS_VK_IMAGE_LAYOUT_SHADER_READ_ONLY;
+ 		if (context->is_d3d12) {
+-			texture_state = DLSS_D3D12_RESOURCE_STATE_NON_PIXEL_SR;
++			texture_state = output ? DLSS_D3D12_RESOURCE_STATE_UNORDERED_ACCESS : DLSS_D3D12_RESOURCE_STATE_NON_PIXEL_SR;
+ 		}
+ 		uint64_t texture_vkformat = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, textureRID);
+ 		uint64_t texture_usage_flags = RD::get_singleton()->get_driver_resource(RD::DriverResource::DRIVER_RESOURCE_TEXTURE_USAGE_FLAGS, textureRID);
+@@ -429,9 +459,9 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 		context->constants.prevClipToClip = sl_convert_matrix(p_params.reprojection.inverse()); // inverted reprojection matrix
+ 
+ 		context->constants.cameraPos = sl_convert_vector(p_params.cam_transform.get_origin());
+-		context->constants.cameraFwd = sl_convert_vector(-p_params.cam_transform.get_basis().rows[2]);
+-		context->constants.cameraUp = sl_convert_vector(p_params.cam_transform.get_basis().rows[1]);
+-		context->constants.cameraRight = sl_convert_vector(p_params.cam_transform.get_basis().rows[0]);
++		context->constants.cameraFwd = sl_convert_vector(-p_params.cam_transform.get_basis().get_column(2));
++		context->constants.cameraUp = sl_convert_vector(p_params.cam_transform.get_basis().get_column(1));
++		context->constants.cameraRight = sl_convert_vector(p_params.cam_transform.get_basis().get_column(0));
+ 
+ 		context->constants.cameraNear = p_params.z_near;
+ 		context->constants.cameraFar = p_params.z_far;
+@@ -446,7 +476,11 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 		context->constants.jitterOffset = sl::float2(p_params.jitter.x, p_params.jitter.y);
+ 		context->constants.mvecScale = sl::float2(1.0f, 1.0f);
+ 		context->constants.orthographicProjection = sl::Boolean::eFalse;
+-		context->constants.reset = p_params.reset_accumulation ? sl::Boolean::eTrue : sl::Boolean::eFalse;
++		// Upstream currently always passes reset_accumulation=false. Do not mix
++		// incompatible history on SR/RR/SR-ratio transitions in the prototype.
++		const uint64_t reset_epoch = chemlab_dlss_reset_epoch.load(std::memory_order_relaxed);
++		const bool reset_history = p_params.reset_accumulation || !context->chemlab_has_evaluated || context->chemlab_prev_rr != use_dlss_rr || context->chemlab_prev_mode != context->currentDlssOptions.mode || context->chemlab_prev_reset_epoch != reset_epoch;
++		context->constants.reset = reset_history ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+ 		sl::Result result = StreamlineContext::get().slSetConstants(context->constants, *StreamlineContext::get().render_token, context->viewport);
+ 		if (result == sl::Result::eErrorDuplicatedConstants) {
+ 			// Viewport drawn twice in one frame (e.g. editor preview redraws); SL keeps the first constants.
+@@ -547,12 +581,22 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 			if (result != sl::Result::eOk) {
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Ray Reconstruction. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
++			chemlab_note_dlss_success(context->currentDlssDOptions.mode, true, p_params.internal_size, context->currentDlssDOptions.outputWidth, context->currentDlssDOptions.outputHeight);
++			context->chemlab_has_evaluated = true;
++			context->chemlab_prev_rr = true;
++			context->chemlab_prev_mode = context->currentDlssOptions.mode;
++			context->chemlab_prev_reset_epoch = chemlab_dlss_reset_epoch.load(std::memory_order_relaxed);
+ 		} else if (StreamlineContext::get().streamline_capabilities.dlss_available) {
+ 			// Use regular DLSS
+ 			result = StreamlineContext::get().slEvaluateFeature(sl::kFeatureDLSS, *StreamlineContext::get().render_token, inputs, 1, nativeCmdlist);
+ 			if (result != sl::Result::eOk) {
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Super Resolution. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
++			chemlab_note_dlss_success(context->currentDlssOptions.mode, false, p_params.internal_size, context->currentDlssOptions.outputWidth, context->currentDlssOptions.outputHeight);
++			context->chemlab_has_evaluated = true;
++			context->chemlab_prev_rr = false;
++			context->chemlab_prev_mode = context->currentDlssOptions.mode;
++			context->chemlab_prev_reset_epoch = chemlab_dlss_reset_epoch.load(std::memory_order_relaxed);
+ 		}
+ 	}
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+index 0dff263..512e322 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+@@ -756,7 +756,8 @@ void RenderRaytracing::dlss_rr_ensure_buffers(RenderSceneBuffersRD *p_render_buf
+ 	// Specular Albedo: RGB specular reflection color (RGBA16F; needs the accuracy, fixes banding artifacts).
+ 	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_SPECULAR_ALBEDO, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1);
+ 	// Normal + Roughness: World space normals (RGB) + roughness (A).
+-	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R8G8B8A8_SNORM, usage_bits, RD::TEXTURE_SAMPLES_1);
++	// Match the rgba16f image qualifier in raytracing_common_inc.glsl.
++	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1);
+ 	// Specular Motion Vectors: same RG16F UV-delta convention as the main velocity buffer.
+ 	p_render_buffers->create_texture(RB_SCOPE_DLSS_RR, RB_TEX_DLSS_RR_SPECULAR_MOTION_VECTORS, RD::DATA_FORMAT_R16G16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1);
+ }
+@@ -4645,7 +4646,10 @@ bool RTTlasBuilder::_reuse_mesh_plan(const Instance &p_inst, RTPlanArena &r_aren
+ 	}
+ 	const RTPlanArena &prev = _rt_prev_plan_arena(*state);
+ 	const RTPlanInstance &cached = prev.instances[prev_index];
+-	if (cached.flags & RT_PLAN_INSTANCE_DYNAMIC) {
++	// A record with deferred custom material surfaces is not complete. It must
++	// be re-planned even when a paused scene otherwise has identical keys;
++	// otherwise the readiness overlay can wait forever on a stale plan.
++	if ((cached.flags & RT_PLAN_INSTANCE_DYNAMIC) || cached.pending_surfaces > 0) {
+ 		return false;
+ 	}
+ 	const RTPlanKeyMatch match = rt_plan_key_match(cached.key, prev.versions, r_arena.instances[p_index].key, r_arena.versions);
+diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp b/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp
+index 6826014..bbd1885 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.cpp
+@@ -46,6 +46,16 @@
+ 
+ using namespace RendererSceneRenderImplementation;
+ 
++// One atomic snapshot from the single RT pipeline compilation lane. Jobs are
++// unique custom shader hit groups (not scene surface instances), so progress
++// remains meaningful before the linked pipeline publishes all surfaces.
++static SafeNumeric<uint64_t> chemlab_rt_compile_status;
++uint64_t chemlab_get_rt_compile_status() { return chemlab_rt_compile_status.get(); }
++static void chemlab_report_rt_compile(uint32_t p_total, uint32_t p_done, uint32_t p_failed, uint32_t p_stage) {
++	chemlab_rt_compile_status.set((uint64_t(p_stage) << 48) | (uint64_t(p_failed & 0xffff) << 32) | (uint64_t(p_done & 0xffff) << 16) | uint64_t(p_total & 0xffff));
++}
++
++
+ // Inserted right after #version, so defines appended to it are visible to every include.
+ static constexpr const char *RT_CUSTOM_HIT_GROUP_DEFINE = "#define RT_CUSTOM_HIT_GROUP\n";
+ 
+@@ -773,6 +783,12 @@ uint32_t SceneShaderRaytracing::compute_rt_flags(RID p_environment, bool p_fog_e
+ 		flags |= RT_FLAG_RAY_CONE_POSITION_FETCH;
+ 	}
+ 
++	if (GLOBAL_GET_CACHED(bool, "rendering/pathtracing/dynamic_quality_budget")) {
++		// Use one pipeline per actual feature combination, not a new material
++		// permutation for every quality preset. Both budgets already exist in
++		// the per-frame uniforms. Sentinel 15 cannot be a valid bounce count.
++		return flags | (uint32_t(RT_SAMPLE_MODE_DYNAMIC) << RT_SAMPLE_MODE_SHIFT) | (RT_MAX_BOUNCES_MASK << RT_MAX_BOUNCES_SHIFT);
++	}
+ 	return rt_flags_pack(flags, sample_count, max_bounces);
+ }
+ 
+@@ -1401,7 +1417,18 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 	auto check_abort = [p_task]() {
+ 		return p_task->abort_requested.is_set();
+ 	};
+-	auto finish = [p_task]() {
++	uint32_t jobs_total = 0, jobs_done = 0, jobs_failed = 0;
++	for (uint32_t i = 1; i < p_task->slots.size(); i++) {
++		if (p_task->slots[i].needs_compile && p_task->slots[i].existing_per_hg_shader.is_null()) { jobs_total++; }
++	}
++	chemlab_report_rt_compile(jobs_total, 0, 0, 1);
++	auto report_job = [&](bool p_ok) {
++		jobs_done++;
++		if (!p_ok) { jobs_failed++; }
++		chemlab_report_rt_compile(jobs_total, jobs_done, jobs_failed, 1);
++	};
++	auto finish = [&]() {
++		chemlab_report_rt_compile(jobs_total, jobs_done, jobs_failed, p_task->failed ? 4 : 3);
+ 		p_task->done.set();
+ 	};
+ 
+@@ -1463,6 +1490,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 			_dump_failed_shader(si.ch_src, vformat("hg%d_v%x_closest_hit", i, p_task->rt_flags), error);
+ 			p_task->new_per_hg_shaders[i] = RID();
+ 			p_task->new_ready_mask[i] = false;
++			report_job(false);
+ 			continue;
+ 		}
+ 		{
+@@ -1483,6 +1511,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 				_dump_failed_shader(si.ah_src, vformat("hg%d_v%x_any_hit", i, p_task->rt_flags), error);
+ 				p_task->new_per_hg_shaders[i] = RID();
+ 				p_task->new_ready_mask[i] = false;
++				report_job(false);
+ 				continue;
+ 			}
+ 			RD::ShaderStageSPIRVData sd;
+@@ -1504,6 +1533,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 				_dump_failed_shader(si.is_src, vformat("hg%d_v%x_intersection", i, p_task->rt_flags), error);
+ 				p_task->new_per_hg_shaders[i] = RID();
+ 				p_task->new_ready_mask[i] = false;
++				report_job(false);
+ 				continue;
+ 			}
+ 			RD::ShaderStageSPIRVData sd;
+@@ -1521,6 +1551,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 		if (binary.is_empty()) {
+ 			p_task->new_per_hg_shaders[i] = RID();
+ 			p_task->new_ready_mask[i] = false;
++			report_job(false);
+ 			continue;
+ 		}
+ 
+@@ -1528,12 +1559,14 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 		if (!rid.is_valid()) {
+ 			p_task->new_per_hg_shaders[i] = RID();
+ 			p_task->new_ready_mask[i] = false;
++			report_job(false);
+ 			continue;
+ 		}
+ 		RD::get_singleton()->set_resource_name(rid, vformat("RT hit group shader [hg=%d, flags=0x%x]", i, p_task->rt_flags));
+ 		p_task->new_per_hg_shaders[i] = rid;
+ 		p_task->new_ready_mask[i] = true;
+ 		created_here.push_back(rid);
++		report_job(true);
+ 	}
+ 
+ 	if (check_abort()) {
+@@ -1573,6 +1606,7 @@ void SceneShaderRaytracing::_build_pipeline_worker(PipelineBuildTask *p_task) {
+ 	}
+ 	hit_groups[n] = empty_hg;
+ 
++	chemlab_report_rt_compile(jobs_total, jobs_done, jobs_failed, 2);
+ 	RID new_pipeline = RD::get_singleton()->raytracing_pipeline_create(
+ 			{ &base_ps, 1 }, { &base_ps, 1 },
+ 			{ hit_groups.ptr(), (uint64_t)hit_groups.size() },
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
+index cf5ebdd..5f5fea9 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_closest_hit_common_inc.glsl
+@@ -910,8 +910,20 @@ vec2 dlss_rr_specular_motion_vector(vec3 p_hit_pos, vec3 p_prev_hit_pos, vec3 p_
+ 	vec3 spec_dir = reflect(-V, N);
+ 	vec3 spec_origin = offset_ray_origin(p_hit_pos, spec_dir);
+ 	rayQueryEXT spec_rq;
+-	// NOTE: TerminateOnFirstHit stops at whichever hit traversal finds first, not the closest. This is incorrect, but it seems to work well enough for a sizable perf boost.
+-	rayQueryInitializeEXT(spec_rq, tlas, RT_RAY_FLAGS | gl_RayFlagsTerminateOnFirstHitEXT, p_mask, spec_origin, 0.001, spec_dir, 10000.0);
++	// Transparent curved glass needs the nearest reflected hit for a stable
++	// virtual image. Keep the existing faster approximate query on ordinary
++	// opaque guides; do not make a traversal-order-dependent depth for glass.
++	uint query_flags = RT_RAY_FLAGS;
++	const bool optical_peel = (p_mask & RT_TMASK_TRANSPARENT) != 0u;
++	if (!optical_peel) {
++		query_flags |= gl_RayFlagsTerminateOnFirstHitEXT;
++	}
++	// Thin transparent layers are not the refracted virtual image. Prefer the
++	// actual nearest opaque reflected surface as the stable guide, instead
++	// of an immediately adjacent inner wall with near-zero reflected hitT.
++	// The radiance path still evaluates every transparent reflection peel.
++	uint guide_mask = optical_peel ? RT_VIS_MASK : p_mask;
++	rayQueryInitializeEXT(spec_rq, tlas, query_flags, guide_mask, spec_origin, 0.001, spec_dir, 10000.0);
+ 	while (rayQueryProceedEXT(spec_rq)) {
+ 		if (rayQueryGetIntersectionTypeEXT(spec_rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+ 				ray_query_alpha_test(
+@@ -1012,23 +1024,41 @@ void dlss_rr_composite_peel_guides(HitData h, MaterialResult m, vec3 N, vec3 V,
+ 	float source_weight = p_premultiplied ? 1.0 : p_cover;
+ 	float behind = 1.0 - p_cover;
+ 
+-	vec3 diffuse = imageLoad(dlss_rr_diffuse_albedo, pixel).rgb * behind +
+-			DLSSRR_computeDiffuseAlbedo(m.albedo, m.metalness) * source_weight;
++	vec3 layer_diffuse = DLSSRR_computeDiffuseAlbedo(m.albedo, m.metalness) * source_weight;
++	vec3 diffuse = imageLoad(dlss_rr_diffuse_albedo, pixel).rgb * behind + layer_diffuse;
+ 	vec3 layer_specular = source_weight * dlss_rr_compute_specular_albedo(m, NdotV);
+ 	vec3 specular = imageLoad(dlss_rr_specular_albedo, pixel).rgb * behind + layer_specular;
+ 	dlss_rr_write_albedo_guides(diffuse, specular);
+ 
+-	float share = p_premultiplied ? luminance(layer_specular) / max(luminance(specular), 1e-4) : p_cover;
++	// Transmission through a clear glass face normally dominates diffuse
++	// background + reflection energy. Do not select its normal merely because
++	// glass owns the small *specular* component. Keep primary depth, normal
++	// and motion coherent, and choose reflected motion separately.
++	float primary_share = p_premultiplied ? luminance(layer_diffuse + layer_specular) / max(luminance(diffuse + specular), 1e-4) : p_cover;
++	float specular_share = p_premultiplied ? luminance(layer_specular) / max(luminance(specular), 1e-4) : p_cover;
+ 	vec4 prev_nr = imageLoad(dlss_rr_normal_roughness, pixel);
+-	// Sky stores a zero normal, so the blend can be zero when share is 0.
+-	vec3 blended_n = mix(prev_nr.xyz, N, share);
+-	blended_n = dot(blended_n, blended_n) > 0.0 ? normalize(blended_n) : blended_n;
+-	imageStore(dlss_rr_normal_roughness, pixel, vec4(blended_n, mix(prev_nr.w, m.roughness, share)));
++	if (primary_share >= 0.5 || dot(prev_nr.xyz, prev_nr.xyz) < 1e-6) {
++		imageStore(dlss_rr_normal_roughness, pixel, vec4(normalize(N), m.roughness));
++		if (p_premultiplied) {
++			rt_store_ndc_depth(h.hit_pos);
++			rt_store_velocity(h.hit_pos);
++		}
++	}
+ 
+-	// Blended motion vectors would point at neither surface, so the larger share owns them.
+-	if (share >= 0.5) {
++	// Blended motion vectors would point at neither surface, so the larger
++	// reflected-lobe share owns the separate specular guide.
++	if (specular_share >= 0.5) {
+ 		float spec_t;
+-		vec2 specular_mv = dlss_rr_specular_motion_vector(h.hit_pos, rt_hit_prev_world_pos(h.hit_pos), h.geometry_normal, h.curvature, V, m.roughness, RT_VIS_MASK | RT_TMASK_TRANSPARENT, spec_t);
++		// Only stable, nearly geometric shading normals of smooth transparent
++		// interfaces may steer this deterministic reflection guide. Avoid
++		// noisy normal-map detail and keep the reflected path aligned to F0.
++		vec3 stable_normal = h.geometry_normal;
++		if (p_premultiplied && m.roughness < 0.08) {
++			vec3 face_normal = dot(N, stable_normal) < 0.0 ? -N : N;
++			float agreement = clamp(dot(face_normal, stable_normal), 0.0, 1.0);
++			stable_normal = normalize(mix(stable_normal, face_normal, smoothstep(0.995, 0.9995, agreement)));
++		}
++		vec2 specular_mv = dlss_rr_specular_motion_vector(h.hit_pos, rt_hit_prev_world_pos(h.hit_pos), stable_normal, h.curvature, V, m.roughness, RT_VIS_MASK | RT_TMASK_TRANSPARENT, spec_t);
+ 		dlss_rr_write_specular_motion_vector(specular_mv);
+ 	}
+ }
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_common_inc.glsl b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_common_inc.glsl
+index 4e35991..6466674 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_common_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_common_inc.glsl
+@@ -30,7 +30,8 @@ layout(constant_id = 0) const uint RT_FLAGS = 0u;
+ 
+ #define RT_MAX_BOUNCES_SHIFT 28u
+ #define RT_MAX_BOUNCES_MASK 0xFu
+-#define RT_GET_MAX_BOUNCES() ((RT_FLAGS >> RT_MAX_BOUNCES_SHIFT) & RT_MAX_BOUNCES_MASK)
++#define RT_BOUNCE_MODE() ((RT_FLAGS >> RT_MAX_BOUNCES_SHIFT) & RT_MAX_BOUNCES_MASK)
++#define RT_GET_MAX_BOUNCES() (RT_BOUNCE_MODE() == RT_MAX_BOUNCES_MASK ? min(8u, uint(max(0.0, get_rt_param(RT_PARAM_MAX_BOUNCES)))) : RT_BOUNCE_MODE())
+ 
+ // Cull back faces by default; double-sided instances override via CULL_DISABLE flag.
+ #define RT_RAY_FLAGS gl_RayFlagsCullBackFacingTrianglesEXT
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl
+index 9efd103..3a6d62f 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/raytracing_lights_inc.glsl
+@@ -312,10 +312,11 @@ vec3 lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, uint p
+ // Shadow transmittance from origin towards the light, blended towards 1 by the light's shadow opacity.
+ // Skips the trace when the path tracer draws no shadow for this light. p_receiver_shadow_mask filters the light's caster groups.
+ vec3 lights_shadow_transmittance(RTLightData light, vec3 origin, vec3 direction, float max_dist, uint p_receiver_shadow_mask, inout uint rng_state) {
+-	if (light.shadow_opacity <= 0.001) {
++	uint shadow_mask = (light.light_masks >> 24u) & p_receiver_shadow_mask;
++	if (light.shadow_opacity <= 0.001 || shadow_mask == 0u || max_dist <= 0.002) {
+ 		return vec3(1.0);
+ 	}
+-	vec3 traced = lights_trace_shadow_ray(origin, direction, max_dist, (light.light_masks >> 24u) & p_receiver_shadow_mask, rng_state);
++	vec3 traced = lights_trace_shadow_ray(origin, direction, max_dist, shadow_mask, rng_state);
+ 	return mix(vec3(1.0), traced, light.shadow_opacity);
+ }
+ 
+@@ -342,6 +343,26 @@ bool lights_select(vec3 hit_pos, uint first, uint count, uint instance_layers, i
+ 		return false;
+ 	}
+ 
++	// Small lab scenes contain only a few actual lights. Enumerating each
++	// once gives the exact valid-light PDF (no replacement or duplicate RNG).
++	if (count <= uint(RT_LIGHT_RESERVOIR_SIZE)) {
++		uint valid_count = 0u;
++		for (uint i = 0u; i < count; i++) {
++			uint idx = first + i;
++			RTLightPacked p = rt_light_buffer[idx];
++			if ((p.masks & instance_layers & 0xFFFFFu) == 0u) { continue; }
++			if (bitfieldExtract(p.masks, 20, 2) != RT_LIGHT_TYPE_DIRECTIONAL && p.range > 0.0) {
++				vec3 delta = p.position - hit_pos;
++				if (dot(delta, delta) > p.range * p.range) { continue; }
++			}
++			valid_count++;
++			if (rand(rng_state) < 1.0 / float(valid_count)) { r_idx = idx; }
++		}
++		if (valid_count == 0u) { return false; }
++		r_select_pdf = 1.0 / float(valid_count);
++		return true;
++	}
++
+ 	const uint k = min(uint(RT_LIGHT_RESERVOIR_SIZE), count);
+ 	uint valid_found = 0u;
+ 
+@@ -378,6 +399,43 @@ bool lights_select(vec3 hit_pos, uint first, uint count, uint instance_layers, i
+ 	return true;
+ }
+ 
++// A true one-sample categorical proposal for smooth clear dielectrics.
++// Every in-range light retains a strictly positive probability; evaluating
++// the existing exact light integral and dividing by selected/total keeps
++// the estimator unbiased. Direction only steers sampling to a likely narrow
++// highlight, never fabricates light or changes the BRDF. One shadow ray.
++bool lights_select_glossy(vec3 hit_pos, vec3 N, vec3 V, float roughness, uint count, uint instance_layers,
++		inout uint rng_state, out uint r_idx, out float r_select_pdf) {
++	r_idx = 0u;
++	r_select_pdf = 1.0;
++	float sum = 0.0, selected = 0.0;
++	vec3 reflected = reflect(-V, N);
++	for (uint idx = 0u; idx < count; idx++) {
++		RTLightPacked p = rt_light_buffer[idx];
++		if ((p.masks & instance_layers & 0xFFFFFu) == 0u) { continue; }
++		uint type = bitfieldExtract(p.masks, 20, 2);
++		vec3 delta = p.position - hit_pos;
++		float d2 = dot(delta, delta);
++		bool directional = type == RT_LIGHT_TYPE_DIRECTIONAL;
++		if (!directional && p.range > 0.0 && d2 > p.range * p.range) { continue; }
++		vec2 b_radius = unpackHalf2x16(p.emission_b_radius);
++		vec3 energy = vec3(unpackHalf2x16(p.emission_rg), b_radius.x);
++		float brightness = dot(max(vec3(0.0), energy), vec3(0.2126, 0.7152, 0.0722));
++		if (brightness <= 0.0) { continue; }
++		vec3 axis = directional ? -normalize(p.position) : delta * inversesqrt(max(1e-8, d2));
++		float angular_width = directional ? b_radius.y * b_radius.y : min(1.0, b_radius.y * b_radius.y / max(1e-4, d2));
++		float width = max(0.004, angular_width + 2.0 * roughness * roughness);
++		float alignment = width / (width + max(0.0, 1.0 - dot(reflected, axis)));
++		float specular_energy = unpackHalf2x16(p.energy).x;
++		float weight = max(1e-6, brightness * (directional ? 1.0 : 1.0 / max(1.0, d2)) * (0.25 + 6.0 * alignment * alignment * specular_energy));
++		sum += weight;
++		if (rand(rng_state) * sum < weight) { r_idx = idx; selected = weight; }
++	}
++	if (sum <= 0.0 || selected <= 0.0) { return false; }
++	r_select_pdf = selected / sum;
++	return true;
++}
++
+ // Unweighted contribution of one omni or spot light, one shadow ray.
+ vec3 lights_evaluate_positional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V, MaterialProperties material,
+ 		inout uint rng_state, bool is_indirect_bounce, uint p_receiver_shadow_mask) {
+@@ -426,7 +484,11 @@ vec3 lights_evaluate_positional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V,
+ 		return vec3(0.0);
+ 	}
+ 
+-	vec3 shadow_transmittance = lights_shadow_transmittance(light, hit_pos, L, shadow_dist, p_receiver_shadow_mask, rng_state);
++	// Same hemisphere test as directional lights. Backlight-capable materials
++	// retain their contribution; ordinary backfaces cannot benefit from a ray.
++	if (dot(N, L) <= 0.0 && !godotShadesBackfacingLight(material)) {
++		return vec3(0.0);
++	}
+ 
+ 	// Evaluate BRDF (diffuse incl. backlight, specular separately for specular_amount control).
+ 	vec3 brdf_diffuse, brdf_specular;
+@@ -442,8 +504,13 @@ vec3 lights_evaluate_positional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V,
+ 
+ 	float indirect_mul = is_indirect_bounce ? light.indirect_energy : 1.0;
+ 
+-	// NdotL is already included in brdf_value.
+-	return brdf_value * light.emission * projector_color * shadow_transmittance * atten * indirect_mul;
++	// NdotL is already included in brdf_value. Never trace visibility for
++	// a zero contribution: this preserves the estimator and ray budget where
++	// it matters, while avoiding work on dark/irrelevant lobes.
++	vec3 unshadowed = brdf_value * light.emission * projector_color * atten * indirect_mul;
++	if (all(equal(unshadowed, vec3(0.0)))) { return vec3(0.0); }
++	vec3 shadow_transmittance = lights_shadow_transmittance(light, hit_pos, L, shadow_dist, p_receiver_shadow_mask, rng_state);
++	return unshadowed * shadow_transmittance;
+ }
+ 
+ // Unweighted contribution of one directional light, one shadow ray.
+@@ -483,9 +550,9 @@ vec3 lights_evaluate_direct_lighting(
+ 		uint p_receiver_shadow_mask) {
+ 	uint idx;
+ 	float select_pdf;
+-	if (!lights_select(hit_pos, 0u, light_count, instance_layers, rng_state, idx, select_pdf)) {
+-		return vec3(0.0);
+-	}
++	bool polished_dielectric = light_count <= uint(RT_LIGHT_RESERVOIR_SIZE) && material.roughness < 0.08 && material.metalness < 0.1 && luminance(material.baseColor) < 0.16;
++	bool found = polished_dielectric ? lights_select_glossy(hit_pos, N, V, material.roughness, light_count, instance_layers, rng_state, idx, select_pdf) : lights_select(hit_pos, 0u, light_count, instance_layers, rng_state, idx, select_pdf);
++	if (!found) { return vec3(0.0); }
+ 
+ 	RTLightData light = lights_get(idx);
+ 	vec3 contribution;
+diff --git a/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl b/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
+index cc2be88..68e19fb 100644
+--- a/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
++++ b/servers/rendering/renderer_rd/shaders/raytracing/scene_raytracing_raygen.glsl
+@@ -84,7 +84,15 @@ const float RT_RUSSIAN_ROULETTE_THRESHOLDS[2] = float[](0.1, 0.25);
+ // up to the threshold, never above it, so they cannot become fireflies.
+ bool russian_roulette_survives(uint p_next_bounce, inout PathState ps) {
+ 	uint threshold_idx = min(p_next_bounce, uint(RT_RUSSIAN_ROULETTE_THRESHOLDS.length())) - 1u;
+-	float survival = max(ps.throughput.x, max(ps.throughput.y, ps.throughput.z)) / RT_RUSSIAN_ROULETTE_THRESHOLDS[threshold_idx];
++	float threshold = RT_RUSSIAN_ROULETTE_THRESHOLDS[threshold_idx];
++	// Use a higher survival threshold only after diffuse scattering. Paths
++	// with coherent/singular optics retain the original behavior. A surviving
++	// diffuse path is divided by its probability below: expected radiance is
++	// unchanged, both primary samples and the full four-bounce limit remain.
++	if (get_diffuse_bounces(ps.packed_bounces_flags) > 0u && !is_singular_path(ps.packed_bounces_flags)) {
++		threshold = p_next_bounce == 1u ? 0.20 : 0.55;
++	}
++	float survival = max(ps.throughput.x, max(ps.throughput.y, ps.throughput.z)) / threshold;
+ 	if (survival >= 1.0) {
+ 		return true;
+ 	}
+@@ -307,8 +315,18 @@ void main() {
+ 					ps.throughput = throughput_entry * T_total;
+ 					vec3 radiance_before_layer = ps.radiance;
+ 					path_pack_peel(payload, ps, scene_depth);
++#ifdef USE_SER
++					// Identical closest-hit traversal; regroup diverging transparent
++					// material lanes before their expensive glass/liquid/foam shaders.
++					hitObjectEXT peel_hit;
++					hitObjectTraceRayEXT(peel_hit, tlas_transparent, RT_RAY_FLAGS, RT_TMASK_TRANSPARENT,
++							0, 0, 0, ray_origin, peel_tmin, ray_dir, seg_end, 0);
++					reorderThreadEXT(peel_hit);
++					hitObjectExecuteShaderEXT(peel_hit, 0);
++#else
+ 					traceRayEXT(tlas_transparent, RT_RAY_FLAGS, RT_TMASK_TRANSPARENT,
+ 							0, 0, 0, ray_origin, peel_tmin, ray_dir, seg_end, 0);
++#endif
+ 					ps = path_unpack(payload);
+ 					if (ps.hit_t < 0.0) {
+ 						break;
+diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
+index fef0599..49014a2 100644
+--- a/servers/rendering/rendering_device.cpp
++++ b/servers/rendering/rendering_device.cpp
+@@ -39,6 +39,7 @@
+ #include "core/os/os.h"
+ #include "core/profiling/profiling.h"
+ #include "core/templates/fixed_vector.h"
++#include "core/version.h"
+ #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+ #include "servers/rendering/rendering_device_binds.h"
+ #include "servers/rendering/rendering_shader_container.h"
+@@ -285,7 +286,39 @@ Vector<uint8_t> RenderingDevice::shader_compile_spirv_from_source(ShaderStage p_
+ 		case ShaderLanguage::SHADER_LANGUAGE_GLSL: {
+ 			ShaderLanguageVersion language_version = driver->get_shader_container_format().get_shader_language_version();
+ 			ShaderSpirvVersion spirv_version = driver->get_shader_container_format().get_shader_spirv_version(p_stage);
+-			return compile_glslang_shader(p_stage, ShaderIncludeDB::parse_include_files(p_source_code), language_version, spirv_version, r_error);
++			const String expanded = ShaderIncludeDB::parse_include_files(p_source_code);
++			// The fork's custom RT shaders bypass ShaderRD's persistent cache;
++			// p_allow_cache was ignored here. Cache only opt-in successful RT
++			// stages, keyed by complete expanded source and compiler target.
++			const bool use_rt_cache = p_allow_cache && GLOBAL_GET_CACHED(bool, "rendering/pathtracing/cache_custom_spirv") && (p_stage == SHADER_STAGE_CLOSEST_HIT || p_stage == SHADER_STAGE_ANY_HIT || p_stage == SHADER_STAGE_INTERSECTION);
++			String path;
++			static constexpr uint64_t MAX_STAGE_BYTES = 4 * 1024 * 1024;
++			if (use_rt_cache) {
++				const String key = (String(GODOT_VERSION_HASH) + ":" + itos(int(p_stage)) + ":" + itos(int(language_version)) + ":" + itos(int(spirv_version)) + ":" + expanded).sha256_text();
++				path = String("user://shader_cache/chemlab_rt_spirv").path_join(String(GODOT_VERSION_HASH)).path_join(key + ".spv");
++				Ref<FileAccess> cached = FileAccess::open(path, FileAccess::READ);
++				if (cached.is_valid() && cached->get_length() >= 20 && cached->get_length() <= MAX_STAGE_BYTES && cached->get_length() % 4 == 0) {
++					Vector<uint8_t> bytes = cached->get_buffer(cached->get_length());
++					if (bytes.size() >= 20 && bytes[0] == 3 && bytes[1] == 2 && bytes[2] == 35 && bytes[3] == 7) {
++						if (r_error) { *r_error = String(); }
++						return bytes;
++					}
++				}
++			}
++			Vector<uint8_t> result = compile_glslang_shader(p_stage, expanded, language_version, spirv_version, r_error);
++			if (use_rt_cache && !result.is_empty() && result.size() <= MAX_STAGE_BYTES) {
++				const String dir = path.get_base_dir();
++				if (DirAccess::make_dir_recursive_absolute(dir) == OK && DirAccess::get_files_at(dir).size() < 512) {
++					const String tmp = path + "." + itos(OS::get_singleton()->get_ticks_usec()) + ".tmp";
++					Ref<FileAccess> out = FileAccess::open(tmp, FileAccess::WRITE);
++					if (out.is_valid()) {
++						out->store_buffer(result);
++						out.unref();
++						if (DirAccess::rename_absolute(tmp, path) != OK) { DirAccess::remove_absolute(tmp); }
++					}
++				}
++			}
++			return result;
+ 		}
+ #endif
+ 		default:
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+index 9883a95..de5c931 100644
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -3605,6 +3605,9 @@ void RenderingServer::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_render_loop_enabled", "enabled"), &RenderingServer::set_render_loop_enabled);
+ 
+ 	ClassDB::bind_method(D_METHOD("get_frame_setup_time_cpu"), &RenderingServer::get_frame_setup_time_cpu);
++	ClassDB::bind_method(D_METHOD("set_frame_profiling_enabled", "enabled"), &RenderingServer::set_frame_profiling_enabled);
++	ClassDB::bind_method(D_METHOD("get_frame_profile_frame"), &RenderingServer::get_frame_profile_frame);
++	ClassDB::bind_method(D_METHOD("chemlab_get_frame_profile"), &RenderingServer::chemlab_get_frame_profile);
+ 
+ 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "render_loop_enabled"), "set_render_loop_enabled", "is_render_loop_enabled");
+ 
+@@ -3889,6 +3892,8 @@ void RenderingServer::init() {
+ 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/pathtracing/debug_heatmap_max_ticks", PROPERTY_HINT_RANGE, "1,10000000,1,or_greater"), 100000.0);
+ 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/pathtracing/debug_heatmap_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.35);
+ 	// Transparency budgets are live UBO parameters.
++	GLOBAL_DEF("rendering/pathtracing/dynamic_quality_budget", false);
++	GLOBAL_DEF("rendering/pathtracing/cache_custom_spirv", false);
+ 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/pathtracing/max_transparency_layers", PROPERTY_HINT_RANGE, "0,64,1"), 4);
+ 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/pathtracing/max_transparency_layers_reflection", PROPERTY_HINT_RANGE, "0,64,1"), 4);
+ 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/pathtracing/max_transparency_layers_indirect", PROPERTY_HINT_RANGE, "0,64,1"), 1);
+@@ -3938,3 +3943,15 @@ void RenderingServer::init() {
+ RenderingServer::~RenderingServer() {
+ 	singleton = nullptr;
+ }
++
++Array RenderingServer::chemlab_get_frame_profile() {
++	Array result;
++	for (const RenderingServerTypes::FrameProfileArea &area : get_frame_profile()) {
++		Dictionary sample;
++		sample["name"] = area.name;
++		sample["gpu_ms"] = area.gpu_msec;
++		sample["cpu_ms"] = area.cpu_msec;
++		result.push_back(sample);
++	}
++	return result;
++}
+diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
+index 5d10bf9..badf6e0 100644
+--- a/servers/rendering/rendering_server.h
++++ b/servers/rendering/rendering_server.h
+@@ -1023,6 +1023,7 @@ public:
+ 	virtual void set_frame_profiling_enabled(bool p_enable) = 0;
+ 	virtual Vector<RenderingServerTypes::FrameProfileArea> get_frame_profile() = 0;
+ 	virtual uint64_t get_frame_profile_frame() = 0;
++	Array chemlab_get_frame_profile();
+ 
+ 	virtual double get_frame_setup_time_cpu() const = 0;
+ 

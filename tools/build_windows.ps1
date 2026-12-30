@@ -3,7 +3,8 @@ param(
   [string]$Tag = $env:GITHUB_REF_NAME,
   [string]$Godot = '',
   [string]$NativeToolchain = '1.100.0',
-  [switch]$UseInstalledRust
+  [switch]$UseInstalledRust,
+  [switch]$Nvidia
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -50,7 +51,8 @@ $Godot = (Resolve-Path -LiteralPath $Godot).Path
 $engineVersion = (& $Godot --version | Out-String).Trim()
 Check-Exit 'Godot version'
 if ($engineVersion -notmatch '^4\.8\.stable\.official\b') { throw "Expected official Godot 4.8 stable, got $engineVersion" }
-# Extract the exact Windows template from the verified official template archive.
+# Extract the exact official stock template only for a stock desktop build.
+if (!$Nvidia) {
 $tpz = Join-Path $tools 'Godot_v4.8-stable_export_templates.tpz'
 Download-Verified "$release/Godot_v4.8-stable_export_templates.tpz" $tpz $archiveDigest
 $installDir = Join-Path $env:APPDATA 'Godot/export_templates/4.8.stable'
@@ -63,6 +65,7 @@ try {
     if ($entry.Count -ne 1) { throw "Expected one official template: $name" }
     [IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0], (Join-Path $installDir $name), $true)
 } finally { $archive.Dispose() }
+}
 if (!$UseInstalledRust) {
     & rustup toolchain install $NativeToolchain --profile minimal --component rust-docs
     Check-Exit 'Native Rust setup'
@@ -74,8 +77,56 @@ Check-Exit 'Native helper build'
 Copy-Item -LiteralPath target/release/chemlab_godot.dll -Destination game/bin/chemlab_godot.dll -Force
 & $Godot --headless --path game --editor --import --quit
 Check-Exit 'Godot import'
-& $Godot --headless --path game --export-release 'Windows Desktop RTX' '../target/windows-stage/ChemLab.exe'
-Check-Exit 'Windows export'
+$forkBuild = $null
+if ($Nvidia) {
+    $fork = Join-Path $root 'target/nvidia-build'
+    $lock = Get-Content tools/nvidia-engine-lock.json -Raw | ConvertFrom-Json
+    $forkBuild = Get-Content (Join-Path $fork 'engine-build.json') -Raw | ConvertFrom-Json
+    if (!$forkBuild.sdk_verified -or $forkBuild.tree -ne $lock.tree -or $forkBuild.patch_sha256 -ne $lock.patch_sha256 -or $forkBuild.streamline_sha256 -ne $lock.streamline_sha256) { throw 'Fork build metadata differs from project lock' }
+    $template = Join-Path $fork "engine/bin/godot.windows.$($lock.target).x86_64.exe"
+    if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -ne $forkBuild.template_sha256) { throw 'Fork template hash mismatch' }
+    $cfg = Join-Path $root 'game/export_presets.cfg'
+    $project = Join-Path $root 'game/project.godot'
+    $old = [IO.File]::ReadAllText($cfg)
+    $orig = [IO.File]::ReadAllText($project)
+    $parts = [regex]::Split($old, '(?m)(?=^\[preset\.1\])')
+    if ($parts.Count -ne 2 -or $parts[1] -notmatch 'name="Windows Desktop RTX"') { throw 'Expected single stock desktop export preset' }
+    $desktop = $parts[1].Replace('script_export_mode=2','script_export_mode=0')
+    $desktop = $desktop.Replace('custom_template/debug=""','custom_template/debug="' + $template.Replace('\','/') + '"')
+    $desktop = $desktop.Replace('custom_template/release=""','custom_template/release="' + $template.Replace('\','/') + '"')
+    $desktop = $desktop.Replace('[preset.1.options]',"[preset.1.options]" + [Environment]::NewLine + 'application/modify_resources=false')
+    # Desktop-only project settings; preserve original user directory and all shared settings.
+    $settings = @(
+        'rendering_device/pipeline_cache/enable=true',
+        'rendering_device/pipeline_cache/max_size_mb=256',
+        'pathtracing/dynamic_quality_budget=false',
+        'pathtracing/cache_custom_spirv=true',
+        'pathtracing/max_transparency_layers=8',
+        'pathtracing/max_transparency_layers_reflection=6',
+        'pathtracing/max_transparency_layers_indirect=2'
+    )
+    $additional = @($settings | Where-Object { $key = ($_ -split '=',2)[0]; $orig -notmatch ('(?m)^' + [regex]::Escape($key) + '=') })
+    try {
+        [IO.File]::WriteAllText($cfg,$parts[0] + $desktop)
+        [IO.File]::WriteAllText($project,$orig.Replace('[rendering]',('[rendering]' + [Environment]::NewLine + ($additional -join [Environment]::NewLine) + [Environment]::NewLine)))
+        $exportSwitch = if ($lock.target -eq 'template_debug') { '--export-debug' } else { '--export-release' }
+        & $Godot --headless --path game $exportSwitch 'Windows Desktop RTX' '../target/windows-stage/ChemLab.exe'
+        Check-Exit 'NVIDIA fork Windows export'
+    } finally {
+        [IO.File]::WriteAllText($cfg,$old)
+        [IO.File]::WriteAllText($project,$orig)
+    }
+    foreach ($filename in $lock.streamline_runtime) {
+        Copy-Item -LiteralPath (Join-Path $fork "sdk/$filename") -Destination $stage -Force
+    }
+    $expected = @('chemlab_godot.dll') + @($lock.streamline_runtime)
+    $actual = @(Get-ChildItem -LiteralPath $stage -File -Filter '*.dll' | Select-Object -ExpandProperty Name)
+    if (Compare-Object ($expected | Sort-Object) ($actual | Sort-Object)) { throw 'Unexpected packaged DLL inventory' }
+    $engineVersion = $forkBuild.engine_version
+} else {
+    & $Godot --headless --path game --export-release 'Windows Desktop RTX' '../target/windows-stage/ChemLab.exe'
+    Check-Exit 'Stock Windows export'
+}
 foreach ($name in @('ChemLab.exe','ChemLab.pck','chemlab_godot.dll')) {
     $file = Join-Path $stage $name
     if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) {
@@ -98,9 +149,23 @@ $sysroot = (& rustc "+$NativeToolchain" --print sysroot | Out-String).Trim()
 Check-Exit 'Rust sysroot'
 & python tools/stage_windows_notices.py $stage $metadataPath (Join-Path $sysroot 'share/doc/rust/COPYRIGHT-library.html')
 Check-Exit 'Stage desktop notices'
+if ($Nvidia) {
+    $licenses = Join-Path $stage 'licenses'
+    Copy-Item -LiteralPath (Join-Path $fork 'engine/LICENSE.txt') -Destination (Join-Path $licenses 'Godot-LICENSE.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $fork 'engine/COPYRIGHT.txt') -Destination (Join-Path $licenses 'Godot-COPYRIGHT.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $fork 'engine/AUTHORS.md') -Destination (Join-Path $licenses 'Godot-AUTHORS.md') -Force
+    $sdkLicense = Join-Path $fork 'sdk/nvngx_dlss.license.txt'
+    if ((Get-FileHash $sdkLicense).Hash -ne (Get-FileHash 'third_party/licenses/NVIDIA-SDK-License.txt').Hash) { throw 'NVIDIA SDK license differs from source-reviewed terms' }
+    Copy-Item -LiteralPath $sdkLicense -Destination (Join-Path $licenses 'NVIDIA-SDK-License.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $fork 'sdk/license.txt') -Destination (Join-Path $licenses 'Streamline-LICENSE.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $fork 'sdk/nis.license.txt') -Destination (Join-Path $licenses 'NVIDIA-NIS-LICENSE.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $fork 'sdk/3rd-party-licenses.md') -Destination (Join-Path $licenses 'Streamline-third-party.md') -Force
+    Copy-Item -LiteralPath 'docs/nvidia-runtime-terms.md' -Destination (Join-Path $licenses 'NVIDIA-runtime-terms.md') -Force
+}
 $sha = (& git rev-parse HEAD | Out-String).Trim()
 Check-Exit 'Git revision'
-@{version=$version; commit=$sha; engine=$engineVersion; rust=$NativeToolchain; renderer='Godot Forward+ / project RTX'; architecture='x86_64'} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $stage 'build.json')
+$renderer = if ($Nvidia) { 'NVIDIA Godot fork / project RTX and Path Tracing (hardware dependent)' } else { 'Godot Forward+ / project RTX' }
+@{version=$version; commit=$sha; engine=$engineVersion; rust=$NativeToolchain; renderer=$renderer; architecture='x86_64'; fork_build=$forkBuild} | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $stage 'build.json')
 Copy-Item -LiteralPath docs/windows-package.md -Destination (Join-Path $stage 'README.md')
 & python tools/pack_windows.py $stage $dist $version
 Check-Exit 'Package Windows release'

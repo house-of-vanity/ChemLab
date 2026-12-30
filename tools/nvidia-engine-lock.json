@@ -1,0 +1,23 @@
+{
+  "status": "candidate",
+  "upstream": "https://github.com/NVIDIA-RTX/godot.git",
+  "upstream_commit": "1dd330f7a56c2106ddbed10b6f7fa7e39e177572",
+  "candidate_commit": "931f512ff5174219e311916d09bb62fdcb8df7c6",
+  "tree": "6543f7c0b57949151b77c552e0339d046e1faaf0",
+  "patch_sha256": "79cdac74b3060003f8b47be42e18cfb70bf0efec1a458af82fb0cba16c121fa8",
+  "scons": "4.11.1",
+  "target": "template_debug",
+  "streamline_url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.10.0/streamline-sdk-v2.10.0.zip",
+  "streamline_sha256": "b0cc810c86b0335d4fd76a02d35fff53e528d2fb66c29860565130f76c9383b0",
+  "streamline_runtime": [
+    "sl.interposer.dll",
+    "sl.common.dll",
+    "sl.dlss.dll",
+    "nvngx_dlss.dll",
+    "sl.dlss_d.dll",
+    "nvngx_dlssd.dll",
+    "sl.nis.dll"
+  ],
+  "installer_license_approved": false,
+  "approval_reference": null
+}

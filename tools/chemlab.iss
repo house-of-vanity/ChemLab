@@ -23,6 +23,9 @@ WizardStyle=modern
 DisableProgramGroupPage=yes
 CloseApplications=yes
 RestartApplications=no
+#ifdef NvidiaLicenseFile
+LicenseFile={#NvidiaLicenseFile}
+#endif
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -30,3 +33,21 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [Icons]
 Name: "{autoprograms}\ChemLab"; Filename: "{app}\ChemLab.exe"; WorkingDir: "{app}"
 
+
+#ifdef NvidiaLicenseFile
+[Code]
+function InitializeSetup(): Boolean;
+var
+  I: Integer;
+begin
+  Result := not WizardSilent;
+  if Result then Exit;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/ACCEPTNVIDIAEULA') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Log('NVIDIA SDK license requires explicit acceptance for silent installation.');
+end;
+#endif

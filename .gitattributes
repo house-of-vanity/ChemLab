@@ -2,3 +2,5 @@
 third_party/licenses/*.txt -text -diff
 third_party/licenses/Godot-AUTHORS.md -text -diff
 third_party/licenses/*.html -text -diff
+# Pinned engine patch bytes are verified in CI.
+tools/nvidia-engine.patch -text
