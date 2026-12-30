@@ -18,6 +18,7 @@ func setup(n:Dictionary):
 	var ring_mat=StandardMaterial3D.new();ring_mat.albedo_color=Color("67c3e6");ring_mat.emission_enabled=true;ring_mat.emission=Color("55a8cf");ring_mat.emission_energy_multiplier=.7;ring_mat.roughness=.28
 	var core_mat=StandardMaterial3D.new();core_mat.albedo_color=Color("263c4b");core_mat.roughness=.42
 	var droplet_mat=StandardMaterial3D.new();droplet_mat.albedo_color=Color("8cd6ec");droplet_mat.emission_enabled=true;droplet_mat.emission=Color("3e85ae");droplet_mat.emission_energy_multiplier=.5;droplet_mat.roughness=.22
+	if preload("res://lab_pt_atlas.gd").active():droplet_mat.emission_enabled=false;droplet_mat.metallic_specular=.36;droplet_mat.roughness=.055
 	var disk=CylinderMesh.new();disk.top_radius=.09;disk.bottom_radius=.09;disk.height=.019;disk.radial_segments=16
 	var rim=CylinderMesh.new();rim.top_radius=.115;rim.bottom_radius=.115;rim.height=.017;rim.radial_segments=16
 	var bead=SphereMesh.new();bead.radius=.038;bead.height=.076;bead.radial_segments=8;bead.rings=4

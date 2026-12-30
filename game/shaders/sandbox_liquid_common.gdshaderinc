@@ -181,6 +181,15 @@ void fragment(){
  ALPHA=clamp(max(mix(base_tint.a,.96,cloud)+fresnel*.055+wet_edge*.07,min(.83,max(fluorescence.r,max(fluorescence.g,fluorescence.b))*.45)),0.,.99);
  ROUGHNESS=mix(.095,.06,wet_edge);
  SPECULAR=.48;
+#ifdef LAB_NATIVE_PT_ATLAS
+ // True fluorescence is the only emitted radiance; use the measured film
+ // reflectance to modulate the native dielectric lobe (RGB F0 unavailable).
+ EMISSION=fluorescence*extent*.90;
+ float reflectance_f0=pow((liquid_ior-1.)/(liquid_ior+1.),2.);
+ float film_luma=dot(film_reflection,vec3(.2126,.7152,.0722));
+ SPECULAR=clamp(sqrt(mix(reflectance_f0,film_luma,on_top*float(thin_film.w>.001))/.16),.05,1.);
+ ROUGHNESS=clamp(liquid_roughness+cloud*.3,.03,.45);
+#endif
 #ifdef LAB_HYBRID_OPTICS
  if(normal_optics){
   // Bound the Snell displacement using the actual medium path. This is a

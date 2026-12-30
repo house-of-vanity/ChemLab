@@ -81,7 +81,9 @@ void fragment(){
   float optical_path=min(1./max(.045,nv),curvature_limit);
   float absorption=1.-exp(-min(.014,face_alpha*.18)*optical_path);
   SPECULAR=clamp(sqrt(f0/.16),.0,1.);
-  ALBEDO=glass_tint*mix(.004,.035,absorption);
+  // Thick oblique edges have a tiny neutral/greenish scattering term, not emission.
+  float edge_path=smoothstep(1.7,curvature_limit,optical_path);
+  ALBEDO=glass_tint*mix(.004,.035,absorption)+vec3(.023,.037,.031)*edge_path;
   float polished_rim=smoothstep(.55,.93,abs(dot(n,glass_axis_y)));
   ROUGHNESS=mix(max(.045,glass_roughness*1.35),max(.025,glass_roughness*.85),polished_rim);
   ALPHA=clamp(f+(1.-f)*absorption,0.,.98);
@@ -115,7 +117,11 @@ void fragment(){
 #endif
  if(condensation>.002){
   ALBEDO=mix(ALBEDO,vec3(.77,.79,.80),w.x*.57);
+  #ifdef LAB_NATIVE_PT_GLASS
+  EMISSION=vec3(0.);
+#else
   EMISSION=EMISSION*(1.-w.x*.66)+vec3(.14)*w.x+vec3(.11)*w.z*(.28+glint);
+#endif
   ROUGHNESS=mix(ROUGHNESS,.69,w.x*.90);
   ALPHA=clamp(ALPHA+w.x*.56+w.z*.06-w.y*.03,0.,.91);
  }

@@ -24,7 +24,7 @@ var pt_personal:OptionButton
 var applying_personal=false
 var pt_bounce_override=-1
 # Candidate settings, overwritten only after actual active 2K measurements.
-const PERSONAL_PRESETS=[[0,5,4,true],[0,2,4,true],[1,2,8,true],[5,7,8,true]]
+const PERSONAL_PRESETS=[[0,5,4,true],[0,3,4,true],[1,3,8,true],[5,7,8,true]]
 var pt_rr:CheckButton
 var pt_status:Label
 var pt_active=false
@@ -38,6 +38,8 @@ var warmup_cancel:Button
 var warmup_visible=false
 var warmup_seen_pending=false
 var warmup_peak=0
+var warmup_last_job_signature=""
+var warmup_evidence_saved=false
 var warmup_progress:ProgressBar
 var benchmark_requested=false
 var recommended_2k=false
@@ -487,7 +489,7 @@ func build_native_pt_settings(col:VBoxContainer):
 	var demo=Button.new();demo.text="Run cinematic benchmark · 50 s";col.add_child(demo);demo.pressed.connect(func():
 		if not benchmark_running and pt_active:run_interactive_cinematic.call_deferred())
 	pt_dlss=OptionButton.new();populate_dlss_choices(pt_dlss,native_pt.rr_supported)
-	select_dlss(pt_dlss,(2 if recommended_2k else (1 if benchmark_requested else 4)) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
+	select_dlss(pt_dlss,(PERSONAL_PRESETS[1][1] if recommended_2k else (1 if benchmark_requested else 4)) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
 	graphics_row(col,"PT DLSS mode",pt_dlss)
 	pt_dlss.item_selected.connect(func(_i):mark_manual();apply_native_pt_quality())
 	pt_rr=CheckButton.new();pt_rr.text="DLSS Ray Reconstruction";pt_rr.set_pressed_no_signal(native_pt.rr_supported);pt_rr.disabled=true;col.add_child(pt_rr)
@@ -510,7 +512,7 @@ func build_warmup_overlay():
 	var column=VBoxContainer.new();column.add_theme_constant_override("separation",12);panel.add_child(column)
 	var title=Label.new();title.text="Preparing path-traced materials";title.add_theme_font_size_override("font_size",22);title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;column.add_child(title)
 	warmup_text=Label.new();warmup_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;warmup_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;warmup_text.custom_minimum_size.x=360.;column.add_child(warmup_text)
-	warmup_progress=ProgressBar.new();warmup_progress.custom_minimum_size=Vector2(360.,7.);warmup_progress.show_percentage=false;warmup_progress.max_value=1.;warmup_progress.value=0.;column.add_child(warmup_progress)
+	warmup_progress=ProgressBar.new();warmup_progress.custom_minimum_size=Vector2(360.,7.);warmup_progress.show_percentage=false;warmup_progress.max_value=1.;warmup_progress.value=0.;warmup_progress.indeterminate=true;column.add_child(warmup_progress)
 	var hint=Label.new();hint.text="Simulation is held at its current state.";hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;hint.add_theme_color_override("font_color",Color("9fb8c0"));column.add_child(hint)
 	warmup_cancel=Button.new();warmup_cancel.text="Use Raster instead";column.add_child(warmup_cancel);warmup_cancel.pressed.connect(func():set_native_pt(false))
 	warmup_layer.hide()
@@ -521,7 +523,7 @@ func start_warmup():
 		warmup_saved_pause=lab.paused
 		lab.render_warmup_hold=true
 		lab.paused=true
-	warmup_visible=true;warmup_started=Time.get_ticks_msec();warmup_clean_frames=0;warmup_seen_pending=false;warmup_peak=0;warmup_progress.value=0.;pt_ready=false
+	warmup_visible=true;warmup_started=Time.get_ticks_msec();warmup_clean_frames=0;warmup_seen_pending=false;warmup_peak=0;warmup_progress.value=0.;warmup_progress.indeterminate=true;pt_ready=false;warmup_last_job_signature="";warmup_evidence_saved=false
 	warmup_text.text="Preparing GPU pipeline…";warmup_layer.show()
 	if is_instance_valid(settings_panel):settings_panel.hide()
 	print("LAB_PT_WARMUP_START paused_before=",warmup_saved_pause)
@@ -536,15 +538,38 @@ func update_warmup():
 	var pending=native_pt.pending_surfaces();var count=native_pt.tlas_instances();var elapsed=Time.get_ticks_msec()-warmup_started
 	warmup_seen_pending=warmup_seen_pending or pending>0
 	warmup_peak=maxi(warmup_peak,pending)
-	warmup_progress.value=(float(warmup_peak-pending)/float(warmup_peak) if warmup_peak>0 else 0.)
+	# Native compiler often links an entire batch together. An animated
+	# indeterminate sweep is honest when there is no sub-batch count.
+	var completed=maxi(0,warmup_peak-pending)
+	warmup_progress.indeterminate=warmup_peak==0 or (completed==0 and pending>0)
+	warmup_progress.value=(float(completed)/float(warmup_peak) if warmup_peak>0 else 0.)
 	warmup_clean_frames=warmup_clean_frames+1 if pending==0 and count>0 else 0
 	# Require several complete submissions, not just the first zero observed
 	# before the asynchronous compiler has queued this scene's materials.
-	warmup_text.text="%d of %d observed material surfaces awaiting compilation"%[pending,warmup_peak] if pending>0 else ("Preparing scene acceleration structures…" if count==0 else "Finishing first complete frames…")
+	var seconds=float(elapsed)/1000.
+	warmup_text.text=("Compiling / linking GPU material batch\n%d of %d observed surfaces pending | %.1fs"%[pending,warmup_peak,seconds]) if pending>0 else (("Preparing acceleration structures | %.1fs"%seconds) if count==0 else ("Validating complete GPU frames | %.1fs"%seconds))
+	if native_pt.streamline!=null and native_pt.streamline.has_method("get_rt_compile_progress"):
+		var compile:Dictionary=native_pt.streamline.call("get_rt_compile_progress")
+		var total=int(compile.get("total",0));var done=int(compile.get("completed",0));var failed=int(compile.get("failed",0));var stage=int(compile.get("stage",0))
+		var signature="%d/%d/%d/%d"%[stage,done,total,failed]
+		if signature!=warmup_last_job_signature:
+			warmup_last_job_signature=signature;print("LAB_PT_COMPILE_PROGRESS stage=",stage," completed=",done," total=",total," failed=",failed," pending_surfaces=",pending," ms=",elapsed)
+		if stage in [1,2] and total>0:
+			warmup_progress.indeterminate=false;warmup_progress.value=float(done)/float(total)
+			warmup_text.text=("Compiling material programs" if stage==1 else "Linking completed material programs")+"\n%d / %d shader builds complete%s | %.1fs\n%d scene surfaces waiting for GPU pipeline"%[done,total," (%d failed)"%failed if failed>0 else "",seconds,pending]
+			if not warmup_evidence_saved and "--pt-warmup-evidence" in OS.get_cmdline_user_args() and done>1 and done<total:
+				warmup_evidence_saved=true;capture_compile_progress.call_deferred(done,total)
 	if warmup_clean_frames>=4 and elapsed>=450:
 		end_warmup("complete")
 	elif elapsed>=45000:
-		warmup_text.text="%d material surfaces remaining. You can continue in Raster or keep waiting."%pending
+		warmup_text.text="%d material surfaces remaining | %.1fs\nYou can continue in Raster or keep waiting."%[pending,seconds]
+
+func capture_compile_progress(done:int,total:int):
+	await RenderingServer.frame_post_draw
+	if not warmup_visible:return
+	var image=get_viewport().get_texture().get_image()
+	if image!=null and not image.is_empty():
+		var path=OS.get_executable_path().get_base_dir().path_join("warmup-real-%d-of-%d.png"%[done,total]);image.save_png(path);print("LAB_PT_WARMUP_IMAGE ",path)
 
 func set_native_pt(on:bool):
 	if not pt_profile or on==pt_active:return
@@ -691,7 +716,9 @@ func run_pt_benchmark():
 	var orbit="--pt-camera-path" in args
 	var personal_orbit="--pt-personal-orbit" in args
 	var fast_only="--pt-fast-only" in args
-	var presets_test="--pt-preset-matrix" in args or personal_orbit or fast_only
+	var target_orbit="--pt-target-orbit" in args
+	var depth_orbit="--pt-depth-orbit" in args
+	var presets_test="--pt-preset-matrix" in args or personal_orbit or fast_only or target_orbit or depth_orbit
 	var matrix="--pt-matrix" in args or presets_test
 	if matrix or recommended_2k:
 		get_window().mode=Window.MODE_FULLSCREEN
@@ -701,7 +728,7 @@ func run_pt_benchmark():
 		print("LAB_PT_MATRIX_SCREEN physical=",DisplayServer.screen_get_size()," window=",get_window().size)
 	warmup_saved_pause=true;lab.paused=true;lab.render_warmup_hold=true
 	lab.prepare_native_pt_benchmark()
-	var cases=[[2,1,4,true],[2,2,4,true],[2,3,4,true],[1,1,4,true],[1,2,4,true],[1,3,4,true]] if matrix else ([[1,2,4,true]] if recommended_2k else [[2,1,4,true]])
+	var cases=[[2,1,4,true],[2,2,4,true],[2,3,4,true],[1,1,4,true],[1,2,4,true],[1,3,4,true]] if matrix else ([[1,PERSONAL_PRESETS[1][1],4,true]] if recommended_2k else [[2,1,4,true]])
 	if presets_test:
 		native_pt.refresh_mode_support()
 		var fast_rr_mode=5 if native_pt.mode_available(5,true) else 3
@@ -712,6 +739,8 @@ func run_pt_benchmark():
 			cases=[]
 			for cfg in PERSONAL_PRESETS:cases.append([[1,2,3,4,8,16][cfg[0]],cfg[1],cfg[2],cfg[3]])
 	if fast_only:cases=[[1,5,4,true]]
+	if target_orbit:cases=[[1,3,4,true],[2,3,8,true]]
+	if depth_orbit:cases=[[1,5,4,true],[1,5,3,true],[1,3,3,true]]
 	var results:Array=[]
 	for entry in cases:
 		if presets_test:
@@ -720,7 +749,7 @@ func run_pt_benchmark():
 		quality_control.select(quality_index);set_bounce_override(entry[2]);pt_rr.set_pressed_no_signal(entry[3]);refresh_dlss_disabled(pt_dlss,entry[3]);select_dlss(pt_dlss,entry[1])
 		apply_native_pt_quality()
 		var label="%dspp-%s-%db-%s"%[entry[0],native_pt.DLSS_NAMES[entry[1]].replace(" ","-"),entry[2],"RR" if entry[3] else "SR-local"]
-		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix),orbit or personal_orbit)
+		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix),orbit or personal_orbit or target_orbit or depth_orbit)
 		if result.is_empty() or bool(result.get("cancelled",false)):
 			lab.paused=false;return
 		results.append(result)
@@ -811,7 +840,7 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expecte
 					if not stage_samples.has(name):stage_samples[name]=[]
 					stage_samples[name].append(float(stamps[i+1].gpu_ms)-float(stamps[i].gpu_ms))
 	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
-	var result={"case":label,"orbit":orbit,"captures_excluded":captures,"cancelled":benchmark_cancel_requested,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
+	var result={"case":label,"world_time_end":lab.world.time(),"orbit":orbit,"captures_excluded":captures,"cancelled":benchmark_cancel_requested,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
 	print("LAB_PT_BENCH_RESULT ",JSON.stringify(result))
 	for name in stage_samples:
 		print("LAB_PT_BENCH_GPU ",name," median_ms=",percentile(stage_samples[name],.5)," p95_ms=",percentile(stage_samples[name],.95))

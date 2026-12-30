@@ -49,7 +49,7 @@ func cylinder(parent:Node3D,r0:float,r1:float,h:float,p:Vector3,m:Material)->Mes
 	var c=CylinderMesh.new();c.top_radius=r0;c.bottom_radius=r1;c.height=h;c.radial_segments=32;c.rings=2;return mesh(parent,c,p,m)
 func build():
 	filament_rng.randomize();next_dip=filament_rng.randf_range(12.,24.)
-	var enamel=material(Color("354641"),.29,.35);var nickel=material(Color("8c9892"),.29,.78);var rubber=material(Color("242824"),.73)
+	var enamel=material(Color("354641"),.29,0. if preload("res://lab_pt_atlas.gd").active() else .35);var nickel=material(Color("8c9892"),.29,.78);var rubber=material(Color("242824"),.73)
 	cylinder(self,.46,.51,.08,Vector3(0,.01,0),rubber)
 	cylinder(self,.44,.49,.13,Vector3(0,.102,0),enamel)
 	cylinder(self,.12,.19,.16,Vector3(0,.216,0),nickel)

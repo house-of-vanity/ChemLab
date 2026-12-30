@@ -160,14 +160,13 @@ func build(shape:PackedVector2Array):
 	raster_body_mat=ShaderMaterial.new();raster_body_mat.shader=BODY_SHADER
 	body.material_override=raster_body_mat;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(body);body.hide()
-	var dome=SphereMesh.new();dome.radius=.5;dome.height=.5;dome.is_hemisphere=true
-	dome.radial_segments=12 if mobile else 20;dome.rings=5 if mobile else 9
+	var dome=preload("res://lab_assets.gd").open_cap(12 if mobile else 20,5 if mobile else 9)
 	var batch=MultiMesh.new();batch.transform_format=MultiMesh.TRANSFORM_3D
 	batch.use_colors=true;batch.use_custom_data=true;batch.mesh=dome
 	batch.instance_count=72 if mobile else WALL_COUNT+TOP_COUNT;batch.visible_instance_count=0
 	domes=MultiMeshInstance3D.new();domes.name="Meniscus and wall film caps"
 	domes.multimesh=batch;domes.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	raster_mat=ShaderMaterial.new();raster_mat.shader=CAP;raster_mat.render_priority=3
+	raster_mat=ShaderMaterial.new();raster_mat.shader=preload("res://shaders/lab_bubble_cap_pt.gdshader") if PT_RENDER_STATE.active() else CAP;raster_mat.render_priority=3
 	ray_mat=StandardMaterial3D.new();ray_mat.albedo_color=Color(.99,1.,1.,.04)
 	ray_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;ray_mat.roughness=.025
 	ray_mat.set_meta("rt_bubble_dome",true);ray_mat.set_meta("rt_bubble_ior",ior)
@@ -555,7 +554,10 @@ func render_caps(spin:float):
 		var a=TAU*quantile+clock*(.035+.16*spin)+.055*sin(clock*.9+seed*TAU)
 		var y=rim+diam*.12+sin(phase*TAU+clock*.33)*diam*.28
 		if i>=near_ring:
-			var u=fposmod(hash01(i,3)+wall_scroll,1.)
+			# Dense foam-wall cells remain attached to their own stable vertical
+			# strata and only deform/drift slightly; no liquid-like upward transit
+			# through the foam. During initial sparse growth allow rim motion.
+			var u=clampf(hash01(i,3)+.012*sin(clock*.36+phase*TAU),0.,1.) if boundary_active and coverage>.95 else fposmod(hash01(i,3)+wall_scroll,1.)
 			diam*=smoothstep(0.,.08,u)*(1.-smoothstep(.92,1.,u))
 			y=lerpf(minf(rim+diam*.3,top),top,u)+sin(clock*.65+seed*8.)*diam*.2
 		y=clampf(y,bottom+diam*.55,hi-diam*.55)

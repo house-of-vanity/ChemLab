@@ -6,6 +6,8 @@ extends Node3D
 const ASSETS=preload("res://lab_assets.gd")
 const PAPER=preload("res://lab_bench_paper.gd")
 const FINISH=preload("res://lab_hotplate_finish.gd")
+const PT_RENDER_STATE=preload("res://lab_pt_atlas.gd")
+const PT_PANEL=preload("res://shaders/lab_bench_panel_pt.gdshader")
 const HEAT_BUTTON=0
 const TEMP_SLIDER=1
 const STIR_BUTTON=2
@@ -105,9 +107,11 @@ func build(r:float):
 	face_width=maxf(1.92,r*2.35)
 	face_z=r+.38
 	var body=FINISH.material("enamel",Color("748a92"),.55,.10)
+	if PT_RENDER_STATE.active():body=material(Color("748a92"),.48)
 	var steel=FINISH.material("enamel",Color("b8b9b2"),1.1,.55)
 	var rubber=material(Color("172027"),.66)
 	var knob=FINISH.material("enamel",Color("c4ccca"),2.,.30)
+	if PT_RENDER_STATE.active():knob=material(Color("c4ccca"),.42)
 	base_mesh=box(Vector3(face_width,.18,r*2.+face_depth+.16),Vector3(0,.04,.5*(face_z+face_depth*.5-r)),body)
 	# Cast metal rim, ceramic top, inset side panels and rubber anti-slip feet.
 	var edge=FINISH.material("enamel",Color("a4aaab"),1.,.62)
@@ -131,7 +135,10 @@ func build(r:float):
 	# A physical chamfered bezel around the printed control panel.
 	for x in [-1.,1.]:
 		box(Vector3(.026,.015,face_depth*.99),Vector3(x*(face_width*.5-.013),FACE_Y+.003,face_z),steel)
-	face=Sprite3D.new();face.texture=display.get_texture();face.billboard=BaseMaterial3D.BILLBOARD_DISABLED;face.pixel_size=face_width/W;face.scale.y=face_depth/(H*face.pixel_size);face.rotation.x=-PI*.5;face.position=Vector3(0,FACE_Y,face_z);face.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(face)
+	face=Sprite3D.new();face.texture=display.get_texture();face.billboard=BaseMaterial3D.BILLBOARD_DISABLED;face.pixel_size=face_width/W;face.scale.y=face_depth/(H*face.pixel_size);face.rotation.x=-PI*.5;face.position=Vector3(0,FACE_Y,face_z);face.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD
+	if PT_RENDER_STATE.active():
+		var panel=ShaderMaterial.new();panel.shader=PT_PANEL;panel.set_shader_parameter("face_tex",display.get_texture());face.material_override=panel
+	add_child(face)
 	heat_light=material(Color("79383a"),.27);heat_light.emission_enabled=true;heat_light.emission=Color("ff241a");heat_light.emission_energy_multiplier=0.
 	stir_light=material(Color("7bab83"),.34);stir_light.emission_enabled=true;stir_light.emission=Color("80efa9");stir_light.emission_energy_multiplier=0.
 	for pt in [Vector2(42,65),Vector2(222,65)]:
@@ -201,8 +208,8 @@ func update_visuals():
 	heat_button.position.y=FACE_Y+(.027 if heat_on else .044)
 	stir_button.position.y=FACE_Y+(.027 if stir_on else .044)
 	heat_light.albedo_color=Color("f13d2e") if heat_on else Color("79383a")
-	heat_light.emission_energy_multiplier=1.65 if heat_on else 0.
-	stir_light.emission_energy_multiplier=.7 if stir_on else 0.
+	heat_light.emission_energy_multiplier=(.40 if PT_RENDER_STATE.active() else 1.65) if heat_on else 0.
+	stir_light.emission_energy_multiplier=(.28 if PT_RENDER_STATE.active() else .7) if stir_on else 0.
 	heat_knob.position=pixel_to_local(Vector2(88.+82.*setpoint/temp_max,103.),.042)
 	stir_knob.position=pixel_to_local(Vector2(264.+82.*stir_setting,103.),.042)
 	artwork.value=setpoint;artwork.active=heat_on;artwork.stirring=stir_on;artwork.queue_redraw()

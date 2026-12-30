@@ -432,10 +432,10 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 	bubble_angles.resize(bubbles.multimesh.instance_count);bubble_cycles.resize(bubbles.multimesh.instance_count);bubble_birth_strength.resize(bubbles.multimesh.instance_count)
 	bulk_absorb_age.resize(bubble_angles.size());bulk_absorb_age.fill(-1.);bulk_pos.resize(bubble_angles.size());bulk_diam.resize(bubble_angles.size());bulk_departure.resize(bubble_angles.size());bulk_dwell.resize(bubble_angles.size());bulk_pinned.resize(bubble_angles.size());bulk_thermal_source.resize(bubble_angles.size());contact_axis.resize(bubble_angles.size());contact_count.resize(bubble_angles.size());surface_contacts.configure(bubble_angles.size());surface_pos.resize(bubble_angles.size());surface_age.resize(bubble_angles.size());surface_life.resize(bubble_angles.size());surface_diam.resize(bubble_angles.size());surface_film.resize(bubble_angles.size());bubble_serial.resize(bubble_angles.size())
 	bubble_rng.seed=12317+get_instance_id()%1024
-	var dome=SphereMesh.new();dome.radius=.5;dome.height=.5;dome.radial_segments=16 if mobile else 24;dome.rings=8;dome.is_hemisphere=true
-	var cap_mat=ShaderMaterial.new();cap_mat.shader=CAP_SHADER;cap_mat.render_priority=3
+	var dome=ASSETS.open_cap(16 if mobile else 24,8)
+	var cap_mat=ShaderMaterial.new();cap_mat.shader=preload("res://shaders/lab_bubble_cap_pt.gdshader") if preload("res://lab_pt_atlas.gd").active() else CAP_SHADER;cap_mat.render_priority=3
 	web_domes=instances(dome,bubble_angles.size(),cap_mat,r,lo,hi)
-	var ring_mat=ShaderMaterial.new();ring_mat.shader=CAP_SHADER;ring_mat.set_shader_parameter("ring_mode",true);ring_mat.render_priority=4
+	var ring_mat=ShaderMaterial.new();ring_mat.shader=preload("res://shaders/lab_bubble_cap_pt.gdshader") if preload("res://lab_pt_atlas.gd").active() else CAP_SHADER;ring_mat.set_shader_parameter("ring_mode",true);ring_mat.render_priority=4
 	pop_rings=instances(ring_mesh,bubble_angles.size(),ring_mat,r,lo,hi)
 	for i in bubble_angles.size():
 		bubble_angles[i]=fposmod(float(i+1)*.381966,1.)*TAU;bubble_cycles[i]=1.;bubble_birth_strength[i]=0.
@@ -498,6 +498,12 @@ func update_ray_bubbles():
 				if bulk_absorb_scale(i)<.025:continue
 				if surface_height(Vector2(bulk_pos[i].x,bulk_pos[i].z).length())<=fill_lo+.003:continue
 				var pose=bulk_render_pose(i)
+				# Final conservative guard shared by all actual instance lists; no
+				# stale snapshot can place an ellipsoid in foam or above water.
+				var extent_y=.5*Vector3(pose.basis.x.y,pose.basis.y.y,pose.basis.z.y).length()
+				var extent_r=.5*maxf(pose.basis.x.length(),maxf(pose.basis.y.length(),pose.basis.z.length()))
+				var lower_surface=surface_height(maxf(0.,Vector2(pose.origin.x,pose.origin.z).length()-extent_r))
+				if pose.origin.y+extent_y>lower_surface+.00001 or pose.origin.y-extent_y<fill_lo-.00001:continue
 				if rt_enabled and a!=null:a.set_instance_transform(ca,pose)
 				else:
 					bulk_web.set_instance_transform(ca,pose)
@@ -508,7 +514,12 @@ func update_ray_bubbles():
 				# Guard even paused/edited snapshots against showing a cap or
 				# ripple inside the current foam footprint.
 				if foam_covers(center,surface_diam[i]):continue
-				var pos=Vector3(center.x,surface_height(center.length())+.001,center.y)
+				var contact_height=surface_height(center.length())
+				var curvature=maxf(0.,vortex_depth)/maxf(.001,vortex_radius*vortex_radius)
+				var normal=Vector3(-2.*curvature*center.x,1.,-2.*curvature*center.y).normalized()
+				var tilt=Basis(Quaternion(Vector3.UP,normal))
+				var contact_lift=curvature*pow(surface_diam[i]*.62,2.)
+				var pos=Vector3(center.x,contact_height+.001+contact_lift,center.y)
 				var life=clampf(surface_age[i]/maxf(.001,surface_life[i]),0.,1.)
 				var pop=clampf((t-.9375)/.0625,0.,1.)
 				var diam=surface_diam[i];var seed=fposmod(bubble_serial[i]/TAU,1.)
@@ -516,7 +527,7 @@ func update_ray_bubbles():
 					var size=diam*(1.-smoothstep(.05,.45,pop));var squeeze=clampf(1.-contact_count[i]*.09,.73,1.)
 					var axis=contact_axis[i]
 					var orientation=atan2(-axis.y,axis.x) if axis.length_squared()>.001 else seed*TAU
-					var shape=Basis(Vector3.UP,orientation)*Basis.from_scale(Vector3(size*squeeze,size*.92,size/squeeze))
+					var shape=tilt*Basis(Vector3.UP,orientation)*Basis.from_scale(Vector3(size*squeeze,size*.92,size/squeeze))
 					var pose=Transform3D(shape,pos)
 					var optical_strength=maxf(.08,surface_film[i])*lerpf(.45,1.,smoothstep(.035,.12,diam)) # a brief pure-liquid film may also interfere
 					var data=Color(life,seed,optical_strength,pop)
@@ -526,7 +537,7 @@ func update_ray_bubbles():
 						web.set_instance_transform(cb,pose);web.set_instance_custom_data(cb,data)
 					cb+=1
 				if pop>0.:
-					ring.set_instance_transform(cr,Transform3D(Basis.from_scale(Vector3.ONE*diam*lerpf(1.,2.1,pop)),pos));ring.set_instance_custom_data(cr,Color(life,seed,surface_film[i],pop));cr+=1
+					ring.set_instance_transform(cr,Transform3D(tilt*Basis.from_scale(Vector3.ONE*diam*lerpf(1.,2.1,pop)),pos));ring.set_instance_custom_data(cr,Color(life,seed,surface_film[i],pop));cr+=1
 	web.visible_instance_count=0 if rt_enabled else cb;web_domes.visible=not rt_enabled and cb>0
 	ring.visible_instance_count=cr;pop_rings.visible=cr>0
 	bulk_web.visible_instance_count=0 if rt_enabled else ca;bubbles.visible=not rt_enabled and ca>0

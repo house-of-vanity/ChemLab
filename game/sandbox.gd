@@ -193,6 +193,8 @@ var pivot=Vector3.ZERO
 var paused=false
 var render_warmup_hold=false
 var render_cpu_profile:Dictionary={}
+var pending_visual_rows:Array=[]
+var cinematic_active=false
 var outline_last_point=Vector2.INF
 var outline_last_camera=Transform3D.IDENTITY
 var outline_last_ms=0
@@ -2193,203 +2195,16 @@ func gas_display_profile(profile:PackedVector2Array,y:float,top:float)->PackedVe
 	for j in p.size():p[j].y=maxf(.0001,p[j].y-.014)
 	return p
 
-func refresh_world(rebuild=false):
+func refresh_world(rebuild=false,spread_visuals=false):
 	if world==null or batch_preset:return
 	rows=world.snapshots()
 	refresh_note_bindings(rebuild)
 	if is_instance_valid(jet_foil):jet_foil.refresh(world,view_layer)
-	for d in rows:
-		var id=int(d["id"])
-		if not nodes.has(id):continue
-		var mode=vessel_layer(id)
-		var n=nodes[id];n["effective_layer"]=mode;var h=float(n["height"]);var r=float(n["radius"])
-		var profile:PackedVector2Array=n["profile"]
-		var bottom=profile[0].x;var top=profile[profile.size()-1].x
-		var f=clampf(float(d.get("model_fill",float(d["liquid_ml"])/float(d["capacity"]))),0.,.90)
-		n["acyl_model"]=bool(d.get("acyl_model",false))
-		var y=GEOM.level(profile,f);var height=maxf(.001,y-bottom)
-		n["level"]=y
-		# Cull sub-microlitre remnants visually only; the Rust inventory and
-		# phase calculations retain their full precision.
-		var visible_fill=f>1e-8 and (n["acyl_model"] or int(n["kind"]) in [4,5] or float(d["liquid_ml"])>=.0005) and (y>bottom+.000001 or (int(n["kind"]) not in [4,5] and not n["acyl_model"]))
-		var previous_visible=float(n["drawn_fill"])>0.
-		var wet=WETTING.profile(d,str(n.get("wall_wetting",WETTING.CLEAN)),GEOM.volume_until(profile,top)) if visible_fill and int(n["kind"]) not in [4,5] and not n["acyl_model"] else {}
-		# Quantize only the geometric edge length to avoid remeshing for tiny
-		# temperature changes; the authoritative property value stays intact.
-		var wet_key=[str(wet.get("id","")),snappedf(float(wet.get("length_scene",0.)),.001),float(wet.get("angle",90.))]
-		var wet_changed=n.get("wetting_key",[])!=wet_key
-		n["wetting_profile"]=wet;n["wetting_key"]=wet_key
-
-		# Only a shallow, incompletely wetted floor uses the reduced puddle
-		# geometry. Both renderers use the exact same mesh and liquid material.
-		var was_puddle=bool(n.get("puddle_active",false))
-		var puddle_mesh:ArrayMesh=null
-		if int(n["kind"]) not in [4,5] and not n["acyl_model"]:
-			if not n.has("puddle"):n["puddle"]=PUDDLE.new()
-			var pool=n["puddle"]
-			var floor_radius=maxf(.001,profile[0].y-.004)
-			var bulk_volume=f*GEOM.volume_until(profile,top)
-			var sources=puddle_inlets(id,n,d) if not pool.bulk and visible_fill else []
-			puddle_mesh=pool.build(bulk_volume if visible_fill else 0.,floor_radius,bottom+.001,wet,maxf(.0001,float(d.get("liquid_viscosity_pa_s",.001))),sources,.12 if not paused else 0.)
-		n["puddle_active"]=puddle_mesh!=null
-		if puddle_mesh!=null:
-			n["drawn_fill"]=f;n["liquid"].mesh=puddle_mesh;n["vortex_mesh_depth"]=0.
-			n["fluid_mat"].set_shader_parameter("geometric_meniscus",true)
-			n["fluid_mat"].set_shader_parameter("vortex_depth",0.)
-			n["fluid_mat"].set_meta("rt_vortex_geometry",0.)
-		elif was_puddle or visible_fill!=previous_visible or (visible_fill and (absf(float(n["drawn_fill"])-f)>.00015 or wet_changed)):
-			n["drawn_fill"]=f if visible_fill else 0.
-			if visible_fill:rebuild_liquid_surface(n,y,surface_spin_depth(n,y))
-			else:
-				n["liquid"].mesh=ArrayMesh.new();n["vortex_mesh_depth"]=-1.
-
-		var jet_gas=mode==3 and bool(d.get("jet_source",false))
-		if (mode in [2,4,6] or jet_gas) and int(n["kind"])!=4 and absf(float(n["gas_fill"])-f)>.00015:
-			n["gas_fill"]=f;n["gas"].mesh=GEOM.lathe(gas_display_profile(profile,y,top),true,true)
-		n["liquid"].visible=visible_fill
-		var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
-		pc=clampf(pc,0.,1.)
-		var gc=Color(.42,.73,.96).lerp(Color(.035,.12,.58),pc)
-		gc.a=.84*pow(pc,.85)
-		n["gas"].material_override.albedo_color=COMPOSITION.GAS_COLOR if mode==6 else gc
-		if mode==2:
-			var probe=float(d.get("gas_wet_ph",-1.));var direction=int(d.get("gas_wet_direction",0))
-			var gas_color=ph_color(probe) if probe>=0. else (Color(.89,.34,.23) if direction<0 else (Color(.29,.50,.92) if direction>0 else Color(.58,.64,.65)))
-			gas_color.a=clampf(.23+pc*.68,.23,.69);n["gas"].material_override.albedo_color=gas_color
-		if jet_gas:gc=JET_FOIL.gradient(float(d["temperature"]));gc.a=.4;n["gas"].material_override.albedo_color=gc
-		n["gas"].visible=(mode in [2,4,6] or jet_gas) and float(d["pressure"])>.001
-		n["cap"].visible=int(n["kind"]) not in [4,5,8]
-		n["vent_base"].visible=int(n["kind"]) not in [4,5,8]
-		n["vent"].visible=int(n["kind"]) not in [4,5,8]
-		n["ambient_hint"].visible=WORLD_LABELS_ENABLED and int(n["kind"]) in [4,5] and int(d["closure"])==0
-		refresh_nearfield(n,d)
-		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
-		if mode==5 and visible_fill and active_motion>0. and int(n["kind"]) not in [4,5] and absf(float(n["motion_height"])-y)>.006:
-			n["motion_height"]=y;build_motion_lines(n,profile,bottom,y)
-		update_motion_appearance(n,d,0.)
-		var board=n["heater"]
-		if board.built:
-			# Once fitted, the hotplate stays under the vessel after both
-			# devices are switched off. Beakers/flasks have one by default.
-			board.visible=board.visible or bool(d["heat"]) or float(d["stir"])>0.
-			board.temp_max=200.;board.sync_state(bool(d["heat"]),float(d.get("source_target",25.)),float(d["stir"]))
-		n["stir"].visible=int(n["kind"])==7 or float(d["stir"])>0. or float(d["swirl"])>.001
-		var color=Color(.64,.85,.91,.37)
-		var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
-		var tracer=COMPOSITION.tracer_name(d) if mode==1 else ""
-		if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0.:color=indicator_color(float(d["ph"]));color.a=.72
-		elif mode==1:color=Color(.24,.65,.78,.70)
-		elif mode==2 and float(d["ph"])>=0.:
-			var v=float(d["ph"])/14.;color=Color(.90,.26,.18,.74).lerp(Color(.28,.79,.38,.74),v*2.) if v<.5 else Color(.28,.79,.38,.74).lerp(Color(.14,.36,.95,.74),(v-.5)*2.)
-		elif mode==3:color=Color(.28,.55,.95,.65).lerp(Color(1.,.27,.10,.76),clampf((float(d["temperature"])-5.)/90.,0.,1.))
-		elif mode==5:color=Color(.64,.85,.91,.37)
-		elif mode==6:color=COMPOSITION.LIQUID_COLOR
-		if mode in [0,5] and keys.has("Quinine"):color=Color(.94,.96,1.,.16) # dilute colorless reference; fluorescence is separate
-		if n["acyl_model"]:
-			color=acid_balance_color(float(d.get("model_acid_balance",0.))) if mode==2 else Color(.35,.68,.84,.65).lerp(Color(.27,.75,.49,.65),float(d.get("model_progress",0.))/100.)
-		var fm:ShaderMaterial=n["fluid_mat"]
-		fm.set_shader_parameter("base_tint",color)
-		fm.set_shader_parameter("optical_tint",OPTICAL.transmission_tint(color))
-		fm.set_shader_parameter("normal_optics",mode in [0,5])
-		var optical:Dictionary=OPTICAL.pure_reference(d) if mode in [0,5] else {}
-		fm.set_shader_parameter("liquid_ior",float(optical.get("ior",1.333)))
-		# No per-frame particle work in vessels without a registered particulate.
-		var physical_time=float(world.time())
-		var particulate_present=false
-		for particle_name in OPTICAL.PARTICULATE:
-			if keys.has(particle_name):particulate_present=true;break
-		if particulate_present:
-			if not n.has("particle_suspension"):
-				n["particle_suspension"]=PARTICLE_SUSPENSION.new()
-				n["particle_suspension"].last_time=float(n.get("particle_previous_time",physical_time))
-			var particle_bulk=OPTICAL.bulk_reference(d)
-			var metres_per_unit=pow(float(d["capacity"])*1e-6/maxf(.00000001,GEOM.volume_until(profile,top)),1./3.)
-			var particle_mu=float(d.get("liquid_viscosity_pa_s",-1.))
-			if particle_mu<=0.:particle_mu=float(particle_bulk.get("dynamic_viscosity_pa_s",0.))
-			d["particle_suspended"]=n["particle_suspension"].advance(d,physical_time,height*metres_per_unit if visible_fill else 0.,float(particle_bulk.get("density_kg_m3",0.)),particle_mu)
-		elif n.has("particle_suspension"):n.erase("particle_suspension")
-		n["particle_previous_time"]=physical_time
-		var turbidity=OPTICAL.scene_scattering(d,GEOM.volume_until(profile,y)) if mode in [0,5] and visible_fill else 0.
-		fm.set_shader_parameter("volume_scattering",turbidity)
-		fm.set_shader_parameter("puddle_mode",bool(n.get("puddle_active",false)))
-		fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",float(n["puddle"].visual_height) if n.get("puddle_active",false) else y)
-		fm.set_shader_parameter("top_radius",GEOM.radius_at(profile,y))
-		if int(n["kind"])!=4 and n["root"].has_meta("render_glass_material"):
-			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
-		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
-		d["soaplike_bubbles"]=bool(n.get("soaplike_bubbles",false));d["aeration_activity"]=float(n.get("aeration_activity",0.));d["aeration_mmol_s"]=float(n.get("aeration_mmol_s",0.));d["film_stability"]=float(n.get("film_stability",0.));d["foam_tint"]=color if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0. else Color(.96,.97,.94)
-		d["wall_feed_ml_s"]=float(n.get("wall_feed_ml_s",0.));d["wall_feed_material"]=str(n.get("wall_feed_material",""));d["wall_surface"]=str(n.get("wall_wetting",WETTING.CLEAN))
-		d["normal_phase_visual"]=mode in [0,5];d["vent_mouth_y"]=h+.17
-		n["phase_fx"].refresh(d,bottom,y,top,true,int(n["kind"]),world.surface_wall(id),mode in [1,6,SURFACE.LAYER],wet)
-		var real_field=(mode in [2,3] or (mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0.)) and visible_fill and int(n["kind"]) not in [4,5]
-		var composition_field=mode==1 and not tracer.is_empty() and visible_fill and int(n["kind"]) not in [4,5]
-		if mode in [2,3]:n["transport"]=world.spatial_transport(id)
-		fm.set_shader_parameter("field_active",real_field or composition_field or n["acyl_model"])
-		if OS.has_feature("web"):fm.set_shader_parameter("volume_samples",LabShell.web_volume_samples)
-		if real_field or composition_field or n["acyl_model"]:update_liquid_field(id,n,profile,bottom,y)
-		update_field_arrows(n,0.)
-		n["grid"].visible_instance_count=0
-		n["liquid"].visible=visible_fill
-		if d.has("liquid_layers") or n.has("layered_visual"):
-			if not n.has("layered_visual"):n["layered_visual"]=LAYERED_VISUAL.new()
-			var layer_renderer=n["layered_visual"]
-			if visible_fill and layer_renderer.refresh(n,d,profile,y,mode):n["liquid"].hide()
-			else:layer_renderer.clear()
-		var thin_film=preload("res://lab_thin_film.gd").parameters(d,profile,y,mode)
-		n["thin_film_target"]=thin_film
-		n["thin_film_wall_target"]=preload("res://lab_thin_film.gd").wall_reference(d,profile,y) if thin_film.x>0. else Vector2.ZERO
-		n["thin_film_swirl"]=float(d.get("swirl",0.))
-		var actual_film:Vector4=n.get("thin_film_state",Vector4.ZERO)
-		if thin_film.x<=0.:actual_film=Vector4.ZERO;n["thin_film_state"]=actual_film;n["thin_film_wall_state"]=Vector2.ZERO
-		preload("res://lab_thin_film.gd").apply(fm,actual_film,float(n.get("thin_film_angle",0.)),n.get("thin_film_wall_state",Vector2.ZERO))
-		if n.has("layered_visual"):n["layered_visual"].apply_surface_film(actual_film,float(n.get("thin_film_angle",0.)),n.get("thin_film_wall_state",Vector2.ZERO))
-		update_ph_badge(n,d,keys)
-		if int(n["kind"])==4:
-			n["liquid"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
-			var c:MeshInstance3D=n["condensate"];c.hide()
-			# Incoming species rates are cached by the existing history sampler.
-			var steam=float(n.get("steam_in",0.));var deposition=maxf(0.,float(d.get("condensing",0.)))
-			var conversion=clampf(deposition/maxf(.00001,steam),0.,1.) if steam>.000001 else 0.
-			var front=lerpf(1.,.34,conversion);var enabled=mode!=SURFACE.LAYER
-			n["condenser_vapor"].show_flow((1.-exp(-steam/.025)) if enabled else 0.,bool(n.get("steam_reverse",false)),0.,front)
-			# Core local +X (positive routed distance) is always the lower end;
-			# even a reversed vapor inlet does not reverse gravity drainage.
-			var drain_start=clampf((1.-front if bool(n.get("steam_reverse",false)) else front)-.12,.15,.78) if steam>.000001 else .4
-			n["condenser_liquid"].show_flow(TUBE_CONTENT.flow_activity(maxf(float(d.get("condensing_ml_s",0.)),float(n.get("drain_flow",0.)))) if enabled else 0.,false,drain_start,1.)
-		n["read"].text=("%.1f C"%d["temperature"] if mode==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if mode==4 else ("pH %.2f"%d["ph"] if mode==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
-		if mode==1 and int(n["kind"]) not in [4,5]:
-			n["read"].text=tracer+" | rel. concentration" if not tracer.is_empty() else COMPOSITION.EMPTY_TRACER
-			if f<=.000001:n["read"].text="No liquid tracer"
-		if mode==6:
-			var phase_names=PackedStringArray()
-			for j in [0,1,2]:
-				if phases.has(j):phase_names.append(["Liquid","Solid","Gas"][j])
-			n["read"].text=" / ".join(phase_names) if not phase_names.is_empty() else "Empty"
-		if n["acyl_model"]:n["read"].text="Formal acid/base balance" if mode==2 else "Model product %.1f%%"%float(d.get("model_progress",0.))
-		var solid_mesh:MultiMesh=n["solid_mesh"]
-		COMPOSITION.fill_solids(solid_mesh,d,profile,mode==6)
-		if int(n["kind"])==4:solid_mesh.visible_instance_count=0
-		n["solid_draw"].refresh(solid_mesh,mode==6,int(n["kind"])!=4,y)
-		n["crystal_node"].material_override.albedo_color=COMPOSITION.SOLID_COLOR if mode==6 else Color(.91,.96,1.,.24)
-		var grains:PackedFloat32Array=d["grains"];var mm:MultiMesh=n["crystals"]
-		COMPOSITION.fill_crystals(mm,grains,profile)
-		var extra:Dictionary=d.get("extra_grains",{})
-		for substance in n["extra_crystals"]:
-			var crystal_node:MultiMeshInstance3D=n["extra_crystals"][substance]
-			COMPOSITION.fill_crystals(crystal_node.multimesh,extra.get(substance,PackedFloat32Array()),profile)
-		if int(n["kind"])==4:mm.visible_instance_count=0
-		if int(n["kind"])==5:
-			var bands:PackedFloat32Array=d["column_bands"]
-			var overlay:MeshInstance3D=n["stage_overlay"]
-			overlay.visible=mode==3 and float(d["pressure"])>.001
-			if overlay.visible:SURFACE.configure(overlay.material_override,bands,n["root"].to_global(Vector3(0,1.12,0)),n["root"].global_basis.y,2.72)
-			n["gas"].visible=mode in [2,4,6] and float(d["pressure"])>.001
-			if mode==3:n["read"].text="Stages %.1f-%.1f C"%[Array(bands).min(),Array(bands).max()]
-			if mode==1:n["read"].text="Vapor / condensate (aggregate)"
-		SURFACE.apply_vessel(n,world,id,mode==SURFACE.LAYER)
-		if mode==SURFACE.LAYER:
-			var surface:PackedFloat32Array=world.surface_wall(id)
-			n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
+	pending_visual_rows.clear()
+	if spread_visuals:
+		pending_visual_rows=rows.duplicate()
+	else:
+		for d in rows:refresh_visual_vessel(d)
 	refresh_selection(rebuild)
 	if rebuild:
 		refresh_links()
@@ -2402,6 +2217,198 @@ func refresh_world(rebuild=false):
 	if is_instance_valid(rate_box):
 		rate_box.tooltip_text="Requested %.2f× | Measured %.2f×%s\nClick to type; drag horizontally."%[rate,LabShell.solver_measured_rate," (CPU budget limited)" if budget_limited else ""]
 		rate_box.modulate=Color("ffd69f") if budget_limited and not paused else Color.WHITE
+func refresh_visual_vessel(d:Dictionary):
+	var id=int(d["id"])
+	if not nodes.has(id):return
+	var mode=vessel_layer(id)
+	var n=nodes[id];n["effective_layer"]=mode;var h=float(n["height"]);var r=float(n["radius"])
+	var profile:PackedVector2Array=n["profile"]
+	var bottom=profile[0].x;var top=profile[profile.size()-1].x
+	var f=clampf(float(d.get("model_fill",float(d["liquid_ml"])/float(d["capacity"]))),0.,.90)
+	n["acyl_model"]=bool(d.get("acyl_model",false))
+	var y=GEOM.level(profile,f);var height=maxf(.001,y-bottom)
+	n["level"]=y
+	# Cull sub-microlitre remnants visually only; the Rust inventory and
+	# phase calculations retain their full precision.
+	var visible_fill=f>1e-8 and (n["acyl_model"] or int(n["kind"]) in [4,5] or float(d["liquid_ml"])>=.0005) and (y>bottom+.000001 or (int(n["kind"]) not in [4,5] and not n["acyl_model"]))
+	var previous_visible=float(n["drawn_fill"])>0.
+	var wet=WETTING.profile(d,str(n.get("wall_wetting",WETTING.CLEAN)),GEOM.volume_until(profile,top)) if visible_fill and int(n["kind"]) not in [4,5] and not n["acyl_model"] else {}
+	# Quantize only the geometric edge length to avoid remeshing for tiny
+	# temperature changes; the authoritative property value stays intact.
+	var wet_key=[str(wet.get("id","")),snappedf(float(wet.get("length_scene",0.)),.001),float(wet.get("angle",90.))]
+	var wet_changed=n.get("wetting_key",[])!=wet_key
+	n["wetting_profile"]=wet;n["wetting_key"]=wet_key
+
+	# Only a shallow, incompletely wetted floor uses the reduced puddle
+	# geometry. Both renderers use the exact same mesh and liquid material.
+	var was_puddle=bool(n.get("puddle_active",false))
+	var puddle_mesh:ArrayMesh=null
+	if int(n["kind"]) not in [4,5] and not n["acyl_model"]:
+		if not n.has("puddle"):n["puddle"]=PUDDLE.new()
+		var pool=n["puddle"]
+		var floor_radius=maxf(.001,profile[0].y-.004)
+		var bulk_volume=f*GEOM.volume_until(profile,top)
+		var sources=puddle_inlets(id,n,d) if not pool.bulk and visible_fill else []
+		puddle_mesh=pool.build(bulk_volume if visible_fill else 0.,floor_radius,bottom+.001,wet,maxf(.0001,float(d.get("liquid_viscosity_pa_s",.001))),sources,.12 if not paused else 0.)
+	n["puddle_active"]=puddle_mesh!=null
+	if puddle_mesh!=null:
+		n["drawn_fill"]=f;n["liquid"].mesh=puddle_mesh;n["vortex_mesh_depth"]=0.
+		n["fluid_mat"].set_shader_parameter("geometric_meniscus",true)
+		n["fluid_mat"].set_shader_parameter("vortex_depth",0.)
+		n["fluid_mat"].set_meta("rt_vortex_geometry",0.)
+	elif was_puddle or visible_fill!=previous_visible or (visible_fill and (absf(float(n["drawn_fill"])-f)>.00015 or wet_changed)):
+		n["drawn_fill"]=f if visible_fill else 0.
+		if visible_fill:rebuild_liquid_surface(n,y,surface_spin_depth(n,y))
+		else:
+			n["liquid"].mesh=ArrayMesh.new();n["vortex_mesh_depth"]=-1.
+
+	var jet_gas=mode==3 and bool(d.get("jet_source",false))
+	if (mode in [2,4,6] or jet_gas) and int(n["kind"])!=4 and absf(float(n["gas_fill"])-f)>.00015:
+		n["gas_fill"]=f;n["gas"].mesh=GEOM.lathe(gas_display_profile(profile,y,top),true,true)
+	n["liquid"].visible=visible_fill
+	var pc=log(1.+maxf(0.,float(d["pressure"]))/3.2)/log(1.+1000./3.2)
+	pc=clampf(pc,0.,1.)
+	var gc=Color(.42,.73,.96).lerp(Color(.035,.12,.58),pc)
+	gc.a=.84*pow(pc,.85)
+	n["gas"].material_override.albedo_color=COMPOSITION.GAS_COLOR if mode==6 else gc
+	if mode==2:
+		var probe=float(d.get("gas_wet_ph",-1.));var direction=int(d.get("gas_wet_direction",0))
+		var gas_color=ph_color(probe) if probe>=0. else (Color(.89,.34,.23) if direction<0 else (Color(.29,.50,.92) if direction>0 else Color(.58,.64,.65)))
+		gas_color.a=clampf(.23+pc*.68,.23,.69);n["gas"].material_override.albedo_color=gas_color
+	if jet_gas:gc=JET_FOIL.gradient(float(d["temperature"]));gc.a=.4;n["gas"].material_override.albedo_color=gc
+	n["gas"].visible=(mode in [2,4,6] or jet_gas) and float(d["pressure"])>.001
+	n["cap"].visible=int(n["kind"]) not in [4,5,8]
+	n["vent_base"].visible=int(n["kind"]) not in [4,5,8]
+	n["vent"].visible=int(n["kind"]) not in [4,5,8]
+	n["ambient_hint"].visible=WORLD_LABELS_ENABLED and int(n["kind"]) in [4,5] and int(d["closure"])==0
+	refresh_nearfield(n,d)
+	var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
+	if mode==5 and visible_fill and active_motion>0. and int(n["kind"]) not in [4,5] and absf(float(n["motion_height"])-y)>.006:
+		n["motion_height"]=y;build_motion_lines(n,profile,bottom,y)
+	update_motion_appearance(n,d,0.)
+	var board=n["heater"]
+	if board.built:
+		# Once fitted, the hotplate stays under the vessel after both
+		# devices are switched off. Beakers/flasks have one by default.
+		board.visible=board.visible or bool(d["heat"]) or float(d["stir"])>0.
+		board.temp_max=200.;board.sync_state(bool(d["heat"]),float(d.get("source_target",25.)),float(d["stir"]))
+	n["stir"].visible=int(n["kind"])==7 or float(d["stir"])>0. or float(d["swirl"])>.001
+	var color=Color(.64,.85,.91,.37)
+	var keys=d["keys"];var q=d["amounts"];var phases=d["phases"]
+	var tracer=COMPOSITION.tracer_name(d) if mode==1 else ""
+	if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0.:color=indicator_color(float(d["ph"]));color.a=.72
+	elif mode==1:color=Color(.24,.65,.78,.70)
+	elif mode==2 and float(d["ph"])>=0.:
+		var v=float(d["ph"])/14.;color=Color(.90,.26,.18,.74).lerp(Color(.28,.79,.38,.74),v*2.) if v<.5 else Color(.28,.79,.38,.74).lerp(Color(.14,.36,.95,.74),(v-.5)*2.)
+	elif mode==3:color=Color(.28,.55,.95,.65).lerp(Color(1.,.27,.10,.76),clampf((float(d["temperature"])-5.)/90.,0.,1.))
+	elif mode==5:color=Color(.64,.85,.91,.37)
+	elif mode==6:color=COMPOSITION.LIQUID_COLOR
+	if mode in [0,5] and keys.has("Quinine"):color=Color(.94,.96,1.,.16) # dilute colorless reference; fluorescence is separate
+	if n["acyl_model"]:
+		color=acid_balance_color(float(d.get("model_acid_balance",0.))) if mode==2 else Color(.35,.68,.84,.65).lerp(Color(.27,.75,.49,.65),float(d.get("model_progress",0.))/100.)
+	var fm:ShaderMaterial=n["fluid_mat"]
+	fm.set_shader_parameter("base_tint",color)
+	fm.set_shader_parameter("optical_tint",OPTICAL.transmission_tint(color))
+	fm.set_shader_parameter("normal_optics",mode in [0,5])
+	var optical:Dictionary=OPTICAL.pure_reference(d) if mode in [0,5] else {}
+	fm.set_shader_parameter("liquid_ior",float(optical.get("ior",1.333)))
+	# No per-frame particle work in vessels without a registered particulate.
+	var physical_time=float(world.time())
+	var particulate_present=false
+	for particle_name in OPTICAL.PARTICULATE:
+		if keys.has(particle_name):particulate_present=true;break
+	if particulate_present:
+		if not n.has("particle_suspension"):
+			n["particle_suspension"]=PARTICLE_SUSPENSION.new()
+			n["particle_suspension"].last_time=float(n.get("particle_previous_time",physical_time))
+		var particle_bulk=OPTICAL.bulk_reference(d)
+		var metres_per_unit=pow(float(d["capacity"])*1e-6/maxf(.00000001,GEOM.volume_until(profile,top)),1./3.)
+		var particle_mu=float(d.get("liquid_viscosity_pa_s",-1.))
+		if particle_mu<=0.:particle_mu=float(particle_bulk.get("dynamic_viscosity_pa_s",0.))
+		d["particle_suspended"]=n["particle_suspension"].advance(d,physical_time,height*metres_per_unit if visible_fill else 0.,float(particle_bulk.get("density_kg_m3",0.)),particle_mu)
+	elif n.has("particle_suspension"):n.erase("particle_suspension")
+	n["particle_previous_time"]=physical_time
+	var turbidity=OPTICAL.scene_scattering(d,GEOM.volume_until(profile,y)) if mode in [0,5] and visible_fill else 0.
+	fm.set_shader_parameter("volume_scattering",turbidity)
+	fm.set_shader_parameter("puddle_mode",bool(n.get("puddle_active",false)))
+	fm.set_shader_parameter("fill_bottom",bottom);fm.set_shader_parameter("fill_top",float(n["puddle"].visual_height) if n.get("puddle_active",false) else y)
+	fm.set_shader_parameter("top_radius",GEOM.radius_at(profile,y))
+	if int(n["kind"])!=4 and n["root"].has_meta("render_glass_material"):
+		n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
+	fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
+	d["soaplike_bubbles"]=bool(n.get("soaplike_bubbles",false));d["aeration_activity"]=float(n.get("aeration_activity",0.));d["aeration_mmol_s"]=float(n.get("aeration_mmol_s",0.));d["film_stability"]=float(n.get("film_stability",0.));d["foam_tint"]=color if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0. else Color(.96,.97,.94)
+	d["wall_feed_ml_s"]=float(n.get("wall_feed_ml_s",0.));d["wall_feed_material"]=str(n.get("wall_feed_material",""));d["wall_surface"]=str(n.get("wall_wetting",WETTING.CLEAN))
+	d["normal_phase_visual"]=mode in [0,5];d["vent_mouth_y"]=h+.17
+	n["phase_fx"].refresh(d,bottom,y,top,true,int(n["kind"]),world.surface_wall(id),mode in [1,6,SURFACE.LAYER],wet)
+	var real_field=(mode in [2,3] or (mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0.)) and visible_fill and int(n["kind"]) not in [4,5]
+	var composition_field=mode==1 and not tracer.is_empty() and visible_fill and int(n["kind"]) not in [4,5]
+	if mode in [2,3]:n["transport"]=world.spatial_transport(id)
+	fm.set_shader_parameter("field_active",real_field or composition_field or n["acyl_model"])
+	if OS.has_feature("web"):fm.set_shader_parameter("volume_samples",LabShell.web_volume_samples)
+	if real_field or composition_field or n["acyl_model"]:update_liquid_field(id,n,profile,bottom,y)
+	update_field_arrows(n,0.)
+	n["grid"].visible_instance_count=0
+	n["liquid"].visible=visible_fill
+	if d.has("liquid_layers") or n.has("layered_visual"):
+		if not n.has("layered_visual"):n["layered_visual"]=LAYERED_VISUAL.new()
+		var layer_renderer=n["layered_visual"]
+		if visible_fill and layer_renderer.refresh(n,d,profile,y,mode):n["liquid"].hide()
+		else:layer_renderer.clear()
+	var thin_film=preload("res://lab_thin_film.gd").parameters(d,profile,y,mode)
+	n["thin_film_target"]=thin_film
+	n["thin_film_wall_target"]=preload("res://lab_thin_film.gd").wall_reference(d,profile,y) if thin_film.x>0. else Vector2.ZERO
+	n["thin_film_swirl"]=float(d.get("swirl",0.))
+	var actual_film:Vector4=n.get("thin_film_state",Vector4.ZERO)
+	if thin_film.x<=0.:actual_film=Vector4.ZERO;n["thin_film_state"]=actual_film;n["thin_film_wall_state"]=Vector2.ZERO
+	preload("res://lab_thin_film.gd").apply(fm,actual_film,float(n.get("thin_film_angle",0.)),n.get("thin_film_wall_state",Vector2.ZERO))
+	if n.has("layered_visual"):n["layered_visual"].apply_surface_film(actual_film,float(n.get("thin_film_angle",0.)),n.get("thin_film_wall_state",Vector2.ZERO))
+	update_ph_badge(n,d,keys)
+	if int(n["kind"])==4:
+		n["liquid"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
+		var c:MeshInstance3D=n["condensate"];c.hide()
+		# Incoming species rates are cached by the existing history sampler.
+		var steam=float(n.get("steam_in",0.));var deposition=maxf(0.,float(d.get("condensing",0.)))
+		var conversion=clampf(deposition/maxf(.00001,steam),0.,1.) if steam>.000001 else 0.
+		var front=lerpf(1.,.34,conversion);var enabled=mode!=SURFACE.LAYER
+		n["condenser_vapor"].show_flow((1.-exp(-steam/.025)) if enabled else 0.,bool(n.get("steam_reverse",false)),0.,front)
+		# Core local +X (positive routed distance) is always the lower end;
+		# even a reversed vapor inlet does not reverse gravity drainage.
+		var drain_start=clampf((1.-front if bool(n.get("steam_reverse",false)) else front)-.12,.15,.78) if steam>.000001 else .4
+		n["condenser_liquid"].show_flow(TUBE_CONTENT.flow_activity(maxf(float(d.get("condensing_ml_s",0.)),float(n.get("drain_flow",0.)))) if enabled else 0.,false,drain_start,1.)
+	n["read"].text=("%.1f C"%d["temperature"] if mode==3 or d["heat"] else ("%.1f kPa"%d["pressure"] if mode==4 else ("pH %.2f"%d["ph"] if mode==2 and float(d["ph"])>=0. else ("%.2f mL"%d["volume"] if float(d["volume"])<1. else "%.1f mL"%d["volume"]))))
+	if mode==1 and int(n["kind"]) not in [4,5]:
+		n["read"].text=tracer+" | rel. concentration" if not tracer.is_empty() else COMPOSITION.EMPTY_TRACER
+		if f<=.000001:n["read"].text="No liquid tracer"
+	if mode==6:
+		var phase_names=PackedStringArray()
+		for j in [0,1,2]:
+			if phases.has(j):phase_names.append(["Liquid","Solid","Gas"][j])
+		n["read"].text=" / ".join(phase_names) if not phase_names.is_empty() else "Empty"
+	if n["acyl_model"]:n["read"].text="Formal acid/base balance" if mode==2 else "Model product %.1f%%"%float(d.get("model_progress",0.))
+	var solid_mesh:MultiMesh=n["solid_mesh"]
+	COMPOSITION.fill_solids(solid_mesh,d,profile,mode==6)
+	if int(n["kind"])==4:solid_mesh.visible_instance_count=0
+	n["solid_draw"].refresh(solid_mesh,mode==6,int(n["kind"])!=4,y)
+	n["crystal_node"].material_override.albedo_color=COMPOSITION.SOLID_COLOR if mode==6 else Color(.91,.96,1.,.24)
+	var grains:PackedFloat32Array=d["grains"];var mm:MultiMesh=n["crystals"]
+	COMPOSITION.fill_crystals(mm,grains,profile)
+	var extra:Dictionary=d.get("extra_grains",{})
+	for substance in n["extra_crystals"]:
+		var crystal_node:MultiMeshInstance3D=n["extra_crystals"][substance]
+		COMPOSITION.fill_crystals(crystal_node.multimesh,extra.get(substance,PackedFloat32Array()),profile)
+	if int(n["kind"])==4:mm.visible_instance_count=0
+	if int(n["kind"])==5:
+		var bands:PackedFloat32Array=d["column_bands"]
+		var overlay:MeshInstance3D=n["stage_overlay"]
+		overlay.visible=mode==3 and float(d["pressure"])>.001
+		if overlay.visible:SURFACE.configure(overlay.material_override,bands,n["root"].to_global(Vector3(0,1.12,0)),n["root"].global_basis.y,2.72)
+		n["gas"].visible=mode in [2,4,6] and float(d["pressure"])>.001
+		if mode==3:n["read"].text="Stages %.1f-%.1f C"%[Array(bands).min(),Array(bands).max()]
+		if mode==1:n["read"].text="Vapor / condensate (aggregate)"
+	SURFACE.apply_vessel(n,world,id,mode==SURFACE.LAYER)
+	if mode==SURFACE.LAYER:
+		var surface:PackedFloat32Array=world.surface_wall(id)
+		n["liquid"].hide();n["gas"].hide();n["read"].text="Wall %.1f–%.1f °C"%[Array(surface).min(),Array(surface).max()]
 func indicator_color(ph:float)->Color:
 	var v=1./(1.+pow(10.,7.1-ph))
 	return Color(.94,.72,.035,1.).lerp(Color(.04,.44,.10,1.),2.*v) if v<.5 else Color(.04,.44,.10,1.).lerp(Color(.018,.065,.50,1.),2.*v-1.)
@@ -2744,9 +2751,9 @@ func _process(delta:float):
 	advance_touch_hold(Time.get_ticks_msec())
 	if scenario_ui!=null:scenario_ui.tick(delta)
 	equipment_outline_tick+=delta
-	if equipment_outline_tick>=.06 or equipment_drag.x>=0 or jet_control>0 or jet_power_drag:
+	if not render_warmup_hold and (equipment_outline_tick>=.06 or equipment_drag.x>=0 or jet_control>0 or jet_power_drag):
 		equipment_outline_tick=0.;update_equipment_outline(get_viewport().get_mouse_position(),LabShell.compact_layout)
-	update_object_outline()
+	if not render_warmup_hold:update_object_outline()
 	if is_instance_valid(jet_foil):jet_foil.sync_geometry(world)
 	var cpu_before_model=Time.get_ticks_usec()
 	var advanced=advance_model(delta) if not paused else 0.
@@ -2850,7 +2857,9 @@ func _process(delta:float):
 			else:update_condensing(n,d,delta)
 	var cpu_before_refresh=Time.get_ticks_usec()
 	refresh+=delta
-	if refresh>=.12:refresh=0.;refresh_world(false)
+	if refresh>=.12:
+		refresh=0.;refresh_world(false,PT_ATLAS.native_render_active and PT_ATLAS.native_fast_optics)
+	if not pending_visual_rows.is_empty():refresh_visual_vessel(pending_visual_rows.pop_front())
 	var cpu_end=Time.get_ticks_usec()
 	if PT_ATLAS.native_render_active:render_cpu_profile={"total":float(cpu_end-cpu_start)/1000.,"before_model":float(cpu_before_model-cpu_start)/1000.,"model":float(cpu_after_model-cpu_before_model)/1000.,"other":float(cpu_before_vessels-cpu_after_model)/1000.,"vessels":float(cpu_before_refresh-cpu_before_vessels)/1000.,"phase_fx":float(cpu_phase_us)/1000.,"foam_caps_last":float(cpu_caps_us)/1000.,"refresh":float(cpu_end-cpu_before_refresh)/1000.}
 func merge_manual_flux(sample:Dictionary,job:Dictionary,a:int,b:int)->void:
@@ -3056,7 +3065,7 @@ func set_web_volume_samples(samples:int):
 		n["fluid_mat"].set_shader_parameter("volume_samples",clampi(samples,12,64))
 		if n.has("layered_visual"):n["layered_visual"].set_volume_samples(samples)
 func can_inspect()->bool:
-	return tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag and jet_control==0
+	return not render_warmup_hold and tool==0 and placement<0 and note_placement<0 and vent_drag<0 and note_drag<0 and equipment_drag.x<0 and not jet_drag and not jet_power_drag and jet_control==0
 func flow_tag_target(point:Vector2,touch=false)->Dictionary:
 	if not WORLD_LABELS_ENABLED or not is_instance_valid(throughput_overlay):return {}
 	var key:String=throughput_overlay.pick_mini(camera,point,touch)
@@ -3878,7 +3887,13 @@ func rebuild_notes():
 		if not n["action"].is_empty():
 			action=button(col,"Done" if n["done"] else ("Adding..." if n.get("running",false) else (n["button"] if not n["button"].is_empty() else "Run action")),run_note.bind(i))
 			action.disabled=bool(n["done"] or n.get("running",false));action.custom_minimum_size.y=34.;paper_button(action,18)
-		var sprite=Sprite3D.new();sprite.texture=sub.get_texture();sprite.pixel_size=.011; sprite.billboard=BaseMaterial3D.BILLBOARD_DISABLED;sprite.rotation.x=-PI*.5;sprite.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD;add_child(sprite)
+		var sprite=Sprite3D.new();sprite.texture=sub.get_texture();sprite.pixel_size=.011; sprite.billboard=BaseMaterial3D.BILLBOARD_DISABLED;sprite.rotation.x=-PI*.5;sprite.alpha_cut=SpriteBase3D.ALPHA_CUT_DISCARD
+		if PT_ATLAS.active():
+			# Physical paper is matte, not an unshaded luminous quad. It still
+			# receives desk light and appears in genuine reflections.
+			sprite.shaded=true
+			var paper_mat=StandardMaterial3D.new();paper_mat.albedo_texture=sub.get_texture();paper_mat.albedo_color=Color(.94,.93,.91);paper_mat.roughness=1.;paper_mat.metallic=0.;paper_mat.metallic_specular=.18;paper_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR;paper_mat.alpha_scissor_threshold=.45;paper_mat.cull_mode=BaseMaterial3D.CULL_DISABLED;sprite.material_override=paper_mat
+		add_child(sprite)
 		note_cards.append(c);note_visuals.append(sprite);note_viewports.append(sub);note_edits.append(edit);note_actions.append(action)
 		refresh_note_layout.call_deferred(i)
 	position_notes()
@@ -7261,6 +7276,11 @@ func curated_showcase_visual():
 # authoritative; only the observer moves. The final close pass crosses the
 # side of the last vessel (never its opaque lid or heater).
 func cinematic_set_optics(active:bool):
+	cinematic_active=active
+	if active:
+		if is_instance_valid(equipment_outline):equipment_outline.hide()
+		if is_instance_valid(object_outline):object_outline.hide()
+		if is_instance_valid(LabShell.molecule_hover):LabShell.molecule_hover.hide()
 	for n in nodes.values():
 		n["fluid_mat"].set_shader_parameter("cinematic_camera",active)
 		var glass=n["root"].get_meta("render_glass_material",null)
@@ -7281,7 +7301,7 @@ func cinematic_pose(t:float):
 	# the table, deliberate shallow immersion, rise, then closing wide.
 	var times=[0.,.11,.25,.38,.48,.56,.63,.70,.78,.88,1.]
 	var eyes=[Vector3(.48,3.44,11.90),Vector3(-4.9,3.0,6.1),Vector3(-3.1,2.08,3.65),Vector3(-.6,3.36,3.4),Vector3(anchor.x-.8,2.65,4.2),Vector3(inside_x,below,anchor.z+rad+.32),Vector3(inside_x,below,anchor.z+rad*.08),Vector3(inside_x,above,anchor.z+rad*.12),Vector3(anchor.x+.65,above+.26,anchor.z+rad+1.6),Vector3(5.4,3.15,5.5),Vector3(.48,3.44,11.90)]
-	var looks=[Vector3(0.,2.,0.),Vector3(-3.3,1.65,0.),Vector3(-1.3,1.65,0.),Vector3(-.8,1.25,0.),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(inside_x,below,anchor.z-.35),Vector3(inside_x-.22,below+.08,anchor.z-.60),Vector3(anchor.x,anchor.y+level-.07,anchor.z-.26),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(2.6,1.7,0.),Vector3(0.,2.,0.)]
+	var looks=[Vector3(0.,2.,0.),Vector3(-3.3,1.65,0.),Vector3(-1.3,1.65,0.),Vector3(-.8,1.25,0.),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(inside_x,below,anchor.z-.35),Vector3(inside_x-.22,anchor.y+level+.19,anchor.z-.45),Vector3(anchor.x,anchor.y+level+.17,anchor.z-.48),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(2.6,1.7,0.),Vector3(0.,2.,0.)]
 	var index=0
 	while index<times.size()-2 and t>times[index+1]:index+=1
 	var u=clampf((t-times[index])/maxf(.001,times[index+1]-times[index]),0.,1.)
