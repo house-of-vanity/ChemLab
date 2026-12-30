@@ -48,7 +48,7 @@ pub fn eligible(inv:&Inventory,kind:VesselKind,t:f64)->bool{
 }
 fn reference_amounts(inv:&Inventory)->[f64;3]{NAMES.map(|s|inv.get(s,Phase::Liquid)*liquid_volume(s).unwrap())}
 fn half_time(rate:f64,dt:f64)->f64{-(-rate.max(0.)*dt).exp_m1()}
-fn area_radius(kind:VesselKind)->f64{match kind{VesselKind::TallMixer=>0.02,VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,_=>0.025}}
+fn area_radius(kind:VesselKind)->f64{match kind{VesselKind::OpenTray=>0.09,VesselKind::TallMixer=>0.02,VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,_=>0.025}}
 impl LayeredLiquid{
  pub fn totals(&self)->[f64;3]{let mut a=[0.;3];for c in self.cells{for (v,q) in a.iter_mut().zip(c.ml){*v+=q;}}a}
  fn append(cells:&mut [Layer;N],mut m:[f64;3],agitation:f64,d:f64,cap:f64){

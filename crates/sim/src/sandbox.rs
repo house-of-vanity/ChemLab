@@ -15,12 +15,14 @@ pub const AIR:[&str;4]=crate::atmosphere::AIR_COMPONENT_NAMES;
 pub enum Phase {Liquid=0,Solid=1,Gas=2}
 impl Phase {pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Liquid),1=>Some(Self::Solid),2=>Some(Self::Gas),_=>None}}}
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
-pub enum VesselKind {Beaker,Flask,Tube,Receiver,Condenser,Column,TallMixer=7}
+pub enum VesselKind {Beaker,Flask,Tube,Receiver,Condenser,Column,TallMixer=7,OpenTray=8}
 impl VesselKind {
+ pub fn always_open(self)->bool{self==Self::OpenTray}
+ pub fn supports_port(self,port:u8)->bool{port<4&&(!self.always_open()||port>=2)}
  pub fn cooled(self)->bool{matches!(self,Self::Condenser|Self::Column)}
- pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),4=>Some(Self::Condenser),5=>Some(Self::Column),7=>Some(Self::TallMixer),_=>None}}
- pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.,Self::Condenser=>80.,Self::Column=>110.,Self::TallMixer=>350.}}
- pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver",Self::Condenser=>"Condenser",Self::Column=>"Staged column",Self::TallMixer=>"Tall mixing vessel"}}
+ pub fn from_index(i:usize)->Option<Self>{match i{0=>Some(Self::Beaker),1=>Some(Self::Flask),2=>Some(Self::Tube),3=>Some(Self::Receiver),4=>Some(Self::Condenser),5=>Some(Self::Column),7=>Some(Self::TallMixer),8=>Some(Self::OpenTray),_=>None}}
+ pub fn capacity(self)->f64{match self{Self::Beaker=>350.,Self::Flask=>500.,Self::Tube=>50.,Self::Receiver=>250.,Self::Condenser=>80.,Self::Column=>110.,Self::TallMixer=>350.,Self::OpenTray=>2200.}}
+ pub fn name(self)->&'static str{match self{Self::Beaker=>"Beaker",Self::Flask=>"Flask",Self::Tube=>"Test tube",Self::Receiver=>"Receiver",Self::Condenser=>"Condenser",Self::Column=>"Staged column",Self::TallMixer=>"Tall mixing vessel",Self::OpenTray=>"Open tray"}}
 }
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Closure{Open,Sealed,Vacuum}
@@ -156,7 +158,8 @@ impl Vessel{
  pub fn wall_material_id(&self)->&'static str{crate::wall_materials::LAB_GLASS_ID}
  pub fn wall_contacts(&self)->Vec<crate::wall_materials::WallContact<'_>>{crate::wall_materials::potential_contacts(&self.inv)}
  fn new(id:u32,kind:VesselKind)->Self{
- let v=Self{id,kind,closure:Closure::Vacuum,inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),layered:None,salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,classroom_gas_mmol_s:0.,nearfield:Default::default()};
+ let mut v=Self{id,kind,closure:if kind.always_open(){Closure::Open}else{Closure::Vacuum},inv:Inventory::default(),acyl_lesson:None,temperature:25.,thermal:Default::default(),heat_target:if kind.cooled(){Some(15.)}else{None},stir:0.,motion:LiquidMotion::default(),layered:None,salt:CrystalPopulation::new(NACL_CRYSTAL),extra_crystals:BTreeMap::new(),field:VesselField::default(),ph:None,ph_outside:false,indicator:0.,notice:String::new(),chemistry:true,ambient_flow_mmol_s:0.,condensing_mmol_s:0.,vapor_phase_rates:[0.;2],volatile_rates:BTreeMap::new(),column_deposition:[0.;crate::sandbox_thermal::N],ambient_species:BTreeMap::new(),boiling_memory:0.,boiling_latent_j:0.,classroom_gas_mmol_s:0.,nearfield:Default::default()};
+ if kind.always_open(){let total=v.reference_air_mmol();for (name,fraction) in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){v.inv.add(name,Phase::Gas,total*fraction);}}
  v
  }
  pub fn volume(&self)->f64{
@@ -204,7 +207,7 @@ impl Vessel{
  /// Reduced surface-transfer geometry, in square metres.
  /// Approximate vessel radii; no calibrated hydrodynamic mass transfer.
  fn air_liquid_area(&self)->f64 {
- let r:f64=match self.kind{VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,VesselKind::Condenser=>0.015,VesselKind::Column=>0.025,VesselKind::TallMixer=>0.02};
+ let r:f64=match self.kind{VesselKind::Beaker=>0.035,VesselKind::Flask=>0.049,VesselKind::Tube=>0.012,VesselKind::Receiver=>0.033,VesselKind::Condenser=>0.015,VesselKind::Column=>0.025,VesselKind::TallMixer=>0.02,VesselKind::OpenTray=>0.09};
  let mut area=std::f64::consts::PI*r*r;
  if self.kind==VesselKind::Flask{
  let f=(self.liquid_ml()/self.kind.capacity()).clamp(0.,1.);let mut lo=0.;let mut hi=2.;
@@ -781,6 +784,9 @@ impl Vessel{
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct PortContact{pub fill_fraction:f64,pub fraction_per_m:f64}
 impl PortContact{
+ // A default nominal contact for the floor-level tray ports when a scene
+ // has not yet supplied its precise meridian/route geometry.
+ fn tray_default()->Self{Self{fill_fraction:0.05,fraction_per_m:13.0}}
  fn exposed_volume(self,v:&Vessel)->f64{(v.liquid_ml()-self.fill_fraction*v.kind.capacity()).max(0.)}
  fn wet(self,v:&Vessel)->bool{self.exposed_volume(v)>1e-7}
  fn depth(self,v:&Vessel,liquid_ml:f64)->f64{((liquid_ml/v.kind.capacity()-self.fill_fraction)/self.fraction_per_m).clamp(0.,1.)}
@@ -830,6 +836,7 @@ impl Sandbox{
    let compatible=saved.kind==VesselKind::Flask&&saved.closure==Closure::Open&&saved.inv.phase_total(Phase::Liquid)<1e-9&&saved.inv.phase_total(Phase::Solid)<1e-9&&saved.inv.species.iter().all(|(name,a)|a[2]<1e-9||matches!(name.as_str(),"Nitrogen"|"Oxygen"|"Argon"|"Carbon dioxide"|"Water"));
    if jet {jet_found=true;if saved.kind!=VesselKind::Flask{return Err("Invalid air-jet source");}}
    let isolated=!state.links.iter().any(|l|l.a==saved.id||l.b==saved.id);
+   if saved.kind.always_open()&&saved.closure!=Closure::Open{return Err("Open tray cannot be sealed or evacuated");}
    let mut v=Vessel::new(saved.id,saved.kind);
    v.closure=saved.closure;v.inv=saved.inv;
    let pure_limit=v.thermal_source_limit();
@@ -859,7 +866,7 @@ impl Sandbox{
  self.links.retain(|l|l.a!=id&&l.b!=id);true
  }
  pub fn closure(&mut self,id:u32,c:Closure)->bool{
- let Some(v)=self.vessels.get_mut(&id)else{return false;};v.closure=c;
+ let Some(v)=self.vessels.get_mut(&id)else{return false;};if v.kind.always_open()&&c!=Closure::Open{return false;}v.closure=c;
  if c==Closure::Vacuum{for(s,a)in &mut v.inv.species{*self.boundary.entry(s.clone()).or_default()+=a[2];a[2]=0.;}for a in v.inv.generated.values_mut(){a[2]=0.;}}
  true
  }
@@ -908,7 +915,7 @@ impl Sandbox{
  }
  pub fn connect(&mut self,a:u32,pa:u8,b:u32,pb:u8)->bool{
  if a==b||pa>3||pb>3||(pa<2)!=(pb<2)||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b){return false;}
- if self.vessels[&a].acyl_lesson.is_some()||self.vessels[&b].acyl_lesson.is_some(){return false;}
+ if !self.vessels[&a].kind.supports_port(pa)||!self.vessels[&b].kind.supports_port(pb)||self.vessels[&a].acyl_lesson.is_some()||self.vessels[&b].acyl_lesson.is_some(){return false;}
  if self.links.iter().any(|l|[(l.a,l.port_a),(l.b,l.port_b)].iter().any(|x|*x==(a,pa)||*x==(b,pb))){return false;}
  self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.,last_species:BTreeMap::new(),last_generated:BTreeMap::new(),path_length_m:0.,drain_head_m:0.,drain_route_ok:false,passive_ports:None,last_transport_gas:pa<2});true
  }
@@ -957,7 +964,8 @@ impl Sandbox{
  if a==b||(sealed&&!self.liquid_link_open(a,b)){return 0.;}
  let Some(src)=self.vessels.get(&a)else{return 0.;};let Some(dst)=self.vessels.get(&b)else{return 0.;};
  if src.acyl_lesson.is_some()||dst.acyl_lesson.is_some(){return 0.;}
- let available=src.liquid_ml().min((dst.kind.capacity()*0.9-dst.volume()).max(0.));
+ let mut available=src.liquid_ml().min((dst.kind.capacity()*0.9-dst.volume()).max(0.));
+ if sealed&&src.kind.always_open(){let exposed=self.links.iter().filter(|l|l.open&&!l.gas()&&((l.a==a&&l.b==b)||(l.a==b&&l.b==a))).map(|l|l.passive_ports.map_or_else(PortContact::tray_default,|p|p[if l.a==a{0}else{1}]).exposed_volume(src)).fold(0.,f64::max);available=available.min(exposed);}
  if !sealed||dst.closure==Closure::Open{return available;}
  let mut lo=0.;let mut hi=available;
  for _ in 0..32{
@@ -1109,8 +1117,9 @@ impl Sandbox{
  if q>=0.{self.move_species(l.a,l.b,&s,Phase::Gas,q);}else{self.move_species(l.b,l.a,&s,Phase::Gas,-q);}}
  self.links[i].last_gas_mmol_s=(self.vessels[&l.b].inv.phase_total(Phase::Gas)-nb)/dt;
  }else{
- let moved=if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,l.pump_ml_s*dt)}
- else if l.pump_ml_s<0.{-self.transfer_liquid(l.b,l.a,-l.pump_ml_s*dt)}
+ let pump_limit=|src:&Vessel,index:usize,q:f64| if src.kind.always_open(){q.min(l.passive_ports.map_or_else(PortContact::tray_default,|p|p[index]).exposed_volume(src))}else{q};
+ let moved=if l.pump_ml_s>0.{self.transfer_liquid(l.a,l.b,pump_limit(&self.vessels[&l.a],0,l.pump_ml_s*dt))}
+ else if l.pump_ml_s<0.{-self.transfer_liquid(l.b,l.a,pump_limit(&self.vessels[&l.b],1,-l.pump_ml_s*dt))}
  else if self.vessels[&l.a].kind.cooled()&&l.port_a==3{self.transfer_liquid_inner(l.a,l.b,crate::surface_thermal::gravity_rate_ml_s(l.drain_head_m,l.drain_route_ok)*dt,true)}
  else if self.vessels[&l.b].kind.cooled()&&l.port_b==3{-self.transfer_liquid_inner(l.b,l.a,crate::surface_thermal::gravity_rate_ml_s(-l.drain_head_m,l.drain_route_ok)*dt,true)}
  else{self.passive_liquid_transfer(&l,dt)};
@@ -1223,6 +1232,7 @@ mod expanded_phase_tests{
   let mut count=0;
   for kind in (0..=255).filter_map(VesselKind::from_index){
    for closure in [Closure::Open,Closure::Sealed]{
+    if kind.always_open()&&closure!=Closure::Open{continue;}
     let (mut w,id)=thermal_fixture(kind,closure,200.);let initial=w.vessels[&id].inv.total("Water");
     let ledger=water_ledger(&w);let initial_pressure=w.vessels[&id].gas_pressure();
     let mut cue:f64=0.;let mut latent=0.;
@@ -1253,6 +1263,15 @@ mod expanded_phase_tests{
    }
   }
   assert!(count>=14);println!("Vessel closure scenarios: {count}");
+ }
+ #[test]fn open_tray_ports_and_inventory_contract(){
+  let mut w=Sandbox::default();let a=w.add_vessel(VesselKind::OpenTray).unwrap();let b=w.add_vessel(VesselKind::Beaker).unwrap();let c=w.add_vessel(VesselKind::Beaker).unwrap();
+  assert_eq!(w.vessels[&a].closure,Closure::Open);assert!(!w.closure(a,Closure::Sealed));assert!(!w.closure(a,Closure::Vacuum));assert!(!w.connect(a,0,b,0));assert!(!w.connect(a,1,b,1));
+  w.closure(b,Closure::Open);w.closure(c,Closure::Open);w.add(a,"Water",Phase::Liquid,300.*WATER_MMOL_PER_ML);let ledger=water_ledger(&w);
+  assert!(w.connect(a,2,b,2));assert!(w.connect(a,3,c,3));assert!(w.set_link_port_geometry(0,0.05,12.,0.1,10.));assert!(w.set_link_port_geometry(1,0.05,12.,0.1,10.));
+  assert!(w.set_pump(0,20.));assert!(w.set_pump(1,20.));for _ in 0..200{w.step(0.1);}
+  assert!(w.vessels[&b].water_ml()>20.&&w.vessels[&c].water_ml()>20.);assert!((w.vessels[&a].liquid_ml()-110.).abs()<1.);assert!((water_ledger(&w)-ledger).abs()<1e-6);
+  let saved=w.scenario_state();assert!(Sandbox::from_scenario(saved.clone(),None).is_ok());let mut invalid=saved;invalid.vessels[0].closure=Closure::Sealed;assert!(Sandbox::from_scenario(invalid,None).is_err());
  }
  #[test]fn connected_thermal_contract_open_or_closed_receiver(){
   for receiving in [Closure::Open,Closure::Sealed]{

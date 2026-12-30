@@ -52,8 +52,8 @@ const FIXED_PLATFORM=1000000
 const FIXED_PLATFORM_POS=Vector3(0.,0.,-2.95)
 const FIXED_PLATFORM_SIZE=Vector2(14.8,3.9)
 const FIXED_PLATFORM_HEIGHT=1.55
-const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser","Staged column","Platform","Tall mixer"]
-const PART_ICONS=["beaker","flask","tube","receiver","condenser","condenser","platform","tube"]
+const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser","Staged column","Platform","Tall mixer","Open tray"]
+const PART_ICONS=["beaker","flask","tube","receiver","condenser","condenser","platform","tube","beaker"]
 const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases","Surface Temperature"]
 const LAYER_SHORT=["NORMAL","COMP.","pH","TEMP.","GAS P.","MOTION","PHASES","SURF. °C"]
 const LAYER_ICONS=["normal","composition","ph","temperature","pressure","motion","phases","surface_temperature"]
@@ -106,6 +106,7 @@ var drag_anchor=Vector2.ZERO
 var drag_offset=Vector3.ZERO
 var pour_source=-1
 var atmosphere_badge:Label
+var air_controls:HBoxContainer
 var gestures=GESTURES.new()
 var touch_move_id=-1 # Armed vessel only, not a candidate.
 const TOUCH_OUTLINE_DELAY_MS=150
@@ -414,6 +415,7 @@ func _ready():
 	elif "--sandbox-platform-smoke" in args:platform_smoke.call_deferred()
 	elif "--sandbox-condensation-field-smoke" in args:condensation_field_smoke.call_deferred()
 	elif "--sandbox-physical-visual-smoke" in args:physical_visual_smoke.call_deferred()
+	elif "--open-tray-smoke" in args:open_tray_smoke.call_deferred()
 	elif "--sandbox-bubble-registry-smoke" in args:bubble_registry_smoke.call_deferred()
 	elif "--sandbox-bubble-showcase-smoke" in args:bubble_showcase_smoke.call_deferred()
 	elif "--sandbox-bubble-cap-smoke" in args:bubble_cap_smoke.call_deferred()
@@ -560,7 +562,7 @@ func update_camera():
 	if render_room!=null:render_room.update_view(camera.global_position)
 	if WORLD_LABELS_ENABLED and is_instance_valid(throughput_overlay):throughput_overlay.orient(camera)
 func dimensions(kind:int)->Vector2:
-	return [Vector2(.92,2.15),Vector2(1.02,2.55),Vector2(.40,2.35),Vector2(.75,2.15),Vector2(1.42,2.38),Vector2(.42,4.0),Vector2(2.4,1.3),Vector2(.38,5.25)][kind]
+	return [Vector2(.92,2.15),Vector2(1.02,2.55),Vector2(.40,2.35),Vector2(.75,2.15),Vector2(1.42,2.38),Vector2(.42,4.0),Vector2(2.4,1.3),Vector2(.38,5.25),Vector2(2.0,1.90)][kind]
 func stand_foot(root:Node3D,p:Vector3,size:Vector2,metal:Material):
 	var coating=RENDER_ROOM.solid(Color("#46575a"),.48)
 	box(root,Vector3(size.x,.075,size.y),p+Vector3.UP*.045,coating)
@@ -657,7 +659,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var plug=rubber_stop(root,.082,.10,.060,Vector3(0,h+.18,0),Color("5e5147"))
 	var plug_knob=sphere(plug,.10,Vector3(0,.085,0),mat(Color("deab65"),.33))
 	var ambient_hint=text3(root,"OPEN · ambient",Vector3(0,h+.13,0),.0038);ambient_hint.modulate=Color("9cebc2");ambient_hint.hide()
-	if kind not in [4,5]:hose_obstacles.append_array([cap,vent_base,plug,plug_knob])
+	if kind not in [4,5,8]:hose_obstacles.append_array([cap,vent_base,plug,plug_knob])
 	var entry_arrow=make_flow_arrow(root);entry_arrow.hide()
 	var plume=Node3D.new();root.add_child(plume)
 	if kind not in [4,5]:
@@ -678,9 +680,9 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var motion_lines=MOTION.create_lanes(root);motion_lines.hide()
 	var motion_label=text3(root,"",Vector3(0,h+1.0,0),.0052);motion_label.modulate=Color("fdd3d0");motion_label.hide()
 	var heater_node=BENCH_CONTROLS.new();root.add_child(heater_node)
-	if kind not in [4,5]:heater_node.build(r)
+	if kind not in [4,5,8]:heater_node.build(r)
 	heater_node.visible=kind in [0,1,7]
-	if kind not in [4,5]:
+	if kind not in [4,5,8]:
 		hose_obstacles.append_array(heater_node.find_children("*","MeshInstance3D",true,false))
 		outline_parts.append(heater_node.base_mesh)
 	var stir_radius=minf(.057,r*.075)
@@ -703,7 +705,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ports=[];var fittings=[];var stoppers=[]
 	# The receiver inlet sits on the upper shoulder, above expected
 	# collection level. The raised sloping condenser can drain downward.
-	var side_y=1.40 if kind==3 else .70
+	var side_y=.29 if kind==8 else (1.40 if kind==3 else .70)
 	var wall=LABWARE.outer_radius_at_side(kind,r,h,side_y) if imported else GEOM.radius_at(outer,side_y)
 	var mounts=PORT_GEOMETRY.column_mounts() if kind==5 else PORT_GEOMETRY.condenser_mounts() if kind==4 else PORT_GEOMETRY.vessel_mounts(rim_radius,h,wall,GEOM.radius_at(profile,side_y),side_y)
 	# Fail closed even in release builds: malformed mounts cannot be picked
@@ -714,18 +716,22 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	# The optical apertures are cut through both glass walls at the exact
 	# connector seat. Picking remains based on the separate logical ports.
 	for i in mounts.size():
-		if (kind in [0,1,2,3,7] and i<2) or (kind==4 and i<2):continue
+		if (kind in [0,1,2,3,7,8] and i<2) or (kind==4 and i<2):continue
 		var m=mounts[i];var c=m.seat-m.axis*.016
 		if kind==4:c=Basis(Quaternion(Vector3.UP,PORT_GEOMETRY.condenser_axis())).inverse()*(c-PORT_GEOMETRY.CONDENSER_CENTER)
 		glass.set_shader_parameter("aperture_%d"%i,Vector4(c.x,c.y,c.z,m.radius*.86))
 	for i in mounts.size():
 		var mount=mounts[i]
+		if kind==8 and i<2:
+			# Keep stable logical port indices without any physical gas socket.
+			var dummy=sphere(root,.001,mount.origin,mat(GAS));dummy.hide();ports.append(dummy)
+			var stopper=sphere(root,.001,mount.origin,mat(GAS));stopper.hide();stoppers.append(stopper);fittings.append(null);continue
 		# Gas sockets on the condenser ARE the already-built core ends.
 		# Other ports get a tube whose exact endpoint is the mounting plane.
 		if kind!=4 or i>=2:
 			# Side junction roots use the very same inner and outer meridians;
 			# the flare conforms to the curved wall instead of floating above it.
-			var conform=(kind in [0,1,2,3,7] and i>=2) or kind==5
+			var conform=(kind in [0,1,2,3,7,8] and i>=2) or kind==5
 			var nozzle=LABWARE.nozzle_mesh(mount,outer if conform else PackedVector2Array(),profile if conform else PackedVector2Array())
 			var nozzle_mat=glass.duplicate() as ShaderMaterial
 			nozzle_mat.set_shader_parameter("reflection_scale",.54)
@@ -963,7 +969,7 @@ func pick_vent(screen:Vector2,touch=false)->int:
 	var id=int(hit.get("id",-1));var kind=str(hit.get("kind",""))
 	# The visible cap and vent-seat are legitimate stopper targets too.
 	if nodes.has(id) and kind in ["vent","vent_base"]:return id
-	if nodes.has(id) and hit.get("mesh")==nodes[id]["cap"] and int(nodes[id]["kind"]) not in [4,5]:return id
+	if nodes.has(id) and hit.get("mesh")==nodes[id]["cap"] and int(nodes[id]["kind"]) not in [4,5,8]:return id
 	# A small stopper can be only a handful of pixels in the overview.
 	# Give it a deterministic projected catch area, but never pick through
 	# a nearer unrelated vessel, shelf or control.
@@ -971,7 +977,7 @@ func pick_vent(screen:Vector2,touch=false)->int:
 	var origin=camera.project_ray_origin(screen)
 	for key in nodes:
 		var n:Dictionary=nodes[key]
-		if int(n["kind"]) in [4,5] or not n["vent"].is_visible_in_tree():continue
+		if int(n["kind"]) in [4,5,8] or not n["vent"].is_visible_in_tree():continue
 		var plug:Node3D=n["vent"]
 		var center=plug.to_global(Vector3(0.,.085,0.))
 		if camera.is_position_behind(center):continue
@@ -1025,7 +1031,7 @@ func vent_parking(id:int)->Vector3:
 	# Tight layouts retain a cap-supported local pose, never an airborne or floor fallback.
 	return Vector3(radius*.32,cap_y+.10,-radius*.947)
 func begin_vent(id:int,point:Vector2):
-	if not nodes.has(id) or int(nodes[id]["kind"]) in [4,5]:return
+	if not nodes.has(id) or int(nodes[id]["kind"]) in [4,5,8]:return
 	vent_drag=id;vent_anchor=point;vent_dragged=false;vent_began_open=int(row_for(id).get("closure",1))==0
 	var plug:Node3D=nodes[id]["vent"]
 	vent_plane=Plane(camera.global_basis.z,plug.global_position)
@@ -1066,7 +1072,7 @@ func finish_vent(cancelled=false):
 func tick_vent_pose(id:int,closure:int,delta:float):
 	if id==vent_drag or not nodes.has(id):return
 	var n:Dictionary=nodes[id]
-	if int(n["kind"]) in [4,5]:return
+	if int(n["kind"]) in [4,5,8]:return
 	if closure==0 and not n.has("vent_park"):n["vent_park"]=vent_parking(id)
 	if closure!=0:n.erase("vent_park")
 	var target:Vector3=n.get("vent_park",vent_seat(n)) if closure==0 else vent_seat(n)
@@ -1482,7 +1488,7 @@ func sync_port_stoppers()->void:
 	for id in nodes:
 		var n:Dictionary=nodes[id]
 		for p in n["port_stoppers"].size():
-			var free=not occupied.has(Vector2i(id,p));n["port_stoppers"][p].visible=free;n["ports"][p].visible=free and tool==1
+			var free=not occupied.has(Vector2i(id,p)) and (int(n["kind"])!=8 or p>=2);n["port_stoppers"][p].visible=free;n["ports"][p].visible=free and tool==1
 func refresh_links(update_ui=true):
 	sync_port_stoppers()
 	var obstacles=physical_hose_obstacles()
@@ -1597,7 +1603,7 @@ func build_ui():
 	var parts=VBoxContainer.new();parts.name="Parts";palette_tabs.add_child(parts);parts_panel=parts
 	catalog_part_title=label(parts,"EQUIPMENT",11,Color("92d3da"))
 	part_grid=GridContainer.new();part_grid.columns=3;part_grid.add_theme_constant_override("h_separation",4);part_grid.add_theme_constant_override("v_separation",4);parts.add_child(part_grid)
-	var compact_names=["Beaker","Round flask","Test tube","Receiver","Condenser","Staged column","Platform","Tall mixer"]
+	var compact_names=["Beaker","Round flask","Test tube","Receiver","Condenser","Staged column","Platform","Tall mixer","Open tray"]
 	for i in TYPES.size():
 		var b=CATALOG_TILE.new();part_grid.add_child(b);b.setup(compact_names[i],ICON.icon(PART_ICONS[i]),"","Place "+TYPES[i]+" on the bench");b.pressed.connect(begin_place.bind(i))
 	var utility=HBoxContainer.new();parts.add_child(utility);catalog_utilities=utility
@@ -1670,7 +1676,7 @@ func build_ui():
 	var transfer_tab=VBoxContainer.new();transfer_tab.name="Transfer";inspector_tabs.add_child(transfer_tab)
 	r=vessel_tab
 	atmosphere_badge=label(r,"Sealed / evacuated",12,Color("a9c6d5"))
-	var air_row=HBoxContainer.new();r.add_child(air_row)
+	var air_row=HBoxContainer.new();r.add_child(air_row);air_controls=air_row
 	for i in range(3):
 		var b=button(air_row,["Open","Seal","Vacuum"][i],set_atmosphere.bind(i));b.icon=ICON.icon(["open","seal","vacuum"][i]);b.tooltip_text=["Admit external air","Seal without removing trapped gas","Evacuate gas and seal"][i]
 	closure=option(r,["Open to air","Sealed","Evacuated"]);closure.hide()
@@ -1919,7 +1925,7 @@ func molecule_actions_for(target:Dictionary)->Array:
 		actions.append(action_spec("add","Add","molecule","Choose a substance and quantity"))
 		if float(d["liquid_ml"])>.000001 and nodes.size()>1:actions.append(action_spec("pour","Pour","transfer","Choose a destination vessel"))
 	if nodes.size()>1:actions.append(action_spec("connect","Connect","connect","Choose compatible mounting ports"))
-	if kind=="vessel":actions.append(action_spec("air","Seal" if int(d["closure"])==0 else "Admit air","seal" if int(d["closure"])==0 else "open"))
+	if kind=="vessel" and int(d["kind"])!=8:actions.append(action_spec("air","Seal" if int(d["closure"])==0 else "Admit air","seal" if int(d["closure"])==0 else "open"))
 	# Less frequent settings are available from the model, not an always-open side panel.
 	actions.append(action_spec("controls","Controls","beaker","Temperature, agitation, reactions, atmosphere and removal"))
 	var board=nodes[id]["heater"]
@@ -2131,6 +2137,7 @@ func refresh_selection(reset:bool):
 	add_button.disabled=false;take_button.disabled=false;add_target.text="To: "+str(d["title"])+" | %.1f mL free"%maxf(0.,float(d["capacity"])*.90-float(d["volume"]));update_dose_target_picker()
 	selection_title.text=str(d["title"])+" · Controls"
 	atmosphere_badge.text="OPEN · room air" if int(d["closure"])==0 else ("SEALED · evacuated" if float(d["pressure"])<.01 else "SEALED · internal gas")
+	if is_instance_valid(air_controls):air_controls.visible=int(d["kind"])!=8
 	heater.text="Cool" if int(d["kind"]) in [4,5] else "Heat"
 	var physical=active_preset!=0 and nodes[selected]["heater"].visible
 	heat_row.visible=not physical;stirrer.visible=not physical;stir_power.visible=not physical
@@ -2238,9 +2245,9 @@ func refresh_world(rebuild=false):
 			gas_color.a=clampf(.23+pc*.68,.23,.69);n["gas"].material_override.albedo_color=gas_color
 		if jet_gas:gc=JET_FOIL.gradient(float(d["temperature"]));gc.a=.4;n["gas"].material_override.albedo_color=gc
 		n["gas"].visible=(mode in [2,4,6] or jet_gas) and float(d["pressure"])>.001
-		n["cap"].visible=int(n["kind"]) not in [4,5]
-		n["vent_base"].visible=int(n["kind"]) not in [4,5]
-		n["vent"].visible=int(n["kind"]) not in [4,5]
+		n["cap"].visible=int(n["kind"]) not in [4,5,8]
+		n["vent_base"].visible=int(n["kind"]) not in [4,5,8]
+		n["vent"].visible=int(n["kind"]) not in [4,5,8]
 		n["ambient_hint"].visible=WORLD_LABELS_ENABLED and int(n["kind"]) in [4,5] and int(d["closure"])==0
 		refresh_nearfield(n,d)
 		var active_motion=maxf(float(d["swirl"]),float(d["turnover"]))
@@ -4466,7 +4473,8 @@ func shape_smoke():
 
 func set_atmosphere(mode:int):
 	if selected<0:return
-	world.closure(selected,mode);refresh_world(false);message(["Opened to room air","Sealed with current contents","Evacuated headspace and sealed"][mode])
+	if not world.closure(selected,mode):message("This vessel is permanently open");return
+	refresh_world(false);message(["Opened to room air","Sealed with current contents","Evacuated headspace and sealed"][mode])
 func condenser_preview():
 	reset_lab()
 	var a=place_vessel(1,Vector3(-3,0,0))
@@ -5312,6 +5320,23 @@ func field_smoke():
 	ok=ok and hose["sleeve"].visible and hose["sleeve"].material_override.get_shader_parameter("pressure_mode")==true
 	print("SANDBOX_FIELD ",ok)
 	get_tree().quit(0 if ok else 2)
+
+func open_tray_smoke():
+	set_process(false);LabShell.set_process(false);clear_lab()
+	var a=place_vessel(8,Vector3.ZERO);var b=place_vessel(0,Vector3(3.9,0,0));var c=place_vessel(0,Vector3(-3.9,0,0))
+	world.dose(a,"Water",0,300./world.molar_volume("Water"));world.closure(b,0);world.closure(c,0);refresh_world(true)
+	var n=nodes[a];var ok=int(row_for(a)["closure"])==0 and not world.closure(a,1) and not world.closure(a,2) and not world.connect_ports(a,0,b,0)
+	ok=ok and not n["cap"].visible and not n["vent"].visible and not n["port_stoppers"][0].visible and not n["port_stoppers"][1].visible and n["port_stoppers"][2].visible and n["port_stoppers"][3].visible
+	ok=ok and PORT_GEOMETRY.validate(n["port_mounts"]) and n["port_mounts"][2].seat.y<n["level"] and n["port_mounts"][3].seat.y<n["level"]
+	ok=ok and world.connect_ports(a,2,c,3) and world.connect_ports(a,3,b,2);refresh_world(true)
+	var state=capture_experiment_scene();var prepared=prepare_experiment_scene(state);ok=ok and not prepared.has("error")
+	ok=ok and hose_nodes.size()==2
+	for hose in hose_nodes.values():ok=ok and not hose["tube"].get_meta("hose_blocked",false)
+	world.pump(0,10.);world.pump(1,10.)
+	for i in 12:world.step(.12)
+	refresh_world(true);var flows:PackedFloat32Array=world.link_flows();ok=ok and flows.size()==4 and flows[1]>0. and flows[3]>0. and float(row_for(b)["liquid_ml"])>1. and float(row_for(c)["liquid_ml"])>1.
+	print("OPEN_TRAY_SMOKE ",ok," mounts=",n["port_mounts"].size()," level=",n["level"]," cap=",n["cap"].visible," flows=",flows)
+	get_tree().quit(0 if ok else 1)
 
 func port_smoke():
 	clear_lab()
