@@ -120,7 +120,20 @@ static func apply_hose(n:Dictionary,world,index:int,on:bool):
 		configure(pm,t,Vector3.ZERO,Vector3.UP,1.)
 		if not n.get("surface_active",false):assign(n["surface_parts"][i],pm)
 	n["surface_active"]=true
+# Use the interior lathe volume, not the external hose endpoint, for the
+# level at which a normal side opening is wetted. The local area provides
+# a reduced head gradient in the solver (fraction of capacity per metre).
+static func contact(n:Dictionary,port:int)->Vector2:
+	var profile:PackedVector2Array=n["profile"]
+	var seat:Vector3=n["port_mounts"][port].seat
+	var total=maxf(.000001,GEOM.volume_until(profile,profile[-1].x))
+	var fraction=clampf(GEOM.volume_until(profile,seat.y)/total,0.,1.)
+	var area=PI*pow(GEOM.radius_at(profile,seat.y),2.)
+	return Vector2(fraction,maxf(.000001,area/total/METRES_PER_UNIT))
 static func geometry(world,n:Dictionary,index:int,a:Dictionary,pa:int,b:Dictionary,pb:int):
+	if pa>=2 and pb>=2 and int(a["kind"]) not in [4,5] and int(b["kind"]) not in [4,5]:
+		var ca=contact(a,pa);var cb=contact(b,pb)
+		world.set_link_port_geometry(index,ca.x,ca.y,cb.x,cb.y)
 	var tube:MeshInstance3D=n["tube"]
 	var pts:PackedVector3Array=tube.get_meta("hose_spine",PackedVector3Array())
 	if pts.size()<2 or tube.get_meta("hose_blocked",false):world.set_link_geometry(index,0.,0.,false);return

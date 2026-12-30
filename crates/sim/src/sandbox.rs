@@ -668,9 +668,24 @@ impl Vessel{
  }
  }
 }
+/// Geometry at a normal vessel's actual mounted side opening. The fill
+/// fraction is integrated over the same interior profile as the liquid mesh.
+/// The local slope converts small fill changes to a reduced liquid head.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct PortContact{pub fill_fraction:f64,pub fraction_per_m:f64}
+impl PortContact{
+ fn exposed_volume(self,v:&Vessel)->f64{(v.liquid_ml()-self.fill_fraction*v.kind.capacity()).max(0.)}
+ fn wet(self,v:&Vessel)->bool{self.exposed_volume(v)>1e-7}
+ fn depth(self,v:&Vessel,liquid_ml:f64)->f64{((liquid_ml/v.kind.capacity()-self.fill_fraction)/self.fraction_per_m).clamp(0.,1.)}
+}
 #[derive(Clone,Debug,PartialEq)]
-pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64,pub last_species:BTreeMap<String,[f64;3]>,pub last_generated:BTreeMap<String,[f64;3]>,pub path_length_m:f64,pub drain_head_m:f64,pub drain_route_ok:bool}
-impl Link{pub fn gas(&self)->bool{self.port_a<2}}
+pub struct Link{pub a:u32,pub port_a:u8,pub b:u32,pub port_b:u8,pub pump_ml_s:f64,pub open:bool,pub last_gas_mmol_s:f64,pub last_liquid_ml_s:f64,pub last_species:BTreeMap<String,[f64;3]>,pub last_generated:BTreeMap<String,[f64;3]>,pub path_length_m:f64,pub drain_head_m:f64,pub drain_route_ok:bool,pub passive_ports:Option<[PortContact;2]>,pub last_transport_gas:bool}
+impl Link{
+ /// Static connector family, used for compatibility and explicit pumps/drains.
+ pub fn gas(&self)->bool{self.port_a<2}
+ /// Actual active phase in this step, including an exposed ordinary side line.
+ pub fn transport_gas(&self)->bool{self.last_transport_gas}
+}
 #[derive(Clone,Debug,Default)]
 pub struct Sandbox{
  pub vessels:BTreeMap<u32,Vessel>,pub links:Vec<Link>,pub time:f64,pub boundary:BTreeMap<String,f64>,pub surface:crate::surface_thermal::SurfaceModel,next_id:u32,
@@ -784,13 +799,27 @@ impl Sandbox{
  if a==b||pa>3||pb>3||(pa<2)!=(pb<2)||!self.vessels.contains_key(&a)||!self.vessels.contains_key(&b){return false;}
  if self.vessels[&a].acyl_lesson.is_some()||self.vessels[&b].acyl_lesson.is_some(){return false;}
  if self.links.iter().any(|l|[(l.a,l.port_a),(l.b,l.port_b)].iter().any(|x|*x==(a,pa)||*x==(b,pb))){return false;}
- self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.,last_species:BTreeMap::new(),last_generated:BTreeMap::new(),path_length_m:0.,drain_head_m:0.,drain_route_ok:false});true
+ self.links.push(Link{a,port_a:pa,b,port_b:pb,pump_ml_s:0.,open:true,last_gas_mmol_s:0.,last_liquid_ml_s:0.,last_species:BTreeMap::new(),last_generated:BTreeMap::new(),path_length_m:0.,drain_head_m:0.,drain_route_ok:false,passive_ports:None,last_transport_gas:pa<2});true
  }
  /// Geometry from the actual mounted line. Signed head is in a -> b direction.
  pub fn set_link_geometry(&mut self,i:usize,length_m:f64,head_m:f64,route_ok:bool)->bool{
   let Some(l)=self.links.get_mut(i)else{return false;};
   if !length_m.is_finite()||!head_m.is_finite()||length_m<0.{return false;}
   l.path_length_m=length_m; l.drain_head_m=head_m; l.drain_route_ok=route_ok&&length_m>0.;true
+ }
+ /// The visual front end reports geometry, not a phase or a flow. Contact
+ /// is subsequently evaluated from authoritative inventory every solver step.
+ pub fn set_link_port_geometry(&mut self,i:usize,fa:f64,sa:f64,fb:f64,sb:f64)->bool{
+  let Some(l)=self.links.get(i)else{return false;};
+  if l.gas()||self.vessels[&l.a].kind.cooled()||self.vessels[&l.b].kind.cooled(){return false;}
+  if ![fa,sa,fb,sb].into_iter().all(f64::is_finite)||!(0. ..=1.).contains(&fa)||!(0. ..=1.).contains(&fb)||sa<=0.||sb<=0.{return false;}
+  let ports=[PortContact{fill_fraction:fa,fraction_per_m:sa},PortContact{fill_fraction:fb,fraction_per_m:sb}];
+  let gas=l.pump_ml_s==0.&&!ports[0].wet(&self.vessels[&l.a])&&!ports[1].wet(&self.vessels[&l.b]);
+  let l=&mut self.links[i];
+  // Repeated geometry refreshes must not relabel the previous accepted
+  // transport after inventory crossed the seat during that same step.
+  if l.passive_ports.is_none(){l.last_transport_gas=gas;}
+  l.passive_ports=Some(ports);true
  }
  pub fn set_pump(&mut self,i:usize,rate:f64)->bool{let Some(l)=self.links.get_mut(i)else{return false;};if l.gas()||!rate.is_finite(){return false;}l.pump_ml_s=rate.clamp(-20.,20.);true}
  pub fn set_valve(&mut self,i:usize,open:bool)->bool{
@@ -849,18 +878,65 @@ impl Sandbox{
  let dst=self.vessels.get_mut(&b).unwrap();dst.field.sync(&dst.inv,true);dst.sync_layered();dst.motion.turnover=dst.motion.turnover.max(0.75*(n/(dst_volume+n).max(1e-12)).sqrt());dst.resize_thermal(dst_liquid,dst.temperature);dst.resize_thermal(dst.liquid_ml(),source_temp);dst.temperature=dst.thermal.mean();
  let src=self.vessels.get_mut(&a).unwrap();src.resize_thermal(src.liquid_ml(),src.temperature);src.field.sync(&src.inv,false);src.sync_layered();src.update_ph();self.vessels.get_mut(&b).unwrap().update_ph();n
  }
+ /// Bounded reduced hydraulic relaxation, not a calibrated hose/slug-flow
+ /// solver. A wetted upstream seat supplies liquid; a dry seat cannot draw
+ /// liquid from below its opening. No source headspace gas is swept along.
+ fn passive_liquid_transfer(&mut self,l:&Link,dt:f64)->f64{
+  let Some(ports)=l.passive_ports else{return 0.;};
+  let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];
+  if !l.drain_route_ok||l.path_length_m<=0.{return 0.;}
+  let va=a.liquid_ml();let vb=b.liquid_ml();
+  let ha=ports[0].depth(a,va);let hb=ports[1].depth(b,vb);
+  // Use registered mass/volume when available, otherwise a nominal reduced
+  // liquid head. This is a game-scale conductance, not a measured flow rate.
+  let density=|v:&Vessel,ml:f64|->f64{
+   if ml<=1e-9{return 1000.;}
+   let registry=crate::substance_registry::registry().ok();let mut mass=0.;let mut known=0.;
+   for(s,p)in &v.inv.species{if let Some(vol)=liquid_volume(s){let q=p[0];if q<=0.{continue;}if let Some(m)=registry.and_then(|r|r.by_name(s)).and_then(|r|r.molar_mass_g_mol){mass+=q*m;known+=q*vol;}}}
+   if known>1e-9{(mass/known).clamp(100.,3000.)}else{1000.}
+  };
+  let ra=density(a,va);let rb=density(b,vb);
+  let ma=a.gas_pressure()-b.gas_pressure()+(ra*ha-rb*hb)*0.00980665;
+  let rho=if ports[0].wet(a)&&ports[1].wet(b){(ra+rb)*0.5}else if ports[0].wet(a){ra}else{rb};
+  let drive=ma+rho*0.00980665*l.drain_head_m;
+  let forward=drive>0.;
+  let (from,to,src,dst,src_port,dst_port,rs,rd,head)=if forward{(l.a,l.b,a,b,ports[0],ports[1],ra,rb,l.drain_head_m)}else{(l.b,l.a,b,a,ports[1],ports[0],rb,ra,-l.drain_head_m)};
+  if drive.abs()<1e-9||!src_port.wet(src){return 0.;}
+  let available=src_port.exposed_volume(src).min(dst.allowable_fill_ml());
+  if available<=1e-7{return 0.;}
+  let mu_factor=src.liquid_viscosity_pa_s().map_or(0.2,|mu|(0.001/mu.max(0.0001)).clamp(0.02,1.));
+  let length_factor=(0.10/l.path_length_m.max(0.10)).clamp(0.05,1.);
+  let rate=20.*drive.abs()/(drive.abs()+10.)*length_factor*mu_factor;
+  let mut q=(rate*dt).min(available);
+  // Don't overshoot pressure/head equilibrium, even at accelerated time.
+  // Gas amounts stay unchanged; liquid changes each vessel's headspace.
+  let effective_drive=|q:f64|{
+   let sp=src.gas_pressure()*src.headspace()/(src.headspace()+q).max(1.);
+   let dp=dst.gas_pressure()*dst.headspace()/(dst.headspace()-q).max(1.);
+   sp-dp+(rs*src_port.depth(src,src.liquid_ml()-q)-rd*dst_port.depth(dst,dst.liquid_ml()+q)+rho*head)*0.00980665
+  };
+  if effective_drive(q)<0.{let mut lo=0.;let mut hi=q;for _ in 0..24{let mid=(lo+hi)*0.5;if effective_drive(mid)>0.{lo=mid;}else{hi=mid;}}q=lo;}
+  // A warm liquid can also heat the receiver; leave enough headspace at the
+  // larger of the two current temperatures within the numerical input domain.
+  if dst.closure!=Closure::Open{
+   let required=dst.inv.phase_total(Phase::Gas)*IDEAL_GAS_R_J_MOL_K*(src.temperature.max(dst.temperature)+273.15)/MAX_INPUT_PRESSURE_KPA;
+   q=q.min((dst.headspace()-required).max(0.));
+  }
+  let moved=self.transfer_liquid_inner(from,to,q,false);
+  if forward{moved}else{-moved}
+ }
  fn advance_surface(&mut self,dt:f64){
   let mut incoming:BTreeMap<u32,(f64,f64,bool)>=BTreeMap::new();
   let keys:Vec<_>=self.links.iter().map(|l|(l.a,l.port_a,l.b,l.port_b)).collect();
   let ids:Vec<_>=self.vessels.keys().copied().collect();self.surface.retain(&ids,&keys);
   for l in &self.links{
-   let rate=if l.gas(){l.last_gas_mmol_s}else{l.last_liquid_ml_s};
+   let rate=if l.transport_gas(){l.last_gas_mmol_s}else{l.last_liquid_ml_s};
    let (source,dest,port)=if rate>=0.{(l.a,l.b,l.port_b)}else{(l.b,l.a,l.port_a)};
    let inlet=self.vessels[&source].temperature;
-   let fluid=self.surface.update_hose((l.a,l.port_a,l.b,l.port_b),inlet,rate,l.gas(),l.path_length_m,l.open,dt);
+   let fluid=self.surface.update_hose((l.a,l.port_a,l.b,l.port_b),inlet,rate,l.transport_gas(),l.path_length_m,l.open,dt);
    // A conservative sensible estimate: the bulk model currently gives no separate
    // gas temperature. Use actual entering flow and source bulk, not a fictional stream.
-   if l.open&&l.gas()&&rate.abs()>1e-8&&l.path_length_m>0.{
+   if l.open&&l.transport_gas()&&rate.abs()>1e-8&&l.path_length_m>0.{
     let arriving=fluid[if rate>=0.{crate::surface_thermal::BANDS-1}else{0}];
     let x=incoming.entry(dest).or_insert((0.,0.,port==0));x.0+=rate.abs();x.1+=arriving*rate.abs();
    }
@@ -888,7 +964,7 @@ impl Sandbox{
  // Advect the measured prior gas traffic into a small temperature-stage
  // boundary; no injected stream or independent inventory is manufactured.
  let mut incoming:BTreeMap<u32,(f64,f64)>=BTreeMap::new();
- for l in &self.links{if l.open && l.gas() && l.last_gas_mmol_s.abs()>1e-10{
+ for l in &self.links{if l.open && l.transport_gas() && l.last_gas_mmol_s.abs()>1e-10{
   let (from,to)=if l.last_gas_mmol_s>0.{(l.a,l.b)}else{(l.b,l.a)};
   if self.vessels[&to].kind==VesselKind::Column{let rate=l.last_gas_mmol_s.abs();let e=incoming.entry(to).or_default();e.0+=rate;e.1+=rate*self.vessels[&from].temperature;}
  }}
@@ -899,9 +975,12 @@ impl Sandbox{
  }v.advance(dt);}
  for (i,l) in self.links.clone().into_iter().enumerate(){
  self.links[i].last_gas_mmol_s=0.;self.links[i].last_liquid_ml_s=0.;self.links[i].last_species.clear();self.links[i].last_generated.clear();
+ let exposed=l.pump_ml_s==0.&&l.passive_ports.is_some_and(|p|!p[0].wet(&self.vessels[&l.a])&&!p[1].wet(&self.vessels[&l.b]));
+ let gas=l.gas()||exposed;
+ self.links[i].last_transport_gas=gas;
  if !l.open{continue;}
  let before_b=self.vessels[&l.b].inv.clone();
- if l.gas(){
+ if gas{
  let a=&self.vessels[&l.a];let b=&self.vessels[&l.b];let na=a.inv.phase_total(Phase::Gas);let nb=b.inv.phase_total(Phase::Gas);
  let ca=a.headspace()/(IDEAL_GAS_R_J_MOL_K*(a.temperature+273.15));let cb=b.headspace()/(IDEAL_GAS_R_J_MOL_K*(b.temperature+273.15));
  let delta=((na+nb)*cb/(ca+cb)-nb)*(-(-dt/0.8).exp_m1());
@@ -923,7 +1002,7 @@ impl Sandbox{
  else if l.pump_ml_s<0.{-self.transfer_liquid(l.b,l.a,-l.pump_ml_s*dt)}
  else if self.vessels[&l.a].kind.cooled()&&l.port_a==3{self.transfer_liquid_inner(l.a,l.b,crate::surface_thermal::gravity_rate_ml_s(l.drain_head_m,l.drain_route_ok)*dt,true)}
  else if self.vessels[&l.b].kind.cooled()&&l.port_b==3{-self.transfer_liquid_inner(l.b,l.a,crate::surface_thermal::gravity_rate_ml_s(-l.drain_head_m,l.drain_route_ok)*dt,true)}
- else{0.};
+ else{self.passive_liquid_transfer(&l,dt)};
  self.links[i].last_liquid_ml_s=moved/dt;
  }
  let after=&self.vessels[&l.b].inv;

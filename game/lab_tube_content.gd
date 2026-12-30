@@ -32,6 +32,15 @@ func route(points:PackedVector3Array,radius:float,down:float=0.,surface_normals:
 		mesh=HOSE.tube(spine,radius,8);set_path_length(radius)
 	else:refresh_stream(strength)
 
+# An ordinary side line can become a gas path when its openings emerge.
+# Switch only on a real model phase transition, preserving the cached route.
+func set_phase(is_vapor:bool):
+	if vapor==is_vapor:return
+	vapor=is_vapor
+	material.set_shader_parameter("is_vapor",vapor)
+	active=false;strength=0.;hide()
+	route(spine,.042 if vapor else .022,0. if vapor else .029)
+
 func set_path_length(radius:float):
 	var length=0.
 	for i in range(1,spine.size()):length+=spine[i].distance_to(spine[i-1])

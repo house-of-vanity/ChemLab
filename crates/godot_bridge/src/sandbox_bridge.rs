@@ -134,6 +134,7 @@ impl SandboxWorld{
  if !temp.is_finite()||!(0. ..=200.).contains(&temp)||!self.world.vessels.contains_key(&(id as u32)){return false;}self.source_settings.insert(id as u32,temp);true
  }
  #[func]fn set_link_geometry(&mut self,i:i32,length_m:f64,head_m:f64,route_ok:bool)->bool{i>=0&&self.world.set_link_geometry(i as usize,length_m,head_m,route_ok)}
+ #[func]fn set_link_port_geometry(&mut self,i:i32,fa:f64,sa:f64,fb:f64,sb:f64)->bool{i>=0&&self.world.set_link_port_geometry(i as usize,fa,sa,fb,sb)}
  #[func]fn set_wall_geometry(&mut self,id:i32,values:PackedFloat32Array){if values.len()==8{self.world.surface.set_fractions(id as u32,std::array::from_fn(|i|values[i] as f64));}}
  #[func]fn surface_wall(&self,id:i32)->PackedFloat32Array{if self.jet_id==Some(id as u32)&&self.jet_source_valid(){if let Some(j)=self.jet.as_ref(){return PackedFloat32Array::from([j.wall_c() as f32;8].as_slice());}}let p:Vec<_>=self.world.surface.wall(id as u32).into_iter().map(|x|x as f32).collect();PackedFloat32Array::from(p.as_slice())}
  #[func]fn surface_plate(&self,id:i32)->f64{if self.jet_id==Some(id as u32)&&self.jet_source_valid(){if let Some(j)=self.jet.as_ref(){return j.wall_c();}}self.world.surface.plate(id as u32)}
@@ -187,13 +188,14 @@ impl SandboxWorld{
  #[func]fn time(&self)->f64{self.world.time}
  #[func]fn links(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.a as f32,l.port_a as f32,l.b as f32,l.port_b as f32,l.pump_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
  #[func]fn link_flows(&self)->PackedFloat32Array{let mut f=Vec::new();for l in &self.world.links{f.extend([l.last_gas_mmol_s as f32,l.last_liquid_ml_s as f32]);}PackedFloat32Array::from(f.as_slice())}
+ #[func]fn link_transport_phases(&self)->PackedInt32Array{let f:Vec<i32>=self.world.links.iter().map(|l|if l.transport_gas(){2}else{0}).collect();PackedInt32Array::from(f.as_slice())}
  #[func]fn transit_snapshots(&self)->Array<VarDictionary>{
  let mut out=Array::new();
  for (i,l) in self.world.links.iter().enumerate(){
  let mut rows=FlowRows::default();
  directional_rates(&mut rows,&l.last_species,&format!("{}->{}",l.a+1,l.b+1),&format!("{}->{}",l.b+1,l.a+1),&l.last_generated);
- let summary=if !l.open{"Closed - no flow".to_string()}else if l.gas(){format!("Open | gas net {}",rate_text(l.last_gas_mmol_s))}else{format!("Open | liquid {:+0.3} mL/s",l.last_liquid_ml_s)};
- out.push(&rows.sample(&format!("{} line {}-{}",if l.gas(){"Gas"}else{"Liquid"},l.a+1,l.b+1),"mmol/s", &summary,"link",i as i32));
+ let summary=if !l.open{"Closed - no flow".to_string()}else if l.transport_gas(){format!("Open | gas net {}",rate_text(l.last_gas_mmol_s))}else{format!("Open | liquid {:+0.3} mL/s",l.last_liquid_ml_s)};
+ out.push(&rows.sample(&format!("{} line {}-{}",if l.transport_gas(){"Gas"}else{"Liquid"},l.a+1,l.b+1),"mmol/s", &summary,"link",i as i32));
  }
  for v in self.world.vessels.values(){
  if v.closure==Closure::Open||v.nearfield.active(){

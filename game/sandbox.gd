@@ -428,6 +428,7 @@ func _ready():
 	elif "--sandbox-motion-preview" in args:motion_preview.call_deferred()
 	elif "--sandbox-flow-readability-smoke" in args:flow_readability_smoke.call_deferred()
 	elif "--sandbox-valve-smoke" in args:valve_smoke.call_deferred()
+	elif "--sandbox-passive-connection-smoke" in args:passive_connection_smoke.call_deferred()
 	elif "--sandbox-valve-preview" in args:valve_preview.call_deferred()
 	elif "--sandbox-transit-smoke" in args:transit_smoke.call_deferred()
 	elif "--sandbox-inspector-v3-smoke" in args:inspector_v3_smoke.call_deferred()
@@ -1382,18 +1383,22 @@ func liquid_tube_exists(a:int,b:int)->bool:
 		if links[i+1]>=2. and ((int(links[i])==a and int(links[i+2])==b) or (int(links[i])==b and int(links[i+2])==a)):return true
 	return false
 func update_hose_motion(delta:float):
-	var links:PackedFloat32Array=world.links();var rates:PackedFloat32Array=world.link_flows();var valves:PackedInt32Array=world.link_valves()
+	var links:PackedFloat32Array=world.links();var rates:PackedFloat32Array=world.link_flows();var valves:PackedInt32Array=world.link_valves();var phases:PackedInt32Array=world.link_transport_phases()
 	for v in nodes.values():
 		if int(v["kind"])==4:v["drain_flow"]=0.
 	for i in range(0,links.size(),5):
 		var a=int(links[i]);var pa=int(links[i+1]);var b=int(links[i+2]);var pb=int(links[i+3]);var key="%d:%d-%d:%d"%[a,pa,b,pb]
 		if not hose_nodes.has(key):continue
 		var n=hose_nodes[key];var idx=int(i/5)*2;var opened=valves[int(i/5)]!=0
-		var gas=pa<2;var flow=float(rates[idx if gas else idx+1])
-		if not gas and opened:
+		var gas=phases[int(i/5)]==2;var flow=float(rates[idx if gas else idx+1])
+		if pa>=2 and opened:
+			var manual=0.
 			for j in flow_jobs:
-				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:flow+=float(j.get("accepted_rate",0.))
-				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:flow-=float(j.get("accepted_rate",0.))
+				if j.get("sealed",false) and int(j["source"])==a and int(j["target"])==b:manual+=float(j.get("accepted_rate",0.))
+				if j.get("sealed",false) and int(j["source"])==b and int(j["target"])==a:manual-=float(j.get("accepted_rate",0.))
+			if absf(manual)>1e-12:
+				gas=false;flow=float(rates[idx+1])+manual
+		n["content"].set_phase(gas)
 		var sleeve:MeshInstance3D=n["sleeve"];var mode=link_layer(key)
 		var contents=n["content"];var can_show=opened and not n["tube"].get_meta("hose_blocked",false) and mode!=SURFACE.LAYER
 		if not gas and opened:
@@ -1475,7 +1480,7 @@ func refresh_links(update_ui=true):
 			HOSE.place_collar(n["b"],end,db)
 			var pts:PackedVector3Array=n["tube"].get_meta("hose_spine")
 			var blocked=bool(n["tube"].get_meta("hose_blocked",false))
-			n["content"].route(pts,.042 if pa<2 else .022,0. if pa<2 else .029)
+			n["content"].route(pts,.042 if n["content"].vapor else .022,0. if n["content"].vapor else .029)
 			n["valve"]["root"].visible=not blocked
 			n["tube"].visible=not blocked
 			# Extend only the visual spine through the glass nozzles, not the physical hose.
@@ -1494,7 +1499,7 @@ func refresh_links(update_ui=true):
 		if update_ui and link_select!=null:
 			var status="Open" if opened else "Closed"
 			if n["tube"].get_meta("hose_blocked",false):status+=" - route blocked"
-			link_select.add_item("%s %d-%d | %s"%["Gas" if pa<2 else "Liquid",a+1,b+1,status],int(i/5))
+			link_select.add_item("%s %d-%d | %s"%["Gas" if pa<2 else "Drain" if gravity else "Side",a+1,b+1,status],int(i/5))
 	for key in hose_nodes.keys():
 		if not keep.has(key):hose_nodes[key]["root"].queue_free();hose_nodes.erase(key);link_view_pins.erase(key)
 	if update_ui and link_select!=null and link_select.item_count>0:link_select.select(clampi(old,0,link_select.item_count-1))
@@ -4064,6 +4069,38 @@ func transit_preview():
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("user://chemlab-transit.png"))
 	get_tree().quit(0)
+# Integration regression uses the same mounted geometry, world.step API, and
+# hose rendering/diagnostic path as a player's hand-connected beakers.
+func passive_connection_smoke():
+	set_process(false);clear_lab()
+	var a=place_vessel(0,Vector3(-3.,0.,0.));var b=place_vessel(0,Vector3(3.,0.,0.))
+	world.dose(a,"Nitrogen",2,12.);world.dose(b,"Oxygen",2,12.)
+	var ok=world.connect_ports(a,3,b,2);refresh_world(true)
+	var key="%d:3-%d:2"%[a,b];var hose= hose_nodes[key]
+	ok=ok and not hose["tube"].get_meta("hose_blocked",false)
+	world.step(.1);refresh_world(true);update_hose_motion(.1)
+	var rates:PackedFloat32Array=world.link_flows();var raw:Dictionary=world.transit_snapshots()[0]
+	ok=ok and world.link_transport_phases()[0]==2 and absf(rates[0])<1e-6 and rates[1]==0. and raw["keys"].has("Nitrogen") and raw["keys"].has("Oxygen") and hose["content"].vapor
+	print("PASSIVE_DRY phase=",world.link_transport_phases()[0]," net=",rates[0]," species=",raw["keys"]," ok=",ok)
+	toggle_valve(0);world.step(.2);ok=ok and world.link_flows()[0]==0. and world.transit_snapshots()[0]["keys"].is_empty()
+	world.dose(a,"Nitrogen",2,5.);toggle_valve(0);world.step(.1);ok=ok and world.link_flows()[0]>0.
+	# Recreate as the screenshot: 120 mL warm water and a cooler receiver.
+	clear_lab();a=place_vessel(0,Vector3(-3.,0.,0.));b=place_vessel(0,Vector3(3.,0.,0.))
+	world.dose(a,"Water",0,120./world.molar_volume("Water"));world.equipment(a,true,110.,0.,false)
+	world.dose(a,"Nitrogen",2,10.);world.dose(b,"Nitrogen",2,2.)
+	ok=ok and world.connect_ports(a,3,b,2);refresh_world(true)
+	key="%d:3-%d:2"%[a,b];hose=hose_nodes[key];var c=SURFACE.contact(nodes[a],3)
+	var ran_gas=false;var ran_liquid=false
+	for i in 60:
+		world.step(.1);rates=world.link_flows();ran_gas=ran_gas or rates[0]>0.000001;ran_liquid=ran_liquid or rates[1]>0.000001
+	refresh_world(true);update_hose_motion(.1)
+	# Depending on authored side seat, the water may initially cover it; a
+	# geometrically exposed port must use gas. A covered seat must move liquid.
+	var port_ml=c.x*float(row_for(a)["capacity"])
+	ok=ok and (ran_liquid if 120.>port_ml else ran_gas)
+	print("PASSIVE_WARM port_mL=",port_ml," gas=",ran_gas," liquid=",ran_liquid," receiver_mL=",row_for(b)["liquid_ml"]," ok=",ok)
+	get_tree().quit(0 if ok else 2)
+
 func valve_smoke():
 	set_process(false);load_preset(5);set_layer(5)
 	var key="0:1-1:0";var n:Dictionary=hose_nodes[key];var vals:PackedInt32Array=world.link_valves()

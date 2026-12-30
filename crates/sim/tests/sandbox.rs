@@ -324,3 +324,50 @@ fn acetate_contact_diffusion_and_stirring() {
    assert!((v.field.total("Sodium hydroxide")-v.inv.get("Sodium hydroxide",Phase::Liquid)).abs()<1e-6);
  }
 }
+
+
+// The Godot adapter integrates the actual vessel profile at its port seat and
+// supplies these fractions. The kernel alone decides the contact phase.
+fn passive_side_pair(w:&mut Sandbox,fa:f64,fb:f64)->(u32,u32){
+ let a=w.add_vessel(VesselKind::Beaker).unwrap();let b=w.add_vessel(VesselKind::Beaker).unwrap();
+ assert!(w.connect(a,3,b,2));assert!(w.set_link_port_geometry(0,fa,8.,fb,8.));assert!(w.set_link_geometry(0,0.12,0.,true));(a,b)
+}
+#[test]
+fn ordinary_dry_side_ports_diffuse_at_equal_pressure_without_bulk_flow(){
+ let mut w=Sandbox::default();let (a,b)=passive_side_pair(&mut w,0.3,0.3);
+ w.add(a,"Nitrogen",Phase::Gas,10.);w.add(b,"Oxygen",Phase::Gas,10.);
+ assert!(w.set_valve(0,false));w.step(0.1);assert!(w.links[0].last_species.is_empty());
+ assert!(w.set_valve(0,true));w.step(0.1);
+ let l=&w.links[0];assert!(l.transport_gas());near(l.last_gas_mmol_s,0.,1e-10);near(l.last_liquid_ml_s,0.,1e-10);
+ assert!(l.last_species["Nitrogen"][2]>0.);assert!(l.last_species["Oxygen"][2]<0.);
+ near(total(&w,"Nitrogen"),0.,1e-10);near(total(&w,"Oxygen"),0.,1e-10);
+}
+#[test]
+fn dry_side_ports_equalize_pressure_and_valve_holds_inventory(){
+ let mut w=Sandbox::default();let (a,b)=passive_side_pair(&mut w,0.3,0.3);
+ w.add(a,"Nitrogen",Phase::Gas,20.);w.add(b,"Nitrogen",Phase::Gas,5.);
+ w.step(0.1);assert!(w.links[0].last_gas_mmol_s>0.);assert!(w.vessels[&b].inv.get("Nitrogen",Phase::Gas)>5.);
+ assert!(w.set_valve(0,false));let n=w.vessels[&b].inv.get("Nitrogen",Phase::Gas);w.step(2.);
+ near(w.vessels[&b].inv.get("Nitrogen",Phase::Gas),n,1e-10);assert!(w.links[0].last_species.is_empty());
+ assert!(w.set_valve(0,true));for _ in 0..30{w.step(0.5);}
+ near(w.vessels[&a].gas_pressure(),w.vessels[&b].gas_pressure(),1e-5);near(total(&w,"Nitrogen"),0.,1e-10);
+}
+#[test]
+fn ordinary_submerged_side_drives_liquid_without_sweeping_headspace_gas(){
+ let mut w=Sandbox::default();let (a,b)=passive_side_pair(&mut w,0.32,0.32);
+ w.add(a,"Water",Phase::Liquid,120.*WATER_MMOL_PER_ML);w.add(a,"Nitrogen",Phase::Gas,20.);w.add(b,"Nitrogen",Phase::Gas,3.);
+ assert!(w.set_valve(0,false));w.step(0.1);assert!(w.links[0].last_species.is_empty());assert_eq!(w.vessels[&b].inv.total("Water"),0.);
+ assert!(w.set_valve(0,true));w.step(0.1);let l=&w.links[0];assert!(!l.transport_gas());assert!(l.last_liquid_ml_s>0.);
+ assert!(l.last_species["Water"][0]>0.);near(l.last_species["Water"][2],0.,1e-10);near(l.last_species.get("Nitrogen").map_or(0.,|p|p[2]),0.,1e-10); // dissolved nitrogen may legitimately travel with liquid
+ let mut saw_gas=false;let mut received=0.;for _ in 0..100{w.step(0.2);let l=&w.links[0];if l.transport_gas(){saw_gas=true;break;}received+=l.last_liquid_ml_s*0.2;}
+ assert!(saw_gas,"source port should emerge and open a gas path");assert!(received<=8.01);near(total(&w,"Water"),0.,1e-8);near(total(&w,"Nitrogen"),0.,1e-8);
+ w.step(0.1);assert!(w.links[0].last_gas_mmol_s>0.);assert_eq!(w.links[0].last_liquid_ml_s,0.);
+}
+#[test]
+fn wetted_side_ports_can_flow_under_gravity_at_equal_headspace_pressure(){
+ let mut w=Sandbox::default();let (a,b)=passive_side_pair(&mut w,0.2,0.2);
+ w.add(a,"Water",Phase::Liquid,150.*WATER_MMOL_PER_ML);w.add(b,"Water",Phase::Liquid,100.*WATER_MMOL_PER_ML);
+ // Both heads begin vacuum at the same pressure. Their water levels differ.
+ w.step(0.1);assert!(w.links[0].last_liquid_ml_s>0.);assert!(!w.links[0].transport_gas());
+ near(total(&w,"Water"),0.,1e-8);
+}
