@@ -7228,8 +7228,8 @@ func curated_showcase_visual():
 	print("CURATED_VISUAL_DONE")
 	get_tree().quit(0)
 
-func prepare_native_pt_benchmark():
-	if active_preset!=PRESETS.FOAM_SHOWCASE:load_preset(PRESETS.FOAM_SHOWCASE)
+func prepare_native_pt_benchmark(reset:bool=false):
+	if reset or active_preset!=PRESETS.FOAM_SHOWCASE:load_preset(PRESETS.FOAM_SHOWCASE)
 	set_layer(0);paused=true
 	var ids=nodes.keys();ids.sort()
 	for i in 120:

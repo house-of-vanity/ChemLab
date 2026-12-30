@@ -1,0 +1,76 @@
+diff --git a/drivers/streamline/streamline.cpp b/drivers/streamline/streamline.cpp
+index 71a8f1f..bfa34cc 100644
+--- a/drivers/streamline/streamline.cpp
++++ b/drivers/streamline/streamline.cpp
+@@ -48,6 +48,7 @@ void Streamline::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_parameter", "parameter_type", "value"), &Streamline::set_parameter);
+ 	ClassDB::bind_method(D_METHOD("get_capability", "capability_type"), &Streamline::get_capability);
+ 	ClassDB::bind_method(D_METHOD("get_runtime_dlss_status"), &Streamline::get_runtime_dlss_status);
++	ClassDB::bind_method(D_METHOD("get_supported_dlss_modes", "width", "height", "ray_reconstruction"), &Streamline::get_supported_dlss_modes);
+ 	ClassDB::bind_method(D_METHOD("reset_runtime_dlss_status"), &Streamline::reset_runtime_dlss_status);
+ 
+ 	BIND_ENUM_CONSTANT(STREAMLINE_PARAM_REFLEX_MODE);
+@@ -290,6 +291,38 @@ Dictionary Streamline::get_runtime_dlss_status() const {
+ 	return status;
+ }
+ 
++Array Streamline::get_supported_dlss_modes(int p_width, int p_height, bool p_rr) const {
++	Array result;
++#ifdef STREAMLINE_ENABLED
++	if (p_width <= 0 || p_height <= 0) { return result; }
++	const sl::DLSSMode modes[] = { sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced, sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance, sl::DLSSMode::eUltraQuality, sl::DLSSMode::eDLAA };
++	for (sl::DLSSMode mode : modes) {
++		uint32_t width = 0, height = 0;
++		if (p_rr && StreamlineContext::get().streamline_capabilities.dlss_rr_available && StreamlineContext::get().slDLSSDGetOptimalSettings) {
++			sl::DLSSDOptions options{};
++			options.mode = mode; options.outputWidth = p_width; options.outputHeight = p_height;
++			sl::DLSSDOptimalSettings optimal{};
++			if (StreamlineContext::get().slDLSSDGetOptimalSettings(options, optimal) == sl::Result::eOk) {
++				width = optimal.optimalRenderWidth; height = optimal.optimalRenderHeight;
++			}
++		} else if (!p_rr && StreamlineContext::get().streamline_capabilities.dlss_available && StreamlineContext::get().slDLSSGetOptimalSettings) {
++			sl::DLSSOptions options{};
++			options.mode = mode; options.outputWidth = p_width; options.outputHeight = p_height;
++			sl::DLSSOptimalSettings optimal{};
++			if (StreamlineContext::get().slDLSSGetOptimalSettings(options, optimal) == sl::Result::eOk) {
++				width = optimal.optimalRenderWidth; height = optimal.optimalRenderHeight;
++			}
++		}
++		if (width > 0 && height > 0) {
++			Dictionary entry;
++			entry["mode"] = int(mode); entry["input_size"] = Vector2i(width, height);
++			result.push_back(entry);
++		}
++	}
++#endif
++	return result;
++}
++
+ void Streamline::reset_runtime_dlss_status() {
+ #ifdef STREAMLINE_ENABLED
+ 	chemlab_reset_dlss_last_success();
+diff --git a/drivers/streamline/streamline.h b/drivers/streamline/streamline.h
+index e901297..6144104 100644
+--- a/drivers/streamline/streamline.h
++++ b/drivers/streamline/streamline.h
+@@ -52,6 +52,7 @@ public:
+ 	void set_parameter(StreamlineParameterType p_parameter_type, const Variant &p_value);
+ 	bool get_capability(StreamlineCapabilityType p_capability_type);
+ 	Dictionary get_runtime_dlss_status() const;
++	Array get_supported_dlss_modes(int p_width, int p_height, bool p_rr) const;
+ 	void reset_runtime_dlss_status();
+ 
+ 	void set_internal_parameter(const char *p_key, void *p_value);
+diff --git a/servers/rendering/renderer_rd/effects/dlss.cpp b/servers/rendering/renderer_rd/effects/dlss.cpp
+index 3ddbf7f..45a46c4 100644
+--- a/servers/rendering/renderer_rd/effects/dlss.cpp
++++ b/servers/rendering/renderer_rd/effects/dlss.cpp
+@@ -99,7 +99,7 @@ public:
+ 			}
+ 		}
+ 
+-		sl::DLSSMode modes[] = { sl::DLSSMode::eDLAA, sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced, sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance };
++		sl::DLSSMode modes[] = { sl::DLSSMode::eDLAA, sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced, sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance, sl::DLSSMode::eUltraQuality };
+ 		sl::DLSSOptimalSettings settings[sizeof(modes) / sizeof(modes[0])];
+ 		bool validSettings[sizeof(modes) / sizeof(modes[0])];
+ 		Vector2 distance[sizeof(modes) / sizeof(modes[0])];

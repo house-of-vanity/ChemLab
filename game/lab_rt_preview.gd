@@ -15,6 +15,12 @@ var pt_mode:OptionButton
 var raster_resolution_control:OptionButton
 var raster_aa_control:OptionButton
 var pt_dlss:OptionButton
+var pt_bounce:OptionButton
+var pt_personal:OptionButton
+var applying_personal=false
+var pt_bounce_override=-1
+# Candidate settings, overwritten only after actual active 2K measurements.
+const PERSONAL_PRESETS=[[0,5,4,true],[0,2,4,true],[1,2,4,true],[5,7,8,true]]
 var pt_rr:CheckButton
 var pt_status:Label
 var pt_active=false
@@ -321,7 +327,8 @@ func build_graphics_settings(overlay:CanvasLayer):
 	var gear=Button.new();gear.text="Settings";gear.tooltip_text="Graphics settings";gear.position=Vector2(385.,12.);gear.custom_minimum_size=Vector2(44.,36.);gear.add_theme_font_size_override("font_size",22);overlay.add_child(gear)
 	settings_panel=PanelContainer.new();settings_panel.custom_minimum_size=Vector2(440.,450.);settings_panel.mouse_filter=Control.MOUSE_FILTER_STOP;settings_panel.z_index=10;overlay.add_child(settings_panel)
 	var style=StyleBoxFlat.new();style.bg_color=Color("19252c");style.border_color=Color("52737d");style.set_border_width_all(1);style.set_corner_radius_all(12);style.content_margin_left=22.;style.content_margin_right=22.;style.content_margin_top=20.;style.content_margin_bottom=20.;settings_panel.add_theme_stylebox_override("panel",style)
-	var col=VBoxContainer.new();col.add_theme_constant_override("separation",13);settings_panel.add_child(col)
+	var settings_scroll=ScrollContainer.new();settings_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;settings_scroll.custom_minimum_size=Vector2(410.,minf(605.,get_viewport().get_visible_rect().size.y-110.));settings_panel.add_child(settings_scroll)
+	var col=VBoxContainer.new();col.size_flags_horizontal=Control.SIZE_EXPAND_FILL;col.add_theme_constant_override("separation",10);settings_scroll.add_child(col)
 	var header=HBoxContainer.new();col.add_child(header)
 	var title=Label.new();title.text="Settings";title.add_theme_font_size_override("font_size",23);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
 	var close=Button.new();close.text="X";header.add_child(close);close.pressed.connect(func():settings_panel.hide())
@@ -333,7 +340,7 @@ func build_graphics_settings(overlay:CanvasLayer):
 	if pt_profile:build_native_pt_settings(col)
 	elif native_pt.api_available:build_legacy_dlss_settings(col)
 	quality_control=OptionButton.new()
-	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp"] if pt_profile else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
+	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp", "Studio - 8 spp", "Maximum - 16 spp"] if pt_profile else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
 	for label in quality_labels:quality_control.add_item(label)
 	quality_control.select(quality_index);graphics_row(col,"PT quality" if pt_profile else "RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
 	quality_control.disabled=pt_profile
@@ -385,7 +392,8 @@ func graphics_row(col:VBoxContainer,label:String,control:Control):
 	var row=HBoxContainer.new();col.add_child(row);var l=Label.new();l.text=label;l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(l);row.add_child(control)
 
 func apply_quality(index:int):
-	quality_index=clampi(index,0,3)
+	quality_index=clampi(index,0,5 if pt_profile else 3)
+	if pt_profile:mark_manual()
 	if pt_active:
 		apply_native_pt_quality()
 		return
@@ -402,8 +410,8 @@ func apply_quality(index:int):
 
 func build_legacy_dlss_settings(col:VBoxContainer):
 	legacy_dlss=OptionButton.new()
-	for label in ["Off - Native/FSR", "Quality", "Balanced", "Performance", "Auto"]:legacy_dlss.add_item(label)
-	legacy_dlss.select(4 if native_pt.dlss_supported else 0);legacy_dlss.disabled=not native_pt.dlss_supported
+	populate_dlss_choices(legacy_dlss,false)
+	select_dlss(legacy_dlss,4 if native_pt.dlss_supported else 0);legacy_dlss.disabled=not native_pt.dlss_supported
 	graphics_row(col,"DLSS Super Resolution",legacy_dlss)
 	legacy_dlss.item_selected.connect(func(_i):apply_legacy_dlss())
 	legacy_dlss_status=Label.new();legacy_dlss_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;legacy_dlss_status.custom_minimum_size.x=390.;col.add_child(legacy_dlss_status)
@@ -411,7 +419,7 @@ func build_legacy_dlss_settings(col:VBoxContainer):
 
 func apply_legacy_dlss():
 	if not is_instance_valid(legacy_dlss) or not native_pt.dlss_supported:return
-	native_pt.configure_sr(legacy_dlss.selected)
+	native_pt.configure_sr(legacy_dlss.get_selected_id())
 	if native_pt.mode==0:
 		if enabled:update_resolution(true)
 		else:get_viewport().scaling_3d_scale=resolution_choice
@@ -420,24 +428,68 @@ func apply_legacy_dlss():
 	if is_instance_valid(raster_resolution_control):raster_resolution_control.disabled=native_pt.mode>0
 	print("LAB_LEGACY_DLSS_CONFIG ",native_pt.effective_dlss_label())
 
+func populate_dlss_choices(button:OptionButton,rr:bool):
+	button.clear()
+	button.add_item("Off - Native",0)
+	for id in [1,2,3]:button.add_item(native_pt.DLSS_NAMES[id],id)
+	button.add_item("Auto - size-based",4)
+	for id in [5,6,7]:
+		if native_pt.mode_available(id,rr) or native_pt.mode_available(id,false):button.add_item(native_pt.DLSS_NAMES[id],id)
+	refresh_dlss_disabled(button,rr)
+
+func refresh_dlss_disabled(button:OptionButton,rr:bool):
+	if not is_instance_valid(button):return
+	for i in button.item_count:
+		var id=button.get_item_id(i)
+		button.set_item_disabled(i,not native_pt.mode_available(id,rr))
+
+func select_dlss(button:OptionButton,id:int):
+	var i=button.get_item_index(id)
+	if i<0:i=button.get_item_index(2)
+	if i>=0:button.select(i)
+
+func mark_manual():
+	if not applying_personal and is_instance_valid(pt_personal):pt_personal.select(0)
+
+func set_bounce_override(value:int):
+	pt_bounce_override=value
+	if is_instance_valid(pt_bounce):
+		var i=pt_bounce.get_item_index(value+1)
+		if i>=0:pt_bounce.select(i)
+
+func apply_personal_preset(index:int):
+	if index<1 or index>4:return
+	applying_personal=true
+	var cfg:Array=PERSONAL_PRESETS[index-1]
+	quality_index=cfg[0];quality_control.select(quality_index);set_bounce_override(cfg[2]);pt_rr.set_pressed_no_signal(cfg[3] and native_pt.rr_supported)
+	refresh_dlss_disabled(pt_dlss as OptionButton,pt_rr.button_pressed)
+	select_dlss(pt_dlss,cfg[1] if native_pt.mode_available(cfg[1],pt_rr.button_pressed) else (2 if index!=4 else 1))
+	if not pt_active:set_native_pt(true)
+	else:apply_native_pt_quality()
+	applying_personal=false;pt_personal.select(index)
+
 func build_native_pt_settings(col:VBoxContainer):
 	pt_mode=OptionButton.new();pt_mode.add_item("Raster");pt_mode.add_item("NVIDIA Path tracing")
 	pt_mode.set_item_disabled(1,not native_pt.supported);pt_mode.select(0)
-	graphics_row(col,"Renderer",pt_mode);pt_mode.item_selected.connect(func(i):set_native_pt(i==1))
-	pt_dlss=OptionButton.new()
-	for entry in ["Off - Native", "Quality", "Balanced", "Performance", "Auto - recommended"]:pt_dlss.add_item(entry)
-	pt_dlss.select((2 if recommended_2k else (1 if benchmark_requested else 4)) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
-	graphics_row(col,"PT DLSS Super Resolution",pt_dlss)
-	pt_dlss.item_selected.connect(func(_i):apply_native_pt_quality())
+	graphics_row(col,"Renderer",pt_mode);pt_mode.item_selected.connect(func(i):mark_manual();set_native_pt(i==1))
+	pt_personal=OptionButton.new()
+	for label in ["Manual controls", "Fast · 120 FPS target", "Responsive · 60 FPS target", "Quality · 30 FPS target", "Maximum fidelity"]:pt_personal.add_item(label)
+	pt_personal.select(2 if recommended_2k and not benchmark_requested else 0)
+	pt_personal.tooltip_text="Personal targets, not guaranteed frame rates. All four use actual GPU path tracing; no frame generation. Manual controls remain available."
+	graphics_row(col,"Personal preset",pt_personal);pt_personal.item_selected.connect(apply_personal_preset)
+	pt_dlss=OptionButton.new();populate_dlss_choices(pt_dlss,native_pt.rr_supported)
+	select_dlss(pt_dlss,(2 if recommended_2k else (1 if benchmark_requested else 4)) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
+	graphics_row(col,"PT DLSS mode",pt_dlss)
+	pt_dlss.item_selected.connect(func(_i):mark_manual();apply_native_pt_quality())
 	pt_rr=CheckButton.new();pt_rr.text="DLSS Ray Reconstruction";pt_rr.set_pressed_no_signal(native_pt.rr_supported);pt_rr.disabled=true;col.add_child(pt_rr)
-	pt_rr.toggled.connect(func(_on):apply_native_pt_quality())
-	var recommended=Button.new();recommended.text="Recommended 2K · Interactive + DLSS Balanced";recommended.tooltip_text="Measured 71 FPS median, 15.53 ms p95 on RTX 4070 Ti, full-screen four-vessel foam fixture; actual speed varies by scene and hardware.";recommended.disabled=not native_pt.rr_supported
-	col.add_child(recommended);recommended.pressed.connect(func():
-		if not pt_active:set_native_pt(true)
-		quality_index=0;quality_control.select(0);pt_dlss.select(2);pt_rr.set_pressed_no_signal(true);apply_native_pt_quality())
+	pt_rr.toggled.connect(func(on):mark_manual();refresh_dlss_disabled(pt_dlss,on);apply_native_pt_quality())
+	pt_bounce=OptionButton.new();pt_bounce.add_item("Quality preset default",0)
+	for value in range(2,9):pt_bounce.add_item("%d bounces"%value,value+1)
+	pt_bounce.select(0);pt_bounce.disabled=true;graphics_row(col,"PT bounce depth",pt_bounce)
+	pt_bounce.item_selected.connect(func(_i):mark_manual();pt_bounce_override=pt_bounce.get_selected_id()-1;apply_native_pt_quality())
 	pt_status=Label.new();pt_status.custom_minimum_size.x=390.;pt_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;pt_status.add_theme_font_size_override("font_size",12);col.add_child(pt_status)
-	pt_status.text="Native PT available; legacy custom RTX is not supported in this engine." if native_pt.supported else "Path tracing unavailable on this renderer/device."
-	settings_panel.custom_minimum_size.y=590.
+	pt_status.text="Native PT profile; legacy optics remain available via separate launch." if native_pt.supported else "Path tracing unavailable on this renderer/device."
+	settings_panel.custom_minimum_size.y=635.
 
 func build_warmup_overlay():
 	if is_instance_valid(warmup_layer):return
@@ -515,25 +567,30 @@ func set_native_pt(on:bool):
 	rt_switch.set_pressed_no_signal(pt_active)
 	if is_instance_valid(pt_mode):pt_mode.select(1 if pt_active else 0)
 	if is_instance_valid(pt_dlss):pt_dlss.disabled=not pt_active or not native_pt.dlss_supported
-	if is_instance_valid(pt_rr):pt_rr.disabled=not pt_active or not native_pt.rr_supported or pt_dlss.selected==0
+	if is_instance_valid(pt_rr):pt_rr.disabled=not pt_active or not native_pt.rr_supported or pt_dlss.get_selected_id()==0
 	if is_instance_valid(quality_control):quality_control.disabled=not pt_active
+	if is_instance_valid(pt_bounce):pt_bounce.disabled=not pt_active
 	if is_instance_valid(raster_resolution_control):raster_resolution_control.disabled=pt_active
 	if is_instance_valid(raster_aa_control):raster_aa_control.disabled=pt_active
 	print("LAB_PT_REQUEST ",pt_active)
 
 func apply_native_pt_quality():
 	if not pt_active:return
-	var mode=pt_dlss.selected if is_instance_valid(pt_dlss) else 0
+	var mode=pt_dlss.get_selected_id() if is_instance_valid(pt_dlss) else 0
 	var rr=is_instance_valid(pt_rr) and pt_rr.button_pressed
-	var new_rr=rr and native_pt.rr_supported and mode!=0
+	if rr and not native_pt.mode_available(mode,true):
+		pt_rr.set_pressed_no_signal(false);rr=false;refresh_dlss_disabled(pt_dlss,false)
+	var new_rr=rr and native_pt.rr_supported and mode!=0 and native_pt.mode_available(mode,true)
+	var wanted_spp=[1,2,3,4,8,16][clampi(quality_index,0,5)]
+	var wanted_bounces=[4,4,6,8,8,8][clampi(quality_index,0,5)] if pt_bounce_override<0 else pt_bounce_override
 	# Sample/bounce changes share the dynamic quality pipeline in the fork.
 	# RR remains a genuinely different shader variant and needs a warm-up.
-	if (native_pt.rr_requested!=new_rr or PT_RENDER_STATE.native_detail!=quality_index) and not warmup_visible:start_warmup()
-	native_pt.configure(quality_index,mode,rr)
-	PT_RENDER_STATE.native_detail=quality_index
+	if (native_pt.rr_requested!=new_rr or native_pt.spp!=wanted_spp or native_pt.bounces!=wanted_bounces) and not warmup_visible:start_warmup()
+	native_pt.configure(quality_index,mode,rr,pt_bounce_override)
+	PT_RENDER_STATE.native_detail=clampi(quality_index,0,3)
 	set_fallback_denoiser(not native_pt.rr_requested)
 	if is_instance_valid(pt_rr):pt_rr.disabled=not native_pt.rr_supported or mode==0
-	if is_instance_valid(quality_description):quality_description.text="Path tracing: %d spp, %d bounces. Native renderer experiment."%[native_pt.spp,native_pt.bounces]
+	if is_instance_valid(quality_description):quality_description.text="Path tracing: %d spp, %d bounces. No frame generation."%[native_pt.spp,native_pt.bounces]
 	if is_instance_valid(pt_status):pt_status.text=native_pt.description(false)+fallback_denoise_label()
 	print("LAB_PT_CONFIG ",native_pt.description(false))
 
@@ -589,7 +646,8 @@ func percentile(samples:Array,p:float)->float:
 func run_pt_benchmark():
 	if not pt_active:return
 	var args=OS.get_cmdline_user_args()
-	var matrix="--pt-matrix" in args
+	var presets_test="--pt-preset-matrix" in args
+	var matrix="--pt-matrix" in args or presets_test
 	if matrix or recommended_2k:
 		get_window().mode=Window.MODE_FULLSCREEN
 		# Use the full physical output rather than the desktop's 16:10 letterbox.
@@ -598,19 +656,27 @@ func run_pt_benchmark():
 		print("LAB_PT_MATRIX_SCREEN physical=",DisplayServer.screen_get_size()," window=",get_window().size)
 	warmup_saved_pause=true;lab.paused=true;lab.render_warmup_hold=true
 	lab.prepare_native_pt_benchmark()
-	var cases=[[2,1],[2,2],[2,3],[1,1],[1,2],[1,3]] if matrix else ([[1,2]] if recommended_2k else [[2,1]])
+	var cases=[[2,1,4,true],[2,2,4,true],[2,3,4,true],[1,1,4,true],[1,2,4,true],[1,3,4,true]] if matrix else ([[1,2,4,true]] if recommended_2k else [[2,1,4,true]])
+	if presets_test:
+		native_pt.refresh_mode_support()
+		var fast_rr_mode=5 if native_pt.mode_available(5,true) else 3
+		var fast_sr_mode=5 if native_pt.mode_available(5,false) else 3
+		var max_mode=7 if native_pt.mode_available(7,true) else 1
+		cases=[[1,fast_rr_mode,4,true],[1,fast_sr_mode,4,false],[1,fast_rr_mode,3,true],[1,fast_rr_mode,2,true],[1,2,4,true],[1,3,4,true],[2,2,4,true],[2,2,6,true],[2,2,8,true],[16,max_mode,8,true]]
 	var results:Array=[]
 	for entry in cases:
-		quality_index=1 if entry[0]==2 else 0
-		quality_control.select(quality_index);pt_dlss.select(entry[1]);pt_rr.set_pressed_no_signal(true)
+		if presets_test:
+			lab.paused=true;start_warmup();lab.prepare_native_pt_benchmark(true)
+		quality_index=5 if entry[0]==16 else (1 if entry[0]==2 else 0)
+		quality_control.select(quality_index);set_bounce_override(entry[2]);pt_rr.set_pressed_no_signal(entry[3]);refresh_dlss_disabled(pt_dlss,entry[3]);select_dlss(pt_dlss,entry[1])
 		apply_native_pt_quality()
-		var label="%dspp-%s"%[entry[0],["Native","Quality","Balanced","Performance"][entry[1]]]
-		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],"--pt-bench-live" in args and not matrix)
+		var label="%dspp-%s-%db-%s"%[entry[0],native_pt.DLSS_NAMES[entry[1]].replace(" ","-"),entry[2],"RR" if entry[3] else "SR-local"]
+		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix))
 		if result.is_empty():return
 		results.append(result)
 		if matrix:print("LAB_PT_MATRIX_RESULT ",JSON.stringify(result))
 	benchmark_finished=true
-	if matrix:
+	if matrix and not presets_test:
 		# Prefer the most detail; a stable target has both median and p95
 		# under the 60 FPS frame budget. Report all candidates regardless.
 		var chosen:Dictionary={}
@@ -624,13 +690,14 @@ func run_pt_benchmark():
 	if "--pt-benchmark-quit" in args:get_tree().quit()
 	else:lab.paused=false
 
-func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,live:bool)->Dictionary:
+func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expected_bounces:int,expected_rr:bool,live:bool)->Dictionary:
 	var deadline=Time.get_ticks_msec()+180000
 	var stable=0
 	while Time.get_ticks_msec()<deadline:
 		await get_tree().process_frame
 		var info:Dictionary=native_pt.streamline.call("get_runtime_dlss_status") if native_pt.telemetry_available else {}
-		var correct_mode=bool(info.get("evaluated",false)) and bool(info.get("ray_reconstruction",false)) and int(info.get("mode",0))==4-expected_mode
+		var correct_mode=bool(info.get("evaluated",false)) and bool(info.get("ray_reconstruction",false))==expected_rr and int(info.get("mode",0))==int(native_pt.SDK_MODE_IDS.get(expected_mode,-1))
+		if not expected_rr:correct_mode=correct_mode and fallback_denoiser!=null and fallback_denoiser.dispatched
 		stable=stable+1 if not warmup_visible and native_pt.pending_surfaces()==0 and native_pt.tlas_instances()>0 and correct_mode else 0
 		if stable>=30:break
 	if stable<30:
@@ -651,7 +718,7 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,live:bo
 		await RenderingServer.frame_post_draw
 		var now=Time.get_ticks_usec();var dt=float(now-last_tick)/1000.;last_tick=now
 		marker_label.text="GPU benchmark · %s · %ds left · please do not interact"%[label,maxi(0,int(ceil(float(stop-now)/1000000.)))]
-		if not camera.global_transform.is_equal_approx(fixed_camera) or get_window().size!=fixed_output or native_pt.spp!=expected_spp or native_pt.bounces!=4 or native_pt.mode!=expected_mode or not native_pt.rr_requested:
+		if not camera.global_transform.is_equal_approx(fixed_camera) or get_window().size!=fixed_output or native_pt.spp!=expected_spp or native_pt.bounces!=expected_bounces or native_pt.mode!=expected_mode or native_pt.rr_requested!=expected_rr:
 			print("LAB_PT_BENCH_INVALID camera, output or quality changed; no comparable result")
 			marker.queue_free();lab.render_warmup_hold=false
 			if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
@@ -668,7 +735,7 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,live:bo
 					if not stage_samples.has(name):stage_samples[name]=[]
 					stage_samples[name].append(float(stamps[i+1].gpu_ms)-float(stamps[i].gpu_ms))
 	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
-	var result={"case":label,"spp":expected_spp,"mode":expected_mode,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
+	var result={"case":label,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
 	print("LAB_PT_BENCH_RESULT ",JSON.stringify(result))
 	for name in stage_samples:
 		print("LAB_PT_BENCH_GPU ",name," median_ms=",percentile(stage_samples[name],.5)," p95_ms=",percentile(stage_samples[name],.95))

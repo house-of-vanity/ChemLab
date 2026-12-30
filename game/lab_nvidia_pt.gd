@@ -18,6 +18,48 @@ var pending_enum := -1
 var rr_requested := false
 var streamline: Object
 var telemetry_available := false
+const DLSS_NAMES={0:"Native/FSR",1:"Quality",2:"Balanced",3:"Performance",4:"Auto",5:"Ultra Performance",6:"Ultra Quality",7:"DLAA"}
+const SDK_MODE_IDS={1:3,2:2,3:1,5:4,6:5,7:6}
+const SCALE_REQUEST={0:1.,1:.667,2:.58,3:.5,5:.333,6:.77,7:1.}
+var mode_support_sr:Dictionary={}
+var mode_support_rr:Dictionary={}
+var mode_query_available=false
+var queried_size=Vector2i.ZERO
+
+func refresh_mode_support():
+	if not dlss_supported:return
+	var size=viewport.get_window().size
+	if size==queried_size:return
+	queried_size=size;mode_support_sr.clear();mode_support_rr.clear()
+	mode_query_available=streamline!=null and streamline.has_method("get_supported_dlss_modes")
+	if mode_query_available:
+		for kind in [false,true]:
+			var modes:Dictionary=mode_support_rr if kind else mode_support_sr
+			var sizes:Dictionary={}
+			var entries:Array=streamline.call("get_supported_dlss_modes",size.x,size.y,kind)
+			for sdk_id in [3,2,1,4,6,5]:
+				var entry:Dictionary={}
+				for possible in entries:
+					if int(possible.get("mode",0))==sdk_id:entry=possible;break
+				var dims:Vector2i=entry.get("input_size",Vector2i.ZERO)
+				# An alias with the same optimal dimensions is not a distinct mode.
+				if dims.x<1 or dims.y<1 or sizes.has(dims):continue
+				for id in SDK_MODE_IDS:
+					if SDK_MODE_IDS[id]==sdk_id:modes[id]=dims;sizes[dims]=true
+		print("LAB_DLSS_SUPPORTED output_requested=",size," SR=",mode_support_sr," RR=",mode_support_rr)
+
+func mode_available(id:int,rr:bool)->bool:
+	if id in [0,4]:return true
+	if not dlss_supported:return false
+	if not mode_query_available:return id in [1,2,3]
+	return (mode_support_rr if rr else mode_support_sr).has(id)
+
+func mode_scale(id:int)->float:
+	var support=mode_support_rr if rr_requested else mode_support_sr
+	if support.has(id) and queried_size.x>0 and queried_size.y>0:
+		var dims:Vector2i=support[id]
+		return .5*(float(dims.x)/queried_size.x+float(dims.y)/queried_size.y)
+	return float(SCALE_REQUEST.get(id,1.))
 
 func enum_value(type: StringName, member: StringName, fallback := -1) -> int:
 	if not ClassDB.class_exists(type) or not ClassDB.class_has_integer_constant(type,member):return fallback
@@ -38,6 +80,7 @@ func probe(env: Environment,view: Viewport,hardware_rt: bool):
 		if stream.has_method("get_capability"):
 			dlss_supported=sr>=0 and bool(stream.call("get_capability",sr))
 			rr_supported=dlss_supported and rr>=0 and env.has_method("set_pathtracing_denoiser") and bool(stream.call("get_capability",rr))
+	refresh_mode_support()
 	print("LAB_PT_CAPABILITIES api=",api_available," hardware=",supported," DLSS SR=",dlss_supported," RR=",rr_supported," runtime telemetry=",telemetry_available)
 
 func activate():
@@ -51,20 +94,22 @@ func deactivate():
 	environment.call("set_pathtracing_enabled",false)
 	viewport.call("set_use_pathtracing",false)
 
-func configure(quality: int,requested_dlss: int,requested_rr: bool):
+func configure(quality: int,requested_dlss: int,requested_rr: bool,bounce_override:int=-1):
 	if not supported:return
-	quality=clampi(quality,0,3)
+	quality=clampi(quality,0,5)
 	if telemetry_available:streamline.call("reset_runtime_dlss_status")
-	spp=[1,2,3,4][quality];bounces=[4,4,6,8][quality]
-	requested_mode=clampi(requested_dlss,0,4) if dlss_supported else 0
+	spp=[1,2,3,4,8,16][quality];bounces=[4,4,6,8,8,8][quality] if bounce_override<0 else clampi(bounce_override,0,8)
+	refresh_mode_support()
+	requested_mode=clampi(requested_dlss,0,7) if dlss_supported else 0
 	mode=auto_mode() if requested_mode==4 else requested_mode
-	rr_requested=mode>0 and requested_rr and rr_supported
+	rr_requested=mode>0 and requested_rr and rr_supported and mode_available(mode,true)
+	if not mode_available(mode,rr_requested):mode=2 if mode_available(2,rr_requested) else 0
 	environment.call("set_pathtracing_samples_per_pixel",spp)
 	environment.call("set_pathtracing_max_bounces",bounces)
 	# These scale presets request conventional DLSS SR ratios; the fork chooses
 	# the supported optimal rendering mode internally through Streamline.
 	viewport.scaling_3d_mode=dlss_enum if mode>0 else Viewport.SCALING_3D_MODE_BILINEAR
-	viewport.scaling_3d_scale=[1.,.667,.58,.5][mode]
+	viewport.scaling_3d_scale=mode_scale(mode)
 	if environment.has_method("set_pathtracing_denoiser"):
 		var denoiser=enum_value(&"RenderingServer",&"PT_DENOISER_DLSS_RAY_RECONSTRUCTION",1) if rr_requested else 0
 		environment.call("set_pathtracing_denoiser",denoiser)
@@ -72,11 +117,13 @@ func configure(quality: int,requested_dlss: int,requested_rr: bool):
 func configure_sr(requested_dlss:int):
 	if not dlss_supported:return
 	if telemetry_available:streamline.call("reset_runtime_dlss_status")
-	requested_mode=clampi(requested_dlss,0,4)
+	refresh_mode_support()
+	requested_mode=clampi(requested_dlss,0,7)
 	mode=auto_mode() if requested_mode==4 else requested_mode
 	rr_requested=false
+	if not mode_available(mode,false):mode=2 if mode_available(2,false) else 0
 	viewport.scaling_3d_mode=dlss_enum if mode>0 else Viewport.SCALING_3D_MODE_FSR
-	viewport.scaling_3d_scale=[1.,.667,.58,.5][mode]
+	viewport.scaling_3d_scale=mode_scale(mode)
 
 func auto_mode()->int:
 	var size=viewport.get_window().size
@@ -91,14 +138,14 @@ func tlas_instances()->int:
 
 func effective_dlss_label()->String:
 	if mode==0:return "Native resolution"
-	var requested=["Off","Quality","Balanced","Performance"][mode]
+	var requested=str(DLSS_NAMES.get(mode,"Unsupported"))
 	if not telemetry_available:return "DLSS %s requested%s"%[requested," · RR requested" if rr_requested else ""]
 	var runtime:Dictionary=streamline.call("get_runtime_dlss_status")
 	if not bool(runtime.get("evaluated",false)):return "DLSS %s pending%s"%[requested," · RR pending" if rr_requested else ""]
 	var mode_names={1:"Performance",2:"Balanced",3:"Quality",4:"Ultra Performance",5:"Ultra Quality",6:"DLAA"}
 	var actual=mode_names.get(int(runtime.get("mode",0)),"Unknown mode")
 	var actual_rr=bool(runtime.get("ray_reconstruction",false))
-	return "DLSS %s evaluated%s"%[actual," · RR evaluated" if actual_rr else (" · RR not active" if rr_requested else " · SR")]
+	return "DLSS %s via %s evaluated | %s -> %s"%[actual,"RR" if actual_rr else "SR",str(runtime.get("input_size",Vector2i.ZERO)),str(runtime.get("output_size",Vector2i.ZERO))]
 
 func description(confirmed: bool)->String:
 	var pending=pending_surfaces()
