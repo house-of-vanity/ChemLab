@@ -38,6 +38,8 @@ var drop_mu=.001
 var drop_sigma=.072
 var drop_name=""
 var condensation_kind=0
+var last_vapor_floor=-100.
+var last_foam_offsets=PackedFloat32Array()
 var steam_pulse=0.
 var steam_plumes:Array[Dictionary]=[]
 var plume_mesh:MultiMeshInstance3D
@@ -282,7 +284,7 @@ func advance_bubble_flow(step:float):
 			if f>=1. and bulk_thermal_source[i]>0 and steam_hot_active:
 				steam_pulse=minf(1.,steam_pulse+.22)
 				if not rt_enabled and steam_plumes.size()<4:
-					var plume_pos=surface_pos[i];steam_plumes.append({"pos":Vector3(plume_pos.x,surface_height(plume_pos.length())+.02,plume_pos.y),"age":0.,"seed":bubble_rng.randf()})
+					var plume_pos=surface_pos[i];steam_plumes.append({"pos":Vector3(plume_pos.x,maxf(surface_height(plume_pos.length()),foam_wall_floor(atan2(plume_pos.y,plume_pos.x)))+.02,plume_pos.y),"age":0.,"seed":bubble_rng.randf()})
 			if f<1.:
 				var key=Vector2i(floori(p.x/cell_size),floori(p.y/cell_size));var merged=false;var checks=0
 				for x in range(-1,2):
@@ -294,11 +296,23 @@ func advance_bubble_flow(step:float):
 							if bubble_cycles[j]>=.9375:continue
 							var sum_r=(surface_diam[i]+surface_diam[j])*.5
 							var gap=surface_pos[i]-surface_pos[j];var dist=gap.length()
-							if dist<sum_r*1.13:
+							# Reduced capillary meniscus attraction. Bigger caps
+							# move less while satellites drift inward and stay
+							# at the film-contact ring until rupture/coalescence.
+							var reach=sum_r+clampf(bulk_length_scene*.9,.014,.095)
+							if dist<reach:
 								var axis=gap/maxf(.0001,dist)
+								var balance=pow(surface_diam[j],3.)/maxf(.000001,pow(surface_diam[i],3.)+pow(surface_diam[j],3.))
+								var near=1.-smoothstep(sum_r,reach,dist)
+								var mobility=clampf(viscosity_slip,.10,1.25)
+								var pull=clampf((dist-sum_r*.87)*5.,-.20,.15)*step*mobility*maxf(.18,near)
+								surface_pos[i]=(surface_pos[i]-axis*pull*balance).limit_length(maxf(0.,top_r-surface_diam[i]*.65-.01))
+								surface_pos[j]=(surface_pos[j]+axis*pull*(1.-balance)).limit_length(maxf(0.,top_r-surface_diam[j]*.65-.01))
+								if dist>sum_r*1.13:continue
 								contact_count[i]+=1.;contact_count[j]+=1.
 								contact_axis[i]+=axis;contact_axis[j]-=axis
-							if dist>sum_r*.88 or bubble_rng.randf()>=step*(.6+surface_film[i]):continue
+								var comparable=minf(surface_diam[i],surface_diam[j])/maxf(.001,maxf(surface_diam[i],surface_diam[j]))
+								if dist>sum_r*.95 or bubble_rng.randf()>=step*lerpf(.06,1.2,smoothstep(.22,.80,comparable))*(1.-.55*maxf(surface_film[i],surface_film[j])):continue
 							var v1=pow(surface_diam[i],3.);var v2=pow(surface_diam[j],3.)
 							var merged_d=pow(v1+v2,1./3.)
 							if merged_d>top_r*.56:continue
@@ -509,7 +523,7 @@ func update_steam_plumes(dt:float):
 		var age=float(p["age"])/1.15
 		var pos:Vector3=p["pos"]
 		pos.y+=dt*.16;pos.x+=sin(float(p["seed"])*TAU+age*3.)*.018*dt;p["pos"]=pos
-		if age>=1. or pos.y>profile[-1].x-.03:continue
+		if age>=1. or pos.y>profile[-1].x-.03 or pos.y<foam_wall_floor(atan2(pos.z,pos.x)):continue
 		var size=lerpf(.10,.24,age)
 		batch.set_instance_transform(count,Transform3D(face*Basis.from_scale(Vector3(size,size*1.28,size)),pos))
 		batch.set_instance_custom_data(count,Color(float(p["seed"]),0.,age,1.))
@@ -530,7 +544,7 @@ func update_wall_drops(alpha:float):
 		var r=clampf(wall_field.radius(volume),.003,.065)
 		var angle=uv.x*TAU-PI;var radial=Vector3(cos(angle),0.,sin(angle))
 		var wall_r=GEOM.radius_at(profile,y)
-		if y<=fill_level or wall_r<r:continue
+		if y<=foam_wall_floor(angle) or wall_r<r:continue
 		# Volume-equivalent spherical-cap footprint from the registered
 		# contact angle: wetting oil spreads thin, nonwetting water beads.
 		var theta=tan(deg_to_rad(clampf(drop_contact_angle,8.,155.))*.5)
@@ -544,9 +558,33 @@ func update_wall_drops(alpha:float):
 		batch.set_instance_transform(count,Transform3D(shape,center));count+=1
 	if batch.visible_instance_count!=count:batch.visible_instance_count=count
 	if drop_mesh.visible!=(count>0):drop_mesh.visible=count>0
+func foam_wall_floor(angle:float)->float:
+	return foam_fx.boundary_at(angle) if is_instance_valid(foam_fx) and foam_fx.boundary_active else fill_level
+func update_foam_vapor_boundary():
+	if condensation_kind==4:return
+	var floor_y=fill_level
+	var offsets=PackedFloat32Array([0.,0.,0.,0.,0.,0.])
+	if is_instance_valid(foam_fx) and foam_fx.boundary_active:
+		floor_y=foam_fx.vapor_floor();offsets=foam_fx.boundary_offsets
+	var world_floor=global_position.y+floor_y
+	if absf(world_floor-last_vapor_floor)>.001 or offsets!=last_foam_offsets:
+		last_vapor_floor=world_floor;last_foam_offsets=offsets.duplicate()
+		glass_mat.set_shader_parameter("condensation_floor",world_floor)
+		glass_mat.set_shader_parameter("foam_boundary_a",Vector3(offsets[0],offsets[1],offsets[2]))
+		glass_mat.set_shader_parameter("foam_boundary_b",Vector3(offsets[3],offsets[4],offsets[5]))
+		# Six 3-bit contour bins plus a five-bit haze value fit the RT
+		# descriptor's existing float. No new ray queries or geometry.
+		var packed=0
+		for i in 6:packed|=clampi(roundi(offsets[i]/.016),0,7)<<(i*3)
+		glass_mat.set_meta("rt_foam_boundary",packed)
+		if mist!=null:
+			mm.set_shader_parameter("foam_boundary_a",Vector3(offsets[0],offsets[1],offsets[2]))
+			mm.set_shader_parameter("foam_boundary_b",Vector3(offsets[3],offsets[4],offsets[5]))
+	if mist!=null:configure(mist,mm,floor_y,profile[-1].x,steam_density)
+
 func advance_wall_film(dt:float):
 	if condensation_bands.size()!=8:return
-	wall_field.tick(dt,condensation_bands,condensation_flux,condensation_available,0. if condensation_kind==4 else fill_level,condensation_extent,condensation_radius,condensation_release,condensation_kind not in [4,5],drop_mobility,wall_feed_flux,.22,1. if drop_name=="Water" else .08)
+	wall_field.tick(dt,condensation_bands,condensation_flux,condensation_available,0. if condensation_kind==4 else (foam_fx.vapor_floor() if is_instance_valid(foam_fx) and foam_fx.boundary_active else fill_level),condensation_extent,condensation_radius,condensation_release,condensation_kind not in [4,5],drop_mobility,wall_feed_flux,.22,1. if drop_name=="Water" else .08)
 	# Condenser jacket coordinates use the same map but no vertical bead geometry.
 	glass_mat.set_shader_parameter("wet_film_clear",.82 if drop_name!="Water" and not drop_name.is_empty() else 0.)
 	glass_mat.set_meta("rt_clear_film",.82 if drop_name!="Water" and not drop_name.is_empty() else 0.)
@@ -656,7 +694,7 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	if not enabled:
 		wet=0.;wet_target=0.;runoff=0.;runoff_target=0.;haze=0.;haze_target=0.;steam_density=0.;glass_mat.set_shader_parameter("condensation",0.);glass_mat.set_shader_parameter("wet_runoff",0.);glass_mat.set_meta("rt_haze",0.);last_wet=0.
 	if kind==4:glass_mat.set_shader_parameter("condensation_floor",-100.)
-	else:glass_mat.set_shader_parameter("condensation_floor",global_position.y+level)
+	else:update_foam_vapor_boundary()
 
 func configure(node:MultiMeshInstance3D,mat:ShaderMaterial,lo:float,hi:float,value:float):
 	# Fixed population for the soft mist envelope; avoid popping cards as a
@@ -758,7 +796,7 @@ func tick(dt:float,paused:bool,rate:float):
 		# The RTX pass integrates this continuous density through the actual
 		# refracted headspace. No independent quads over the ray-traced glass.
 		glass_mat.set_meta("rt_haze",steam_density)
-		if mist!=null:configure(mist,mm,fill_level,profile[-1].x,steam_density)
+		update_foam_vapor_boundary()
 		if not rt_enabled and (not steam_plumes.is_empty() or (plume_mesh!=null and plume_mesh.visible)):update_steam_plumes(visual_step)
 		if wet_target>.001 or wall_feed_flux>0. or wall_field.visual_volume>.0000001 or wet>.001:
 			condensation_tick=minf(FILM_STEP*2.,condensation_tick+visual_step)

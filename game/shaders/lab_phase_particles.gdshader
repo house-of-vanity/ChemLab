@@ -9,6 +9,15 @@ uniform float phase_top=1.;
 uniform float activity=0.;
 uniform float effect_clock=0.;
 uniform bool mist_mode=false;
+uniform vec3 foam_boundary_a=vec3(0.);
+uniform vec3 foam_boundary_b=vec3(0.);
+varying vec3 mist_local;
+float foam_boundary_offset(vec3 p){
+ float u=mod(atan(p.z,p.x)+6.2831853,6.2831853)*.95492966;
+ int i=int(floor(u));
+ float v[6]=float[6](foam_boundary_a.x,foam_boundary_a.y,foam_boundary_a.z,foam_boundary_b.x,foam_boundary_b.y,foam_boundary_b.z);
+ return mix(v[i],v[(i+1)%6],fract(u));
+}
 uniform bool stateful_bulk=false;
 uniform bool stateful_plume=false;
 uniform bool ring_mode=false;
@@ -74,6 +83,7 @@ void vertex(){
   VERTEX=p+VERTEX*diam*shape;
  }
  }
+ mist_local=stateful_plume?(MODEL_MATRIX*vec4(VERTEX,1.)).xyz:VERTEX;
 }
 void fragment(){
  if(ring_mode){
@@ -86,7 +96,7 @@ void fragment(){
   float envelope=exp(-dot(p,p)*3.1)*(1.-smoothstep(.72,1.,length(p)));
   float cloud=envelope*mix(.40,1.,smoothstep(.18,1.25,n));
   ALBEDO=vec3(.91,.935,.94);
-  ALPHA=clamp(cloud*fade*activity*.19,0.,.19);
+  ALPHA=clamp(cloud*fade*activity*.19,0.,.19)*(stateful_plume?1.:smoothstep(phase_bottom+foam_boundary_offset(mist_local),phase_bottom+foam_boundary_offset(mist_local)+.06,mist_local.y));
  }else{
   if(bubble_stage>=.78125)discard;
   float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);

@@ -25,7 +25,7 @@ void fragment(){
  vec3 w=vec3(0.);
  vec2 wet_slope=vec2(0.);
  if(condensation>.002){
-  float wet_zone=smoothstep(condensation_floor+.01,condensation_floor+.09,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
+  float wet_zone=smoothstep(condensation_floor+foam_boundary_offset(glass_local)+.01,condensation_floor+foam_boundary_offset(glass_local)+.065,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
   w=wet_pattern(glass_local,condensation,wet_slope)*wet_zone;
   wet_slope*=wet_zone;
   n=normalize(n+vec3(wet_slope*.18,0.));

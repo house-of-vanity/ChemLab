@@ -1672,6 +1672,16 @@ void main() {
 	} else if (glass_material) {
 		float wet=clamp(inst.uv_transform.x,0.0,1.0);
 		float floor_y=inst.uv_transform.y;
+        float packed_haze=inst.uv_transform.w;
+        float moisture=packed_haze;
+        if(packed_haze>=2.){
+            uint code=uint(packed_haze-2.+.5);
+            moisture=float(code&31u)/31.;
+            uint contour=code>>5u;
+            float u=mod(atan(lp.z,lp.x)+6.2831853,6.2831853)*.95492966;
+            uint a=uint(floor(u));uint b=(a+1u)%6u;
+            floor_y+=mix(float((contour>>(a*3u))&7u),float((contour>>(b*3u))&7u),fract(u))*.016;
+        }
 		float t=inst.uv_transform.z;
 		float world_y=(gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT).y;
 		bool inside=dot(local_normal.xz,lp.xz)<0.0 && length(lp.xz)>.01;
@@ -1708,7 +1718,7 @@ void main() {
             // Low-frequency, slowly advected variation of the integrated
             // headspace volume, never a hard sheet or a frame-random sample.
             float cloud=.82+.13*sin(lp.y*2.7+sin(lp.x*2.3+lp.z*2.1)-t*.55)+.05*cos(lp.z*3.1-lp.y*2.4+t*.38);
-            haze=clamp(inst.uv_transform.w,0.,1.)*.54*cloud*smoothstep(floor_y,floor_y+.10,world_y);
+            haze=clamp(moisture,0.,1.)*.54*cloud*smoothstep(floor_y,floor_y+.10,world_y);
         }
 		if(inst.uv_transform.w<-.5) {
 			// Subtle handmade irregularity of the glass bore, no animated noise.
@@ -1780,6 +1790,7 @@ void main() {
             if(d<first){second=first;first=d;to_cell=q;seed=h;}else if(d<second)second=d;
         }
         float wet=clamp(inst.diag0.y/.24,0.,1.);
+        float clear=clamp(inst.diag0.w,0.,1.);
         float edge=sqrt(max(second,0.))-sqrt(max(first,0.));
         float pixel=max(.012,gl_HitTEXT/(float(gl_LaunchSizeEXT.y)*size)*.9);
         float rim=1.-smoothstep(.028,.075+pixel,edge);
@@ -1790,9 +1801,18 @@ void main() {
         vec3 cavity=body_col*(.62+.23*seed)+vec3(.035)*lens;
         vec3 edge_col=mix(body_col,vec3(.98,.995,1.),.45+wet*.30);
         base_albedo.rgb=mix(body_col,mix(cavity,edge_col,rim)+vec3(gleam*.19),detail);
+        // An effective wet air/film shell admits transmitted rays through
+        // clear cavities and scatters at Plateau borders, not alpha cards.
+        if(clear>.06){
+            ior=1.+clamp(inst.diag1.x-1.,.02,1.5)*clamp(inst.diag0.y,.08,.24);
+            base_albedo.rgb=mix(base_albedo.rgb,vec3(.99,.995,1.),clear*(1.-rim*.66));
+            base_albedo.a=clamp(mix(.80,.12,clear)+rim*.12,.08,.92);
+            haze=front_face?mix(1.0,.22,clear):0.;
+            scatter=rim*.14*clear;
+        }
         float spot=top_face && inst.diag2.z>.003 ? (1.-smoothstep(0.,max(.01,inst.diag2.w),length(lp.xz-inst.diag2.xy)))*inst.diag2.z : 0.;
         base_albedo.rgb=mix(base_albedo.rgb,body_col*.78,spot*.55);
-        optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail,.065,.45);
+        optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail-clear*.065,.035,.45);
         vec3 tu=top_face?vec3(1.,0.,0.):normalize(vec3(-lp.z,0.,lp.x)+vec3(.00001));
         vec3 tv=top_face?vec3(0.,0.,1.):vec3(0.,1.,0.);
         vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*(.42+.32*wet)*detail*(1.-spot));
@@ -2665,7 +2685,10 @@ func _collect_mesh_surfaces(
 				ior=rt_float(sm,"ior",1.47)
 				emission_energy=-1.0 # explicit glass descriptor tag, never emitted light
 				uv_scale = Vector2(rt_float(sm,"condensation",0.0),rt_float(sm,"condensation_floor",-100.0))
-				uv_offset = Vector2(rt_float(sm,"effect_clock",0.0),float(sm.get_meta("rt_haze",0.)))
+				var foam_boundary=int(sm.get_meta("rt_foam_boundary",0))
+				var haze_value=clampf(float(sm.get_meta("rt_haze",0.)),0.,1.)
+				var packed_haze=float((foam_boundary<<5)|roundi(haze_value*31.))+2. if foam_boundary>0 else haze_value
+				uv_offset = Vector2(rt_float(sm,"effect_clock",0.0),packed_haze)
 				var cold:Variant=sm.get_shader_parameter("wet_cold")
 				if cold is Vector3:emission=Color(cold.x,cold.y,cold.z,1.)
 				else:emission=Color(.65,.65,.65,1.)
@@ -2775,7 +2798,8 @@ func _collect_mesh_surfaces(
 			diag0=Vector4(float(mat.get_meta("rt_solid_surface",6)),float(mat.get_meta("rt_solid_wetness",0.)),0.,0.)
 		if mat!=null and bool(mat.get_meta("rt_foam",false)):
 			uv_offset=Vector2(-93.,0.)
-			diag0=Vector4(float(mat.get_meta("rt_foam_cell",.043)),float(mat.get_meta("rt_foam_wet",.16)),float(mat.get_meta("rt_foam_clock",0.)),0.)
+			diag0=Vector4(float(mat.get_meta("rt_foam_cell",.043)),float(mat.get_meta("rt_foam_wet",.16)),float(mat.get_meta("rt_foam_clock",0.)),float(mat.get_meta("rt_foam_clear",0.)))
+			diag1.x=float(mat.get_meta("rt_foam_ior",1.333))
 			diag2=mat.get_meta("rt_foam_impact",Vector4.ZERO)
 		if mat!=null and bool(mat.get_meta("rt_rubber",false)) and not bool(mat.get_meta("rt_authored_triplanar",false)):
 			uv_offset=Vector2(-91.,0.)

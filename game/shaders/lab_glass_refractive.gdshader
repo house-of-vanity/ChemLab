@@ -62,7 +62,7 @@ void fragment(){
  float transmission_opacity=mix(.022,.20,clear_space);
  ALPHA=clamp(transmission_opacity+face_alpha*.45+edge_alpha*(f*.50+rim*.59)+glint*.27,0.,.74);
  if(condensation>.002){
-  float wet_zone=smoothstep(condensation_floor+.01,condensation_floor+.09,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
+  float wet_zone=smoothstep(condensation_floor+foam_boundary_offset(glass_local)+.01,condensation_floor+foam_boundary_offset(glass_local)+.065,glass_world_y)*(1.-smoothstep(.54,.94,abs(dot(n,glass_axis_y))));
   vec2 wet_slope;vec3 w=wet_pattern(glass_local,condensation,wet_slope)*wet_zone;
   wet_slope*=wet_zone;
   vec3 frosted=textureLod(opaque_scene,suv,1.1+2.65*w.x).rgb;

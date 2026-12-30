@@ -16,6 +16,14 @@ uniform vec4 aperture_2=vec4(0.);
 uniform vec4 aperture_3=vec4(0.);
 uniform float wet_runoff=0.;
 uniform float condensation_floor=-100.;
+uniform vec3 foam_boundary_a=vec3(0.);
+uniform vec3 foam_boundary_b=vec3(0.);
+float foam_boundary_offset(vec3 p){
+ float u=mod(atan(p.z,p.x)+6.2831853,6.2831853)*.95492966;
+ int i=int(floor(u));
+ float v[6]=float[6](foam_boundary_a.x,foam_boundary_a.y,foam_boundary_a.z,foam_boundary_b.x,foam_boundary_b.y,foam_boundary_b.z);
+ return mix(v[i],v[(i+1)%6],fract(u));
+}
 uniform float effect_clock=0.;
 uniform float bulk_swirl=0.;
 uniform float bulk_boil=0.;
