@@ -53,3 +53,17 @@ fn binary_column_selectively_returns_pg_and_delivers_water_rich_top(){
  assert!(w.boundary["Propylene glycol"]>pg_before);
  for name in names{let inside=w.vessels.values().map(|v|v.inv.total(name)).sum::<f64>();assert!((inside+w.boundary[name]).abs()<1e-6);}
 }
+
+#[test]
+fn dry_cooled_stage_condenses_both_supported_binary_vapors(){
+ let mut w=Sandbox::default();let id=w.add_vessel(VesselKind::Condenser).unwrap();
+ let water=w.add(id,"Water",Phase::Gas,1.);let pg=w.add(id,"Propylene glycol",Phase::Gas,0.05);
+ assert!(water>0.&&pg>0.);
+ let initial=&w.vessels[&id];assert_eq!(initial.inv.get("Water",Phase::Liquid),0.);assert_eq!(initial.inv.get("Propylene glycol",Phase::Liquid),0.);
+ w.step(0.1);
+ let after=&w.vessels[&id];
+ assert!(after.inv.get("Water",Phase::Liquid)>0.&&after.inv.get("Propylene glycol",Phase::Liquid)>0.);
+ assert!(after.vapor_phase_rates[0]>0.&&after.vapor_phase_rates[1]>0.);
+ assert!((after.inv.total("Water")-water).abs()<1e-9);
+ assert!((after.inv.total("Propylene glycol")-pg).abs()<1e-9);
+}

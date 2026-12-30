@@ -596,7 +596,12 @@ impl Vessel{
  let temps=if self.kind==VesselKind::Column{self.thermal.temperatures}else{[self.temperature;crate::sandbox_thermal::N]};
  let distinct_temps=if self.kind==VesselKind::Column{&temps[..]}else{&temps[..1]};
  let headspace=self.headspace();let mut binary=false;self.vapor_phase_rates=[0.;2];self.volatile_rates.clear();self.column_deposition=[0.;crate::sandbox_thermal::N];
- if pg>1e-12&&self.inv.get("Water",Phase::Liquid)>1e-12&&supported_matrix&&distinct_temps.iter().all(|&t|crate::mixture_vle::pg_psat_kpa(t).is_some()){
+ // A dry cooled stage receives genuine binary vapor through the graph.
+ // Permit the existing finite water/PG split to nucleate both condensates
+ // before liquid water exists. Ordinary noncooled organic charges still
+ // ignore trace ambient water vapor in their pure-liquid selection.
+ let water_in_binary=self.inv.get("Water",Phase::Liquid)>1e-12||self.kind.cooled()&&self.inv.get("Water",Phase::Gas)>1e-12;
+ if pg>1e-12&&water_in_binary&&supported_matrix&&distinct_temps.iter().all(|&t|crate::mixture_vle::pg_psat_kpa(t).is_some()){
   const NAMES:[&str;2]=["Water","Propylene glycol"];
   let total=NAMES.map(|n|self.inv.get(n,Phase::Liquid)+self.inv.get(n,Phase::Gas));
   let psat_pg=|t|crate::mixture_vle::pg_psat_kpa(t).unwrap_or(0.);
