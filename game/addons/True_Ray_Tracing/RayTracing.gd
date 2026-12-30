@@ -375,6 +375,7 @@ vec3 trace_shadow_transmittance_focused(vec3 origin, vec3 dir, float max_dist, b
 		}
 
 		bool internal_layer=payload.scatter < -3.5;
+        bool foam_surface=payload.scatter>=1.;
 		bool bubble=!internal_layer && (abs(payload.ior-1.002)<.0002 || abs(payload.ior-1.003)<.0002);
 		if (!bubble) shadow_haze=max(payload.haze,0.);
 		float n=abs(payload.ior-1.004)<.0002?clamp(payload.albedo.b,1.01,2.5):bubble?clamp(payload.haze,1.01,2.5):(payload.ior>1.000005?payload.ior:1.5);
@@ -387,7 +388,7 @@ vec3 trace_shadow_transmittance_focused(vec3 origin, vec3 dir, float max_dist, b
 		if(bubble) F*=.72;
 		if(!bubble && !internal_layer)medium_ior=payload.front_face?n:1.;
 		vec3 glass_filter=(bubble||abs(payload.ior-1.004)<.0002)?vec3(1.):mix(vec3(1.),clamp(payload.albedo,0.,1.),clamp(payload.alpha*.65+.035,0.,.55));
-		float scatter_loss=1.-clamp(max(payload.scatter,0.)*.65,0.,.6);
+		float scatter_loss=1.-clamp((foam_surface?payload.scatter-1.:max(payload.scatter,0.))*.65,0.,.6);
 		transmittance*=glass_filter*(1.-F)*scatter_loss;
 		// Bounded caustic visibility shaping along this existing shadow
 		// march. A clear, curved two-boundary path can concentrate nearby
@@ -1149,6 +1150,8 @@ void main() {
 			float hit_ior = payload.ior;
 			float surface_haze=payload.haze;
 			float surface_scatter=payload.scatter;
+            bool foam_surface=surface_scatter>=1.;
+            float foam_diffuse=foam_surface?clamp(surface_scatter-1.,0.,1.):0.;
 			bool front_face = payload.front_face;
 
 			vec3 V = -ray_dir;
@@ -1160,14 +1163,14 @@ void main() {
 			// fine film colours must keep the original sampling budget. Primary
 			// glass is eligible only if both rays agree on depth, normal, medium
 			// and the complete final refracted/reflected colour.
-			if(adaptive_matte && i==0 && cutout_skips==0 && is_glass && front_face && hit_ior>1.01 && hit_alpha<.9 && hit_roughness<.36 && surface_scatter>-.5){
+			if(adaptive_matte && i==0 && cutout_skips==0 && is_glass && front_face && hit_ior>1.01 && hit_alpha<.9 && hit_roughness<.36 && surface_scatter>-.5 && !foam_surface){
 				optical_primary=true;sample_normal=hit_normal;sample_depth=payload.dist;sample_ior=hit_ior;
 			}
 
 			if (is_glass && debug_mode != 3) {
-				bool air_bubble=surface_scatter>-3.5 && abs(hit_ior-1.002)<.0002;
-				bool dome_bubble=surface_scatter>-3.5 && abs(hit_ior-1.003)<.0002;
-				bool film_surface=abs(hit_ior-1.004)<.0002;
+				bool air_bubble=!foam_surface && surface_scatter>-3.5 && abs(hit_ior-1.002)<.0002;
+				bool dome_bubble=!foam_surface && surface_scatter>-3.5 && abs(hit_ior-1.003)<.0002;
+				bool film_surface=!foam_surface && abs(hit_ior-1.004)<.0002;
 				float ior = film_surface?clamp(hit_albedo.b,1.01,2.5):(air_bubble||dome_bubble) ? clamp(surface_haze,1.01,2.5) : (hit_ior > 1.000005 ? hit_ior : 1.5);
 				float eta = air_bubble ? (front_face ? ior : 1.0/ior) : (front_face ? 1.0/ior : ior);
 				float cos_theta = clamp(dot(V, hit_normal), 0.0, 1.0);
@@ -1203,9 +1206,8 @@ void main() {
                     bool thin_color=dome_bubble||film_surface;
                     vec3 direct_glass=eval_direct_lighting(
                         hit_pos, hit_normal, thin_color?vec3(1.):hit_albedo, glass_rough, 0.0,
-                        V, ambient*.25, light_count, 0.0, thin_color?0.:hit_alpha*.25, false, false, r0, rng, g_F, g_lit);
-                    // Reweight only the existing specular lobe by the actual
-                    // film reflection (no fictitious diffuse/pigment light).
+                        V, ambient*(foam_surface?1.:.25), light_count, 0.0, foam_surface?foam_diffuse:(thin_color?0.:hit_alpha*.25), false, false, r0, rng, g_F, g_lit);
+                    // Reweight only the existing specular lobe by the actual film reflection.
                     if(thin_color)direct_glass*=film_reflectance/max(vec3(.001),g_F);
                     sample_col+=throughput*((surface_scatter<-.5?vec3(0.):hit_emission)+direct_glass);
 				}
@@ -1272,7 +1274,11 @@ void main() {
 					ray_dir = refr_dir;
 					// Liquid/air segments enter or leave their medium on a transmitted hit.
 					if(!air_bubble && !dome_bubble) {path_haze = surface_haze;path_fluorescence=surface_scatter<-.5 && surface_scatter>-3.5 && front_face?hit_emission:vec3(0.);}
-					if (surface_scatter > .001) {
+					if(foam_surface){
+                        // Diffuse return was lit above; its complement is
+                        // the continuously weighted transmitted component.
+                        throughput*=1.-foam_diffuse;
+                    }else if (surface_scatter > .001) {
 						sample_col += throughput * surface_scatter * vec3(.57,.61,.64);
 						throughput *= 1.0-surface_scatter;
 					}
@@ -1878,7 +1884,8 @@ void main() {
         float procedural=clamp(inst.diag1.y,0.,1.);
         float stability=clamp(inst.diag1.z,0.,1.);
         float stir=clamp(inst.diag1.w,0.,1.);
-        vec2 surface_p=top_face?lp.xz:vec2(atan(lp.z,lp.x)*max(.04,length(lp.xz)),lp.y);
+        vec3 foam_p=vec3(lp.x*max(.001,inst.diag3.x),lp.y*max(.001,inst.diag3.y)+inst.diag3.z,lp.z*max(.001,inst.diag3.x));
+        vec2 surface_p=top_face?foam_p.xz:vec2(atan(foam_p.z,foam_p.x)*max(.04,length(foam_p.xz)),foam_p.y);
         vec2 grid=surface_p/size+vec2((.055+.09*stir*procedural)*inst.diag0.z,-.12*inst.diag0.z);
         grid=mat2(.866,-.5,.5,.866)*grid;
         grid+=vec2(sin(grid.y*.39+grid.x*.13),cos(grid.x*.32-grid.y*.19))*.24;
@@ -1907,35 +1914,43 @@ void main() {
         vec3 body_col=base_albedo.rgb;
         vec3 cavity=body_col*(.62+.23*seed)+vec3(.035)*lens;
         cavity=mix(cavity,body_col*(.55+.27*seed)+vec3(.055)*lens*young,procedural);
-        vec3 edge_col=mix(body_col,vec3(.98,.995,1.),.45+wet*.30);
-        base_albedo.rgb=mix(body_col,mix(cavity,edge_col,rim)+vec3(gleam*.19),detail);
-        // An effective wet air/film shell admits transmitted rays through
-        // clear cavities and scatters at Plateau borders, not alpha cards.
-        if(clear>.06){
-            ior=1.+clamp(inst.diag1.x-1.,.02,1.5)*clamp(inst.diag0.y,.08,.24);
-            base_albedo.rgb=mix(base_albedo.rgb,vec3(.99,.995,1.),clear*(1.-rim*.66));
-            base_albedo.a=clamp(mix(.80,.12,clear)+rim*.12,.08,.92);
-            haze=front_face?mix(1.0,.22,clear):0.;
-            scatter=rim*.14*clear;
-        }
-        float spot=top_face && inst.diag2.z>.003 ? (1.-smoothstep(0.,max(.01,inst.diag2.w),length(lp.xz-inst.diag2.xy)))*inst.diag2.z : 0.;
+        vec3 edge_col=mix(body_col,vec3(.98,.995,1.),.30+wet*.20);
+        base_albedo.rgb=mix(body_col,mix(cavity,edge_col,rim)+vec3(gleam*.085),detail);
+        // One persistent dielectric foam medium. Drainage continuously
+        // changes its diffuse/transmitted share and scattering, never
+        // switches the entire envelope to the opaque solid shader.
+        ior=max(1.018,1.+clamp(inst.diag1.x-1.,.02,1.5)*clamp(inst.diag0.y,.08,.24));
+        base_albedo.rgb=mix(base_albedo.rgb,vec3(.99,.995,1.),clear*(1.-rim*.66));
+        base_albedo.a=clamp(mix(.88,.12,clear)+rim*.06,.08,.96);
+        haze=front_face?mix(3.2,.22,clear):0.;
+        // Values >= 1 mark the dedicated foam diffuse/transmission split,
+        // independent of material alpha. No stochastic branch at .06.
+        scatter=1.+(front_face?clamp(mix(.88-.24*wet,.08,clear)+rim*.06*(1.-clear),0.,.98):0.);
+
+        float spot=top_face && inst.diag2.z>.003 ? (1.-smoothstep(0.,max(.01,inst.diag2.w),length(foam_p.xz-inst.diag2.xy)))*inst.diag2.z : 0.;
         base_albedo.rgb=mix(base_albedo.rgb,body_col*.78,spot*.55);
         optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail-clear*.065-procedural*lens*.035*young,.035,.45);
         vec3 tu=top_face?vec3(1.,0.,0.):normalize(vec3(-lp.z,0.,lp.x)+vec3(.00001));
         vec3 tv=top_face?vec3(0.,0.,1.):vec3(0.,1.,0.);
         // Extra apparent convex curvature replaces the many tiny dome
         // instances. The same nearest-cell search drives each lens and rim.
-        float bend=(.42+.32*wet)+procedural*(.52+.26*wet)*young*lens;
-        vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*bend*detail*(1.-spot));
+        // The nearest-site direction changes across a Voronoi boundary.
+        // Taper it continuously to zero at that boundary, and limit
+        // shading-normal slope to prevent faceted spikes and TIR flips.
+        float bend=(.32+.18*wet)+procedural*(.26+.18*wet)*young*lens;
+        float contact_blend=smoothstep(.018,.19,edge);
+        vec3 tangent_slope=(tu*to_cell.x+tv*to_cell.y)*bend*detail*(1.-spot)*contact_blend;
+        tangent_slope*=min(1.,.28/max(.001,length(tangent_slope)));
+        vec3 perturbed=normalize(local_normal-tangent_slope);
         vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*perturbed);
         world_normal=front_face?wn:-wn;
         // Wet optically clear cell films retain restrained angle-dependent
         // interference at close range. No rainbow pigment on opaque foam.
-        if(procedural>.01 && clear>.10 && detail>.15 && stability>.15){
+        if(procedural>.001 && detail>.001 && stability>.001){
             float nv=clamp(abs(dot(wn,gl_WorldRayDirectionEXT)),0.,1.);
             float thickness=mix(430.,32.,pow(cell_life,.72))*(.82+.18*seed);
             vec3 fringe=lab_film_reflectance(nv,clamp(inst.diag1.x,1.01,2.5),1.,thickness);
-            base_albedo.rgb=clamp(base_albedo.rgb+(fringe-vec3(dot(fringe,vec3(.333333))))*.20*clear*stability*detail*procedural*young*(.40+.60*rim),0.,1.);
+            base_albedo.rgb=clamp(base_albedo.rgb+(fringe-vec3(dot(fringe,vec3(.333333))))*.20*smoothstep(.02,.18,clear)*clear*stability*detail*procedural*young*(.40+.60*rim),0.,1.);
         }
 	} else if (inst.uv_transform.z < -90.0) {
 		float grain=sin(lp.x*177.+sin(lp.z*183.))*sin(lp.y*192.+lp.z*167.);
@@ -2927,6 +2942,8 @@ func _collect_mesh_surfaces(
 			var procedural:Vector3=mat.get_meta("rt_foam_procedural",Vector3.ZERO)
 			diag1.y=procedural.x;diag1.z=procedural.y;diag1.w=procedural.z
 			diag2=mat.get_meta("rt_foam_impact",Vector4.ZERO)
+			var foam_xform:Vector3=mat.get_meta("rt_foam_transform",Vector3(1.,1.,0.))
+			diag3.x=foam_xform.x;diag3.y=foam_xform.y;diag3.z=foam_xform.z
 		if mat!=null and bool(mat.get_meta("rt_rubber",false)) and not bool(mat.get_meta("rt_authored_triplanar",false)):
 			uv_offset=Vector2(-91.,0.)
 		albedo *= extra_tint
