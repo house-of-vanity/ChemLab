@@ -203,3 +203,7 @@ Specific GPU tests: `--distill-full-gpu-smoke`, `--gpu-diffusion-smoke`,
 `--ester-gpu-smoke`, `--aldol-gpu-smoke`, `--layers-gpu-smoke`,
 `--alkylation-gpu-smoke`, `--grignard-gpu-smoke`, `--optics-gpu-smoke`,
 and `--liquid-full-gpu-smoke`.
+
+## Procedural RTX foam detail
+
+The shared Rust ledger remains authoritative for accepted gas/phase transfer; Godot integrates only the bounded optical film holdup and continuous height. On desktop hardware RTX, dense foam's existing analytic envelope evaluates moving cells, convex normals, Plateau borders and restrained clear wet-film interference at GPU ray hits. Fine secondary caps/rims fade out; stable higher-diameter and sparse representative caps remain true dielectric/rim geometry, along with the independent surface-bubble capillary solver. Sparse foam, raster and Web remain unchanged. The nonplanar vapor mask samples the actual retained caps and the existing irregular shell, not a fictional physical source. No readback of per-cell states, new ray query, or GPU chemistry is introduced. Use --foam-legacy-geometry to restore the previous explicit RTX population for controlled A/B checks and --script res://tests/foam_gpu_budget_smoke.gd for identical-state explicit-count and CPU cap-preparation checks. The headless fixture is not a GPU frame-rate benchmark; compare fixed full-resolution real RTX frames on the same camera and scenario before claiming GPU speedup.

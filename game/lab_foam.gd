@@ -54,6 +54,14 @@ var solve_timer=.16
 var dose_center=Vector2.ZERO
 var dose_intensity=0.
 var dose_radius=.1
+# RTX alone replaces fine dense-cell geometry with the existing analytic
+# shell. The sparse collar and actual liquid-surface bubble state stay real.
+var procedural_enabled=true
+var procedural_mix=0.
+var previous_proc_mesh=false
+var explicit_caps=0
+var explicit_rims=0
+var cap_sync_usec=0
 
 # The cap boundary uses six evolving optical samples; the underlying gas
 # holdup and liquid inventory are not changed by display interpolation.
@@ -84,10 +92,19 @@ static func foam_tint(source:Color,wet:float)->Color:
 	var white=Color(.96,.97,.94)
 	var saturation=lerpf(.18,.62,clampf(wet/.24,0.,1.))
 	return white.lerp(Color(source.r,source.g,source.b),saturation)
+static func keep_procedural_cap(i:int,salt:int,clear:float,meniscus:bool)->bool:
+	# Stable IDs preferentially preserve visually larger caps and contact
+	# footprints, independent of clock, camera and the current population.
+	var large=hash01(i,salt)>lerpf(.82,.70,clear)
+	return large or i%(5 if meniscus else 8)==0
+func procedural_weight()->float:
+	if not rt or mobile or not procedural_enabled:return 0.
+	return smoothstep(.78,.97,coverage)*smoothstep(cell*.7,cell*2.0,maxf(0.,top-display_bottom))
 func build(shape:PackedVector2Array):
 	profile=shape
 	full_profile=GEOM.volume_until(profile,profile[-1].x) if profile.size()>1 else 0.
 	mobile=OS.has_feature("web") or OS.has_feature("mobile")
+	procedural_enabled=not "--foam-legacy-geometry" in OS.get_cmdline_user_args()
 	body=MeshInstance3D.new();body.name="Continuous foam volume"
 	base_mat=StandardMaterial3D.new();base_mat.albedo_color=Color(.93,.95,.90)
 	base_mat.roughness=.28;base_mat.metallic_specular=.60;base_mat.set_meta("rt_foam",true)
@@ -125,6 +142,7 @@ func apply_web_quality():
 
 func set_rt_enabled(on:bool):
 	rt=on
+	if not on:procedural_mix=0.
 	if domes!=null:
 		domes.layers=0 if on else 1
 		domes.material_override=ray_mat if on else raster_mat
@@ -160,7 +178,7 @@ func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled
 		if ray_mat!=null:ray_mat.set_meta("rt_bubble_ior",ior)
 		if raster_mat!=null:raster_mat.set_shader_parameter("film_ior",ior)
 	if not active:
-		held_ml=0.;coverage=0.;top=level;target_top=level;display_bottom=level;boundary_active=false;boundary_offsets.fill(0.);boundary_target.fill(0.)
+		held_ml=0.;coverage=0.;top=level;target_top=level;display_bottom=level;boundary_active=false;boundary_offsets.fill(0.);boundary_target.fill(0.);procedural_mix=0.;explicit_caps=0;explicit_rims=0
 		body.hide();domes.hide();domes.multimesh.visible_instance_count=0
 		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
 
@@ -182,7 +200,7 @@ func advance(dt:float,boil:float,spin:float):
 	if not active:return
 	# Idle vessels must not execute a geometry solve or write a MultiMesh.
 	if gas_rate<.0001 and boil<.0001 and held_ml<.0001 and coverage<.0001 and absf(top-display_bottom)<.004:
-		top=level;target_top=level;display_bottom=level;boundary_active=false;boundary_offsets.fill(0.);boundary_target.fill(0.);held_ml=0.;coverage=0.
+		top=level;target_top=level;display_bottom=level;boundary_active=false;boundary_offsets.fill(0.);boundary_target.fill(0.);held_ml=0.;coverage=0.;procedural_mix=0.;explicit_caps=0;explicit_rims=0
 		if body.visible or domes.visible:update_body();render_caps(spin)
 		return
 	# Integrate the inexpensive scalar envelope every display frame. The
@@ -231,11 +249,19 @@ func advance(dt:float,boil:float,spin:float):
 	var height=approach(prior_height,wanted_height,dt,.24 if wanted_height>prior_height else .38)
 	top=clampf(display_bottom+height,display_bottom,maxf(display_bottom,hi-.012))
 	boundary_active=coverage>.50 and height>.004
+	# The mesh and low-amplitude boundary geometry continue using scalar
+	# solver-driven state; only the fine optical cell population changes.
+	var mix_target=procedural_weight()
+	procedural_mix=approach(procedural_mix,mix_target,dt,.23)
+	if procedural_mix>.996 and mix_target>.999:procedural_mix=1.
+	if procedural_mix<.003 and mix_target<.001:procedural_mix=0.
+	if rt and body.visible:base_mat.set_meta("rt_foam_clock",clock)
 	for i in 6:boundary_offsets[i]=approach(boundary_offsets[i],boundary_target[i] if boundary_active else 0.,dt,.16)
 	timer+=dt
 	if timer>=.085 or (height>.004 and not body.visible):
 		timer=0.;update_body()
 	update_body_transform()
+	if rt and body.visible:base_mat.set_meta("rt_foam_procedural",Vector3(procedural_mix,film,spin))
 	if OS.has_feature("web"):
 		web_dt+=dt
 		var interval=[.15,.10,.066,.033][LabShell.web_quality]
@@ -255,11 +281,12 @@ func update_body():
 	var now=Vector2(snappedf(display_bottom,quant),snappedf(maxf(top,display_bottom+quant),quant))
 	now.x=clampf(now.x,bottom+.001,hi-.015)
 	now.y=clampf(now.y,now.x+.002,hi-.012)
-	if not body.visible or now.distance_to(last_mesh)>.001 or absf(last_cell-cell)>.007:
+	var proc_mesh=rt and procedural_enabled and procedural_mix>(.45 if previous_proc_mesh else .75)
+	if not body.visible or now.distance_to(last_mesh)>.001 or absf(last_cell-cell)>.007 or proc_mesh!=previous_proc_mesh:
 		var shape=GEOM.interval(profile,now.x,now.y)
 		for i in shape.size():
 			# Leave a narrow space for wall-contact caps, all inside the bore.
-			shape[i].y=maxf(.002,shape[i].y-cell*.68-.006)
+			shape[i].y=maxf(.002,shape[i].y-cell*(.38 if proc_mesh else .68)-.006)
 		# A real slightly undulating upper surface: not a perfectly cylindrical
 		# solid disk. Respect glass interior and the meniscus.
 		var cap=PackedVector2Array()
@@ -280,7 +307,7 @@ func update_body():
 				normals[j]=(normals[j]+Vector3(cos(v.x*41.+v.z*23.)*.16*w,0.,cos(v.z*58.-v.x*19.)*.13*w)).normalized()
 		arrays[Mesh.ARRAY_VERTEX]=pts;arrays[Mesh.ARRAY_NORMAL]=normals
 		var envelope=ArrayMesh.new();envelope.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		body.mesh=envelope;last_mesh=now;last_cell=cell;mesh_updates+=1
+		body.mesh=envelope;last_mesh=now;last_cell=cell;mesh_updates+=1;previous_proc_mesh=proc_mesh
 	base_mat.albedo_color=foam_tint(tint,liquid_fraction)
 	base_mat.roughness=lerpf(.43,.19,clampf(liquid_fraction/.24,0.,1.))
 	base_mat.set_meta("rt_foam_cell",cell)
@@ -288,6 +315,7 @@ func update_body():
 	base_mat.set_meta("rt_foam_clock",clock)
 	base_mat.set_meta("rt_foam_clear",clear_film(mu,tint,liquid_fraction,film))
 	base_mat.set_meta("rt_foam_ior",ior)
+
 	raster_body_mat.set_shader_parameter("tint",base_mat.albedo_color)
 	raster_body_mat.set_shader_parameter("cell_size",cell)
 	raster_body_mat.set_shader_parameter("liquid_fraction",liquid_fraction)
@@ -312,10 +340,21 @@ func update_body_transform():
 	else:body.show()
 
 func render_caps(spin:float):
+	var start_usec=Time.get_ticks_usec()
 	var batch=domes.multimesh;var count=0;var rim_count=0
 	boundary_target.fill(0.)
+	if procedural_mix>.01 and boundary_active and body.visible:
+		# The procedural detail occupies the actual shell. Use the existing
+		# upper-envelope roughness at six rim angles as baseline (not a
+		# fictitious extra column); retained caps add their real footprints.
+		var r=maxf(.002,GEOM.radius_at(profile,last_mesh.y)-cell*(.38 if previous_proc_mesh else .68)-.006)
+		for j in 6:
+			var a=float(j)*TAU/6.
+			var x=cos(a)*r;var z=sin(a)*r
+			var rough=sin(x*41.+z*23.)*.32+sin(z*58.-x*19.)*.19+sin(x*12.+z*15.)*.35
+			boundary_target[j]=clampf(rough*cell*body.scale.y,0.,.112)
 	if coverage<.007:
-		domes.hide();batch.visible_instance_count=0
+		domes.hide();batch.visible_instance_count=0;explicit_caps=0;explicit_rims=0;cap_sync_usec=0
 		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
 		return
 	var wall_max=48 if mobile else WALL_COUNT
@@ -323,6 +362,7 @@ func render_caps(spin:float):
 	var top_max=24 if mobile else TOP_COUNT
 	if OS.has_feature("web"):top_max=[6,12,18,24][LabShell.web_quality]
 	var wall_height=maxf(0.,top-rim)
+	var clear=clear_film(mu,tint,liquid_fraction,film) if procedural_mix>.001 else 0.
 	# Stable IDs for meniscus vs higher wall cells. Fractional population
 	# changes grow/shrink the last cell, never reassign all its neighbours.
 	var near_ring=clampi(roundi(float(wall_max)*lerpf(.20,.38,wetting)),1,wall_max)
@@ -330,6 +370,9 @@ func render_caps(spin:float):
 	var upper_amount=float(wall_max-near_ring)*smoothstep(.004,.45,wall_height)
 	for i in wall_max:
 		var occupancy=clampf(near_amount-float(i),0.,1.) if i<near_ring else clampf(upper_amount-float(i-near_ring),0.,1.)
+		# Fade omitted identities rather than swapping meshes on the mode
+		# boundary. Sparse collars and the liquid bubble solver are untouched.
+		if procedural_mix>.001 and not keep_procedural_cap(i,4,clear,i<near_ring):occupancy*=1.-procedural_mix
 		if occupancy<.002:continue
 		var seed=hash01(i,1);var phase=hash01(i,2)
 		var lifetime=lerpf(.65,5.5,film)*clampf(pow(mu/.001,.10),.65,2.2)*lerpf(.70,1.50,seed)
@@ -359,7 +402,7 @@ func render_caps(spin:float):
 		mark_boundary(a,y+diam*.35)
 		batch.set_instance_transform(count,pose)
 		batch.set_instance_color(count,Color(t,film,seed,1.))
-		batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
+		if not rt:batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
 		if contact_rims!=null:
 			var border=Transform3D(pose.basis,pose.origin+inward*.004)
 			contact_rims.multimesh.set_instance_transform(rim_count,border);rim_count+=1
@@ -369,6 +412,8 @@ func render_caps(spin:float):
 	var across=float(top_max)*smoothstep(.13,1.,coverage)
 	for i in ceili(across):
 		var occupancy=clampf(across-float(i),0.,1.)
+		if procedural_mix>.001 and not keep_procedural_cap(i,53,clear,false):occupancy*=1.-procedural_mix
+		if occupancy<.002:continue
 		var seed=hash01(i,51);var phase=hash01(i,53)
 		var t=fposmod(clock/maxf(.25,lerpf(.75,4.8,film)*lerpf(.6,1.5,phase))+seed,1.)
 		var envelope=smoothstep(.0,.10,t)*(1.-smoothstep(.82,1.,t))
@@ -393,11 +438,13 @@ func render_caps(spin:float):
 		if rad>rr*.60:mark_boundary(a,pos.y+diam*.38)
 		batch.set_instance_transform(count,pose)
 		batch.set_instance_color(count,Color(t,film,seed,1.))
-		batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
+		if not rt:batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
 		count+=1
 	batch.visible_instance_count=count
 	domes.visible=count>0
+	explicit_caps=count;explicit_rims=rim_count
 	if contact_rims!=null:
 		rim_mat.albedo_color=foam_tint(tint,.21).darkened(.18)
 		contact_rims.multimesh.visible_instance_count=rim_count
 		contact_rims.visible=rim_count>0
+	cap_sync_usec=Time.get_ticks_usec()-start_usec

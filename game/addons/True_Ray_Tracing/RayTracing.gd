@@ -1840,22 +1840,25 @@ void main() {
         // its envelope rather than tracing thousands of dielectric spheres.
         bool top_face=abs(local_normal.y)>.68;
         float size=max(.008,inst.diag0.x);
+        float procedural=clamp(inst.diag1.y,0.,1.);
+        float stability=clamp(inst.diag1.z,0.,1.);
+        float stir=clamp(inst.diag1.w,0.,1.);
         vec2 surface_p=top_face?lp.xz:vec2(atan(lp.z,lp.x)*max(.04,length(lp.xz)),lp.y);
-        vec2 grid=surface_p/size+vec2(.055*inst.diag0.z,-.12*inst.diag0.z);
+        vec2 grid=surface_p/size+vec2((.055+.09*stir*procedural)*inst.diag0.z,-.12*inst.diag0.z);
         grid=mat2(.866,-.5,.5,.866)*grid;
         grid+=vec2(sin(grid.y*.39+grid.x*.13),cos(grid.x*.32-grid.y*.19))*.24;
         vec2 bucket=floor(grid);vec2 f=fract(grid);
-        float first=10.,second=10.,seed=0.;vec2 to_cell=vec2(0.);
+        float first=10.,second=10.,seed=0.,cell_life=0.;vec2 to_cell=vec2(0.);
         for(int yy=-1;yy<=1;yy++)for(int xx=-1;xx<=1;xx++){
             vec2 off=vec2(xx,yy),id=bucket+off;
             float h=bench_hash(id+vec2(13.7,31.2));
             vec2 center=vec2(bench_hash(id+7.),bench_hash(id+53.));
             // Phase-stable motion and shrinkage at rupture, no frame noise.
-            float life=fract(inst.diag0.z*(.14+.24*h)+h);
+            float life=fract(inst.diag0.z*(.14+.24*h)*mix(1.,.52,procedural*stability)+h);
             center=.035+.93*center+vec2(sin(inst.diag0.z*.62+h*17.),cos(inst.diag0.z*.43+h*11.))*.045;
             vec2 q=off+center-f;
             float d=dot(q,q)+.22*smoothstep(.82,1.,life)+.12*(h-.5);
-            if(d<first){second=first;first=d;to_cell=q;seed=h;}else if(d<second)second=d;
+            if(d<first){second=first;first=d;to_cell=q;seed=h;cell_life=life;}else if(d<second)second=d;
         }
         float wet=clamp(inst.diag0.y/.24,0.,1.);
         float clear=clamp(inst.diag0.w,0.,1.);
@@ -1864,9 +1867,11 @@ void main() {
         float rim=1.-smoothstep(.028,.075+pixel,edge);
         float detail=1.-smoothstep(.27,.75,pixel);
         float lens=1.-smoothstep(.02,.65,sqrt(max(first,0.)));
+        float young=smoothstep(.02,.14,cell_life)*(1.-smoothstep(.82,1.,cell_life));
         float gleam=pow(max(0.,dot(normalize(to_cell+vec2(.0001)),vec2(-.55,.835))),14.)*rim;
         vec3 body_col=base_albedo.rgb;
         vec3 cavity=body_col*(.62+.23*seed)+vec3(.035)*lens;
+        cavity=mix(cavity,body_col*(.55+.27*seed)+vec3(.055)*lens*young,procedural);
         vec3 edge_col=mix(body_col,vec3(.98,.995,1.),.45+wet*.30);
         base_albedo.rgb=mix(body_col,mix(cavity,edge_col,rim)+vec3(gleam*.19),detail);
         // An effective wet air/film shell admits transmitted rays through
@@ -1880,12 +1885,23 @@ void main() {
         }
         float spot=top_face && inst.diag2.z>.003 ? (1.-smoothstep(0.,max(.01,inst.diag2.w),length(lp.xz-inst.diag2.xy)))*inst.diag2.z : 0.;
         base_albedo.rgb=mix(base_albedo.rgb,body_col*.78,spot*.55);
-        optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail-clear*.065,.035,.45);
+        optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail-clear*.065-procedural*lens*.035*young,.035,.45);
         vec3 tu=top_face?vec3(1.,0.,0.):normalize(vec3(-lp.z,0.,lp.x)+vec3(.00001));
         vec3 tv=top_face?vec3(0.,0.,1.):vec3(0.,1.,0.);
-        vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*(.42+.32*wet)*detail*(1.-spot));
+        // Extra apparent convex curvature replaces the many tiny dome
+        // instances. The same nearest-cell search drives each lens and rim.
+        float bend=(.42+.32*wet)+procedural*(.52+.26*wet)*young*lens;
+        vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*bend*detail*(1.-spot));
         vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*perturbed);
         world_normal=front_face?wn:-wn;
+        // Wet optically clear cell films retain restrained angle-dependent
+        // interference at close range. No rainbow pigment on opaque foam.
+        if(procedural>.01 && clear>.10 && detail>.15 && stability>.15){
+            float nv=clamp(abs(dot(wn,gl_WorldRayDirectionEXT)),0.,1.);
+            float thickness=mix(430.,32.,pow(cell_life,.72))*(.82+.18*seed);
+            vec3 fringe=lab_film_reflectance(nv,clamp(inst.diag1.x,1.01,2.5),1.,thickness);
+            base_albedo.rgb=clamp(base_albedo.rgb+(fringe-vec3(dot(fringe,vec3(.333333))))*.20*clear*stability*detail*procedural*young*(.40+.60*rim),0.,1.);
+        }
 	} else if (inst.uv_transform.z < -90.0) {
 		float grain=sin(lp.x*177.+sin(lp.z*183.))*sin(lp.y*192.+lp.z*167.);
 		float mottle=sin(lp.x*27.+lp.y*17.)*sin(lp.z*34.-lp.x*19.);
@@ -2871,6 +2887,8 @@ func _collect_mesh_surfaces(
 			uv_offset=Vector2(-93.,0.)
 			diag0=Vector4(float(mat.get_meta("rt_foam_cell",.043)),float(mat.get_meta("rt_foam_wet",.16)),float(mat.get_meta("rt_foam_clock",0.)),float(mat.get_meta("rt_foam_clear",0.)))
 			diag1.x=float(mat.get_meta("rt_foam_ior",1.333))
+			var procedural:Vector3=mat.get_meta("rt_foam_procedural",Vector3.ZERO)
+			diag1.y=procedural.x;diag1.z=procedural.y;diag1.w=procedural.z
 			diag2=mat.get_meta("rt_foam_impact",Vector4.ZERO)
 		if mat!=null and bool(mat.get_meta("rt_rubber",false)) and not bool(mat.get_meta("rt_authored_triplanar",false)):
 			uv_offset=Vector2(-91.,0.)
