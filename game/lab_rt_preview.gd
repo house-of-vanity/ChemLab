@@ -3,6 +3,8 @@ extends Node
 ## all view plumbing keep their shader materials as live data providers.
 const RT=preload("res://addons/True_Ray_Tracing/RayTracing.gd")
 const PT_DENOISE=preload("res://lab_pt_denoise.gd")
+const PT_IMMERSION=preload("res://lab_pt_immersion.gd")
+const VESSEL_GEOM=preload("res://vessel_geometry.gd")
 const PT_RENDER_STATE=preload("res://lab_pt_atlas.gd")
 const NVIDIA_PT=preload("res://lab_nvidia_pt.gd")
 var native_pt
@@ -10,6 +12,8 @@ var pt_profile=false
 var legacy_dlss:OptionButton
 var legacy_dlss_status:Label
 var fallback_denoiser
+var immersion_effect
+var immersion_vessel=-1
 var fallback_compositor:Compositor
 var pt_mode:OptionButton
 var raster_resolution_control:OptionButton
@@ -20,7 +24,7 @@ var pt_personal:OptionButton
 var applying_personal=false
 var pt_bounce_override=-1
 # Candidate settings, overwritten only after actual active 2K measurements.
-const PERSONAL_PRESETS=[[0,5,4,true],[0,2,4,true],[1,2,4,true],[5,7,8,true]]
+const PERSONAL_PRESETS=[[0,5,4,true],[0,2,4,true],[1,2,8,true],[5,7,8,true]]
 var pt_rr:CheckButton
 var pt_status:Label
 var pt_active=false
@@ -38,6 +42,8 @@ var warmup_progress:ProgressBar
 var benchmark_requested=false
 var recommended_2k=false
 var benchmark_finished=false
+var benchmark_running=false
+var benchmark_cancel_requested=false
 var pt_last_report=0
 var last_history_camera:Camera3D
 var last_history_transform=Transform3D.IDENTITY
@@ -276,6 +282,7 @@ func _input(event):
 func _process(delta:float):
 	if pt_active or (is_instance_valid(legacy_dlss) and native_pt.mode>0):track_history_discontinuity()
 	if pt_active:
+		update_camera_medium()
 		update_warmup()
 		update_native_pt_status()
 		return
@@ -477,6 +484,8 @@ func build_native_pt_settings(col:VBoxContainer):
 	pt_personal.select(2 if recommended_2k and not benchmark_requested else 0)
 	pt_personal.tooltip_text="Personal targets, not guaranteed frame rates. All four use actual GPU path tracing; no frame generation. Manual controls remain available."
 	graphics_row(col,"Personal preset",pt_personal);pt_personal.item_selected.connect(apply_personal_preset)
+	var demo=Button.new();demo.text="Run cinematic benchmark · 50 s";col.add_child(demo);demo.pressed.connect(func():
+		if not benchmark_running and pt_active:run_interactive_cinematic.call_deferred())
 	pt_dlss=OptionButton.new();populate_dlss_choices(pt_dlss,native_pt.rr_supported)
 	select_dlss(pt_dlss,(2 if recommended_2k else (1 if benchmark_requested else 4)) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
 	graphics_row(col,"PT DLSS mode",pt_dlss)
@@ -546,6 +555,7 @@ func set_native_pt(on:bool):
 	pt_active=on;pt_ready=false
 	PT_RENDER_STATE.native_render_active=on
 	if not on and fallback_denoiser!=null:fallback_denoiser.enabled=false;fallback_denoiser.reset_history()
+	if not on and immersion_effect!=null:immersion_effect.set_medium({});immersion_vessel=-1
 	if on:raster_exposure=exposure_choice;exposure_choice=pt_exposure
 	else:pt_exposure=exposure_choice;exposure_choice=raster_exposure
 	if is_instance_valid(exposure_control):exposure_control.set_value_no_signal(exposure_choice)
@@ -588,7 +598,7 @@ func apply_native_pt_quality():
 	if (native_pt.rr_requested!=new_rr or native_pt.spp!=wanted_spp or native_pt.bounces!=wanted_bounces) and not warmup_visible:start_warmup()
 	native_pt.configure(quality_index,mode,rr,pt_bounce_override)
 	PT_RENDER_STATE.native_detail=clampi(quality_index,0,3)
-	set_fallback_denoiser(not native_pt.rr_requested)
+	ensure_native_effects();set_fallback_denoiser(not native_pt.rr_requested)
 	if is_instance_valid(pt_rr):pt_rr.disabled=not native_pt.rr_supported or mode==0
 	if is_instance_valid(quality_description):quality_description.text="Path tracing: %d spp, %d bounces. No frame generation."%[native_pt.spp,native_pt.bounces]
 	if is_instance_valid(pt_status):pt_status.text=native_pt.description(false)+fallback_denoise_label()
@@ -629,10 +639,41 @@ func set_fallback_denoiser(on:bool):
 	if not on:
 		if fallback_denoiser!=null:fallback_denoiser.enabled=false;fallback_denoiser.reset_history()
 		return
-	if fallback_denoiser==null:
-		fallback_denoiser=PT_DENOISE.new();fallback_compositor=Compositor.new()
-		fallback_compositor.compositor_effects=[fallback_denoiser];environment.compositor=fallback_compositor
+	ensure_native_effects()
 	fallback_denoiser.reset_history();fallback_denoiser.enabled=true
+
+func ensure_native_effects():
+	if fallback_denoiser==null:
+		fallback_denoiser=PT_DENOISE.new();fallback_denoiser.enabled=false
+	if immersion_effect==null:immersion_effect=PT_IMMERSION.new()
+	if fallback_compositor==null:
+		fallback_compositor=Compositor.new();fallback_compositor.compositor_effects=[immersion_effect,fallback_denoiser];environment.compositor=fallback_compositor
+
+func update_camera_medium():
+	if not pt_active:return
+	var cam=get_viewport().get_camera_3d()
+	if cam==null:return
+	var medium:Dictionary={};var id_found=-1
+	for id in lab.nodes:
+		var n:Dictionary=lab.nodes[id]
+		if not n["liquid"].visible or int(n["kind"]) in [4,5]:continue
+		var pose:Transform3D=n["root"].global_transform
+		if Vector2(pose.origin.x-cam.global_position.x,pose.origin.z-cam.global_position.z).length_squared()>pow(float(n["radius"])*1.1,2.):continue
+		var local=pose.affine_inverse()*cam.global_position
+		var profile:PackedVector2Array=n["profile"]
+		if profile.size()<2:continue
+		var bottom=profile[0].x;var top=float(n["level"]);var radius=VESSEL_GEOM.radius_at(profile,local.y)
+		if local.y<=bottom+.002 or local.y>=top-.002 or Vector2(local.x,local.z).length()>=radius-.003:continue
+		var fm:ShaderMaterial=n["fluid_mat"];var c:Color=fm.get_shader_parameter("base_tint");var scatter=maxf(0.,float(fm.get_shader_parameter("volume_scattering")))
+		medium={"center":pose.origin,"bottom":pose.origin.y+bottom,"top":pose.origin.y+top,"radius":radius,"extinction":Vector3(-log(clampf(c.r,.04,1.)),-log(clampf(c.g,.04,1.)),-log(clampf(c.b,.04,1.)))*.55,"tint":Vector3(c.r,c.g,c.b),"scatter":scatter};id_found=id;break
+	if id_found>=0:ensure_native_effects()
+	var previous=immersion_vessel
+	if id_found!=immersion_vessel:
+		print("LAB_PT_IMMERSION ","enter" if id_found>=0 else "exit"," vessel=",id_found)
+		immersion_vessel=id_found
+		if native_pt.telemetry_available:native_pt.streamline.call("reset_runtime_dlss_status")
+		if fallback_denoiser!=null:fallback_denoiser.reset_history()
+	if immersion_effect!=null and (id_found>=0 or previous>=0):immersion_effect.set_medium(medium)
 
 func fallback_denoise_label()->String:
 	if native_pt.rr_requested:return ""
@@ -646,7 +687,10 @@ func percentile(samples:Array,p:float)->float:
 func run_pt_benchmark():
 	if not pt_active:return
 	var args=OS.get_cmdline_user_args()
-	var presets_test="--pt-preset-matrix" in args
+	var orbit="--pt-camera-path" in args
+	var personal_orbit="--pt-personal-orbit" in args
+	var fast_only="--pt-fast-only" in args
+	var presets_test="--pt-preset-matrix" in args or personal_orbit or fast_only
 	var matrix="--pt-matrix" in args or presets_test
 	if matrix or recommended_2k:
 		get_window().mode=Window.MODE_FULLSCREEN
@@ -663,6 +707,10 @@ func run_pt_benchmark():
 		var fast_sr_mode=5 if native_pt.mode_available(5,false) else 3
 		var max_mode=7 if native_pt.mode_available(7,true) else 1
 		cases=[[1,fast_rr_mode,4,true],[1,fast_sr_mode,4,false],[1,fast_rr_mode,3,true],[1,fast_rr_mode,2,true],[1,2,4,true],[1,3,4,true],[2,2,4,true],[2,2,6,true],[2,2,8,true],[16,max_mode,8,true]]
+		if personal_orbit:
+			cases=[]
+			for cfg in PERSONAL_PRESETS:cases.append([[1,2,3,4,8,16][cfg[0]],cfg[1],cfg[2],cfg[3]])
+	if fast_only:cases=[[1,5,4,true]]
 	var results:Array=[]
 	for entry in cases:
 		if presets_test:
@@ -671,8 +719,9 @@ func run_pt_benchmark():
 		quality_control.select(quality_index);set_bounce_override(entry[2]);pt_rr.set_pressed_no_signal(entry[3]);refresh_dlss_disabled(pt_dlss,entry[3]);select_dlss(pt_dlss,entry[1])
 		apply_native_pt_quality()
 		var label="%dspp-%s-%db-%s"%[entry[0],native_pt.DLSS_NAMES[entry[1]].replace(" ","-"),entry[2],"RR" if entry[3] else "SR-local"]
-		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix))
-		if result.is_empty():return
+		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix),orbit or personal_orbit)
+		if result.is_empty() or bool(result.get("cancelled",false)):
+			lab.paused=false;return
 		results.append(result)
 		if matrix:print("LAB_PT_MATRIX_RESULT ",JSON.stringify(result))
 	benchmark_finished=true
@@ -690,42 +739,68 @@ func run_pt_benchmark():
 	if "--pt-benchmark-quit" in args:get_tree().quit()
 	else:lab.paused=false
 
-func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expected_bounces:int,expected_rr:bool,live:bool)->Dictionary:
+func run_interactive_cinematic():
+	if benchmark_running or not pt_active:return
+	settings_panel.hide();var before=lab.paused
+	var _result=await sample_pt_benchmark("current-cinematic",native_pt.spp,native_pt.mode,native_pt.bounces,native_pt.rr_requested,true,true)
+	lab.paused=before
+
+func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expected_bounces:int,expected_rr:bool,live:bool,orbit:bool=false)->Dictionary:
 	var deadline=Time.get_ticks_msec()+180000
 	var stable=0
 	while Time.get_ticks_msec()<deadline:
 		await get_tree().process_frame
 		var info:Dictionary=native_pt.streamline.call("get_runtime_dlss_status") if native_pt.telemetry_available else {}
-		var correct_mode=bool(info.get("evaluated",false)) and bool(info.get("ray_reconstruction",false))==expected_rr and int(info.get("mode",0))==int(native_pt.SDK_MODE_IDS.get(expected_mode,-1))
+		var correct_mode=expected_mode==0 or bool(info.get("evaluated",false)) and bool(info.get("ray_reconstruction",false))==expected_rr and int(info.get("mode",0))==int(native_pt.SDK_MODE_IDS.get(expected_mode,-1))
 		if not expected_rr:correct_mode=correct_mode and fallback_denoiser!=null and fallback_denoiser.dispatched
 		stable=stable+1 if not warmup_visible and native_pt.pending_surfaces()==0 and native_pt.tlas_instances()>0 and correct_mode else 0
 		if stable>=30:break
 	if stable<30:
 		print("LAB_PT_BENCH_FAILED case=",label," pending=",native_pt.pending_surfaces()," TLAS=",native_pt.tlas_instances());return {}
 	if live:lab.paused=false
-	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",true)
+	benchmark_running=true;benchmark_cancel_requested=false
+	var capture_profile=not "--pt-no-profile" in OS.get_cmdline_user_args()
+	if capture_profile and RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",true)
 	for _i in range(20):await RenderingServer.frame_post_draw
 	var camera=get_viewport().get_camera_3d()
 	var fixed_camera=camera.global_transform
 	var fixed_output=get_window().size
+	var saved_pose=[lab.pivot,lab.zoom,lab.yaw,lab.pitch]
+	if orbit:lab.cinematic_set_optics(true);lab.cinematic_pose(0.)
 	var marker=CanvasLayer.new();marker.layer=101;add_child(marker)
 	var marker_label=Label.new();marker_label.text="GPU benchmark · please do not interact";marker_label.position=Vector2(16.,105.);marker_label.add_theme_font_size_override("font_size",14);marker_label.add_theme_color_override("font_outline_color",Color("152027"));marker_label.add_theme_constant_override("outline_size",8);marker.add_child(marker_label)
+	var stop_button=Button.new();stop_button.text="Stop benchmark";stop_button.position=Vector2(16.,137.);marker.add_child(stop_button);stop_button.pressed.connect(func():benchmark_cancel_requested=true)
 	lab.render_warmup_hold=true
 	var runtime:Dictionary=native_pt.streamline.call("get_runtime_dlss_status") if native_pt.telemetry_available else {}
 	print("LAB_PT_BENCH_BEGIN case=",label," window=",get_window().size," output=",runtime.get("output_size")," input=",runtime.get("input_size")," spp=",native_pt.spp," bounces=",native_pt.bounces," RR=",runtime.get("ray_reconstruction")," mode=",runtime.get("mode")," camera=",camera.global_transform," world_time=",lab.world.time()," frozen=",lab.paused)
-	var frame_ms:Array=[];var stage_samples:Dictionary={};var last_frame=-1;var last_tick=Time.get_ticks_usec();var stop=last_tick+30000000;var dropped=0
-	while Time.get_ticks_usec()<stop and pt_active:
+	var frame_ms:Array=[];var stage_samples:Dictionary={};var cpu_samples:Dictionary={};var last_frame=-1;var last_tick=Time.get_ticks_usec();var duration=50000000 if orbit else 30000000;var stop=last_tick+duration;var dropped=0;var checkpoints=[.12,.28,.42,.55,.63,.70,.86,.98] if orbit else [];var shot=0;var captures=0;var last_countdown=-1;var observations=0
+	while Time.get_ticks_usec()<stop and pt_active and not benchmark_cancel_requested:
+		if orbit:lab.cinematic_pose(clampf(1.-float(stop-Time.get_ticks_usec())/float(duration),0.,1.))
 		await RenderingServer.frame_post_draw
 		var now=Time.get_ticks_usec();var dt=float(now-last_tick)/1000.;last_tick=now
-		marker_label.text="GPU benchmark · %s · %ds left · please do not interact"%[label,maxi(0,int(ceil(float(stop-now)/1000000.)))]
-		if not camera.global_transform.is_equal_approx(fixed_camera) or get_window().size!=fixed_output or native_pt.spp!=expected_spp or native_pt.bounces!=expected_bounces or native_pt.mode!=expected_mode or native_pt.rr_requested!=expected_rr:
+		var left=maxi(0,int(ceil(float(stop-now)/1000000.)))
+		if left!=last_countdown:marker_label.text="GPU benchmark | %s | %ds left"%[label,left];last_countdown=left
+		if (not orbit and not camera.global_transform.is_equal_approx(fixed_camera)) or get_window().size!=fixed_output or native_pt.spp!=expected_spp or native_pt.bounces!=expected_bounces or native_pt.mode!=expected_mode or native_pt.rr_requested!=expected_rr:
 			print("LAB_PT_BENCH_INVALID camera, output or quality changed; no comparable result")
-			marker.queue_free();lab.render_warmup_hold=false
+			marker.queue_free();lab.render_warmup_hold=false;benchmark_running=false
+			if orbit:lab.cinematic_set_optics(false);lab.pivot=saved_pose[0];lab.zoom=saved_pose[1];lab.yaw=saved_pose[2];lab.pitch=saved_pose[3];lab.update_camera()
 			if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
 			return {}
 		if native_pt.pending_surfaces()!=0:dropped+=1;continue
-		frame_ms.append(dt)
-		if RenderingServer.has_method("chemlab_get_frame_profile"):
+		var progress=1.-float(stop-now)/float(duration)
+		if shot<checkpoints.size() and progress>=checkpoints[shot]:
+			# GPU readback explicitly excluded; extend interval by capture cost.
+			var capture_start=Time.get_ticks_usec()
+			var checkpoint_image=get_viewport().get_texture().get_image()
+			if checkpoint_image!=null and not checkpoint_image.is_empty():
+				var checkpoint_path=OS.get_executable_path().get_base_dir().path_join("cinematic-%s-%02d.png"%[label,shot]);checkpoint_image.save_png(checkpoint_path);print("LAB_PT_CINEMATIC_IMAGE shot=",shot," progress=",progress," camera=",camera.global_position," path=",checkpoint_path)
+			shot+=1;captures+=1;last_tick=Time.get_ticks_usec();stop+=last_tick-capture_start;continue
+		frame_ms.append(dt);observations+=1
+		if observations%4==0:
+			for stage in lab.render_cpu_profile:
+				if not cpu_samples.has(stage):cpu_samples[stage]=[]
+				cpu_samples[stage].append(lab.render_cpu_profile[stage])
+		if capture_profile and observations%4==0 and RenderingServer.has_method("chemlab_get_frame_profile"):
 			var serial=int(RenderingServer.call("get_frame_profile_frame"))
 			if serial!=last_frame:
 				last_frame=serial
@@ -735,11 +810,13 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expecte
 					if not stage_samples.has(name):stage_samples[name]=[]
 					stage_samples[name].append(float(stamps[i+1].gpu_ms)-float(stamps[i].gpu_ms))
 	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
-	var result={"case":label,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
+	var result={"case":label,"orbit":orbit,"captures_excluded":captures,"cancelled":benchmark_cancel_requested,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
 	print("LAB_PT_BENCH_RESULT ",JSON.stringify(result))
 	for name in stage_samples:
 		print("LAB_PT_BENCH_GPU ",name," median_ms=",percentile(stage_samples[name],.5)," p95_ms=",percentile(stage_samples[name],.95))
-	marker.hide();await RenderingServer.frame_post_draw;lab.render_warmup_hold=false;marker.queue_free()
+	for name in cpu_samples:print("LAB_PT_BENCH_CPU ",name," median_ms=",percentile(cpu_samples[name],.5)," p95_ms=",percentile(cpu_samples[name],.95))
+	marker.hide();await RenderingServer.frame_post_draw;lab.render_warmup_hold=false;marker.queue_free();benchmark_running=false
+	if orbit:lab.cinematic_set_optics(false);lab.pivot=saved_pose[0];lab.zoom=saved_pose[1];lab.yaw=saved_pose[2];lab.pitch=saved_pose[3];lab.update_camera()
 	var image=get_viewport().get_texture().get_image()
 	if image!=null and not image.is_empty():
 		var path=OS.get_executable_path().get_base_dir().path_join("benchmark-%s-%dx%d.png"%[label,get_window().size.x,get_window().size.y]);image.save_png(path);print("LAB_PT_BENCH_IMAGE ",path)

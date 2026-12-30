@@ -22,6 +22,7 @@ var top_births=0
 var top_pops=0
 var top_merges=0
 var profile:PackedVector2Array
+var profile_prefix:PackedFloat32Array
 var body:MeshInstance3D
 var domes:MultiMeshInstance3D
 var contact_rims:MultiMeshInstance3D
@@ -79,6 +80,8 @@ var previous_proc_mesh=false
 var explicit_caps=0
 var explicit_rims=0
 var cap_sync_usec=0
+var cap_bulk=PackedFloat32Array()
+var rim_bulk=PackedFloat32Array()
 
 # The cap boundary uses six evolving optical samples; the underlying gas
 # holdup and liquid inventory are not changed by display interpolation.
@@ -104,7 +107,7 @@ func liquid_footprint_at(pos:Vector2,surface_y:float,bubble_radius:float=0.)->fl
 	if not active or coverage<.015 or profile.size()<2:return 0.
 	# Dense raised foam masks every ordinary liquid cap, fast path.
 	if body!=null and body.visible and coverage>.96 and top>surface_y+.004:return 1.
-	var radius=maxf(.012,GEOM.radius_at(profile,maxf(rim,surface_y)))
+	var radius=maxf(.012,GEOM.radius_at_cached(profile,profile_prefix,maxf(rim,surface_y)))
 	var radial=pos.length()
 	var inner=sqrt(maxf(0.,1.-coverage))*radius
 	var band=clampf(cell*.45+maxf(0.,bubble_radius)*.4,.008,.07)
@@ -144,7 +147,7 @@ func procedural_weight()->float:
 	if not rt or mobile or not procedural_enabled:return 0.
 	return smoothstep(.78,.97,coverage)*smoothstep(cell*.7,cell*2.0,maxf(0.,top-display_bottom))
 func build(shape:PackedVector2Array):
-	profile=shape
+	profile=shape;profile_prefix=GEOM.radius_prefix(profile)
 	full_profile=GEOM.volume_until(profile,profile[-1].x) if profile.size()>1 else 0.
 	mobile=OS.has_feature("web") or OS.has_feature("mobile")
 	procedural_enabled=not "--foam-legacy-geometry" in OS.get_cmdline_user_args()
@@ -277,7 +280,7 @@ func advance(dt:float,boil:float,spin:float):
 	# ring advances inward before surplus volume forms the higher cap.
 
 	var scene_per_ml=full_profile/maxf(.01,capacity)
-	var radius=maxf(.025,GEOM.radius_at(profile,rim))
+	var radius=maxf(.025,GEOM.radius_at_cached(profile,profile_prefix,rim))
 	var sigma_ratio=sqrt(sigma/.072)
 	var want_cell=clampf(.063*sigma_ratio*lerpf(1.40,.59,film)*pow(visc,.15),.018,.095)
 	cell=lerpf(cell,want_cell,1.-exp(-dt/.7))
@@ -389,7 +392,7 @@ func envelope_top_at(pos:Vector2)->float:
 	if body==null or not body.visible or last_mesh.x<0.:return maxf(level,top)
 	var scale=maxf(.002,body.scale.x)
 	var local=pos/scale
-	var r=maxf(.002,GEOM.radius_at(profile,last_mesh.y)-cell*.68-.006)
+	var r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)-cell*.68-.006)
 	var u=clampf(local.length()/r,0.,1.)
 	var amp=minf(cell*.065,maxf(.001,(last_mesh.y-last_mesh.x)*.14))
 	var wave=cell*.065*sin(u*7.)*sin(u*PI)
@@ -404,18 +407,18 @@ func update_body_transform():
 	# new destination intersects a narrower bore (never protrude glass).
 	var scale_y=height/ref_height
 	var sx=1.
-	if GEOM.radius_at(profile,last_mesh.x)>GEOM.radius_at(profile,display_bottom)+.006 or GEOM.radius_at(profile,last_mesh.y)>GEOM.radius_at(profile,top)+.006:
+	if GEOM.radius_at_cached(profile,profile_prefix,last_mesh.x)>GEOM.radius_at_cached(profile,profile_prefix,display_bottom)+.006 or GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)>GEOM.radius_at_cached(profile,profile_prefix,top)+.006:
 		for i in 5:
 			var u=float(i)/4.
-			sx=minf(sx,GEOM.radius_at(profile,lerpf(display_bottom,top,u))/maxf(.002,GEOM.radius_at(profile,lerpf(last_mesh.x,last_mesh.y,u))))
+			sx=minf(sx,GEOM.radius_at_cached(profile,profile_prefix,lerpf(display_bottom,top,u))/maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,lerpf(last_mesh.x,last_mesh.y,u))))
 	if rt and procedural_mix>.001:
-		var min_ref=maxf(.01,minf(GEOM.radius_at(profile,last_mesh.x),GEOM.radius_at(profile,last_mesh.y))-cell*.68-.006)
+		var min_ref=maxf(.01,minf(GEOM.radius_at_cached(profile,profile_prefix,last_mesh.x),GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y))-cell*.68-.006)
 		var gain=1.+cell*.30*procedural_mix/min_ref
 		var safe=10.
 		for i in 5:
 			var u=float(i)/4.
-			var old_r=maxf(.002,GEOM.radius_at(profile,lerpf(last_mesh.x,last_mesh.y,u))-cell*.68-.006)
-			var allowed=maxf(.002,GEOM.radius_at(profile,lerpf(display_bottom,top,u))-cell*.33-.006)
+			var old_r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,lerpf(last_mesh.x,last_mesh.y,u))-cell*.68-.006)
+			var allowed=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,lerpf(display_bottom,top,u))-cell*.33-.006)
 			safe=minf(safe,allowed/old_r)
 		sx=minf(sx*gain,safe)
 	body.scale=Vector3(maxf(.04,sx),scale_y,maxf(.04,sx))
@@ -427,7 +430,7 @@ func advance_top_cells(spin:float,across:float,max_count:int):
 	var step=clampf(clock-top_last_clock,0.,.20);top_last_clock=clock
 	if step<=0. or top_states.is_empty():return
 	var n=mini(max_count,top_states.size())
-	var radius=maxf(.012,GEOM.radius_at(profile,maxf(level,top)))
+	var radius=maxf(.012,GEOM.radius_at_cached(profile,profile_prefix,maxf(level,top)))
 	var eligible=PackedByteArray();eligible.resize(top_states.size())
 	var films=PackedFloat32Array();films.resize(top_states.size());films.fill(film)
 	for i in top_states.size():
@@ -474,14 +477,29 @@ func advance_top_cells(spin:float,across:float,max_count:int):
 			top_lifetimes[i]=minf(top_lifetimes[i],top_ages[i]+lerpf(1.1,.20,smoothstep(cell*1.65,cell*3.1,top_diameters[i])))
 	top_merges+=top_contacts.merge_count-before
 
+func write_transform_buffer(buffer:PackedFloat32Array,offset:int,pose:Transform3D):
+	var b=pose.basis;var o=pose.origin
+	buffer[offset]=b.x.x;buffer[offset+1]=b.y.x;buffer[offset+2]=b.z.x;buffer[offset+3]=o.x
+	buffer[offset+4]=b.x.y;buffer[offset+5]=b.y.y;buffer[offset+6]=b.z.y;buffer[offset+7]=o.y
+	buffer[offset+8]=b.x.z;buffer[offset+9]=b.y.z;buffer[offset+10]=b.z.z;buffer[offset+11]=o.z
+
+func write_cap_buffer(index:int,pose:Transform3D,color:Color,custom:Color):
+	var offset=index*20;write_transform_buffer(cap_bulk,offset,pose)
+	cap_bulk[offset+12]=color.r;cap_bulk[offset+13]=color.g;cap_bulk[offset+14]=color.b;cap_bulk[offset+15]=color.a
+	cap_bulk[offset+16]=custom.r;cap_bulk[offset+17]=custom.g;cap_bulk[offset+18]=custom.b;cap_bulk[offset+19]=custom.a
+
 func render_caps(spin:float):
 	var start_usec=Time.get_ticks_usec()
 	var batch=domes.multimesh;var count=0;var rim_count=0
+	var grouped_upload=PT_RENDER_STATE.native_render_active
+	if grouped_upload:
+		if cap_bulk.size()!=batch.instance_count*20:cap_bulk.resize(batch.instance_count*20)
+		if contact_rims!=null and rim_bulk.size()!=contact_rims.multimesh.instance_count*12:rim_bulk.resize(contact_rims.multimesh.instance_count*12)
 	boundary_target.fill(0.)
 	if procedural_mix>.01 and boundary_active and body.visible:
 		# Sample the exact sealed envelope; retained real caps add their
 		# visible nonplanar footprints below.
-		var r=maxf(.002,GEOM.radius_at(profile,last_mesh.y)-cell*.68-.006)*body.scale.x
+		var r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,last_mesh.y)-cell*.68-.006)*body.scale.x
 		for j in 6:
 			var a=float(j)*TAU/6.
 			boundary_target[j]=clampf(envelope_top_at(Vector2(cos(a),sin(a))*r*.92)-top,0.,.112)
@@ -498,6 +516,10 @@ func render_caps(spin:float):
 		wall_max=[64,80,104,WALL_COUNT][PT_RENDER_STATE.native_detail]
 		top_max=[32,40,52,TOP_COUNT][PT_RENDER_STATE.native_detail]
 	var wall_height=maxf(0.,top-rim)
+	var body_visible=body.visible;var body_scale=body.scale;var body_y=body.position.y
+	var lifetime_base=lerpf(.65,5.5,film)*clampf(pow(mu/.001,.10),.65,2.2)
+	var wall_scroll=clock*lerpf(.053,.020,wetting)/maxf(.5,mu/.005+1.)
+	var top_height=maxf(level,top);var top_radius=GEOM.radius_at_cached(profile,profile_prefix,top_height)
 	var clear=clear_film(mu,tint,.24,film) if procedural_mix>.001 else 0.
 	# Stable IDs for meniscus vs higher wall cells. Fractional population
 	# changes grow/shrink the last cell, never reassign all its neighbours.
@@ -511,7 +533,7 @@ func render_caps(spin:float):
 		if procedural_mix>.001 and not keep_procedural_cap(i,4,clear,i<near_ring):occupancy*=1.-procedural_mix
 		if occupancy<.002:continue
 		var seed=hash01(i,1);var phase=hash01(i,2)
-		var lifetime=lerpf(.65,5.5,film)*clampf(pow(mu/.001,.10),.65,2.2)*lerpf(.70,1.50,seed)
+		var lifetime=lifetime_base*lerpf(.70,1.50,seed)
 		var t=fposmod(clock/maxf(.20,lifetime)+phase,1.)
 		var envelope=smoothstep(.00,.09,t)*(1.-smoothstep(.85,1.,t))
 		if envelope<.025:continue
@@ -521,16 +543,17 @@ func render_caps(spin:float):
 		var a=TAU*quantile+clock*(.035+.16*spin)+.055*sin(clock*.9+seed*TAU)
 		var y=rim+diam*.12+sin(phase*TAU+clock*.33)*diam*.28
 		if i>=near_ring:
-			var u=fposmod(hash01(i,3)+clock*lerpf(.053,.020,wetting)/maxf(.5,mu/.005+1.),1.)
+			var u=fposmod(hash01(i,3)+wall_scroll,1.)
 			diam*=smoothstep(0.,.08,u)*(1.-smoothstep(.92,1.,u))
 			y=lerpf(minf(rim+diam*.3,top),top,u)+sin(clock*.65+seed*8.)*diam*.2
 		y=clampf(y,bottom+diam*.55,hi-diam*.55)
-		var rr=GEOM.radius_at(profile,y)
+		var rr=GEOM.radius_at_cached(profile,profile_prefix,y)
 		diam=minf(diam,rr*.26)
 		if diam<.002:continue
-		var radial=Vector3(cos(a),0.,sin(a))
-		var tangent=Vector3(-sin(a),0.,cos(a))
-		var slope=(GEOM.radius_at(profile,minf(hi,y+.009))-GEOM.radius_at(profile,maxf(bottom,y-.009)))/.018
+		var ca=cos(a);var sa=sin(a)
+		var radial=Vector3(ca,0.,sa)
+		var tangent=Vector3(-sa,0.,ca)
+		var slope=(GEOM.radius_at_cached(profile,profile_prefix,minf(hi,y+.009))-GEOM.radius_at_cached(profile,profile_prefix,maxf(bottom,y-.009)))/.018
 		var inward=(-radial+Vector3.UP*clampf(slope,-3.,3.)).normalized()
 		var z=tangent.cross(inward).normalized()
 		var stretch=lerpf(.83,1.18,seed)
@@ -538,18 +561,23 @@ func render_caps(spin:float):
 		# glass and envelope. Overlapping dielectric surfaces can exceed
 		# the finite ray depth and turn into dark triangular artifacts.
 		var inward_depth=diam*.67
-		if body.visible and y>display_bottom and y<top:
-			var ref_y=clampf((y-body.position.y)/maxf(.001,body.scale.y),last_mesh.x,last_mesh.y)
-			var envelope_r=maxf(.002,GEOM.radius_at(profile,ref_y)-cell*.68-.006)*body.scale.x
+		if body_visible and y>display_bottom and y<top:
+			var ref_y=clampf((y-body_y)/maxf(.001,body_scale.y),last_mesh.x,last_mesh.y)
+			var envelope_r=maxf(.002,GEOM.radius_at_cached(profile,profile_prefix,ref_y)-cell*.68-.006)*body_scale.x
 			inward_depth=minf(inward_depth,maxf(.004,(rr-envelope_r-.008)*1.75))
 		var pose=Transform3D(Basis(tangent,inward,z)*Basis.from_scale(Vector3(diam*stretch,inward_depth,diam/stretch)),radial*maxf(.002,rr-.004)+Vector3.UP*y)
 		mark_boundary(a,y+diam*.35)
-		batch.set_instance_transform(count,pose)
-		batch.set_instance_color(count,Color(t,film,seed,1.))
-		if not rt:batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
+		var tint_data=Color(t,film,seed,1.);var custom=Color(t,seed,film,smoothstep(.88,1.,t))
+		if grouped_upload:write_cap_buffer(count,pose,tint_data,custom)
+		else:
+			batch.set_instance_transform(count,pose)
+			batch.set_instance_color(count,tint_data)
+			if not rt:batch.set_instance_custom_data(count,custom)
 		if contact_rims!=null and (not PT_RENDER_STATE.native_render_active or PT_RENDER_STATE.native_detail>=2 or i%2==0):
 			var border=Transform3D(pose.basis,pose.origin+inward*.004)
-			contact_rims.multimesh.set_instance_transform(rim_count,border);rim_count+=1
+			if grouped_upload:write_transform_buffer(rim_bulk,rim_count*12,border)
+			else:contact_rims.multimesh.set_instance_transform(rim_count,border)
+			rim_count+=1
 		count+=1
 	# Surface film fills inward from the rim. Only the largest visible cells
 	# get optical geometry; the dense component is shaded analytically.
@@ -567,14 +595,15 @@ func render_caps(spin:float):
 		var diam=top_diameters[i]*sqrt(occupancy)*(1.-smoothstep(.04,1.,pop))
 		if diam<.002:continue
 		var a=atan2(top_positions[i].y,top_positions[i].x)
-		var height=maxf(level,top)
-		var rr=maxf(.01,GEOM.radius_at(profile,height)-diam*.75-.006)
+		var height=top_height
+		var rr=maxf(.01,top_radius-diam*.75-.006)
 		var rad=minf(rr,top_positions[i].length())
-		if body.visible:
-			height=envelope_top_at(Vector2(cos(a),sin(a))*rad)+.001
+		var ca=cos(a);var sa=sin(a)
+		if body_visible:
+			height=envelope_top_at(Vector2(ca,sa)*rad)+.001
 		else:height+=sin(clock*.85+seed*TAU)*diam*.045
 		height=minf(hi-diam*.56,height)
-		var pos=Vector3(cos(a)*rad,height,sin(a)*rad)
+		var pos=Vector3(ca*rad,height,sa*rad)
 		if dose_intensity>.003:
 			var displacement=Vector2(pos.x,pos.z)-dose_center
 			var distance=displacement.length()
@@ -586,15 +615,21 @@ func render_caps(spin:float):
 			diam*=1.-disturbance*.65
 		var pose=Transform3D(Basis(Vector3.UP,a)*Basis.from_scale(Vector3(diam,diam*.76,diam)),pos)
 		if rad>rr*.60:mark_boundary(a,pos.y+diam*.38)
-		batch.set_instance_transform(count,pose)
-		batch.set_instance_color(count,Color(t,film,seed,1.))
-		if not rt:batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
+		var tint_data=Color(t,film,seed,1.);var custom=Color(t,seed,film,smoothstep(.88,1.,t))
+		if grouped_upload:write_cap_buffer(count,pose,tint_data,custom)
+		else:
+			batch.set_instance_transform(count,pose)
+			batch.set_instance_color(count,tint_data)
+			if not rt:batch.set_instance_custom_data(count,custom)
 		count+=1
-	batch.visible_instance_count=count
-	domes.visible=count>0
+	if grouped_upload:
+		if count>0:batch.buffer=cap_bulk
+		if rim_count>0:contact_rims.multimesh.buffer=rim_bulk
+	if batch.visible_instance_count!=count:batch.visible_instance_count=count
+	if domes.visible!=(count>0):domes.visible=count>0
 	explicit_caps=count;explicit_rims=rim_count
 	if contact_rims!=null:
 		rim_mat.albedo_color=foam_tint(tint,.21).darkened(.18)
-		contact_rims.multimesh.visible_instance_count=rim_count
-		contact_rims.visible=rim_count>0
+		if contact_rims.multimesh.visible_instance_count!=rim_count:contact_rims.multimesh.visible_instance_count=rim_count
+		if contact_rims.visible!=(rim_count>0):contact_rims.visible=rim_count>0
 	cap_sync_usec=Time.get_ticks_usec()-start_usec

@@ -192,6 +192,12 @@ var grid_lines:Node3D
 var pivot=Vector3.ZERO
 var paused=false
 var render_warmup_hold=false
+var render_cpu_profile:Dictionary={}
+var outline_last_point=Vector2.INF
+var outline_last_camera=Transform3D.IDENTITY
+var outline_last_ms=0
+var outline_last_nodes=-1
+var outline_last_tool=-1
 const MAX_RATE=60.
 const MODEL_STEP=.10
 const MAX_MODEL_BACKLOG=6.
@@ -578,6 +584,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var root=Node3D.new();add_child(root);root.position=pos
 	var d=dimensions(kind);var r=d.x;var h=d.y
 	var glass=RENDER_ROOM.glass(Color(.91,.97,1.,.040),.54 if kind==5 else .48);root.set_meta("render_glass_material",glass);var metal=RENDER_ROOM.metal(Color("b5c3c6"),.18)
+	if PT_ATLAS.active():glass.set_shader_parameter("glass_wall_thickness",LABWARE.thickness(kind,r));glass.set_shader_parameter("glass_wall_radius",r);glass.set_shader_parameter("glass_seed",float((id*167+kind*31+13)%997)*.017)
 	var profile=LABWARE.inner_profile(kind,r,h)
 	var outer=LABWARE.outer_profile(kind,r,h)
 	var rim_radius=float(outer[outer.size()-1].y);var imported=false
@@ -595,6 +602,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	elif kind==4:
 		var direction=PORT_GEOMETRY.condenser_axis()
 		var jacket=RENDER_ROOM.glass(Color(.77,.90,.96,.08),.56)
+		if PT_ATLAS.active():jacket.set_shader_parameter("glass_wall_thickness",.029);jacket.set_shader_parameter("glass_wall_radius",.30);glass.set_shader_parameter("glass_wall_thickness",.017);glass.set_shader_parameter("glass_wall_radius",PORT_GEOMETRY.CONDENSER_CORE_RADIUS)
 		vessel=add_mesh(root,LABWARE.straight_glass(2.35,.30,.029,true),PORT_GEOMETRY.CONDENSER_CENTER,jacket);vessel.basis=Basis(Quaternion(Vector3.UP,direction))
 		# Both optical shells share a center, so transparent distance sorting
 		# is ambiguous on WebGL. Draw the refractive jacket before its contents;
@@ -1434,9 +1442,10 @@ func liquid_tube_exists(a:int,b:int)->bool:
 		if links[i+1]>=2. and ((int(links[i])==a and int(links[i+2])==b) or (int(links[i])==b and int(links[i+2])==a)):return true
 	return false
 func update_hose_motion(delta:float):
-	var links:PackedFloat32Array=world.links();var rates:PackedFloat32Array=world.link_flows();var valves:PackedInt32Array=world.link_valves();var phases:PackedInt32Array=world.link_transport_phases()
 	for v in nodes.values():
 		if int(v["kind"])==4:v["drain_flow"]=0.
+	if hose_nodes.is_empty():return
+	var links:PackedFloat32Array=world.links();var rates:PackedFloat32Array=world.link_flows();var valves:PackedInt32Array=world.link_valves();var phases:PackedInt32Array=world.link_transport_phases()
 	for i in range(0,links.size(),5):
 		var a=int(links[i]);var pa=int(links[i+1]);var b=int(links[i+2]);var pb=int(links[i+3]);var key="%d:%d-%d:%d"%[a,pa,b,pb]
 		if not hose_nodes.has(key):continue
@@ -2725,6 +2734,7 @@ func refresh_fluorescence():
 			uv_toggle_button.modulate=Color(.75,.60,1.) if lamp.uv_enabled else Color(.82,.83,.85)
 	for id in nodes:FLUORESCENCE.refresh(world,id,nodes[id],row_for(id),lamp)
 func _process(delta:float):
+	var cpu_start=Time.get_ticks_usec()
 	fluorescence_refresh_clock+=delta
 	if fluorescence_refresh_clock>.12:fluorescence_refresh_clock=0.;refresh_fluorescence()
 	if is_instance_valid(footer_panel) and footer_panel.visible and Time.get_ticks_msec()>feedback_until_ms:footer_panel.hide()
@@ -2738,7 +2748,9 @@ func _process(delta:float):
 		equipment_outline_tick=0.;update_equipment_outline(get_viewport().get_mouse_position(),LabShell.compact_layout)
 	update_object_outline()
 	if is_instance_valid(jet_foil):jet_foil.sync_geometry(world)
+	var cpu_before_model=Time.get_ticks_usec()
 	var advanced=advance_model(delta) if not paused else 0.
+	var cpu_after_model=Time.get_ticks_usec()
 	update_flow_visuals(delta)
 	refresh_wall_game(delta)
 	animation_credit=minf(MAX_MODEL_BACKLOG,animation_credit+advanced)
@@ -2759,12 +2771,15 @@ func _process(delta:float):
 		for id in nodes:
 			for i in nodes[id]["ports"].size():
 				var p=Vector2i(id,i);nodes[id]["ports"][i].scale=Vector3.ONE*(1.55 if p==first_port else (1.25 if p==hot else 1.))
+	var cpu_before_vessels=Time.get_ticks_usec()
+	var cpu_phase_us=0;var cpu_caps_us=0
 	for id in nodes:
 		var d=row_for(id)
 		if not d.is_empty():
 			var n=nodes[id];var mode=vessel_layer(id)
 			update_motion_appearance(n,d,delta)
-			n["phase_fx"].tick(delta,paused,animation_rate)
+			var phase_begin=Time.get_ticks_usec();n["phase_fx"].tick(delta,paused,animation_rate);cpu_phase_us+=Time.get_ticks_usec()-phase_begin
+			if n["phase_fx"].foam_fx!=null:cpu_caps_us+=n["phase_fx"].foam_fx.cap_sync_usec
 			preload("res://lab_thin_film.gd").animate(n,delta,paused)
 			update_vortex_surface(n)
 			if n.has("surface_activity") or n["phase_fx"].has_dose_wake():
@@ -2832,8 +2847,11 @@ func _process(delta:float):
 					if mode in [4,5]:MOTION.animate(n["stage_down"][i],falling,MOTION.GAS_FLOOR,10.,delta,0. if paused else delta*animation_rate)
 					else:MOTION.clear(n["stage_down"][i])
 			else:update_condensing(n,d,delta)
+	var cpu_before_refresh=Time.get_ticks_usec()
 	refresh+=delta
 	if refresh>=.12:refresh=0.;refresh_world(false)
+	var cpu_end=Time.get_ticks_usec()
+	if PT_ATLAS.native_render_active:render_cpu_profile={"total":float(cpu_end-cpu_start)/1000.,"before_model":float(cpu_before_model-cpu_start)/1000.,"model":float(cpu_after_model-cpu_before_model)/1000.,"other":float(cpu_before_vessels-cpu_after_model)/1000.,"vessels":float(cpu_before_refresh-cpu_before_vessels)/1000.,"phase_fx":float(cpu_phase_us)/1000.,"foam_caps_last":float(cpu_caps_us)/1000.,"refresh":float(cpu_end-cpu_before_refresh)/1000.}
 func merge_manual_flux(sample:Dictionary,job:Dictionary,a:int,b:int)->void:
 	var flux:Dictionary=job.get("flux",{})
 	if flux.is_empty():return
@@ -3097,6 +3115,10 @@ func show_logical_outline(target:Dictionary,active:bool,width:float=OUTLINE.DEFA
 	object_outline.show_group(group.get("parts",[]),group.get("root"),camera,active,width,tint)
 func update_equipment_outline(point:Vector2,touch=false):
 	if not is_instance_valid(equipment_outline):return
+	if PT_ATLAS.native_render_active and not touch and equipment_drag.x<0 and not dragging and not pan_drag and jet_control==0 and not jet_power_drag and camera!=null:
+		var now=Time.get_ticks_msec()
+		if point.distance_to(outline_last_point)<.25 and camera.global_transform.is_equal_approx(outline_last_camera) and nodes.size()==outline_last_nodes and tool==outline_last_tool and now-outline_last_ms<240:return
+		outline_last_point=point;outline_last_camera=camera.global_transform;outline_last_nodes=nodes.size();outline_last_tool=tool;outline_last_ms=now
 	var source:MeshInstance3D=null
 	var active=equipment_drag.x>=0 or jet_control>0 or jet_power_drag
 	if equipment_drag.x>=0 and nodes.has(equipment_drag.x):
@@ -3912,12 +3934,18 @@ func position_notes():
 		if platforms.has(int(attachment.get("platform",-1))):
 			var plate=platforms[int(attachment["platform"])]
 			var pose=plate.note_pose(attachment,Vector2(note_viewports[i].size)*sprite.pixel_size*.5)
-			sprite.position=pose["position"];sprite.rotation=pose["rotation"];sprite.scale=Vector3.ONE*float(pose["scale"])
+			if sprite.position!=pose["position"]:sprite.position=pose["position"]
+			if sprite.rotation!=pose["rotation"]:sprite.rotation=pose["rotation"]
+			var scale=Vector3.ONE*float(pose["scale"])
+			if sprite.scale!=scale:sprite.scale=scale
 			notes[i]["pos"]=sprite.position
 		else:
-			p.y=support_height(p);notes[i]["pos"]=p;p.y+=.012;sprite.rotation.x=-PI*.5;sprite.rotation.y=0.;sprite.rotation.z=0.;sprite.scale=Vector3.ONE
+			p.y=support_height(p);notes[i]["pos"]=p;p.y+=.012
+			if sprite.rotation!=Vector3(-PI*.5,0.,0.):sprite.rotation=Vector3(-PI*.5,0.,0.)
+			if sprite.scale!=Vector3.ONE:sprite.scale=Vector3.ONE
 			if sprite.position!=p:sprite.position=p
-		sprite.visible=not LabShell.compact_layout or mobile_drawer<0
+		var note_visible=not LabShell.compact_layout or mobile_drawer<0
+		if sprite.visible!=note_visible:sprite.visible=note_visible
 func note_hit(screen:Vector2)->Vector2i:
 	if camera==null:return Vector2i(-1,-1)
 	var origin=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen)
@@ -7227,6 +7255,46 @@ func curated_showcase_visual():
 		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/curated-desktop-"+str(id)+".png"))
 	print("CURATED_VISUAL_DONE")
 	get_tree().quit(0)
+
+# Deterministic cinematic camera path. World and vessel transforms stay
+# authoritative; only the observer moves. The final close pass crosses the
+# side of the last vessel (never its opaque lid or heater).
+func cinematic_set_optics(active:bool):
+	for n in nodes.values():
+		n["fluid_mat"].set_shader_parameter("cinematic_camera",active)
+		var glass=n["root"].get_meta("render_glass_material",null)
+		if glass is ShaderMaterial:glass.set_shader_parameter("cinematic_camera",active)
+
+func cinematic_pose(t:float):
+	var ids=nodes.keys();ids.sort()
+	var target_node:Dictionary=nodes[ids[-1]] if not ids.is_empty() else {}
+	var anchor:Vector3=target_node.get("root",self).global_position if not target_node.is_empty() else Vector3(3.5,.4,0.)
+	var rad=maxf(.2,float(target_node.get("radius",.9)))
+	var shape:PackedVector2Array=target_node.get("profile",PackedVector2Array())
+	var bottom=float(shape[0].x) if shape.size()>1 else .08
+	var level=clampf(float(target_node.get("level",.7)),bottom+.09,float(target_node.get("height",2.1))-.3)
+	var below=anchor.y+lerpf(bottom,level,.45)
+	var above=anchor.y+minf(float(target_node.get("height",2.1))-.17,level+.20)
+	var inside_x=anchor.x+rad*.28
+	# Establishing wide, drifting left flank, over foam, tracking across
+	# the table, deliberate shallow immersion, rise, then closing wide.
+	var times=[0.,.11,.25,.38,.48,.56,.63,.70,.78,.88,1.]
+	var eyes=[Vector3(.48,3.44,11.90),Vector3(-4.9,3.0,6.1),Vector3(-3.1,2.08,3.65),Vector3(-.6,3.36,3.4),Vector3(anchor.x-.8,2.65,4.2),Vector3(inside_x,below,anchor.z+rad+.32),Vector3(inside_x,below,anchor.z+rad*.08),Vector3(inside_x,above,anchor.z+rad*.12),Vector3(anchor.x+.65,above+.26,anchor.z+rad+1.6),Vector3(5.4,3.15,5.5),Vector3(.48,3.44,11.90)]
+	var looks=[Vector3(0.,2.,0.),Vector3(-3.3,1.65,0.),Vector3(-1.3,1.65,0.),Vector3(-.8,1.25,0.),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(inside_x,below,anchor.z-.35),Vector3(inside_x-.22,below+.08,anchor.z-.60),Vector3(anchor.x,anchor.y+level-.07,anchor.z-.26),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(2.6,1.7,0.),Vector3(0.,2.,0.)]
+	var index=0
+	while index<times.size()-2 and t>times[index+1]:index+=1
+	var u=clampf((t-times[index])/maxf(.001,times[index+1]-times[index]),0.,1.)
+	# Cubic interpolation maintains continuous movement between the shot
+	# anchors. Ease the endpoints; no sudden cut or teleport.
+	if index==0:u=smoothstep(0.,1.,u)
+	elif index==times.size()-2:u=smoothstep(0.,1.,u)
+	var p:Vector3=eyes[index].cubic_interpolate(eyes[index+1],eyes[maxi(0,index-1)],eyes[mini(eyes.size()-1,index+2)],u)
+	var k:Vector3=looks[index].cubic_interpolate(looks[index+1],looks[maxi(0,index-1)],looks[mini(looks.size()-1,index+2)],u)
+	p=p.clamp(Vector3(-8.3,.22,-4.95),Vector3(8.3,10.,21.5))
+	camera.global_position=p;camera.look_at(k,Vector3.UP)
+	camera.rotate_object_local(Vector3(0.,0.,1.),deg_to_rad(4.)*sin(TAU*t)*sin(PI*t))
+	if render_room!=null:render_room.update_view(camera.global_position)
+	if WORLD_LABELS_ENABLED and is_instance_valid(throughput_overlay):throughput_overlay.orient(camera)
 
 func prepare_native_pt_benchmark(reset:bool=false):
 	if reset or active_preset!=PRESETS.FOAM_SHOWCASE:load_preset(PRESETS.FOAM_SHOWCASE)

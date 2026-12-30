@@ -71,6 +71,24 @@ void fragment(){
  ROUGHNESS=max(.035,glass_roughness);
  SPECULAR=.52;
  ALPHA=clamp(face_alpha*.65+f*.65+edge_alpha*rim*.58+.016,0.,.78);
+ if(refined_dielectric){
+  // The actual lathed shell contains both faces, its rolled lip and thick
+  // base. Each interface contributes Fresnel reflectance and the bounded
+  // optical path through the wall; do not draw a fake emissive outline.
+  float f0=pow((ior-1.)/(ior+1.),2.);
+  float wall=max(.001,glass_wall_thickness*(1.+form.w));
+  float curvature_limit=sqrt(max(1.,2.*glass_wall_radius/wall));
+  float optical_path=min(1./max(.045,nv),curvature_limit);
+  float absorption=1.-exp(-min(.014,face_alpha*.18)*optical_path);
+  SPECULAR=clamp(sqrt(f0/.16),.0,1.);
+  ALBEDO=glass_tint*mix(.004,.035,absorption);
+  float polished_rim=smoothstep(.55,.93,abs(dot(n,glass_axis_y)));
+  ROUGHNESS=mix(max(.045,glass_roughness*1.35),max(.025,glass_roughness*.85),polished_rim);
+  ALPHA=clamp(f+(1.-f)*absorption,0.,.98);
+  // The native renderer still composes straight peels, not refracted paths.
+  // Fresnel and shell geometry are physical; transmission direction is not
+  // replaced by a fabricated screen-space reflection in this PT mode.
+ }
 #endif
 #ifdef LAB_HYBRID_OPTICS
  // A single opaque-scene sample shared across all transmissive surfaces.
@@ -102,5 +120,9 @@ void fragment(){
   ALPHA=clamp(ALPHA+w.x*.56+w.z*.06-w.y*.03,0.,.91);
  }
  // Back faces are a weaker secondary optical interface, not another full exposed wall.
+ #ifdef LAB_NATIVE_PT_GLASS
+ if(!refined_dielectric)ALPHA*=FRONT_FACING?1.:.48;
+#else
  ALPHA*=FRONT_FACING?1.:.48;
+#endif
 }
