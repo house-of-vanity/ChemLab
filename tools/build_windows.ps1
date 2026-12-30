@@ -113,6 +113,7 @@ if ($Nvidia) {
         $exportSwitch = if ($lock.target -eq 'template_debug') { '--export-debug' } else { '--export-release' }
         & $Godot --headless --path game $exportSwitch 'Windows Desktop RTX' '../target/windows-stage/ChemLab.exe'
         Check-Exit 'NVIDIA fork Windows export'
+        if ((Get-FileHash -LiteralPath (Join-Path $stage 'ChemLab.exe') -Algorithm SHA256).Hash -ne $forkBuild.template_sha256) { throw 'Export changed the verified engine executable bytes' }
     } finally {
         [IO.File]::WriteAllText($cfg,$old)
         [IO.File]::WriteAllText($project,$orig)
