@@ -23,6 +23,8 @@ varying float bubble_local_y;
 varying float fade;
 varying float seed;
 varying float particle_activity;
+float cloud_hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float cloud_noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(cloud_hash(i),cloud_hash(i+vec2(1.,0.)),f.x),mix(cloud_hash(i+vec2(0.,1.)),cloud_hash(i+vec2(1.,1.)),f.x),f.y);}
 float profile_radius(float y){return texture(profile_tex,vec2(clamp((y-profile_bottom)/max(.001,profile_top-profile_bottom),0.,1.),.5)).r*radius_scale;}
 void vertex(){
  vec4 s=INSTANCE_CUSTOM;
@@ -39,7 +41,7 @@ void vertex(){
  float rad=profile_radius(y);
  float diam;
  if(mist_mode){
-  diam=min(min(rad*.78,dy*.43),mix(.20,.49,activity))*mix(.78,1.15,s.a);
+  diam=min(min(rad*1.05,dy*.60),mix(.28,.65,activity))*mix(.85,1.12,s.a);
  }else{
   diam=min(min(profile_radius(phase_top)*.39,dy*.23),mix(.032,.125,particle_activity)*bubble_size_factor)*mix(.7,1.25,variation)*mix(.64,1.14,min(t/.78,1.));
  }
@@ -55,7 +57,7 @@ void vertex(){
  vec3 p=vec3(center.x,y,center.y);
  float local_surface=vortex_depth>.0001?vortex_rim-vortex_depth+vortex_depth*pow(clamp(length(center)/max(.001,vortex_radius),0.,1.),2.):phase_top;
  if(!mist_mode)p.y+=smoothstep(.35,.78,t)*(local_surface-phase_top);
- fade=smoothstep(.0,.13,t)*(1.-smoothstep(.82,1.,t))*smoothstep(.004,.035,room);
+ fade=smoothstep(.0,.24,t)*(1.-smoothstep(.72,1.,t))*smoothstep(.004,.035,room);
  if(ring_mode){
   float age=clamp((t-.94)/.06,0.,1.);
   p.y=local_surface+.002;float d=diam*mix(1.0,2.4,age);
@@ -79,11 +81,12 @@ void fragment(){
   ALBEDO=vec3(.85,.91,.94);ALPHA=fade*(1.-smoothstep(.025,.11,abs(rad-.76)))*.32;
  }else if(mist_mode){
   vec2 p=UV*2.-1.;
-  float shape=length(p);
-  float swirl=.84+.16*sin(p.x*7.+p.y*5.+effect_clock*.7+seed*9.)+.08*sin(p.y*11.-p.x*4.-effect_clock*.9);
-  float cloud=(1.-smoothstep(.16,1.,shape))*swirl;
-  ALBEDO=vec3(.86,.92,.94);
-  ALPHA=clamp(cloud*fade*activity*.25,0.,.26);
+  vec2 q=p*vec2(1.7,2.1)+vec2(seed*19.,-effect_clock*.27);
+  float n=cloud_noise(q)+.42*cloud_noise(q*2.15+vec2(2.3,-1.7));
+  float envelope=exp(-dot(p,p)*3.1)*(1.-smoothstep(.72,1.,length(p)));
+  float cloud=envelope*mix(.40,1.,smoothstep(.18,1.25,n));
+  ALBEDO=vec3(.91,.935,.94);
+  ALPHA=clamp(cloud*fade*activity*.19,0.,.19);
  }else{
   if(bubble_stage>=.78125)discard;
   float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);

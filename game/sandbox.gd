@@ -469,8 +469,9 @@ func crystal_material(substance:String)->StandardMaterial3D:
 	if substance=="Sucrose":m.albedo_color=Color(.99,.97,.88,.31);m.roughness=.15
 	elif substance=="Potassium sulfate":m.albedo_color=Color(.94,.99,.97,.19);m.roughness=.095
 	return m
-func rubber_stop(parent:Node3D,r:float,h:float,insert:float,p:Vector3,c:Color)->MeshInstance3D:
+func rubber_stop(parent:Node3D,r:float,h:float,insert:float,p:Vector3,c:Color,bore:PackedVector2Array=PackedVector2Array())->MeshInstance3D:
 	var shape=PackedVector2Array([Vector2(-insert,r*.68),Vector2(-insert+.012,r*.76),Vector2(-.012,r*.86),Vector2(0.,r*.91),Vector2(h*.18,r),Vector2(h*.76,r),Vector2(h*.95,r*.93),Vector2(h,r*.80)])
+	if not bore.is_empty():shape=LABWARE.sealed_cap_profile(bore,p.y,r,h,insert)
 	var rubber=mat(c,.63);rubber.set_meta("rt_rubber",true);rubber.albedo_texture=RENDER_ROOM.RUBBER;rubber.uv1_triplanar=true;rubber.uv1_scale=Vector3(11.,11.,11.);RENDER_ROOM.AUTHORED.apply_standard(rubber,"rubber_plastic",5.,.26)
 	return add_mesh(parent,GEOM.lathe_static(shape,true,true),p,rubber)
 func cyl(parent:Node3D,r:float,h:float,p:Vector3,m:Material,open=false)->MeshInstance3D:
@@ -622,7 +623,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	gas_mesh.hide()
 	var seat_y=LABWARE.rim_seat(kind,h) if imported else h
 	var cap_height=h+.09-seat_y
-	var cap=rubber_stop(root,rim_radius*1.03,cap_height,minf(.18,rim_radius*.36),Vector3(0,seat_y,0),Color("373b3a"));cap.hide()
+	var cap=rubber_stop(root,rim_radius*1.03,cap_height,minf(.18,rim_radius*.36),Vector3(0,seat_y,0),Color("373b3a"),profile);cap.hide()
 	var vent_base=cyl(root,.10,.03,Vector3(0,h+.098,0),mat(Color("141a23"),.5))
 	var plug=rubber_stop(root,.082,.10,.060,Vector3(0,h+.18,0),Color("5e5147"))
 	var plug_knob=sphere(plug,.10,Vector3(0,.085,0),mat(Color("deab65"),.33))
@@ -6001,6 +6002,21 @@ func condensation_field_smoke():
 	f.visual_volume=.00008;f.deposited=.00008
 	for i in 80:f.tick(.1,bands,.00001,.001,.10,2.,.5,.014)
 	ok=ok and f.merged>0 and f.drained>0. and absf(f.deposited-f.drained-f.evaporated-f.visual_volume)<.000001
+	# Render interpolation: two intermediate subframes must not snap to the
+	# 120 ms film tick or take the long way around a longitude seam.
+	var sample={"prior_uv":Vector2(.99,.80),"uv":Vector2(.01,.68),"prior_volume":.00002,"volume":.00006}
+	var pos_a=f.render_drop(sample,.25);var pos_b=f.render_drop(sample,.75)
+	ok=ok and absf(pos_a.y-.77)<.00001 and absf(pos_b.y-.71)<.00001 and absf(pos_a.x-.995)<.00001 and absf(pos_b.x-.005)<.00001 and pos_a.z<pos_b.z
+	# The optical texture is a separate quantized blend of prior/current
+	# coverage; it cannot change the finite-film inventory.
+	f.prior_coverage.fill(0.);f.coverage.fill(1.)
+	var conserved=f.visual_volume;f.render_map(.25);var low=f.render_peak;f.render_map(.75);var high=f.render_peak
+	ok=ok and low>.22 and low<.27 and high>.72 and high<.77 and not f.render_map(.75) and f.visual_volume==conserved
+	# Verify every stopper skirt ring under the glass lip stays in the bore.
+	for kind in [0,1,2,3,7]:
+		var dim=dimensions(kind);var inner=LABWARE.inner_profile(kind,dim.x,dim.y);var rim=LABWARE.rim_radius(kind,dim.x)*1.03
+		var stop=LABWARE.sealed_cap_profile(inner,dim.y,rim,.09,minf(.18,rim*.36))
+		for i in 9:ok=ok and stop[i].x<=.011 and stop[i].y>0. and stop[i].y<=GEOM.radius_at(inner,dim.y+stop[i].x)-.0039
 	print("CONDENSATION_FIELD_SMOKE ",ok," peak=",peak," cool=",max_cool," drops=",max_drops," moving=",moving," ledger=",ledger," merged=",f.merged," drained=",f.drained," wall=",warm.condensation_bands)
 	get_tree().quit(0 if ok else 2)
 

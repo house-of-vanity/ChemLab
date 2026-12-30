@@ -1418,9 +1418,9 @@ vec3 wet_film(vec3 p,float wet,float axis,float extent,vec3 cold,float words[16]
   ivec2 c=ivec2(floor(xy));vec2 b=fract(xy);
   f=mix(mix(wet_cell(words,c),wet_cell(words,c+ivec2(1,0)),b.x),mix(wet_cell(words,c+ivec2(0,1)),wet_cell(words,c+ivec2(1,1)),b.x),b.y);
  }else f*=wet;
- float grain=sin(p.x*83.+p.y*112.+sin(p.z*74.))*sin(p.y*93.-p.z*87.);
- slope=vec2(grain,sin(p.z*79.+p.y*81.))*f*.065;
- return vec3(clamp(f*(.94+.06*grain),0.,1.),0.,0.);
+ float grain=sin(p.x*23.+p.y*31.+sin(p.z*21.))*sin(p.y*27.-p.z*25.);
+ slope=vec2(grain,sin(p.z*22.+p.y*23.))*f*.014;
+ return vec3(clamp(f*(.98+.02*grain),0.,1.),0.,0.);
 }
 vec3 normal_atlas_raw(vec3 encoded){
 	return mix(encoded*12.92,1.055*pow(max(encoded,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),encoded));
@@ -1611,26 +1611,35 @@ void main() {
         float a=lp.y*5.7+seed,b=lp.y*9.1+seed*1.7,c=dot(lp,vec3(3.2,3.8,-2.7))+seed*.8;
         vec3 form=vec3(.055*cos(c),.68*cos(a)+.24*cos(b)+.035*cos(c),-.045*cos(c))*clamp(inst.diag0.y,0.,.04);
         vec3 formed=normalize(local_normal+form);
+        float vertical=1.-smoothstep(.54,.94,abs(local_normal.y));
+        formed=normalize(mix(local_normal,formed,vertical));
         vec3 formed_world=normalize(transpose(mat3(gl_WorldToObjectEXT))*formed);
         world_normal=front_face ? formed_world : -formed_world;
+        if(dot(world_normal,gl_WorldRayDirectionEXT)>=0.) world_normal=front_face ? normalize(raw_world) : -normalize(raw_world);
 		if (inside && world_y>floor_y && wet>.005) {
 			float axis=uintBitsToFloat(inst.geometry_info.w);
 			float extent=max(.1,uintBitsToFloat(inst.geometry_info.z));
 			float words[16]=float[16](inst.diag0.w,inst.diag1.x,inst.diag1.y,inst.diag1.z,inst.diag1.w,inst.diag2.x,inst.diag2.y,inst.diag2.z,inst.diag2.w,inst.diag3.x,inst.diag3.y,inst.diag3.z,inst.diag3.w,inst.emission.r,inst.emission.g,inst.emission.b);
 			vec2 wet_slope;vec3 w=wet_film(lp,wet,axis,extent,inst.emission.rgb,words,inst.diag0.x<-.5,wet_slope);
-			w.x*=1.-clamp(-inst.diag0.x-1.,0.,1.)*.78;
+			float wet_zone=vertical*smoothstep(floor_y,floor_y+.10,world_y);
+            w.x*=(1.-clamp(-inst.diag0.x-1.,0.,1.)*.78)*wet_zone;
 			vec3 tangent=vec3(-lp.z,0.,lp.x)/max(.001,length(lp.xz));
 			vec3 up=normalize(cross(local_normal,tangent));
-			vec3 tilt=tangent*wet_slope.x+up*wet_slope.y;
+			vec3 tilt=(tangent*wet_slope.x+up*wet_slope.y)*wet_zone;
 			vec3 ln=normalize(formed+tilt);
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			world_normal=front_face ? wn : -wn;
+            if(dot(world_normal,gl_WorldRayDirectionEXT)>=0.) world_normal=front_face ? normalize(raw_world) : -normalize(raw_world);
 			scatter=clamp(w.x*.32,0.,.36);
 			optic_rough=.045+w.x*.30;
 		}
 		// Back face of the inner wall transmits into headspace.
-		if (inside && !front_face && world_y>floor_y)
-			haze=clamp(inst.uv_transform.w,0.,1.)*.30;
+		if (inside && !front_face && world_y>floor_y) {
+            // Low-frequency, slowly advected variation of the integrated
+            // headspace volume, never a hard sheet or a frame-random sample.
+            float cloud=.82+.13*sin(lp.y*2.7+sin(lp.x*2.3+lp.z*2.1)-t*.55)+.05*cos(lp.z*3.1-lp.y*2.4+t*.38);
+            haze=clamp(inst.uv_transform.w,0.,1.)*.54*cloud*smoothstep(floor_y,floor_y+.10,world_y);
+        }
 		if(inst.uv_transform.w<-.5) {
 			// Subtle handmade irregularity of the glass bore, no animated noise.
 			vec3 ln=normalize(formed+vec3(sin(lp.y*9.),sin(lp.y*12.+seed),sin(lp.y*7.))*.002);

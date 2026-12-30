@@ -10,6 +10,16 @@ static func segments()->int:return 48 if OS.has_feature("web") or OS.has_feature
 static func thickness(kind:int,r:float)->float:return clampf(r*.045,.024,.044) if kind!=5 else .035
 static func rim_radius(kind:int,r:float)->float:return r*[1.015,.365,1.04,.415,1.,1.,1.,1.015][kind]
 static func rim_seat(_kind:int,h:float)->float:return h
+# Fit the plug itself to the inner meridian. A sub-millimetre visual gap
+# avoids intersecting/coplanar dielectric and rubber faces at the rolled rim.
+static func sealed_cap_profile(profile:PackedVector2Array,seat:float,r:float,h:float,insert:float)->PackedVector2Array:
+	var result=PackedVector2Array()
+	for k in range(9):
+		var y=lerpf(-insert,.010,float(k)/8.)
+		var bore=GEOM.radius_at(profile,seat+y)
+		result.append(Vector2(y,maxf(.001,minf(r*lerpf(.68,.94,float(k)/8.),bore-.004))))
+	result.append_array(PackedVector2Array([Vector2(.016,r*.96),Vector2(maxf(.024,h*.34),r),Vector2(h*.76,r),Vector2(h*.95,r*.93),Vector2(h,r*.80)]))
+	return result
 
 # Shape-preserving Hermite interpolation: no overshoot at the bulb, shoulder,
 # floor fillets or lip. Sampling is cached by the immutable mesh resource.

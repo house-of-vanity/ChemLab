@@ -9,6 +9,8 @@ const MIN_DROP_VOLUME=.000012
 var film=PackedFloat32Array()
 var trails=PackedFloat32Array()
 var coverage=PackedFloat32Array()
+var prior_coverage=PackedFloat32Array()
+var render_peak=0.
 var drops:Array[Dictionary]=[]
 var image:Image
 var texture:ImageTexture
@@ -22,13 +24,16 @@ var moving_count=0
 var peak=0.
 var visual_volume=0.
 func _init():
-	film.resize(SIZE*SIZE);trails.resize(SIZE*SIZE);coverage.resize(SIZE*SIZE);packed.resize(16)
+	film.resize(SIZE*SIZE);trails.resize(SIZE*SIZE);coverage.resize(SIZE*SIZE);prior_coverage.resize(SIZE*SIZE);packed.resize(16)
 	image=Image.create(SIZE,SIZE,false,Image.FORMAT_R8);image.fill(Color.BLACK);texture=ImageTexture.create_from_image(image)
 func index_at(uv:Vector2)->int:
 	return clampi(floori(uv.y*SIZE),0,SIZE-1)*SIZE+posmod(floori(uv.x*SIZE),SIZE)
 func radius(volume:float)->float:return pow(maxf(0.,volume)*3./(4.*PI),1./3.)
 func tick(dt:float,bands:PackedFloat32Array,source:float,available:float,lo:float,hi:float,wall_radius:float,release_r:float,allow_drops=true,mobility=1.,feed=0.,feed_lon=.22,drying_factor=1.):
 	if bands.size()!=SIZE:return
+	prior_coverage=coverage.duplicate()
+	for d in drops:
+		d["prior_uv"]=d["uv"];d["prior_volume"]=d["volume"];d["prior_velocity"]=d["velocity"]
 	var range_y=maxf(.05,hi)
 	# No synthetic droplet birth where the wall is liquid-covered.
 	var min_y=clampf(lo/range_y,0.,1.)
@@ -63,7 +68,7 @@ func tick(dt:float,bands:PackedFloat32Array,source:float,available:float,lo:floa
 		if best>=0:
 			var q=film[best]*.72;film[best]-=q
 			var uv=Vector2((float(best%SIZE)+rng.randf_range(.18,.82))/SIZE,(float(best/SIZE)+rng.randf_range(.16,.84))/SIZE)
-			drops.append({"uv":uv,"volume":q,"moving":false,"velocity":0.})
+			drops.append({"uv":uv,"volume":q,"moving":false,"velocity":0.,"prior_uv":uv,"prior_volume":0.,"prior_velocity":0.})
 	var bins:Dictionary={};moving_count=0
 	for i in drops.size():
 		var d:Dictionary=drops[i];var volume=float(d["volume"])
@@ -109,13 +114,32 @@ func update_map():
 	peak=0.
 	for i in film.size():
 		var wet=clampf(1.-exp(-film[i]/CELL_VOLUME),0.,1.)*(1.-trails[i]*.78)
-		var q=roundi(wet*63.);coverage[i]=float(q)/63.;peak=maxf(peak,coverage[i])
-		image.set_pixel(i%SIZE,i/SIZE,Color(coverage[i],0.,0.))
+		coverage[i]=wet;peak=maxf(peak,wet)
+
+# Interpolate across the fixed visual-film interval. The 8x8 field is packed
+# only when its six-bit optical values actually differ; cold/dry glass makes
+# no texture uploads. The proxy ledger is never modified by interpolation.
+func render_map(alpha:float)->bool:
+	var changed=false;render_peak=0.
 	for i in 16:
 		var word=0
-		for j in 4:word|=roundi(coverage[i*4+j]*63.)<<(6*j)
-		packed[i]=float(word)
-	texture.update(image)
+		for j in 4:
+			var at=i*4+j
+			var q=roundi(lerpf(prior_coverage[at],coverage[at],alpha)*63.)
+			word|=q<<(6*j);render_peak=maxf(render_peak,float(q)/63.)
+		if float(word)==packed[i]:continue
+		changed=true;packed[i]=float(word)
+		for j in 4:
+			var at=i*4+j
+			image.set_pixel(at%SIZE,at/SIZE,Color(float((word>>(6*j))&63)/63.,0.,0.))
+	if changed:texture.update(image)
+	return changed
+
+# A longitude wraps, but its interpolation should follow the short route.
+static func render_drop(d:Dictionary,alpha:float)->Vector3:
+	var prev:Vector2=d.get("prior_uv",d["uv"]);var curr:Vector2=d["uv"]
+	var dx=fposmod(curr.x-prev.x+.5,1.)-.5
+	return Vector3(fposmod(prev.x+dx*alpha,1.),lerpf(prev.y,curr.y,alpha),lerpf(float(d.get("prior_volume",d["volume"])),float(d["volume"]),alpha))
 
 # Vapor saturation references come from the existing solver's data registry.
 # The IAPWS water expression and Antoine/Clausius relations mirror its

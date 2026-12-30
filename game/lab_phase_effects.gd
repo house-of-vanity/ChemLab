@@ -18,12 +18,15 @@ var clock=0.
 var surface_micro=0.
 var strength=0.
 var haze=0.
+var haze_target=0.
+var steam_density=0.
 var wet=0.
 var wall_field=COND_FIELD.new()
 var drop_mesh:MultiMeshInstance3D
 var condensation_bands=PackedFloat32Array()
 var condensation_flux=0.
 var condensation_available=0.
+const FILM_STEP=.12
 var condensation_tick=0.
 var condensation_extent=1.
 var condensation_release=.022
@@ -266,7 +269,7 @@ func advance_bubble_flow(step:float):
 			bubble_cycles[i]=.78125+.15625*minf(f,1.)
 			if f>=1. and bulk_thermal_source[i]>0 and steam_hot_active:
 				steam_pulse=minf(1.,steam_pulse+.22)
-				if steam_plumes.size()<4:
+				if not rt_enabled and steam_plumes.size()<4:
 					var plume_pos=surface_pos[i];steam_plumes.append({"pos":Vector3(plume_pos.x,surface_height(plume_pos.length())+.02,plume_pos.y),"age":0.,"seed":bubble_rng.randf()})
 			if f<1.:
 				var key=Vector2i(floori(p.x/cell_size),floori(p.y/cell_size));var merged=false;var checks=0
@@ -325,7 +328,7 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 	if kind!=4 and kind!=5:
 		var m=StandardMaterial3D.new();m.albedo_color=Color(.98,.98,.98,.17);m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.roughness=.055;m.metallic_specular=.75;m.set_meta("rt_crystal_ior",1.333)
 		var shape=ASSETS.sphere(.5,12 if mobile else 20,8 if mobile else 12)
-		drop_mesh=MultiMeshInstance3D.new();drop_mesh.name="Mobile condensation drops";drop_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		drop_mesh=MultiMeshInstance3D.new();drop_mesh.name="Interpolated condensation drops";drop_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var batch=MultiMesh.new();batch.transform_format=MultiMesh.TRANSFORM_3D;batch.mesh=shape;batch.instance_count=COND_FIELD.DROP_LIMIT;batch.visible_instance_count=0
 		drop_mesh.multimesh=batch;drop_mesh.material_override=m;add_child(drop_mesh);drop_mesh.hide()
 	if kind==4:return
@@ -357,7 +360,7 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 		rt_domes=ray_batch(dome,cap,24)
 	var quad=QuadMesh.new();quad.size=Vector2.ONE
 	mist=instances(quad,6 if mobile else 12,mm,r,lo,hi)
-	var plume_mat=material(tex,lo,hi,r,true);plume_mat.set_shader_parameter("stateful_plume",true);plume_mat.set_shader_parameter("activity",.52)
+	var plume_mat=material(tex,lo,hi,r,true);plume_mat.set_shader_parameter("stateful_plume",true);plume_mat.set_shader_parameter("activity",.20)
 	plume_mesh=instances(quad,4,plume_mat,r,lo,hi)
 
 func ray_batch(mesh:Mesh,m:Material,count:int)->MultiMeshInstance3D:
@@ -367,6 +370,13 @@ func ray_batch(mesh:Mesh,m:Material,count:int)->MultiMeshInstance3D:
 func set_rt_enabled(on:bool):
 	if rt_enabled==on:return
 	rt_enabled=on
+	# The existing RTX volume integrator already traces headspace extinction.
+	# Raster mist cards would be composited on top of that volume, without
+	# the dielectric path or proper glass depth. Use one representation only.
+	if on:
+		steam_plumes.clear()
+		if mist!=null:mist.hide();mist.multimesh.visible_instance_count=0
+		if plume_mesh!=null:plume_mesh.hide();plume_mesh.multimesh.visible_instance_count=0
 	if drop_mesh!=null:drop_mesh.layers=0 if on else 1
 	if bubbles!=null:update_particle_visibility()
 	update_ray_bubbles()
@@ -461,43 +471,50 @@ func update_steam_plumes(dt:float):
 		count+=1
 	steam_plumes=steam_plumes.filter(func(p):return float(p["age"])<1.15 and Vector3(p["pos"]).y<profile[-1].x-.03)
 	batch.visible_instance_count=count;plume_mesh.visible=count>0
-func update_wall_drops():
+func update_wall_drops(alpha:float):
 	if drop_mesh==null:return
 	var batch=drop_mesh.multimesh;var count=0
 	for d in wall_field.drops:
-		var uv:Vector2=d["uv"];var y=uv.y*condensation_extent
-		var r=clampf(wall_field.radius(float(d["volume"])),.008,.065)
+		var sample=wall_field.render_drop(d,alpha);var uv=Vector2(sample.x,sample.y);var y=uv.y*condensation_extent
+		var volume=sample.z
+		if volume<=.00000005:continue
+		var r=clampf(wall_field.radius(volume),.003,.065)
 		var angle=uv.x*TAU-PI;var radial=Vector3(cos(angle),0.,sin(angle))
 		var wall_r=GEOM.radius_at(profile,y)
 		if y<=fill_level or wall_r<r:continue
 		# Volume-equivalent spherical-cap footprint from the registered
 		# contact angle: wetting oil spreads thin, nonwetting water beads.
 		var theta=tan(deg_to_rad(clampf(drop_contact_angle,8.,155.))*.5)
-		var base=clampf(pow(6.*float(d["volume"])/(PI*theta*(3.+theta*theta)),1./3.),r*.65,r*2.45)
+		var base=clampf(pow(6.*volume/(PI*theta*(3.+theta*theta)),1./3.),r*.65,r*2.45)
 		var height=clampf(base*theta,r*.22,r*1.85)
 		var center=radial*maxf(0.,wall_r-height*.22)+Vector3.UP*y
-		var ca=drop_mu*float(d["velocity"])*bulk_scene_to_m/maxf(.005,drop_sigma)
+		var velocity=lerpf(float(d.get("prior_velocity",d["velocity"])),float(d["velocity"]),alpha)
+		var ca=drop_mu*velocity*bulk_scene_to_m/maxf(.005,drop_sigma)
 		var stretch=1.+clampf(sqrt(maxf(0.,ca))*.8,0.,.24)
 		var shape=Basis(Vector3.UP,PI*.5-angle)*Basis.from_scale(Vector3(base*2./sqrt(stretch),base*2.*stretch,height*1.5))
 		batch.set_instance_transform(count,Transform3D(shape,center));count+=1
-	batch.visible_instance_count=count;drop_mesh.visible=count>0
+	if batch.visible_instance_count!=count:batch.visible_instance_count=count
+	if drop_mesh.visible!=(count>0):drop_mesh.visible=count>0
 func advance_wall_film(dt:float):
 	if condensation_bands.size()!=8:return
 	wall_field.tick(dt,condensation_bands,condensation_flux,condensation_available,0. if condensation_kind==4 else fill_level,condensation_extent,condensation_radius,condensation_release,condensation_kind not in [4,5],drop_mobility,wall_feed_flux,.22,1. if drop_name=="Water" else .08)
 	# Condenser jacket coordinates use the same map but no vertical bead geometry.
-	wet=wall_field.peak
-	glass_mat.set_shader_parameter("condensation",wet)
 	glass_mat.set_shader_parameter("wet_film_clear",.82 if drop_name!="Water" and not drop_name.is_empty() else 0.)
 	glass_mat.set_meta("rt_clear_film",.82 if drop_name!="Water" and not drop_name.is_empty() else 0.)
-	glass_mat.set_meta("rt_condensation_grid",wall_field.packed.duplicate())
-	update_wall_drops()
+
+func render_wall_film(alpha:float):
+	if wall_field.render_map(alpha):glass_mat.set_meta("rt_condensation_grid",wall_field.packed.duplicate())
+	wet=wall_field.render_peak
+	if absf(wet-last_wet)>.003 or (wet<.002 and last_wet!=0.):
+		last_wet=wet if wet>=.002 else 0.;glass_mat.set_shader_parameter("condensation",last_wet)
+	update_wall_drops(alpha)
 func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wall:PackedFloat32Array=PackedFloat32Array(),wall_only=false,wetting:Dictionary={}):
 	var c=cues(d);shown=enabled;fill_lo=lo;fill_level=level;var previous_target=bubble_target
 	glass_mat.set_shader_parameter("bulk_floor",lo)
 	boil_target=c.x;pump_target=float(d.get("aeration_activity",0.))
 	bubble_target=maxf(boil_target,pump_target) if enabled and not wall_only and level-lo>.025 and bubbles!=null else 0.
 	if bubble_target>.65 and previous_target<.20:spawn_credit=maxf(spawn_credit,5.)
-	haze=c.y if enabled and hi-level>.06 else 0.
+	haze_target=c.y if enabled and not wall_only and hi-level>.06 else 0.
 	var vapor=COND_FIELD.vapor_bands(d,wall)
 	condensation_bands=vapor["bands"]
 	var maximum=0.
@@ -505,7 +522,6 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	steam_hot_active=bool(enabled and c.x>.015 and c.y>.005 and float(d.get("temperature",25.))>55.)
 	wet_target=maximum if enabled else 0.
 	runoff_target=TUBE_CONTENT.flow_activity(maxf(0.,float(d.get("condensing_ml_s",0.)))) if enabled else 0.
-	glass_mat.set_meta("rt_haze",haze)
 	glass_mat.set_shader_parameter("wet_cold",Vector3(maxf(0.,condensation_bands[0]),maxf(0.,condensation_bands[4]),maxf(0.,condensation_bands[7])))
 	condensation_extent=2.75 if kind==4 else maxf(.1,hi)
 	glass_mat.set_shader_parameter("wet_extent",condensation_extent)
@@ -581,19 +597,22 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 		configure(bubbles,bm,lo,level,strength)
 		configure(ripples,rm,lo,level,strength)
 		update_particle_visibility()
-		configure(mist,mm,level,hi,haze)
+		configure(mist,mm,level,hi,steam_density)
 	liquid_mat.set_shader_parameter("boil_strength",strength)
 	if not enabled:
-		wet=0.;wet_target=0.;runoff=0.;runoff_target=0.;glass_mat.set_shader_parameter("condensation",0.);glass_mat.set_shader_parameter("wet_runoff",0.);last_wet=0.
+		wet=0.;wet_target=0.;runoff=0.;runoff_target=0.;haze=0.;haze_target=0.;steam_density=0.;glass_mat.set_shader_parameter("condensation",0.);glass_mat.set_shader_parameter("wet_runoff",0.);glass_mat.set_meta("rt_haze",0.);last_wet=0.
 	if kind==4:glass_mat.set_shader_parameter("condensation_floor",-100.)
 	else:glass_mat.set_shader_parameter("condensation_floor",global_position.y+level)
 
 func configure(node:MultiMeshInstance3D,mat:ShaderMaterial,lo:float,hi:float,value:float):
-	var count=0 if value<.015 else clampi(int(ceil(value*node.multimesh.instance_count)),1,node.multimesh.instance_count)
+	# Fixed population for the soft mist envelope; avoid popping cards as a
+	# snapshot crosses a ceil(activity*N) boundary. Shader alpha fades the lot.
+	var count=0 if value<.002 or (node==mist and rt_enabled) else node.multimesh.instance_count
 	if node==bubbles or node==ripples:
 		mat.set_shader_parameter("phase_bottom",lo);mat.set_shader_parameter("phase_top",hi);mat.set_shader_parameter("activity",value)
 		return
-	node.visible=count>0;node.multimesh.visible_instance_count=count
+	if node.visible!=(count>0):node.visible=count>0
+	if node.multimesh.visible_instance_count!=count:node.multimesh.visible_instance_count=count
 	if count==0:return
 	mat.set_shader_parameter("phase_bottom",lo);mat.set_shader_parameter("phase_top",hi);mat.set_shader_parameter("activity",value)
 
@@ -630,23 +649,29 @@ func tick(dt:float,paused:bool,rate:float):
 		if not paused and (bubble_target>.015 or bubble_alive>0):advance_bubble_flow(flow_dt)
 		flow_dt=0.;update_ray_bubbles()
 	if not paused:
-		steam_pulse=maxf(0.,steam_pulse-dt*.65)
-		if mist!=null:configure(mist,mm,fill_level,profile[-1].x,minf(.85,haze+steam_pulse*.18))
-		if not steam_plumes.is_empty() or (plume_mesh!=null and plume_mesh.visible):update_steam_plumes(minf(dt*1.25,dt*maxf(.20,rate)))
-		condensation_tick=minf(.24,condensation_tick+minf(dt*1.25,dt*maxf(.20,rate)))
-		if condensation_tick>=.12 and (wet_target>.001 or wall_feed_flux>0. or wall_field.visual_volume>.0000001):
-			advance_wall_film(condensation_tick);condensation_tick=0.
+		var visual_step=minf(dt*1.25,dt*maxf(.20,rate))
+		steam_pulse=maxf(0.,steam_pulse-visual_step*.48)
+		haze=lerpf(haze,haze_target,1.-exp(-visual_step/0.55))
+		steam_density=lerpf(steam_density,minf(.85,haze+steam_pulse*.085),1.-exp(-visual_step/.32))
+		# The RTX pass integrates this continuous density through the actual
+		# refracted headspace. No independent quads over the ray-traced glass.
+		glass_mat.set_meta("rt_haze",steam_density)
+		if mist!=null:configure(mist,mm,fill_level,profile[-1].x,steam_density)
+		if not rt_enabled and (not steam_plumes.is_empty() or (plume_mesh!=null and plume_mesh.visible)):update_steam_plumes(visual_step)
+		if wet_target>.001 or wall_feed_flux>0. or wall_field.visual_volume>.0000001 or wet>.001:
+			condensation_tick=minf(FILM_STEP*2.,condensation_tick+visual_step)
+			while condensation_tick>=FILM_STEP:
+				advance_wall_film(FILM_STEP);condensation_tick-=FILM_STEP
+			render_wall_film(clampf(condensation_tick/FILM_STEP,0.,1.))
 	if wet_target>.001 or wet>.001 or runoff>.001:
 		if not paused:
 			runoff=lerpf(runoff,runoff_target,1.-exp(-dt*(1.9 if runoff_target>runoff else .55)))
 			glass_mat.set_shader_parameter("wet_runoff",runoff)
-		wet=wall_field.peak
-		if absf(wet-last_wet)>.003 or (wet<.002 and last_wet!=0.):
-			last_wet=wet if wet>=.002 else 0.;glass_mat.set_shader_parameter("condensation",last_wet)
-	if paused or (surface_micro<.001 and bubble_alive==0 and strength<.015 and haze<.015 and wet<.002 and float(liquid_mat.get_meta("rt_swirl",0.))<.015):return
+
+	if paused or (surface_micro<.001 and bubble_alive==0 and strength<.015 and steam_density<.002 and wet<.002 and float(liquid_mat.get_meta("rt_swirl",0.))<.015):return
 	clock+=minf(dt*1.25,dt*maxf(.20,rate))
 	if bubble_alive>0 and bm!=null:bm.set_shader_parameter("effect_clock",clock)
 	liquid_mat.set_shader_parameter("effect_clock",clock)
 	glass_mat.set_shader_parameter("bulk_clock",clock)
-	if haze>=.015 and mm!=null:mm.set_shader_parameter("effect_clock",clock)
-	if wet>=.002:glass_mat.set_shader_parameter("effect_clock",clock)
+	if steam_density>=.002 and mm!=null:mm.set_shader_parameter("effect_clock",clock);plume_mesh.material_override.set_shader_parameter("effect_clock",clock)
+	if wet>=.002 or steam_density>=.002:glass_mat.set_shader_parameter("effect_clock",clock)

@@ -50,10 +50,10 @@ vec3 wet_pattern(vec3 p,float amount,out vec2 wet_slope){
  float lon=(atan(p.z,p.x)+3.14159265)/6.2831853;
  float cold=height<.5?mix(wet_cold.x,wet_cold.y,height*2.):mix(wet_cold.y,wet_cold.z,height*2.-1.);
  float fog=wet_field_ready?texture(wet_field,vec2(lon,clamp(height,.0625,.9375))).r:amount*cold;
- float grain=sin(p.x*83.+p.y*112.+sin(p.z*74.))*sin(p.y*93.-p.z*87.);
+ float grain=sin(p.x*23.+p.y*31.+sin(p.z*21.))*sin(p.y*27.-p.z*25.);
  // Fine optical slope only: no visible dots, no cyan emission.
- wet_slope=vec2(grain,sin(p.z*79.+p.y*81.))*fog*.065;
- return vec3(clamp(fog*(.94+.06*grain)*(1.-wet_film_clear*.78),0.,1.),0.,0.);
+ wet_slope=vec2(grain,sin(p.z*22.+p.y*23.))*fog*.014;
+ return vec3(clamp(fog*(.98+.02*grain)*(1.-wet_film_clear*.78),0.,1.),0.,0.);
 }
 
 void vertex(){glass_world_y=(MODEL_MATRIX*vec4(VERTEX,1.)).y;glass_local=VERTEX;glass_axis_x=normalize(MODELVIEW_MATRIX[0].xyz);glass_axis_y=normalize(MODELVIEW_MATRIX[1].xyz);glass_axis_z=normalize(MODELVIEW_MATRIX[2].xyz);}
