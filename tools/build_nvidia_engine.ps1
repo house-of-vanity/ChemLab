@@ -76,7 +76,10 @@ try {
 } finally { $zip.Dispose() }
 }
 # Public pinned source contains its matching Streamline headers; no proprietary SDK libraries are linked in the engine build.
-& python -m pip install --disable-pip-version-check "scons==$($lock.scons)"
+if ($lock.scons -ne '4.11.1' -or $lock.scons_sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Unexpected build tool version/hash' }
+$requirements = Join-Path $work 'scons-requirements.txt'
+"scons==$($lock.scons) --hash=sha256:$($lock.scons_sha256)" | Set-Content -Encoding ascii $requirements
+& python -m pip install --disable-pip-version-check --no-deps --force-reinstall --require-hashes -r $requirements
 Check-Exit 'Pinned SCons install'
 $jobs = [Math]::Max(1,[Math]::Min(6,[int]$env:NUMBER_OF_PROCESSORS))
 Push-Location $engine
