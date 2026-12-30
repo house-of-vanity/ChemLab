@@ -14,6 +14,8 @@ var spp := 2
 var bounces := 4
 var mode := 0
 var rr_requested := false
+var streamline: Object
+var telemetry_available := false
 
 func enum_value(type: StringName, member: StringName, fallback := -1) -> int:
 	if not ClassDB.class_exists(type) or not ClassDB.class_has_integer_constant(type,member):return fallback
@@ -26,13 +28,14 @@ func probe(env: Environment,view: Viewport,hardware_rt: bool):
 	dlss_enum=enum_value(&"Viewport",&"SCALING_3D_MODE_DLSS")
 	supported=api_available and hardware_rt and RenderingServer.get_current_rendering_method()=="forward_plus" and not OS.has_feature("web")
 	if supported and dlss_enum>=0 and Engine.has_singleton("Streamline"):
-		var stream=Engine.get_singleton("Streamline")
+		var stream=Engine.get_singleton("Streamline");streamline=stream
+		telemetry_available=stream.has_method("get_runtime_dlss_status") and stream.has_method("reset_runtime_dlss_status")
 		var sr=enum_value(&"Streamline",&"STREAMLINE_CAPABILITY_DLSS")
 		var rr=enum_value(&"Streamline",&"STREAMLINE_CAPABILITY_DLSS_RR")
 		if stream.has_method("get_capability"):
 			dlss_supported=sr>=0 and bool(stream.call("get_capability",sr))
 			rr_supported=dlss_supported and rr>=0 and env.has_method("set_pathtracing_denoiser") and bool(stream.call("get_capability",rr))
-	print("LAB_PT_CAPABILITIES api=",api_available," hardware=",supported," DLSS SR=",dlss_supported," RR=",rr_supported)
+	print("LAB_PT_CAPABILITIES api=",api_available," hardware=",supported," DLSS SR=",dlss_supported," RR=",rr_supported," runtime telemetry=",telemetry_available)
 
 func activate():
 	if not supported:return
@@ -41,12 +44,14 @@ func activate():
 
 func deactivate():
 	if not api_available:return
+	if telemetry_available:streamline.call("reset_runtime_dlss_status")
 	environment.call("set_pathtracing_enabled",false)
 	viewport.call("set_use_pathtracing",false)
 
 func configure(quality: int,requested_dlss: int,requested_rr: bool):
 	if not supported:return
 	quality=clampi(quality,0,3)
+	if telemetry_available:streamline.call("reset_runtime_dlss_status")
 	spp=[1,2,4,8][quality];bounces=[3,4,6,8][quality]
 	mode=clampi(requested_dlss,0,3) if dlss_supported else 0
 	rr_requested=mode>0 and requested_rr and rr_supported
@@ -63,7 +68,17 @@ func configure(quality: int,requested_dlss: int,requested_rr: bool):
 func tlas_instances()->int:
 	return int(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,tlas_enum)) if supported and tlas_enum>=0 else 0
 
+func effective_dlss_label()->String:
+	if mode==0:return "Native resolution"
+	var requested=["Off","Quality","Balanced","Performance"][mode]
+	if not telemetry_available:return "DLSS %s requested%s"%[requested," · RR requested" if rr_requested else ""]
+	var runtime:Dictionary=streamline.call("get_runtime_dlss_status")
+	if not bool(runtime.get("evaluated",false)):return "DLSS %s pending%s"%[requested," · RR pending" if rr_requested else ""]
+	var mode_names={1:"Performance",2:"Balanced",3:"Quality",4:"Ultra Performance",5:"Ultra Quality",6:"DLAA"}
+	var actual=mode_names.get(int(runtime.get("mode",0)),"Unknown mode")
+	var actual_rr=bool(runtime.get("ray_reconstruction",false))
+	return "DLSS %s evaluated%s"%[actual," · RR evaluated" if actual_rr else (" · RR not active" if rr_requested else " · SR")]
+
 func description(confirmed: bool)->String:
 	var render_label="PT geometry submitted" if confirmed else "PT requested (awaiting GPU geometry)"
-	var sr_label="DLSS %s requested"%[(["Off","Quality","Balanced","Performance"])[mode]] if mode>0 else "Native resolution"
-	return "%s · %d spp · %d bounces · %s%s"%[render_label,spp,bounces,sr_label," · RR requested" if rr_requested else ""]
+	return "%s · %d spp · %d bounces · %s"%[render_label,spp,bounces,effective_dlss_label()]

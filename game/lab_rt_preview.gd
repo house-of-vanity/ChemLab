@@ -32,7 +32,7 @@ var last_window=Vector2i.ZERO
 var baseline_exposure=1.
 var exposure_choice=.64
 var raster_exposure=.64
-var pt_exposure=1.10
+var pt_exposure=1.00
 var exposure_control:HSlider
 var exposure_readout:Label
 var hdr_status:Label
