@@ -68,6 +68,10 @@ var web_domes:MultiMeshInstance3D
 var pop_rings:MultiMeshInstance3D
 const CAP_SHADER=preload("res://shaders/lab_bubble_cap.gdshader")
 const FOAM=preload("res://lab_foam.gd")
+const CAPILLARY=preload("res://lab_capillary_contacts.gd")
+var surface_contacts=CAPILLARY.new()
+var surface_merges=0
+var surface_pops=0
 var foam_fx:Node3D
 var surface_pos:PackedVector2Array
 var surface_age:PackedFloat32Array
@@ -158,6 +162,7 @@ func start_cap(i:int):
 	surface_pos[i]=Vector2(bulk_pos[i].x,bulk_pos[i].z).limit_length(room)
 	surface_diam[i]=minf(d*(1.9 if soaplike_bubbles else 1.12),maxf(.015,GEOM.radius_at(profile,fill_level)*.55))
 	surface_age[i]=0.
+	surface_contacts.reset(i)
 	surface_film[i]=film_strength
 	# Illustrative drainage lifetime; viscosity and capillary properties
 	# affect rate, but a surfactant/film strength is an explicit independent
@@ -259,10 +264,10 @@ func advance_bubble_flow(step:float):
 	if bubbles==null:return
 	var count=bubble_angles.size();var cap=mini(count,24) if rt_enabled else count
 	var desired=clampi(ceili(bubble_target*cap),0,cap) if bubble_target>.015 else 0
-	var cells:Dictionary={};var bulk_cells:Dictionary={};var active=0
+	var bulk_cells:Dictionary={};var active=0
 	# Sparse bounded contact grid. A cap only compares nearby cells, at
 	# most one merge in a tick; no all-bubble pair sweep.
-	var top_r=GEOM.radius_at(profile,fill_level);var cell_size=maxf(.025,top_r*.40)
+	var top_r=GEOM.radius_at(profile,fill_level)
 	contact_count.fill(0.);contact_axis.fill(Vector2.ZERO)
 	for i in count:
 		var t=bubble_cycles[i]
@@ -286,48 +291,27 @@ func advance_bubble_flow(step:float):
 				steam_pulse=minf(1.,steam_pulse+.22)
 				if not rt_enabled and steam_plumes.size()<4:
 					var plume_pos=surface_pos[i];steam_plumes.append({"pos":Vector3(plume_pos.x,maxf(surface_height(plume_pos.length()),foam_wall_floor(atan2(plume_pos.y,plume_pos.x)))+.02,plume_pos.y),"age":0.,"seed":bubble_rng.randf()})
-			if f<1.:
-				var key=Vector2i(floori(p.x/cell_size),floori(p.y/cell_size));var merged=false;var checks=0
-				for x in range(-1,2):
-					if merged or checks>=8:break
-					for z in range(-1,2):
-						for j in cells.get(key+Vector2i(x,z),[]):
-							checks+=1
-							if checks>8:break
-							if bubble_cycles[j]>=.9375:continue
-							var sum_r=(surface_diam[i]+surface_diam[j])*.5
-							var gap=surface_pos[i]-surface_pos[j];var dist=gap.length()
-							# Reduced capillary meniscus attraction. Bigger caps
-							# move less while satellites drift inward and stay
-							# at the film-contact ring until rupture/coalescence.
-							var reach=sum_r+clampf(bulk_length_scene*.9,.014,.095)
-							if dist<reach:
-								var axis=gap/maxf(.0001,dist)
-								var balance=pow(surface_diam[j],3.)/maxf(.000001,pow(surface_diam[i],3.)+pow(surface_diam[j],3.))
-								var near=1.-smoothstep(sum_r,reach,dist)
-								var mobility=clampf(viscosity_slip,.10,1.25)
-								var pull=clampf((dist-sum_r*.87)*5.,-.20,.15)*step*mobility*maxf(.18,near)
-								surface_pos[i]=(surface_pos[i]-axis*pull*balance).limit_length(maxf(0.,top_r-surface_diam[i]*.65-.01))
-								surface_pos[j]=(surface_pos[j]+axis*pull*(1.-balance)).limit_length(maxf(0.,top_r-surface_diam[j]*.65-.01))
-								if dist>sum_r*1.13:continue
-								contact_count[i]+=1.;contact_count[j]+=1.
-								contact_axis[i]+=axis;contact_axis[j]-=axis
-								var comparable=minf(surface_diam[i],surface_diam[j])/maxf(.001,maxf(surface_diam[i],surface_diam[j]))
-								if dist>sum_r*.95 or bubble_rng.randf()>=step*lerpf(.06,1.2,smoothstep(.22,.80,comparable))*(1.-.55*maxf(surface_film[i],surface_film[j])):continue
-							var v1=pow(surface_diam[i],3.);var v2=pow(surface_diam[j],3.)
-							var merged_d=pow(v1+v2,1./3.)
-							if merged_d>top_r*.56:continue
-							surface_pos[i]=(surface_pos[i]*v1+surface_pos[j]*v2)/(v1+v2)
-							surface_diam[i]=merged_d;surface_age[i]=minf(surface_age[i],surface_age[j])
-							surface_life[i]=minf(12.,maxf(surface_life[i],surface_life[j])*1.1)
-							bubble_cycles[j]=1.;active-=1;merged=true;break
-						if merged or checks>=8:break
-				if not cells.has(key):cells[key]=[]
-				cells[key].append(i)
+			if f>=1.:surface_pops+=1
 		else:
 			# Rupture propagates over ~0.22 seconds, followed by a fading ring.
 			bubble_cycles[i]=minf(1.,t+step*.0625/.30)
 		if bubble_cycles[i]<1.:active+=1
+	# Contact resolution after all independent advection, one shared
+	# bounded grid for ordinary boiling and foam surface representatives.
+	var eligible=PackedByteArray();eligible.resize(count)
+	for i in count:
+		if bubble_cycles[i]>=.78125 and bubble_cycles[i]<.9375:eligible[i]=1
+	var before=surface_contacts.merge_count
+	var solved=surface_contacts.step(surface_pos,surface_diam,eligible,surface_film,step,top_r,bulk_length_scene,viscosity_slip)
+	surface_pos=solved.pos;surface_diam=solved.diam;contact_count=solved.contacts;contact_axis=solved.axes
+	for i in solved.consumed:
+		bubble_cycles[i]=1.;active-=1
+	for i in solved.grown:
+		# A large merged cap depletes its wet film and ruptures naturally;
+		# don't reset the receiver lifetime forever on each merge.
+		if surface_diam[i]>top_r*.24:
+			surface_life[i]=minf(surface_life[i],surface_age[i]+lerpf(1.35,.20,smoothstep(top_r*.24,top_r*.60,surface_diam[i])))
+	surface_merges+=surface_contacts.merge_count-before
 	spawn_credit=minf(5.,spawn_credit+step*float(desired)*maxf(.14,bubble_rate)*1.7) if desired>active else 0.
 	for i in cap:
 		if desired<=active or spawn_credit<1.:break
@@ -373,7 +357,7 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 	ripples=instances(ring_mesh,24 if mobile else 48,rm,r,lo,hi)
 	bubble_angular_speed.resize(bubbles.multimesh.instance_count);bubble_rise_speed.resize(bubbles.multimesh.instance_count)
 	bubble_angles.resize(bubbles.multimesh.instance_count);bubble_cycles.resize(bubbles.multimesh.instance_count);bubble_birth_strength.resize(bubbles.multimesh.instance_count)
-	bulk_pos.resize(bubble_angles.size());bulk_diam.resize(bubble_angles.size());bulk_departure.resize(bubble_angles.size());bulk_dwell.resize(bubble_angles.size());bulk_pinned.resize(bubble_angles.size());bulk_thermal_source.resize(bubble_angles.size());contact_axis.resize(bubble_angles.size());contact_count.resize(bubble_angles.size());surface_pos.resize(bubble_angles.size());surface_age.resize(bubble_angles.size());surface_life.resize(bubble_angles.size());surface_diam.resize(bubble_angles.size());surface_film.resize(bubble_angles.size());bubble_serial.resize(bubble_angles.size())
+	bulk_pos.resize(bubble_angles.size());bulk_diam.resize(bubble_angles.size());bulk_departure.resize(bubble_angles.size());bulk_dwell.resize(bubble_angles.size());bulk_pinned.resize(bubble_angles.size());bulk_thermal_source.resize(bubble_angles.size());contact_axis.resize(bubble_angles.size());contact_count.resize(bubble_angles.size());surface_contacts.configure(bubble_angles.size());surface_pos.resize(bubble_angles.size());surface_age.resize(bubble_angles.size());surface_life.resize(bubble_angles.size());surface_diam.resize(bubble_angles.size());surface_film.resize(bubble_angles.size());bubble_serial.resize(bubble_angles.size())
 	bubble_rng.seed=12317+get_instance_id()%1024
 	var dome=SphereMesh.new();dome.radius=.5;dome.height=.5;dome.radial_segments=16 if mobile else 24;dome.rings=8;dome.is_hemisphere=true
 	var cap_mat=ShaderMaterial.new();cap_mat.shader=CAP_SHADER;cap_mat.render_priority=3

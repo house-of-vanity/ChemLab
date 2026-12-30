@@ -6,6 +6,20 @@ const CAP=preload("res://shaders/lab_bubble_cap.gdshader")
 const BODY_SHADER=preload("res://shaders/lab_foam.gdshader")
 const WALL_COUNT=128
 const TOP_COUNT=64
+const CAPILLARY=preload("res://lab_capillary_contacts.gd")
+var top_contacts=CAPILLARY.new()
+var top_positions=PackedVector2Array()
+var top_diameters=PackedFloat32Array()
+var top_targets=PackedFloat32Array()
+var top_ages=PackedFloat32Array()
+var top_lifetimes=PackedFloat32Array()
+var top_cooldown=PackedFloat32Array()
+var top_states=PackedByteArray()
+var top_generations=PackedInt32Array()
+var top_last_clock=0.
+var top_births=0
+var top_pops=0
+var top_merges=0
 var profile:PackedVector2Array
 var body:MeshInstance3D
 var domes:MultiMeshInstance3D
@@ -143,6 +157,10 @@ func build(shape:PackedVector2Array):
 		contact_rims.multimesh=rings;contact_rims.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		rim_mat=StandardMaterial3D.new();rim_mat.roughness=.16;rim_mat.metallic_specular=.85
 		contact_rims.material_override=rim_mat;add_child(contact_rims);contact_rims.hide()
+	var top_count=24 if mobile else TOP_COUNT
+	top_positions.resize(top_count);top_diameters.resize(top_count);top_targets.resize(top_count)
+	top_ages.resize(top_count);top_lifetimes.resize(top_count);top_cooldown.resize(top_count)
+	top_states.resize(top_count);top_generations.resize(top_count);top_contacts.configure(top_count)
 	apply_web_quality()
 
 func apply_web_quality():
@@ -189,6 +207,7 @@ func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled
 		if raster_mat!=null:raster_mat.set_shader_parameter("film_ior",ior)
 	if not active:
 		optical_initialized=false;optical_clear=0.
+		top_states.fill(0);top_cooldown.fill(0.);top_contacts.configure(top_states.size());top_last_clock=clock
 		held_ml=0.;coverage=0.;top=level;target_top=level;display_bottom=level;boundary_active=false;boundary_offsets.fill(0.);boundary_target.fill(0.);procedural_mix=0.;explicit_caps=0;explicit_rims=0
 		body.hide();domes.hide();domes.multimesh.visible_instance_count=0
 		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
@@ -385,6 +404,57 @@ func update_body_transform():
 	if height<=.004:body.hide()
 	else:body.show()
 
+func advance_top_cells(spin:float,across:float,max_count:int):
+	var step=clampf(clock-top_last_clock,0.,.20);top_last_clock=clock
+	if step<=0. or top_states.is_empty():return
+	var n=mini(max_count,top_states.size())
+	var radius=maxf(.012,GEOM.radius_at(profile,maxf(level,top)))
+	var eligible=PackedByteArray();eligible.resize(top_states.size())
+	var films=PackedFloat32Array();films.resize(top_states.size());films.fill(film)
+	for i in top_states.size():
+		if i>=n:top_states[i]=0;top_contacts.reset(i);continue
+		var amount=clampf(across-float(i),0.,1.)
+		var state=top_states[i]
+		if state==0:
+			top_cooldown[i]=maxf(0.,top_cooldown[i]-step)
+			if amount<.13 or top_cooldown[i]>.001:continue
+			top_generations[i]+=1
+			var id=i+top_generations[i]*101
+			var seed=hash01(id,51);var phase=hash01(id,53)
+			var a=float(i)*2.39996323+seed*.5+clock*(.04+spin*.22)
+			var room=maxf(.01,radius-cell*.8-.007)
+			var rad=room*sqrt(lerpf(1.-coverage,1.,hash01(id,54)))
+			top_positions[i]=Vector2(cos(a),sin(a))*rad
+			top_targets[i]=cell*lerpf(.65,1.55,phase)*(1.24 if rt else 1.)
+			top_diameters[i]=.002;top_ages[i]=0.
+			top_lifetimes[i]=lerpf(.75,4.8,film)*lerpf(.65,1.45,phase)
+			top_states[i]=1;top_contacts.reset(i);top_births+=1
+			continue
+		top_ages[i]+=step
+		if state==2:
+			if top_ages[i]>=.20:
+				top_states[i]=0;top_cooldown[i]=.12+.20*hash01(i+top_generations[i]*101,55);top_diameters[i]=0.
+			continue
+		if top_ages[i]<.18:
+			top_diameters[i]=lerpf(.002,top_targets[i],smoothstep(0.,.18,top_ages[i]))
+		else:
+			if amount>.15:eligible[i]=1
+		var p=top_positions[i].rotated(step*spin*.30)
+		var drift=Vector2(cos(float(i)*2.4+clock*.82),sin(float(i)*2.4+clock*.69))*.016
+		p+=drift*step
+		top_positions[i]=CAPILLARY.radius_limit(p,radius,top_diameters[i])
+		if top_ages[i]>=top_lifetimes[i] or (amount<.03 and top_ages[i]>.18):
+			eligible[i]=0;top_states[i]=2;top_ages[i]=0.;top_pops+=1
+	var before=top_contacts.merge_count
+	var solved=top_contacts.step(top_positions,top_diameters,eligible,films,step,radius,cell*.85,clampf(pow(.001/maxf(.001,mu),.12),.3,1.))
+	top_positions=solved.pos;top_diameters=solved.diam
+	for i in solved.consumed:
+		top_states[i]=0;top_cooldown[i]=.10+.18*hash01(i+top_generations[i]*101,59)
+	for i in solved.grown:
+		if top_diameters[i]>cell*1.65:
+			top_lifetimes[i]=minf(top_lifetimes[i],top_ages[i]+lerpf(1.1,.20,smoothstep(cell*1.65,cell*3.1,top_diameters[i])))
+	top_merges+=top_contacts.merge_count-before
+
 func render_caps(spin:float):
 	var start_usec=Time.get_ticks_usec()
 	var batch=domes.multimesh;var count=0;var rim_count=0
@@ -397,6 +467,7 @@ func render_caps(spin:float):
 			var a=float(j)*TAU/6.
 			boundary_target[j]=clampf(envelope_top_at(Vector2(cos(a),sin(a))*r*.92)-top,0.,.112)
 	if coverage<.007:
+		top_states.fill(0);top_cooldown.fill(0.);top_last_clock=clock
 		domes.hide();batch.visible_instance_count=0;explicit_caps=0;explicit_rims=0;cap_sync_usec=0
 		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
 		return
@@ -461,19 +532,22 @@ func render_caps(spin:float):
 	# Surface film fills inward from the rim. Only the largest visible cells
 	# get optical geometry; the dense component is shaded analytically.
 	var across=float(top_max)*smoothstep(.13,1.,coverage)
-	for i in ceili(across):
+	advance_top_cells(spin,across,top_max)
+	for i in mini(top_max,top_states.size()):
+		if top_states[i]==0:continue
 		var occupancy=clampf(across-float(i),0.,1.)
 		if procedural_mix>.001 and not keep_procedural_cap(i,53,clear,false):occupancy*=1.-procedural_mix
 		if occupancy<.002:continue
-		var seed=hash01(i,51);var phase=hash01(i,53)
-		var t=fposmod(clock/maxf(.25,lerpf(.75,4.8,film)*lerpf(.6,1.5,phase))+seed,1.)
-		var envelope=smoothstep(.0,.10,t)*(1.-smoothstep(.82,1.,t))
-		if envelope<.025:continue
-		var diam=cell*lerpf(.65,1.75,phase)*envelope*sqrt(occupancy)*(1.34 if rt else 1.)
-		var a=float(i)*2.39996323+clock*(.04+spin*.22)
+		var id=i+top_generations[i]*101
+		var seed=hash01(id,51)
+		var pop=clampf(top_ages[i]/.20,0.,1.) if top_states[i]==2 else 0.
+		var t=lerpf(.82,1.,pop) if top_states[i]==2 else clampf(top_ages[i]/maxf(.001,top_lifetimes[i]),0.,.82)
+		var diam=top_diameters[i]*sqrt(occupancy)*(1.-smoothstep(.04,1.,pop))
+		if diam<.002:continue
+		var a=atan2(top_positions[i].y,top_positions[i].x)
 		var height=maxf(level,top)
 		var rr=maxf(.01,GEOM.radius_at(profile,height)-diam*.75-.006)
-		var rad=rr*sqrt(lerpf(1.-coverage,1.,hash01(i,54)))
+		var rad=minf(rr,top_positions[i].length())
 		if body.visible:
 			height=envelope_top_at(Vector2(cos(a),sin(a))*rad)+.001
 		else:height+=sin(clock*.85+seed*TAU)*diam*.045
