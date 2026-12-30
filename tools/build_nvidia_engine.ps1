@@ -58,7 +58,7 @@ if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $lock.strea
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($download)
 try {
-    foreach ($filename in @($lock.streamline_runtime) + @('nis.license.txt','nvngx_dlss.license.txt')) {
+    foreach ($filename in @($lock.streamline_runtime) + @('nvngx_dlss.license.txt')) {
         if ($filename -notmatch '^[A-Za-z0-9_.-]+$') { throw "Invalid Streamline runtime filename $filename" }
         $entry = @($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -eq "bin/x64/$filename" })
         if ($entry.Count -ne 1) { throw "Missing unique release SDK entry $filename" }

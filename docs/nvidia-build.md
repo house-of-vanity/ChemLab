@@ -8,3 +8,5 @@ The stock Godot editor exports the common project to a custom NVIDIA template; o
 
 Preflight build-only CI must verify packaging and RC15 upgrade/uninstall on fresh runner. Actual visual, RTX performance and GPU integration tests are independent real-hardware checks. Headless runner cannot prove DLSS/RR quality/FPS.
 
+
+Windows tag CI has a separate approval gate, and does not build or upload any Windows package while it is closed. The official stock Web Pages workflow is independent: workflow_dispatch builds and smokes the Web site without deployment, and a new release tag triggers both workflows (Web deployment is tag-only). Manual Windows preflight may build the open engine source only; it will not fetch or upload proprietary SDK DLLs. A private local package may be built with the candidate gate explicitly enabled for internal evaluation, never publicly uploaded. The WinGet agreement/acceptance manifest must be deployed separately only once the actual NVIDIA Windows release is cleared.

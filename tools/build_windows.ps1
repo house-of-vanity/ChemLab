@@ -91,12 +91,13 @@ if ($Nvidia) {
     $orig = [IO.File]::ReadAllText($project)
     $parts = [regex]::Split($old, '(?m)(?=^\[preset\.1\])')
     if ($parts.Count -ne 2 -or $parts[1] -notmatch 'name="Windows Desktop RTX"') { throw 'Expected single stock desktop export preset' }
-    $desktop = $parts[1].Replace('script_export_mode=2','script_export_mode=0')
+    $desktop = $parts[1].Replace('script_export_mode=2','script_export_mode=0').Replace('custom_features=""','custom_features="chemlab_nvidia_desktop"')
     $desktop = $desktop.Replace('custom_template/debug=""','custom_template/debug="' + $template.Replace('\','/') + '"')
     $desktop = $desktop.Replace('custom_template/release=""','custom_template/release="' + $template.Replace('\','/') + '"')
     $desktop = $desktop.Replace('[preset.1.options]',"[preset.1.options]" + [Environment]::NewLine + 'application/modify_resources=false')
     # Desktop-only project settings; preserve original user directory and all shared settings.
     $settings = @(
+        'streamline/streamline_log=false',
         'rendering_device/pipeline_cache/enable=true',
         'rendering_device/pipeline_cache/max_size_mb=256',
         'pathtracing/dynamic_quality_budget=false',
@@ -158,7 +159,6 @@ if ($Nvidia) {
     if ((Get-FileHash $sdkLicense).Hash -ne (Get-FileHash 'third_party/licenses/NVIDIA-SDK-License.txt').Hash) { throw 'NVIDIA SDK license differs from source-reviewed terms' }
     Copy-Item -LiteralPath $sdkLicense -Destination (Join-Path $licenses 'NVIDIA-SDK-License.txt') -Force
     Copy-Item -LiteralPath (Join-Path $fork 'sdk/license.txt') -Destination (Join-Path $licenses 'Streamline-LICENSE.txt') -Force
-    Copy-Item -LiteralPath (Join-Path $fork 'sdk/nis.license.txt') -Destination (Join-Path $licenses 'NVIDIA-NIS-LICENSE.txt') -Force
     Copy-Item -LiteralPath (Join-Path $fork 'sdk/3rd-party-licenses.md') -Destination (Join-Path $licenses 'Streamline-third-party.md') -Force
     Copy-Item -LiteralPath 'docs/nvidia-runtime-terms.md' -Destination (Join-Path $licenses 'NVIDIA-runtime-terms.md') -Force
 }

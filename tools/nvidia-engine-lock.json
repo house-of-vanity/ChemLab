@@ -15,8 +15,7 @@
     "sl.dlss.dll",
     "nvngx_dlss.dll",
     "sl.dlss_d.dll",
-    "nvngx_dlssd.dll",
-    "sl.nis.dll"
+    "nvngx_dlssd.dll"
   ],
   "installer_license_approved": false,
   "approval_reference": null

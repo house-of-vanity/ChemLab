@@ -33,9 +33,13 @@ def stage(site, metadata, ffi):
     metadata = json.loads(metadata.read_text(encoding="utf-8-sig"))
     licenses = site / "licenses"
     licenses.mkdir(exist_ok=True)
-    for f in STATIC.iterdir():
-        if f.is_file() and f.name != "README.md":
-            shutil.copyfile(f, licenses / f.name)
+    # Web uses only the stock Godot engine/Rust/Emscripten and never the
+    # proprietary NVIDIA SDK. Explicitly list applicable notices.
+    for name in ("Godot-LICENSE.txt", "Godot-COPYRIGHT.txt", "Godot-AUTHORS.md",
+                 "godot-rust-MPL-2.0.txt", "LiberationSansBoldLICENSE.txt",
+                 "Rust-std-COPYRIGHT-library.html", "Emscripten-LICENSE.txt"):
+        f = STATIC / name
+        shutil.copyfile(f, licenses / name)
     packages = sorted((p for p in metadata["packages"] if p.get("source")),
                       key=lambda p: (p["name"], p["version"]))
     rows = []
