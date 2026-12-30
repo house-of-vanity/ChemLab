@@ -4791,6 +4791,12 @@ func captured_drag(point:Vector2)->bool:
 	# Buttons/valves/note actions reserve the drag but only act on a valid
 	# release; moving off them cancels, never becomes a camera swipe.
 	return true
+func daylight_hit_at(point:Vector2,touch:bool)->Dictionary:
+	if not is_instance_valid(render_room) or not is_instance_valid(render_room.daylight_lamp) or camera==null:return {}
+	var hit:Dictionary=render_room.daylight_lamp.hit(camera,point,touch)
+	if hit.is_empty():return {}
+	var obstruction=float(physical_ray_pick(point).get("distance",INF))
+	return hit if float(hit["distance"])<=obstruction else {}
 func lamp_hit_at(point:Vector2,touch:bool)->Dictionary:
 	if not is_instance_valid(render_room) or not is_instance_valid(render_room.desk_lamp) or camera==null:return {}
 	var lamp=render_room.desk_lamp
@@ -4824,6 +4830,8 @@ func handle_gesture(action:Dictionary):
 							begin_touch_hold("lamp",-1,lamp.head);capture_control("lamp_head",point,2)
 						else:capture_control("lamp_switch",point,int(lamp_hit["part"]))
 						return
+				if not daylight_hit_at(point,touch).is_empty():
+					capture_control("daylight_switch",point);return
 				if jet_hit(point,touch)==2:
 					begin_touch_hold("foil",jet_foil.source_id,jet_foil.foil);return
 				if jet_begin(point,touch):jet_touch=true;touch_move_id=-1;capture_control("jet",point);return
@@ -4924,6 +4932,10 @@ func handle_gesture(action:Dictionary):
 				suppress_camera_until_release=false;clear_control_capture();reset_touch_hold();return
 			var captured=control_capture;var captured_part=control_part;var captured_note=control_note
 			clear_control_capture()
+			if captured=="daylight_switch":
+				if not daylight_hit_at(action["position"],touch).is_empty():
+					render_room.daylight_lamp.toggle();message("Daylight lamp on" if render_room.daylight_lamp.enabled else "Daylight lamp off")
+				reset_touch_hold();return
 			if captured=="lamp_switch":
 				var lamp=render_room.desk_lamp;var hit=lamp.hit(camera,action["position"])
 				if int(hit.get("part",0))==captured_part:

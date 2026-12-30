@@ -27,7 +27,9 @@ const ROOM_LAYER=512
 const WEB_TRANSMISSION=preload("res://lab_web_optical_shadows.gd")
 const DESK_LAMP=preload("res://lab_desk_lamp.gd")
 const NEON_SIGN=preload("res://lab_neon_sign.gd")
+const DAYLIGHT=preload("res://lab_fluorescent_daylight.gd")
 var desk_lamp:Node3D
+var daylight_lamp:Node3D
 var rear:Node3D
 var side:Node3D
 var right_wall:Node3D
@@ -336,6 +338,8 @@ func _lab_details(parent:Node3D):
 	var neon=NEON_SIGN.new();parent.add_child(neon);neon.position=Vector3(-.10,4.02,-5.35)
 	var acrylic=glass(Color(.97,.99,1.,.023),.25);acrylic.set_shader_parameter("ior",1.49);acrylic.set_shader_parameter("glass_roughness",.025)
 	neon.build(acrylic,forward_quality)
+	# Visible fixture follows the backdrop cutaway, its actual lights do not.
+	daylight_lamp=DAYLIGHT.new();daylight_lamp.name="Fluorescent cool daylight";add_child(daylight_lamp);daylight_lamp.position=Vector3(-.14,5.72,-5.36);daylight_lamp.build()
 	_clock(parent,Vector3(2.53,5.05,-5.32))
 
 func _cabinet(parent:Node3D,x:float):
@@ -470,7 +474,7 @@ func build(environment:Environment):
 	# Apparatus, simulation, doors, and the adjustable lamp remain live.
 	if PT_ATLAS.fork_available() and not PT_ATLAS.active():
 		for room_mesh in find_children("*","MeshInstance3D",true,false):
-			if not desk_lamp.is_ancestor_of(room_mesh):room_mesh.add_to_group(&"rt_room_static_cache")
+			if not desk_lamp.is_ancestor_of(room_mesh) and not (is_instance_valid(daylight_lamp) and daylight_lamp.is_ancestor_of(room_mesh)):room_mesh.add_to_group(&"rt_room_static_cache")
 	# Only one static-room reflection capture, never updated during the sim.
 	# Dynamic vessels are excluded from the probe's cull mask.
 	if forward_quality:
@@ -506,6 +510,7 @@ func update_view(camera_position:Vector3):
 	# A wall nearest an orbiting camera should not obscure the working area.
 	# This is visual culling only, independent of geometry/physics.
 	if rear!=null:rear.visible=camera_position.z>-5.37
+	if is_instance_valid(daylight_lamp):daylight_lamp.set_fixture_visible(rear==null or rear.visible)
 	if side!=null:side.visible=camera_position.x>-8.65
 	if right_wall!=null:right_wall.visible=camera_position.x<8.65
 	if front_wall!=null:front_wall.visible=camera_position.z<22.0
@@ -514,6 +519,7 @@ func update_view(camera_position:Vector3):
 
 func set_native_pt_lighting(on:bool):
 	if not PT_ATLAS.active() or room_environment==null:return
+	if is_instance_valid(daylight_lamp):daylight_lamp.set_native_pt(on)
 	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
 	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
 	if on and native_pt_saved.is_empty():
