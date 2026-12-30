@@ -442,8 +442,10 @@ impl Vessel{
   // The graph supplies a stage-resolved thermal boundary before this step.
   self.temperature=self.thermal.mean();
  }else if self.kind==VesselKind::Condenser||liquid<0.05{
-  // Existing lumped thermostat for the cooled gas tube or empty glass.
-  if let Some(t)=self.heat_target{self.temperature+=(t-self.temperature)*(-(-dt/5.).exp_m1());}
+  // Empty/cooled vessels still respect the current material domain. Keep
+  // the effective heater command bounded after dry-down; the bridge retains
+  // the user's separate requested source setting and handles a valid dry jet.
+  if let Some(t)=self.heat_target{let bounded=t.min(self.thermal_source_limit());self.heat_target=Some(bounded);self.temperature+=(bounded-self.temperature)*(-(-dt/5.).exp_m1());}
   self.thermal.temperatures=[self.temperature;crate::sandbox_thermal::N];
  }else{
   let target=self.heat_target.map(|t|t.min(self.thermal_source_limit()));
@@ -841,7 +843,10 @@ impl Sandbox{
    v.closure=saved.closure;v.inv=saved.inv;
    let pure_limit=v.thermal_source_limit();
    let empty=v.inv.phase_total(Phase::Liquid)+v.inv.phase_total(Phase::Solid)<1e-8;
-   let max_temp=if jet&&compatible&&isolated{crate::jet_foil::SOURCE_TEMP}else if empty{200.}else{pure_limit.max(110.)};
+   // A dry-down can retain physical heat, not an unsupported 200 C heater.
+   // Only a compatible explicitly configured jet admits that extended command;
+   // an invalid jet retains the historic conservative equipment restore bound.
+   let max_temp=if jet{if compatible&&isolated{crate::jet_foil::SOURCE_TEMP}else{110.}}else{pure_limit.max(110.)};
    let max_state=if empty{200.}else{pure_limit.max(120.)};
    if !saved.temperature.is_finite()||!(5. ..=max_state).contains(&saved.temperature)||saved.slabs.iter().any(|t|!t.is_finite()||!(5. ..=max_state).contains(t))||saved.heat_target.is_some_and(|t|!t.is_finite()||!(5. ..=max_temp).contains(&t))||!saved.stir.is_finite()||!(0. ..=1.).contains(&saved.stir){return Err("Invalid thermal or equipment settings");}
    v.temperature=saved.temperature;v.heat_target=saved.heat_target;v.stir=saved.stir;v.chemistry=saved.chemistry;
