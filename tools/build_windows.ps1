@@ -136,7 +136,9 @@ foreach ($name in @('ChemLab.exe','ChemLab.pck','chemlab_godot.dll')) {
     }
 }
 # Run an actual exported package headlessly. No GPU is assumed on GitHub runners.
-$proc = Start-Process -FilePath (Join-Path $stage 'ChemLab.exe') -ArgumentList @('--headless','--quit-after','120','--log-file',('"' + (Join-Path $tools 'export-smoke.log') + '"')) -WorkingDirectory $stage -WindowStyle Hidden -PassThru
+$smokeData = Join-Path $tools 'smoke-user-data'
+New-Item -ItemType Directory -Force (Join-Path $smokeData 'roaming'),(Join-Path $smokeData 'local') | Out-Null
+$proc = Start-Process -FilePath (Join-Path $stage 'ChemLab.exe') -ArgumentList @('--headless','--quit-after','120','--log-file',('"' + (Join-Path $tools 'export-smoke.log') + '"')) -WorkingDirectory $stage -Environment @{APPDATA=(Join-Path $smokeData 'roaming');LOCALAPPDATA=(Join-Path $smokeData 'local')} -WindowStyle Hidden -PassThru
 if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw 'Exported package smoke test timed out' }
 if ($proc.ExitCode -ne 0) { throw "Exported package exited with $($proc.ExitCode)" }
 $log = Get-Content -LiteralPath (Join-Path $tools 'export-smoke.log') -Raw
