@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Version, [switch]$VerifyInstall, [switch]$VerifyInstallLocal)
+param([Parameter(Mandatory)][string]$Version, [switch]$VerifyInstall, [switch]$VerifyInstallLocal, [switch]$VerifyDenialOnly, [switch]$OwnerConsentConfirmed)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)*)?$') { throw 'Invalid version' }
@@ -28,9 +28,22 @@ if ($hasNvidia) {
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
 $installer = Join-Path $dist "chemlab-setup-$Version-x86_64.exe"
 if (!(Test-Path $installer)) { throw 'Missing installer' }
+if ($VerifyDenialOnly) {
+    if (!$hasNvidia) { throw 'Denial-only check requires the NVIDIA license fixture' }
+    $denyPath = Join-Path $tools 'denial-test'
+    $denyKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{AA3A7758-B7EA-468C-BCBB-2BFCB05D7D57}_is1'
+    if ((Test-Path -LiteralPath $denyPath) -or (Test-Path -LiteralPath $denyKey)) { throw 'Existing product or denial target, refusal to test' }
+    $denyArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOICONS /DIR="{0}"' -f $denyPath
+    $proc = Start-Process $installer -ArgumentList $denyArgs -Wait -PassThru -WindowStyle Hidden
+    if ($proc.ExitCode -eq 0 -or (Test-Path -LiteralPath $denyPath) -or (Test-Path -LiteralPath $denyKey)) {
+        throw 'NVIDIA silent setup unexpectedly accepted without explicit agreement'
+    }
+    Write-Host "Verified silent setup denial without license consent; exit=$($proc.ExitCode), no install."
+}
 # Isolated installation check: no existing product may be overwritten.
 # Local invocation is explicitly opt-in, and never launches a visible application.
 if ($VerifyInstall -or $VerifyInstallLocal) {
+    if ($hasNvidia -and $VerifyInstallLocal -and !$OwnerConsentConfirmed) { throw "Actual local NVIDIA installation requires the owners explicit license acceptance. Use VerifyDenialOnly." }
     if ($VerifyInstall -and $env:GITHUB_ACTIONS -ne 'true') { throw 'Use VerifyInstallLocal for an authorized, isolated local test' }
     $productKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{AA3A7758-B7EA-468C-BCBB-2BFCB05D7D57}_is1'
     if (Test-Path -LiteralPath $productKey) { throw 'Existing ChemLab installation detected: refusing to alter it for test' }

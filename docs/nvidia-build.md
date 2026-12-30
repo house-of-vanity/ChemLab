@@ -10,3 +10,17 @@ Preflight build-only CI must verify packaging and RC15 upgrade/uninstall on fres
 
 
 Windows tag CI has a separate approval gate, and does not build or upload any Windows package while it is closed. The official stock Web Pages workflow is independent: workflow_dispatch builds and smokes the Web site without deployment, and a new release tag triggers both workflows (Web deployment is tag-only). Manual Windows preflight may build the open engine source only; it will not fetch or upload proprietary SDK DLLs. A private local package may be built with the candidate gate explicitly enabled for internal evaluation, never publicly uploaded. The WinGet agreement/acceptance manifest must be deployed separately only once the actual NVIDIA Windows release is cleared.
+
+For internal local evaluation, use the renderer agent's tested source and binary:
+\`\`\`powershell
+./tools/stage_local_nvidia_inputs.ps1 -EngineCheckout <verified-engine-repo> -StreamlineArchive <official-sdk-zip> -VerifiedTemplateSha256 <renderer-agent-SHA>
+./tools/build_windows.ps1 -Tag v0.1.0-rc16 -Nvidia
+./tools/build_windows_installer.ps1 -Version 0.1.0-rc16 -VerifyDenialOnly
+\`\`\`
+The denial check proves the actual setup rejects silent install without license
+acceptance and leaves no app installation. Do not pass OwnerConsentConfirmed or
+the acceptance switch on behalf of a user. After owner actually reviews/accepts
+terms, an isolated local upgrade+uninstall check is possible only on a machine
+without an existing ChemLab install using -VerifyInstallLocal -OwnerConsentConfirmed.
+The public CI upgrade test runs on its own disposable runner only after the
+public license/branding gate has been explicitly approved.
