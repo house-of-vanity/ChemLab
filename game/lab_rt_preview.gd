@@ -19,6 +19,14 @@ var pt_rr:CheckButton
 var pt_status:Label
 var pt_active=false
 var pt_ready=false
+var warmup_layer:CanvasLayer
+var warmup_text:Label
+var warmup_started=0
+var warmup_clean_frames=0
+var warmup_saved_pause=false
+var warmup_cancel:Button
+var warmup_visible=false
+var warmup_seen_pending=false
 var pt_last_report=0
 var last_history_camera:Camera3D
 var last_history_transform=Transform3D.IDENTITY
@@ -70,7 +78,7 @@ func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
 	native_pt=NVIDIA_PT.new();native_pt.probe(env.environment,get_viewport(),RT.hardware_supported())
 	pt_profile=PT_RENDER_STATE.active()
-	if pt_profile:quality_index=0
+	if pt_profile or native_pt.api_available:quality_index=0
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
 	rt_switch=CheckButton.new();rt_switch.text="Path tracing" if pt_profile else "Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(not pt_profile);rt_switch.toggled.connect(func(_value:bool):toggle())
@@ -244,6 +252,7 @@ func toggle():
 	status.text="RTX · Ray tracing (F9)" if enabled else "Raster · comparison (F9)"
 
 func _input(event):
+	if warmup_visible:return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE and is_instance_valid(settings_panel) and settings_panel.visible:
 		settings_panel.hide();get_viewport().set_input_as_handled();return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F9:
@@ -252,6 +261,7 @@ func _input(event):
 func _process(delta:float):
 	if pt_active or (is_instance_valid(legacy_dlss) and native_pt.mode>0):track_history_discontinuity()
 	if pt_active:
+		update_warmup()
 		update_native_pt_status()
 		return
 	if effect==null:return
@@ -416,6 +426,49 @@ func build_native_pt_settings(col:VBoxContainer):
 	pt_status.text="Native PT available; legacy custom RTX is not supported in this engine." if native_pt.supported else "Path tracing unavailable on this renderer/device."
 	settings_panel.custom_minimum_size.y=590.
 
+func build_warmup_overlay():
+	if is_instance_valid(warmup_layer):return
+	warmup_layer=CanvasLayer.new();warmup_layer.layer=100;add_child(warmup_layer)
+	var cover=ColorRect.new();cover.color=Color("142026");cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);cover.mouse_filter=Control.MOUSE_FILTER_STOP;warmup_layer.add_child(cover)
+	var center=CenterContainer.new();center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);cover.add_child(center)
+	var panel=PanelContainer.new();panel.custom_minimum_size=Vector2(420.,0.);center.add_child(panel)
+	var style=StyleBoxFlat.new();style.bg_color=Color("1e2d34");style.border_color=Color("52737d");style.set_border_width_all(1);style.set_corner_radius_all(10);style.content_margin_left=26.;style.content_margin_right=26.;style.content_margin_top=20.;style.content_margin_bottom=20.;panel.add_theme_stylebox_override("panel",style)
+	var column=VBoxContainer.new();column.add_theme_constant_override("separation",12);panel.add_child(column)
+	var title=Label.new();title.text="Preparing path-traced materials";title.add_theme_font_size_override("font_size",22);title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;column.add_child(title)
+	warmup_text=Label.new();warmup_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;warmup_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;warmup_text.custom_minimum_size.x=360.;column.add_child(warmup_text)
+	var hint=Label.new();hint.text="Simulation is held at its current state.";hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;hint.add_theme_color_override("font_color",Color("9fb8c0"));column.add_child(hint)
+	warmup_cancel=Button.new();warmup_cancel.text="Use Raster instead";column.add_child(warmup_cancel);warmup_cancel.pressed.connect(func():set_native_pt(false))
+	warmup_layer.hide()
+
+func start_warmup():
+	build_warmup_overlay()
+	if not warmup_visible:
+		warmup_saved_pause=lab.paused
+		lab.render_warmup_hold=true
+		lab.paused=true
+	warmup_visible=true;warmup_started=Time.get_ticks_msec();warmup_clean_frames=0;warmup_seen_pending=false;pt_ready=false
+	warmup_text.text="Preparing GPU pipeline…";warmup_layer.show()
+	if is_instance_valid(settings_panel):settings_panel.hide()
+	print("LAB_PT_WARMUP_START paused_before=",warmup_saved_pause)
+
+func end_warmup(reason:String):
+	if not warmup_visible:return
+	warmup_visible=false;warmup_layer.hide();lab.render_warmup_hold=false;lab.paused=warmup_saved_pause
+	print("LAB_PT_WARMUP_END reason=",reason," ms=",Time.get_ticks_msec()-warmup_started," paused_restored=",lab.paused)
+
+func update_warmup():
+	if not warmup_visible:return
+	var pending=native_pt.pending_surfaces();var count=native_pt.tlas_instances();var elapsed=Time.get_ticks_msec()-warmup_started
+	warmup_seen_pending=warmup_seen_pending or pending>0
+	warmup_clean_frames=warmup_clean_frames+1 if pending==0 and count>0 else 0
+	# Require several complete submissions, not just the first zero observed
+	# before the asynchronous compiler has queued this scene's materials.
+	warmup_text.text="%d material surfaces awaiting compilation"%pending if pending>0 else ("Preparing scene acceleration structures…" if count==0 else "Finishing first complete frames…")
+	if warmup_clean_frames>=4 and elapsed>=450:
+		end_warmup("complete")
+	elif elapsed>=45000:
+		warmup_text.text="Still waiting for the GPU pipeline. You can continue in Raster or keep waiting."
+
 func set_native_pt(on:bool):
 	if not pt_profile or on==pt_active:return
 	if on and not native_pt.supported:
@@ -434,8 +487,9 @@ func set_native_pt(on:bool):
 	if is_instance_valid(room):room.set_native_pt_lighting(on)
 	if on:
 		get_viewport().msaa_3d=Viewport.MSAA_DISABLED
-		native_pt.activate();apply_native_pt_quality()
+		start_warmup();native_pt.activate();apply_native_pt_quality()
 	else:
+		end_warmup("raster selected")
 		native_pt.deactivate()
 		get_viewport().scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR
 		get_viewport().scaling_3d_scale=resolution_choice
@@ -455,6 +509,10 @@ func apply_native_pt_quality():
 	if not pt_active:return
 	var mode=pt_dlss.selected if is_instance_valid(pt_dlss) else 0
 	var rr=is_instance_valid(pt_rr) and pt_rr.button_pressed
+	var new_rr=rr and native_pt.rr_supported and mode!=0
+	# Sample/bounce changes share the dynamic quality pipeline in the fork.
+	# RR remains a genuinely different shader variant and needs a warm-up.
+	if (native_pt.rr_requested!=new_rr or PT_RENDER_STATE.native_detail!=quality_index) and not warmup_visible:start_warmup()
 	native_pt.configure(quality_index,mode,rr)
 	PT_RENDER_STATE.native_detail=quality_index
 	set_fallback_denoiser(not native_pt.rr_requested)
@@ -467,7 +525,7 @@ func update_native_pt_status():
 	if Time.get_ticks_msec()-pt_last_report<2000:return
 	pt_last_report=Time.get_ticks_msec()
 	if native_pt.requested_mode==4 and native_pt.auto_mode()!=native_pt.mode:apply_native_pt_quality()
-	var count=native_pt.tlas_instances();pt_ready=count>0
+	var count=native_pt.tlas_instances();pt_ready=count>0 and native_pt.pending_surfaces()==0 and not warmup_visible
 	if is_instance_valid(pt_status):pt_status.text=native_pt.description(pt_ready)+fallback_denoise_label()
 	print("LAB_PT_STATS requested=true TLAS=",count," fps=",Engine.get_frames_per_second()," ",native_pt.description(pt_ready),fallback_denoise_label())
 
@@ -479,7 +537,7 @@ func native_pt_smoke():
 		get_tree().quit(2)
 		return
 	var limit=Time.get_ticks_msec()+90000
-	while native_pt.tlas_instances()<=0 and Time.get_ticks_msec()<limit:
+	while (native_pt.tlas_instances()<=0 or warmup_visible) and Time.get_ticks_msec()<limit:
 		await get_tree().create_timer(.2).timeout
 	var submitted=native_pt.tlas_instances()
 	if submitted>0:

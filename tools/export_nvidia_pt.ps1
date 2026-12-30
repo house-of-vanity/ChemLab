@@ -50,7 +50,7 @@ texture_format/etc2_astc=false
 "@
 try {
     [IO.File]::WriteAllText($cfg,$old+$ptPreset)
-    [IO.File]::WriteAllText($project,$orig.Replace('[application]',"[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"ChemLab-NVIDIA-PT-Prototype`"").Replace('[rendering]',"[rendering]`nstreamline/streamline_log=true`npathtracing/max_transparency_layers=8`npathtracing/max_transparency_layers_reflection=6`npathtracing/max_transparency_layers_indirect=2"))
+    [IO.File]::WriteAllText($project,$orig.Replace('[application]',"[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"ChemLab-NVIDIA-PT-Prototype`"").Replace('[rendering]',"[rendering]`nstreamline/streamline_log=true`nrendering_device/pipeline_cache/enable=true`nrendering_device/pipeline_cache/max_size_mb=256`npathtracing/dynamic_quality_budget=true`npathtracing/max_transparency_layers=8`npathtracing/max_transparency_layers_reflection=6`npathtracing/max_transparency_layers_indirect=2"))
     & $editor --headless --editor --path $projectDir --import --quit
     if($LASTEXITCODE -ne 0){throw "Import failed: $LASTEXITCODE"}
     & $editor --headless --path $projectDir --export-debug 'NVIDIA PT local' "$target\ChemLab-PT.exe"

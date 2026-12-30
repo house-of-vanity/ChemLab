@@ -191,6 +191,7 @@ var pitch=.55
 var grid_lines:Node3D
 var pivot=Vector3.ZERO
 var paused=false
+var render_warmup_hold=false
 const MAX_RATE=60.
 const MODEL_STEP=.10
 const MAX_MODEL_BACKLOG=6.
@@ -1192,6 +1193,7 @@ func lamp_target_at(screen:Vector2)->Vector3:
 	return target
 
 func _unhandled_input(event):
+	if render_warmup_hold:return
 	if not control_capture.is_empty() or suppress_camera_until_release:
 		if event is InputEventMagnifyGesture or event is InputEventPanGesture or (event is InputEventMouseButton and event.button_index!=MOUSE_BUTTON_LEFT) or (event is InputEventMouseMotion and event.button_mask&(MOUSE_BUTTON_MASK_RIGHT|MOUSE_BUTTON_MASK_MIDDLE)):
 			get_viewport().set_input_as_handled();return
@@ -4620,6 +4622,7 @@ func catalog_touch(event)->bool:
 		catalog_touch_last=event.position;return true
 	return false
 func _input(event):
+	if render_warmup_hold:return
 	# Safari may deliver a compatibility mouse press before/alongside the
 	# native touch. A real finger in the world wins ownership, never the
 	# compatibility mouse. UI-only touches retain normal GUI routing.
