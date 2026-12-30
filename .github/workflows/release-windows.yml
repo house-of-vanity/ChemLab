@@ -1,0 +1,91 @@
+name: Build and publish Windows desktop
+on:
+  push:
+    tags: ['v[0-9]*']
+permissions:
+  contents: read
+concurrency:
+  group: chemlab-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.deleted != true && !startsWith(github.ref_name, 'v-ci-')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build exact tagged native source and smoke-test the exported package
+        shell: pwsh
+        run: ./tools/build_windows.ps1 -Tag $env:GITHUB_REF_NAME
+      - name: Build and verify user-scope Windows installer
+        shell: pwsh
+        run: ./tools/build_windows_installer.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1)) -VerifyInstall
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chemlab-windows-x86_64
+          path: target/windows-release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.server_url == 'https://github.com' && github.repository == 'house-of-vanity/ChemLab'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: chemlab-windows-x86_64
+          path: dist
+      - name: Verify the exact tagged packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)*)?$ ]]
+          cd dist
+          test -f "chemlab-windows-x86_64-${TAG#v}.zip"
+          test -f "chemlab-setup-${TAG#v}-x86_64.exe"
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum --strict --check SHA256SUMS
+      - name: Publish immutable release
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft'); then
+            [[ "$draft" == true ]] || { echo "Immutable release already published"; exit 1; }
+          else
+            pre=(); [[ "$TAG" != *-* ]] || pre=(--prerelease)
+            gh release create "$TAG" --verify-tag --draft --title "$TAG" --generate-notes "${pre[@]}"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '"release_id=\(.id)"' >> "$GITHUB_OUTPUT"
+
+  confirm-openartifact:
+    name: Verify signed OpenArtifact WinGet publication
+    needs: publish
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      # Central publisher polls every 5 minutes, no producer PAT or signing key.
+      - uses: house-of-vanity/arch_repo/.github/actions/wait-publication@dc574acaf74a7b65d3dc95995981d5189f98ee40
+        with:
+          repository: ${{ github.repository }}
+          tag: ${{ github.ref_name }}
+          release-id: ${{ needs.publish.outputs.release_id }}
+          format: winget

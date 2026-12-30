@@ -1,0 +1,109 @@
+<# Official native Windows release build, no publication. #>
+param(
+  [string]$Tag = $env:GITHUB_REF_NAME,
+  [string]$Godot = '',
+  [string]$NativeToolchain = '1.100.0',
+  [switch]$UseInstalledRust
+)
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+$root = (Get-Location).Path
+if ($Tag -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)*)?$' -or $Tag -like 'v-ci-*') {
+    throw 'Provide an exact vMAJOR.MINOR.PATCH[-rcN] version tag.'
+}
+$version = $Tag.Substring(1)
+foreach ($manifest in @('crates/godot_bridge/Cargo.toml','crates/sim/Cargo.toml')) {
+    if ((Get-Content -LiteralPath $manifest -Raw) -notmatch ('(?m)^version\s*=\s*"' + [regex]::Escape($version) + '"\s*$')) {
+        throw "$manifest version must match $Tag"
+    }
+}
+function Check-Exit([string]$Action) {
+    if ($LASTEXITCODE -ne 0) { throw "$Action failed (exit $LASTEXITCODE)" }
+}
+function Verify-Hash([string]$Path,[string]$Expected) {
+    return (Test-Path -LiteralPath $Path -PathType Leaf) -and ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Expected)
+}
+function Download-Verified([string]$Url,[string]$Path,[string]$Expected) {
+    if (!(Verify-Hash $Path $Expected)) {
+        & curl.exe --fail --location --retry 3 --show-error --output $Path $Url
+        Check-Exit "Download $Url"
+    }
+    if (!(Verify-Hash $Path $Expected)) { throw "SHA256 mismatch: $Path" }
+}
+$tools = Join-Path $root 'target/windows-tools'
+$dist = Join-Path $root 'target/windows-release'
+$stage = Join-Path $root 'target/windows-stage'
+if ((Test-Path $dist) -or (Test-Path $stage)) { throw 'Use a fresh build directory (windows-stage and windows-release must not exist).' }
+New-Item -ItemType Directory -Force $tools,$stage,$dist | Out-Null
+$env:CARGO_TARGET_DIR = Join-Path $root 'target'
+$release = 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable'
+$engineDigest = 'a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001'
+$archiveDigest = 'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78'
+if (!$Godot) {
+    $zip = Join-Path $tools 'Godot_v4.8-stable_win64.exe.zip'
+    Download-Verified "$release/Godot_v4.8-stable_win64.exe.zip" $zip $engineDigest
+    $engineDir = Join-Path $tools 'godot-4.8'
+    Expand-Archive -LiteralPath $zip -DestinationPath $engineDir -Force
+    $Godot = (Get-ChildItem -LiteralPath $engineDir -Recurse -Filter '*console.exe' | Select-Object -First 1).FullName
+}
+$Godot = (Resolve-Path -LiteralPath $Godot).Path
+$engineVersion = (& $Godot --version | Out-String).Trim()
+Check-Exit 'Godot version'
+if ($engineVersion -notmatch '^4\.8\.stable\.official\b') { throw "Expected official Godot 4.8 stable, got $engineVersion" }
+# Extract the exact Windows template from the verified official template archive.
+$tpz = Join-Path $tools 'Godot_v4.8-stable_export_templates.tpz'
+Download-Verified "$release/Godot_v4.8-stable_export_templates.tpz" $tpz $archiveDigest
+$installDir = Join-Path $env:APPDATA 'Godot/export_templates/4.8.stable'
+New-Item -ItemType Directory -Force $installDir | Out-Null
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::OpenRead($tpz)
+try {
+    $name = 'windows_release_x86_64.exe'
+    $entry = @($archive.Entries | Where-Object { $_.Name -eq $name })
+    if ($entry.Count -ne 1) { throw "Expected one official template: $name" }
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0], (Join-Path $installDir $name), $true)
+} finally { $archive.Dispose() }
+if (!$UseInstalledRust) {
+    & rustup toolchain install $NativeToolchain --profile minimal --component rust-docs
+    Check-Exit 'Native Rust setup'
+}
+& cargo "+$NativeToolchain" test --locked --release -p chemlab-sim
+Check-Exit 'Simulation tests'
+& cargo "+$NativeToolchain" build --locked --release -p chemlab-godot
+Check-Exit 'Native helper build'
+Copy-Item -LiteralPath target/release/chemlab_godot.dll -Destination game/bin/chemlab_godot.dll -Force
+& $Godot --headless --path game --editor --import --quit
+Check-Exit 'Godot import'
+& $Godot --headless --path game --export-release 'Windows Desktop RTX' '../target/windows-stage/ChemLab.exe'
+Check-Exit 'Windows export'
+foreach ($name in @('ChemLab.exe','ChemLab.pck','chemlab_godot.dll')) {
+    $file = Join-Path $stage $name
+    if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) {
+        throw "Export did not create required file $name"
+    }
+}
+# Run an actual exported package headlessly. No GPU is assumed on GitHub runners.
+$proc = Start-Process -FilePath (Join-Path $stage 'ChemLab.exe') -ArgumentList @('--headless','--quit-after','120','--log-file',('"' + (Join-Path $tools 'export-smoke.log') + '"')) -WorkingDirectory $stage -WindowStyle Hidden -PassThru
+if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw 'Exported package smoke test timed out' }
+if ($proc.ExitCode -ne 0) { throw "Exported package exited with $($proc.ExitCode)" }
+$log = Get-Content -LiteralPath (Join-Path $tools 'export-smoke.log') -Raw
+if ($log -notmatch ('LAB_VERSION\s+' + [regex]::Escape($version)) -or $log -match 'SCRIPT ERROR:|Failed loading GDExtension|Cannot load library') {
+    throw 'Exported package did not initialize the native bridge or had script errors'
+}
+$metadata = (& cargo "+$NativeToolchain" metadata --locked --format-version 1 | Out-String)
+Check-Exit 'Cargo metadata'
+$metadataPath = Join-Path $tools 'cargo-metadata.json'
+$metadata | Set-Content -Encoding utf8 $metadataPath
+$sysroot = (& rustc "+$NativeToolchain" --print sysroot | Out-String).Trim()
+Check-Exit 'Rust sysroot'
+& python tools/stage_windows_notices.py $stage $metadataPath (Join-Path $sysroot 'share/doc/rust/html/COPYRIGHT-library.html')
+Check-Exit 'Stage desktop notices'
+$sha = (& git rev-parse HEAD | Out-String).Trim()
+Check-Exit 'Git revision'
+@{version=$version; commit=$sha; engine=$engineVersion; rust=$NativeToolchain; renderer='Godot Forward+ / project RTX'; architecture='x86_64'} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $stage 'build.json')
+Copy-Item -LiteralPath docs/windows-package.md -Destination (Join-Path $stage 'README.md')
+& python tools/pack_windows.py $stage $dist $version
+Check-Exit 'Package Windows release'
+Write-Host "Release staged at $dist (no publishing performed)."
+
+
