@@ -51,6 +51,7 @@ var last_history_camera:Camera3D
 var last_history_transform=Transform3D.IDENTITY
 var last_history_fov=0.
 var last_history_lamp_on=true
+var last_history_daylight=0.
 var last_history_lamp_aim=Vector3.ZERO
 var history_initialized=false
 var effect:RayTracingCompositorEffect
@@ -319,14 +320,16 @@ func track_history_discontinuity():
 	var lamp=room.desk_lamp if is_instance_valid(room) else null
 	var lamp_on=lamp.enabled if is_instance_valid(lamp) else true
 	var lamp_aim=lamp.aim if is_instance_valid(lamp) else Vector3.ZERO
+	var daylight=room.daylight_lamp if is_instance_valid(room) else null
+	var daylight_output=float(daylight.brightness) if is_instance_valid(daylight) else 0.
 	# Ordinary camera and lamp motion uses RR's temporal reprojection. Reset
 	# only camera cuts, lens jumps or abrupt light switches/large pose jumps.
-	var reset=history_initialized and (last_history_camera!=camera or pose.origin.distance_to(last_history_transform.origin)>3.5 or pose.basis.z.dot(last_history_transform.basis.z)<.80 or absf(camera.fov-last_history_fov)>9. or lamp_on!=last_history_lamp_on or (lamp_on and lamp_aim.dot(last_history_lamp_aim)<.72))
+	var reset=history_initialized and (last_history_camera!=camera or pose.origin.distance_to(last_history_transform.origin)>3.5 or pose.basis.z.dot(last_history_transform.basis.z)<.80 or absf(camera.fov-last_history_fov)>9. or lamp_on!=last_history_lamp_on or (lamp_on and lamp_aim.dot(last_history_lamp_aim)<.72) or absf(daylight_output-last_history_daylight)>.32)
 	if reset:
 		if native_pt.telemetry_available:native_pt.streamline.call("reset_runtime_dlss_status")
 		if fallback_denoiser!=null:fallback_denoiser.reset_history()
 		print("LAB_PT_HISTORY_RESET camera/light discontinuity")
-	last_history_camera=camera;last_history_transform=pose;last_history_fov=camera.fov;last_history_lamp_on=lamp_on;last_history_lamp_aim=lamp_aim;history_initialized=true
+	last_history_camera=camera;last_history_transform=pose;last_history_fov=camera.fov;last_history_lamp_on=lamp_on;last_history_lamp_aim=lamp_aim;last_history_daylight=daylight_output;history_initialized=true
 
 func diagnostics()->Dictionary:
 	if pt_active:return {"mode":"PT" if pt_ready else "PT pending","gpu_ms":0.}
@@ -775,10 +778,18 @@ func run_interactive_cinematic():
 	var _result=await sample_pt_benchmark("current-cinematic",native_pt.spp,native_pt.mode,native_pt.bounces,native_pt.rr_requested,true,true)
 	lab.paused=before
 
+func restore_benchmark_daylight(daylight:Node3D,saved:Dictionary):
+	if not is_instance_valid(daylight) or saved.is_empty():return
+	daylight.set_power(false)
+	if bool(saved.get("enabled",false)):
+		daylight.set_power(true,164)
+		if bool(saved.get("stable",false)):daylight.advance_startup(2.)
+		elif bool(saved.get("starting",false)):daylight.advance_startup(float(saved.get("elapsed",0.)))
+
 func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expected_bounces:int,expected_rr:bool,live:bool,orbit:bool=false)->Dictionary:
 	var deadline=Time.get_ticks_msec()+180000
 	var stable=0
-	while Time.get_ticks_msec()<deadline:
+	while Time.get_ticks_msec()<deadline and pt_active:
 		await get_tree().process_frame
 		var info:Dictionary=native_pt.streamline.call("get_runtime_dlss_status") if native_pt.telemetry_available else {}
 		var correct_mode=expected_mode==0 or bool(info.get("evaluated",false)) and bool(info.get("ray_reconstruction",false))==expected_rr and int(info.get("mode",0))==int(native_pt.SDK_MODE_IDS.get(expected_mode,-1))
@@ -796,16 +807,31 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expecte
 	var fixed_camera=camera.global_transform
 	var fixed_output=get_window().size
 	var saved_pose=[lab.pivot,lab.zoom,lab.yaw,lab.pitch]
-	if orbit:lab.cinematic_set_optics(true);lab.cinematic_pose(0.)
+	var daylight:Node3D=lab.render_room.daylight_lamp if orbit and is_instance_valid(lab.render_room) else null
+	var prior_light:Dictionary={};var lamp_stage=0;var lamp_time=0.
+	if orbit:
+		lab.cinematic_set_optics(true);lab.cinematic_pose(0.)
+		if is_instance_valid(daylight):prior_light=daylight.power_snapshot();daylight.set_power(false)
 	var marker=CanvasLayer.new();marker.layer=101;add_child(marker)
 	var marker_label=Label.new();marker_label.text="GPU benchmark · please do not interact";marker_label.position=Vector2(16.,105.);marker_label.add_theme_font_size_override("font_size",14);marker_label.add_theme_color_override("font_outline_color",Color("152027"));marker_label.add_theme_constant_override("outline_size",8);marker.add_child(marker_label)
 	var stop_button=Button.new();stop_button.text="Stop benchmark";stop_button.position=Vector2(16.,137.);marker.add_child(stop_button);stop_button.pressed.connect(func():benchmark_cancel_requested=true)
 	lab.render_warmup_hold=true
 	var runtime:Dictionary=native_pt.streamline.call("get_runtime_dlss_status") if native_pt.telemetry_available else {}
 	print("LAB_PT_BENCH_BEGIN case=",label," window=",get_window().size," output=",runtime.get("output_size")," input=",runtime.get("input_size")," spp=",native_pt.spp," bounces=",native_pt.bounces," RR=",runtime.get("ray_reconstruction")," mode=",runtime.get("mode")," camera=",camera.global_transform," world_time=",lab.world.time()," frozen=",lab.paused)
-	var frame_ms:Array=[];var stage_samples:Dictionary={};var cpu_samples:Dictionary={};var last_frame=-1;var last_tick=Time.get_ticks_usec();var duration=50000000 if orbit else 30000000;var stop=last_tick+duration;var dropped=0;var checkpoints=[.12,.28,.42,.55,.63,.70,.86,.98] if orbit else [];var shot=0;var captures=0;var last_countdown=-1;var observations=0
+	var frame_ms:Array=[];var stage_samples:Dictionary={};var cpu_samples:Dictionary={};var last_frame=-1;var last_tick=Time.get_ticks_usec();var duration=50000000 if orbit else 30000000;var stop=last_tick+duration;var dropped=0;var checkpoints=[.12,.22,.24,.28,.31,.36,.42,.55,.63,.70,.86,.98] if orbit else [];var shot=0;var captures=0;var last_countdown=-1;var observations=0
 	while Time.get_ticks_usec()<stop and pt_active and not benchmark_cancel_requested:
-		if orbit:lab.cinematic_pose(clampf(1.-float(stop-Time.get_ticks_usec())/float(duration),0.,1.))
+		if orbit:
+			var route_progress=clampf(1.-float(stop-Time.get_ticks_usec())/float(duration),0.,1.)
+			lab.cinematic_pose(route_progress)
+			if is_instance_valid(daylight):
+				var elapsed=route_progress*50.
+				if lamp_stage==0 and elapsed>=11.5:
+					daylight.set_power(true,164);daylight.set_process(false);lamp_stage=1;lamp_time=11.5;print("LAB_PT_CINEMATIC_LIGHT starter seeded164 t=",elapsed)
+				if lamp_stage==1 and elapsed<17.0:
+					daylight.advance_startup(elapsed-lamp_time);lamp_time=elapsed
+					if daylight.is_stable():lamp_stage=2;print("LAB_PT_CINEMATIC_LIGHT stable t=",elapsed)
+				if lamp_stage in [1,2] and elapsed>=17.0:
+					daylight.set_power(false);lamp_stage=3;print("LAB_PT_CINEMATIC_LIGHT off t=",elapsed)
 		await RenderingServer.frame_post_draw
 		var now=Time.get_ticks_usec();var dt=float(now-last_tick)/1000.;last_tick=now
 		var left=maxi(0,int(ceil(float(stop-now)/1000000.)))
@@ -813,6 +839,7 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expecte
 		if (not orbit and not camera.global_transform.is_equal_approx(fixed_camera)) or get_window().size!=fixed_output or native_pt.spp!=expected_spp or native_pt.bounces!=expected_bounces or native_pt.mode!=expected_mode or native_pt.rr_requested!=expected_rr:
 			print("LAB_PT_BENCH_INVALID camera, output or quality changed; no comparable result")
 			marker.queue_free();lab.render_warmup_hold=false;benchmark_running=false
+			restore_benchmark_daylight(daylight,prior_light)
 			if orbit:lab.cinematic_set_optics(false);lab.pivot=saved_pose[0];lab.zoom=saved_pose[1];lab.yaw=saved_pose[2];lab.pitch=saved_pose[3];lab.update_camera()
 			if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
 			return {}
@@ -823,7 +850,7 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expecte
 			var capture_start=Time.get_ticks_usec()
 			var checkpoint_image=get_viewport().get_texture().get_image()
 			if checkpoint_image!=null and not checkpoint_image.is_empty():
-				var checkpoint_path=OS.get_executable_path().get_base_dir().path_join("cinematic-%s-%02d.png"%[label,shot]);checkpoint_image.save_png(checkpoint_path);print("LAB_PT_CINEMATIC_IMAGE shot=",shot," progress=",progress," camera=",camera.global_position," path=",checkpoint_path)
+				var checkpoint_path=OS.get_executable_path().get_base_dir().path_join("cinematic-%s-%02d.png"%[label,shot]);checkpoint_image.save_png(checkpoint_path);print("LAB_PT_CINEMATIC_IMAGE shot=",shot," progress=",progress," camera=",camera.global_position," daylight=",float(daylight.brightness) if is_instance_valid(daylight) else 0.," path=",checkpoint_path)
 			shot+=1;captures+=1;last_tick=Time.get_ticks_usec();stop+=last_tick-capture_start;continue
 		frame_ms.append(dt);observations+=1
 		if observations%4==0:
@@ -840,12 +867,12 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expecte
 					if not stage_samples.has(name):stage_samples[name]=[]
 					stage_samples[name].append(float(stamps[i+1].gpu_ms)-float(stamps[i].gpu_ms))
 	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
-	var result={"case":label,"world_time_end":lab.world.time(),"orbit":orbit,"captures_excluded":captures,"cancelled":benchmark_cancel_requested,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
+	var result={"case":label,"world_time_end":lab.world.time(),"orbit":orbit,"captures_excluded":captures,"cancelled":benchmark_cancel_requested or not pt_active,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
 	print("LAB_PT_BENCH_RESULT ",JSON.stringify(result))
 	for name in stage_samples:
 		print("LAB_PT_BENCH_GPU ",name," median_ms=",percentile(stage_samples[name],.5)," p95_ms=",percentile(stage_samples[name],.95))
 	for name in cpu_samples:print("LAB_PT_BENCH_CPU ",name," median_ms=",percentile(cpu_samples[name],.5)," p95_ms=",percentile(cpu_samples[name],.95))
-	marker.hide();await RenderingServer.frame_post_draw;lab.render_warmup_hold=false;marker.queue_free();benchmark_running=false
+	marker.hide();restore_benchmark_daylight(daylight,prior_light);await RenderingServer.frame_post_draw;lab.render_warmup_hold=false;marker.queue_free();benchmark_running=false
 	if orbit:lab.cinematic_set_optics(false);lab.pivot=saved_pose[0];lab.zoom=saved_pose[1];lab.yaw=saved_pose[2];lab.pitch=saved_pose[3];lab.update_camera()
 	var image=get_viewport().get_texture().get_image()
 	if image!=null and not image.is_empty():

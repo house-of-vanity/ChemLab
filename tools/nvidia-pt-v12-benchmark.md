@@ -38,3 +38,35 @@ Physical monitor/window and actual SDK output all 2560×1440, aspect EXPAND. Sam
 |1|Performance|1280×720|2580|88.99|13.026|
 
 **Recommendation: 1 spp / 4 bounces, DLSS Balanced + RR.** Highest detail qualifying both median and p95 ≤16.667ms in this matrix. Screenshot inspected at `target/nvidia-pt-v15-matrix/benchmark-1spp-Balanced-2560x1440.png`. Full comparison screenshots and log in the same folder. True output resolution, no frame generation; static simulation fixture isolated GPU render. Active-simulation follow-up must be labeled separately and other scenes may vary. Legacy RTX + DLSS and all native PT tiers remain selectable.
+
+## V17–V25 actual 2K active scene and cinematic
+
+RTX 4070 Ti, Vulkan, NVIDIA Streamline 2.10, fullscreen 2560×1440, native hardware path tracing; no frame generation. All reported FPS are real median frame times; p95 is frame time, not a guarantee of minimum FPS. Material pending surfaces were zero during measured frames. The original 12s four-vessel fixture is reset identically before each case. Cinematic is a 50-second deterministic spline with restrained roll and actual short camera immersion into vessel 3. Readbacks are excluded and their elapsed duration extends the measurement. Physics/chemistry solver remains authoritative on CPU.
+
+| build / workload | actual profile | median FPS | p95 ms |
+|---|---|---:|---:|
+| V17 fixed active | 1 spp, 4b, UP RR 853×480 | 98.61 | 20.86 |
+| V18 fixed active | same | 100.54 | 19.75 |
+| V19 fixed active | same | 103.98 | 19.81 |
+| V20 fixed active | same, staggered detailed Fast cap submission at 60Hz, actual solver unchanged | 133.19 | 17.74 |
+| V22b moving | Fast UP 1 spp 4b RR | 103.93 | 13.40 |
+| V22b moving | 1 spp 4b Balanced RR | 43.84 | 29.10 |
+| V22b moving | 2 spp 8b Balanced RR | 24.02 | 51.62 |
+| V22b moving | 16 spp 8b DLAA RR 2560×1440 | 1.23 | 1237.96 |
+| V23 moving | 1 spp 4b Performance RR 1280×720 | 57.41 | 24.04 |
+| V23 moving | 2 spp 8b Performance RR 1280×720 | 31.39 | 39.34 |
+| V24 moving | 1 spp 4b UP | 105.11 | 13.63 |
+| V24 moving | 1 spp 3b UP | 106.84 | 13.00 |
+| V24 moving | 1 spp 3b Performance | 57.57 | 23.22 |
+| V25 moving, daylight transition | 1 spp 4b UP RR | 101.41 | 13.93 |
+| V25 moving, daylight transition | 1 spp 4b Performance RR | 56.36 | 23.94 |
+
+V18/19 CPU timings fixed scene: main visual 7.617→7.112ms median, cap transforms 5.397→4.950ms, physical solver .003ms median/.3ms p95, prior periodic refresh p95 ~10ms. Cached prefix maximum + lower bound returns the **exact** first-segment interpolation on 27,404 checks incl nonmonotone authored profiles; bulk transforms exactly match existing layout. Fast-only cap upload is staggered (60Hz while chemistry and visual foam envelope keep original cadence). V20 median main 5.0ms/caps2.74ms. V22 periodic Fast visual refresh is split per vessel (same snapshots and solver cadence); cinematic hover inspection suppressed. V22b moving p95 13.4ms vs V21 26.95ms; two-pass motion genuine. V24 showed 3b negligible gain, retain 4 for glass.
+
+V23 engine commit a6eedc3 exposes atomic actual unique hit-group compile jobs, separate from pending scene surfaces and link stage. Actual screenshot `target/nvidia-pt-v23-target/warmup-real-2-of-12.png`: 2/12 complete, 5.6s, 143 scene surfaces pending; log 2→12, link, published, pending0. Version-specific bounded SPIRV cache: V18 cold39.5s, V19 warm4.07s. V25 cold48.48s includes actual pipeline link, next mode3.44s warm. No fake percentage. SDK mode query at actual 2K: UP853×480, Performance1280×720, Balanced1485×836 (aligned), Quality1707×960, DLAA 2560×1440; Ultra Quality not actually supported. RR replaces SR pass when requested/evaluated, not stacking two upscalers.
+
+Shared open hemisphere mesh: 432→240 triangles (192 flat-base removed), min y0, max y .5, zero flat disk triangles. Submerged ellipsoid final support checked against actual local liquid surface, surface caps tangent to vortex surface and rejected in foam footprint. Dense foam wall cells have stable vertical strata with weak drift, no liquid-like upward transit. Native PT sheet remains alpha-peeling, **not true dielectric refracted transmission**, while legacy custom RTX retains actual refraction; camera-medium approximation dispatched only inside real liquid. No claim of full native volumetric ray transport.
+
+Material audit: native paper and heater labels physically shaded; only LCD segments, real LEDs, fluorescent phosphor, intentional actual fluorescence, warm lamp/neon emit. Painted bodies/ink nonmetallic; dry glass physical n=1.473 (SCHOTT), F0=(n−1)^2/(n+1)^2≈0.0366; very weak seeded smooth wall slope. No bright emissive outline, no paper glints painted as rays. V25 glossy light proposal (engine 931f512) chooses real in-range lights with exact positive-probability categorical PDF on smooth clear dielectrics, one actual visibility ray; ordinary small-light sets exact uniform enumeration. Separate RR specular guide uses near-geometric normal coherence, no invented hit distance. V25 actual checkpoint `target/nvidia-pt-v25-daylight/cinematic-1spp-Ultra-Performance-4b-RR-03.png` fluorescent stable on shows clear paired white/amber glass sides, physical compact white spot on blue side socket; off `...-05.png` warm lamp port/base glints and dark room. Tube seeded starter at 11.5s, stable 13.449s, off17.005s, actual RR history reset on abrupt genuine brightness changes. Physical lamp proportions and source references in `docs/fluorescent-daylight-fixture.md`. Camera path screenshots reveal native alpha-peel limitations under water; active real emissive tube helps glass silhouette but no extra fake light or arbitrary diffuse paint.
+
+Primary references: [Streamline 2.10 DLSS RR integration guide](https://github.com/NVIDIA-RTX/Streamline/blob/v2.10.0/docs/ProgrammingGuideDLSS_RR.md), [DLSS SR integration](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md), [NVIDIA RTX best practices](https://developer.nvidia.com/blog/rtx-best-practices/), [SCHOTT DURAN borosilicate](https://www.schott.com/en-gb/products/duran-p1000368), [RTXPT design](https://github.com/NVIDIA-RTX/RTXPT/blob/main/Docs/Design.md). Cinematic establishing/tracking composition: [Adobe camera tracking shot](https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles/tracking-shot.html). Actual SDK mode queries and eval telemetry gate all claims above.

@@ -85,7 +85,7 @@ void fragment(){
   float edge_path=smoothstep(1.7,curvature_limit,optical_path);
   ALBEDO=glass_tint*mix(.004,.035,absorption)+vec3(.023,.037,.031)*edge_path;
   float polished_rim=smoothstep(.55,.93,abs(dot(n,glass_axis_y)));
-  ROUGHNESS=mix(max(.045,glass_roughness*1.35),max(.025,glass_roughness*.85),polished_rim);
+  ROUGHNESS=mix(max(.024,glass_roughness*.72),max(.018,glass_roughness*.49),polished_rim);
   ALPHA=clamp(f+(1.-f)*absorption,0.,.98);
   // The native renderer still composes straight peels, not refracted paths.
   // Fresnel and shell geometry are physical; transmission direction is not

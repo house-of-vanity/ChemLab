@@ -12,7 +12,7 @@ const T8_RADIUS=T8_DIAMETER*.5
 # Three samples along the luminous length approximate a linear source in
 # both ray tracers (neither accepts native AreaLight3D as an RT light today).
 const TOTAL_LIGHT_ENERGY=16.5
-const NATIVE_TUBE_EMISSION=.78
+const NATIVE_TUBE_EMISSION=2.4
 const LEGACY_TUBE_EMISSION=1.0
 const HIT_BOUNDS=AABB(Vector3(-2.18,-.15,-.11),Vector3(4.36,.30,.38))
 enum PowerState { OFF, STARTING, ON }
