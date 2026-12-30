@@ -12,6 +12,7 @@ var uv_bulb:MeshInstance3D
 var uv_bulb_mat:StandardMaterial3D
 var uv_light:SpotLight3D
 var uv_enabled=true
+var visible_uv_scale=1.
 const UV_WAVELENGTH_NM=365.
 var bulb:MeshInstance3D
 var light:SpotLight3D
@@ -82,9 +83,9 @@ func set_power(on:bool):
 	button_mat.albedo_color=Color("c38a46") if on else Color("514535")
 func set_uv_power(on:bool):
 	uv_enabled=on
-	if is_instance_valid(uv_light):uv_light.light_energy=.30 if on else 0.
+	if is_instance_valid(uv_light):uv_light.light_energy=.30*visible_uv_scale if on else 0.
 	if uv_switch_mat!=null:uv_switch_mat.emission_energy_multiplier=.70 if on else 0.
-	if uv_bulb_mat!=null:uv_bulb_mat.emission_energy_multiplier=1.5 if on else 0.
+	if uv_bulb_mat!=null:uv_bulb_mat.emission_energy_multiplier=1.5*visible_uv_scale if on else 0.
 func uv_irradiance(point:Vector3)->float:
 	if not uv_enabled or not is_instance_valid(uv_light):return 0.
 	var offset=point-uv_light.global_position;var distance=offset.length()

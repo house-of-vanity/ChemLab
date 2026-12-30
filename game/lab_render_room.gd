@@ -36,7 +36,6 @@ var ceiling:Node3D
 var forward_quality=false
 var room_environment:Environment
 var optical_projection:Node3D
-var native_pt_fixtures:Node3D
 var native_pt_saved:Dictionary={}
 static var _hybrid_preference=-1
 static var _palette:Dictionary={}
@@ -509,44 +508,50 @@ func update_view(camera_position:Vector3):
 func set_native_pt_lighting(on:bool):
 	if not PT_ATLAS.active() or room_environment==null:return
 	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
+	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
 	if on and native_pt_saved.is_empty():
-		native_pt_saved={"background":room_environment.background_color,"ambient":room_environment.ambient_light_energy,"fill_energy":fill.light_energy,"fill_position":fill.position,"desk_energy":desk_lamp.lamp_energy,"desk_position":desk_lamp.light.position,"desk_base":desk_lamp.position,"glow_intensity":room_environment.glow_intensity,"glow_strength":room_environment.glow_strength,"glow_hdr_threshold":room_environment.glow_hdr_threshold,"neon_emission":[]}
-		# The old point light intersects its physical pendant disc. Put the
-		# source just below the emitting face so native shadow rays reach it.
-		fill.position.y=10.63;fill.light_energy=3.0
-		desk_lamp.lamp_energy=7.6;desk_lamp.light.position.z=-.49;desk_lamp.set_power(desk_lamp.enabled)
-		# Existing fixed riser: x +/-7.4, z -4.9..-1.0, top y=1.55.
-		# Keep the separate lamp controls and adjustable head geometry unchanged.
+		native_pt_saved={"background":room_environment.background_color,"background_energy":room_environment.background_energy_multiplier,"sky":room_environment.sky,"ambient_source":room_environment.ambient_light_source,"ambient":room_environment.ambient_light_energy,"reflected_source":room_environment.reflected_light_source,"fill_energy":fill.light_energy,"fill_position":fill.position,"fill_range":fill.omni_range,"fill_attenuation":fill.omni_attenuation,"fill_size":fill.light_size,"fill_shadow":fill.shadow_enabled,"window_energy":window.light_energy,"desk_energy":desk_lamp.lamp_energy,"desk_position":desk_lamp.light.position,"desk_base":desk_lamp.position,"desk_angle":desk_lamp.light.spot_angle,"desk_attenuation":desk_lamp.light.spot_angle_attenuation,"desk_uv_scale":desk_lamp.visible_uv_scale,"glow_intensity":room_environment.glow_intensity,"glow_strength":room_environment.glow_strength,"glow_hdr_threshold":room_environment.glow_hdr_threshold,"emission":[],"neon_lights":[]}
+		# Three lighting groups: adjustable desk lamp, dim neon, weak existing
+		# pendant behind the viewing position. No synthetic task lights or sky.
+		window.light_energy=0.
+		fill.position.y=10.63;fill.light_energy=.42;fill.omni_range=24.;fill.omni_attenuation=1.25;fill.light_size=.82;fill.shadow_enabled=true
+		desk_lamp.lamp_energy=6.0;desk_lamp.light.position.z=-.49;desk_lamp.light.spot_angle=49.;desk_lamp.light.spot_angle_attenuation=1.55;desk_lamp.set_power(desk_lamp.enabled)
+		# Keep UV excitation in the model, with the lamp's broad visible violet
+		# leakage disabled for the low-light PT art direction.
+		desk_lamp.visible_uv_scale=0.;desk_lamp.set_uv_power(desk_lamp.uv_enabled)
 		desk_lamp.position=Vector3(-6.75,1.58,-2.95)
-		room_environment.glow_intensity=.17;room_environment.glow_strength=.36;room_environment.glow_hdr_threshold=1.6
+		room_environment.glow_intensity=.09;room_environment.glow_strength=.22;room_environment.glow_hdr_threshold=1.8
 		var neon=find_child("ChemLab neon wall installation",true,false)
 		if is_instance_valid(neon):
 			for mesh in neon.find_children("*","MeshInstance3D",true,false):
 				var mat=mesh.material_override
 				if not mat is StandardMaterial3D or not mat.emission_enabled:continue
-				native_pt_saved.neon_emission.append([mat,mat.emission_energy_multiplier])
-				# Keep the sign's existing local point-light wash, reduce luminous
-				# tube surface clipping separately so the lettering stays legible.
-				mat.emission_energy_multiplier=1.25 if "Magenta" in mesh.name else .65
-		room_environment.background_color=Color("#434641");room_environment.ambient_light_energy=.13
-		if not is_instance_valid(native_pt_fixtures):
-			native_pt_fixtures=Node3D.new();native_pt_fixtures.name="Native PT suspended task lights";add_child(native_pt_fixtures)
-			# Broad fixtures below the ceiling, above the work surface. Geometry
-			# represents the lamp housings; actual spot nodes carry illumination.
-			for x in [-4.3,4.3]:
-				var p=Vector3(x,7.9,.8)
-				_box(native_pt_fixtures,Vector3(3.2,.15,1.2),p,solid(Color("#b9b9af"),.42))
-				_box(native_pt_fixtures,Vector3(3.0,.045,1.02),p+Vector3.DOWN*.095,_emit(Color("#fff0d6"),1.2))
-				var light=SpotLight3D.new();light.name="Bench task fixture";native_pt_fixtures.add_child(light)
-				light.position=p+Vector3.DOWN*.19;light.rotation_degrees=Vector3(-90.,0.,0.)
-				light.light_color=Color("#fff3e3");light.light_energy=7.2;light.light_size=1.18;light.spot_range=23.;light.spot_angle=76.;light.spot_attenuation=.9;light.spot_angle_attenuation=.7;light.shadow_enabled=true
-		native_pt_fixtures.show()
+				native_pt_saved.emission.append([mat,mat.emission_energy_multiplier])
+				mat.emission_energy_multiplier=.38 if "Magenta" in mesh.name else .27
+			for node in neon.find_children("*","OmniLight3D",true,false):
+				native_pt_saved.neon_lights.append([node,node.light_energy])
+				node.light_energy*=.24
+		# Visible face of the weak rear pendant is already modelled on the
+		# front wall. Its luminous geometry must not be a fourth bright source.
+		for mesh in front_wall.find_children("*","MeshInstance3D",true,false):
+			var mat=mesh.material_override
+			if mat is StandardMaterial3D and mat.emission_enabled:
+				native_pt_saved.emission.append([mat,mat.emission_energy_multiplier]);mat.emission_energy_multiplier=.14
+		# Existing six room surfaces enclose visible geometry. The camera may
+		# open a wall for orbit controls; black ray miss radiance prevents any
+		# opening from leaking the bright authored studio panorama into the lab.
+		room_environment.background_color=Color.BLACK;room_environment.background_energy_multiplier=0.;room_environment.sky=null
+		room_environment.ambient_light_source=Environment.AMBIENT_SOURCE_DISABLED;room_environment.ambient_light_energy=0.
+		room_environment.reflected_light_source=Environment.REFLECTION_SOURCE_DISABLED
 	elif not on and not native_pt_saved.is_empty():
-		fill.position=native_pt_saved.fill_position;fill.light_energy=native_pt_saved.fill_energy
-		desk_lamp.lamp_energy=native_pt_saved.desk_energy;desk_lamp.light.position=native_pt_saved.desk_position;desk_lamp.set_power(desk_lamp.enabled)
+		fill.position=native_pt_saved.fill_position;fill.light_energy=native_pt_saved.fill_energy;fill.omni_range=native_pt_saved.fill_range;fill.omni_attenuation=native_pt_saved.fill_attenuation;fill.light_size=native_pt_saved.fill_size;fill.shadow_enabled=native_pt_saved.fill_shadow
+		window.light_energy=native_pt_saved.window_energy
+		desk_lamp.lamp_energy=native_pt_saved.desk_energy;desk_lamp.light.position=native_pt_saved.desk_position;desk_lamp.light.spot_angle=native_pt_saved.desk_angle;desk_lamp.light.spot_angle_attenuation=native_pt_saved.desk_attenuation;desk_lamp.set_power(desk_lamp.enabled)
+		desk_lamp.visible_uv_scale=native_pt_saved.desk_uv_scale;desk_lamp.set_uv_power(desk_lamp.uv_enabled)
 		desk_lamp.position=native_pt_saved.desk_base
 		room_environment.glow_intensity=native_pt_saved.glow_intensity;room_environment.glow_strength=native_pt_saved.glow_strength;room_environment.glow_hdr_threshold=native_pt_saved.glow_hdr_threshold
-		for entry in native_pt_saved.neon_emission:entry[0].emission_energy_multiplier=entry[1]
-		room_environment.background_color=native_pt_saved.background;room_environment.ambient_light_energy=native_pt_saved.ambient
-		if is_instance_valid(native_pt_fixtures):native_pt_fixtures.hide()
+		for entry in native_pt_saved.emission:entry[0].emission_energy_multiplier=entry[1]
+		for entry in native_pt_saved.neon_lights:entry[0].light_energy=entry[1]
+		room_environment.background_color=native_pt_saved.background;room_environment.background_energy_multiplier=native_pt_saved.background_energy;room_environment.sky=native_pt_saved.sky
+		room_environment.ambient_light_source=native_pt_saved.ambient_source;room_environment.ambient_light_energy=native_pt_saved.ambient;room_environment.reflected_light_source=native_pt_saved.reflected_source
 		native_pt_saved.clear()
