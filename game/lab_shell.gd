@@ -199,7 +199,7 @@ func build_compute_overlay(canvas:Control):
 	# RTX has its own existing Settings panel. Web settings are independent
 	# of GPU compute support and expose only the appropriate install option.
 	var web_settings=OS.has_feature("web")
-	if web_settings or (compute_device_available and "--raytrace-preview" not in OS.get_cmdline_user_args()):
+	if web_settings or (compute_device_available and "--raytrace-preview" not in OS.get_cmdline_user_args() and "--nvidia-pt-preview" not in OS.get_cmdline_user_args()):
 		solver_settings_button=Button.new();solver_settings_button.text="Settings";solver_settings_button.position=Vector2(124.,8.);canvas.add_child(solver_settings_button)
 		solver_settings_dialog=AcceptDialog.new();solver_settings_dialog.title="Settings" if web_settings else "Simulation settings";add_child(solver_settings_dialog)
 		var settings=VBoxContainer.new();settings.custom_minimum_size.x=260.;solver_settings_dialog.add_child(settings)

@@ -54,11 +54,14 @@ void fragment(){
  // The NVIDIA renderer alpha-peels transparents (no refracted ray). Avoid
  // injecting unavailable screen pixels into emission. Real light drives the
  // low-roughness wet glass highlight; Fresnel controls thin-wall opacity.
- ALBEDO=mix(glass_tint*.08,glass_tint*.52,rim*.55);
+ // Premultiplied transparent layers retain the full native specular
+ // contribution instead of attenuating it twice by the glass opacity.
+ // Low diffuse and Fresnel transmission preserve clear face/silhouette.
+ ALBEDO=mix(glass_tint*.008,glass_tint*.075,rim*.65);
  EMISSION=vec3(.0);
  ROUGHNESS=max(.035,glass_roughness);
- SPECULAR=.5;
- ALPHA=clamp(face_alpha*.45+edge_alpha*(f*.48+rim*.45)+.012,0.,.72);
+ SPECULAR=.52;
+ ALPHA=clamp(face_alpha*.65+f*.65+edge_alpha*rim*.58+.016,0.,.78);
 #endif
 #ifdef LAB_HYBRID_OPTICS
  // A single opaque-scene sample shared across all transmissive surfaces.

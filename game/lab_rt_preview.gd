@@ -31,6 +31,10 @@ var last_scale=1.
 var last_window=Vector2i.ZERO
 var baseline_exposure=1.
 var exposure_choice=.64
+var raster_exposure=.64
+var pt_exposure=1.10
+var exposure_control:HSlider
+var exposure_readout:Label
 var hdr_status:Label
 var hdr_toggle:CheckButton
 var light_settings:Array=[]
@@ -300,10 +304,13 @@ func build_graphics_settings(overlay:CanvasLayer):
 	update_hdr_status()
 	var exposure_row=HBoxContainer.new();col.add_child(exposure_row)
 	var exposure_label=Label.new();exposure_label.text="Exposure";exposure_row.add_child(exposure_label)
-	var slider=HSlider.new();slider.min_value=.30;slider.max_value=1.25;slider.step=.025;slider.value=exposure_choice;slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;exposure_row.add_child(slider)
-	var value=Label.new();value.text="%.2f"%exposure_choice;exposure_row.add_child(value)
+	var slider=HSlider.new();exposure_control=slider;slider.min_value=.30;slider.max_value=3.0 if native_pt.api_available else 1.25;slider.step=.025;slider.value=exposure_choice;slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;exposure_row.add_child(slider)
+	var value=Label.new();exposure_readout=value;value.text="%.2f"%exposure_choice;exposure_row.add_child(value)
 	slider.value_changed.connect(func(v):
 		exposure_choice=v;value.text="%.2f"%v
+		if native_pt.api_available:
+			if pt_active:pt_exposure=v
+			else:raster_exposure=v
 		if environment!=null:environment.environment.tonemap_exposure=v
 	)
 	var hint=Label.new();hint.text="F9 switches Raster / Path tracing. Legacy RTX requires the stock build." if native_pt.api_available else "Changes apply immediately. F9 toggles RTX.";hint.add_theme_color_override("font_color",Color("9fb8c0"));col.add_child(hint)
@@ -358,6 +365,13 @@ func set_native_pt(on:bool):
 		rt_switch.set_pressed_no_signal(false)
 		return
 	pt_active=on;pt_ready=false
+	if on:raster_exposure=exposure_choice;exposure_choice=pt_exposure
+	else:pt_exposure=exposure_choice;exposure_choice=raster_exposure
+	if is_instance_valid(exposure_control):exposure_control.set_value_no_signal(exposure_choice)
+	if is_instance_valid(exposure_readout):exposure_readout.text="%.2f"%exposure_choice
+	environment.environment.tonemap_exposure=exposure_choice
+	var room=lab.get_node_or_null("Laboratory room")
+	if is_instance_valid(room):room.set_native_pt_lighting(on)
 	if on:
 		get_viewport().msaa_3d=Viewport.MSAA_DISABLED
 		native_pt.activate();apply_native_pt_quality()

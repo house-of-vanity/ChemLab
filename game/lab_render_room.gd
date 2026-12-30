@@ -36,6 +36,8 @@ var ceiling:Node3D
 var forward_quality=false
 var room_environment:Environment
 var optical_projection:Node3D
+var native_pt_fixtures:Node3D
+var native_pt_saved:Dictionary={}
 static var _hybrid_preference=-1
 static var _palette:Dictionary={}
 static var _finish_normals:Dictionary={}
@@ -502,3 +504,33 @@ func update_view(camera_position:Vector3):
 	if right_wall!=null:right_wall.visible=camera_position.x<8.65
 	if front_wall!=null:front_wall.visible=camera_position.z<22.0
 	if ceiling!=null:ceiling.visible=camera_position.y<13.35
+
+
+func set_native_pt_lighting(on:bool):
+	if not PT_ATLAS.active() or room_environment==null:return
+	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
+	if on and native_pt_saved.is_empty():
+		native_pt_saved={"background":room_environment.background_color,"ambient":room_environment.ambient_light_energy,"fill_energy":fill.light_energy,"fill_position":fill.position,"desk_energy":desk_lamp.lamp_energy,"desk_position":desk_lamp.light.position}
+		# The old point light intersects its physical pendant disc. Put the
+		# source just below the emitting face so native shadow rays reach it.
+		fill.position.y=10.63;fill.light_energy=5.5
+		desk_lamp.lamp_energy=6.0;desk_lamp.light.position.z=-.49;desk_lamp.set_power(desk_lamp.enabled)
+		room_environment.background_color=Color("#626765");room_environment.ambient_light_energy=.18
+		if not is_instance_valid(native_pt_fixtures):
+			native_pt_fixtures=Node3D.new();native_pt_fixtures.name="Native PT suspended task lights";add_child(native_pt_fixtures)
+			# Broad fixtures below the ceiling, above the work surface. Geometry
+			# represents the lamp housings; actual spot nodes carry illumination.
+			for x in [-4.3,4.3]:
+				var p=Vector3(x,7.9,.8)
+				_box(native_pt_fixtures,Vector3(3.2,.15,1.2),p,solid(Color("#b9b9af"),.42))
+				_box(native_pt_fixtures,Vector3(3.0,.045,1.02),p+Vector3.DOWN*.095,_emit(Color("#fff0d6"),1.2))
+				var light=SpotLight3D.new();light.name="Bench task fixture";native_pt_fixtures.add_child(light)
+				light.position=p+Vector3.DOWN*.19;light.rotation_degrees=Vector3(-90.,0.,0.)
+				light.light_color=Color("#fff0d6");light.light_energy=12.;light.light_size=1.18;light.spot_range=23.;light.spot_angle=76.;light.spot_attenuation=.9;light.spot_angle_attenuation=.7;light.shadow_enabled=true
+		native_pt_fixtures.show()
+	elif not on and not native_pt_saved.is_empty():
+		fill.position=native_pt_saved.fill_position;fill.light_energy=native_pt_saved.fill_energy
+		desk_lamp.lamp_energy=native_pt_saved.desk_energy;desk_lamp.light.position=native_pt_saved.desk_position;desk_lamp.set_power(desk_lamp.enabled)
+		room_environment.background_color=native_pt_saved.background;room_environment.ambient_light_energy=native_pt_saved.ambient
+		if is_instance_valid(native_pt_fixtures):native_pt_fixtures.hide()
+		native_pt_saved.clear()
