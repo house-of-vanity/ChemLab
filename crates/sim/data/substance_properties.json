@@ -534,7 +534,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "dynamic_viscosity_pa_s": {
           "value": 0.000302,
@@ -571,6 +572,16 @@
           "provenance": "measured",
           "uncertainty": 0.00026,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 29100.0,
+          "unit": "J/mol",
+          "temperature_k": 329.3,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C67641&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), saturation reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -809,7 +820,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141979&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 1023.45,
@@ -858,6 +870,16 @@
           "provenance": "measured",
           "uncertainty": 0.00035,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 52500.0,
+          "unit": "J/mol",
+          "temperature_k": 316,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141979&Mask=4",
+          "evidence": "validated",
+          "notes": "Stephenson and Malanowski (1987), evaluated from the source fit over 301–454 K; reference only. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -1225,7 +1247,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C100527&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 1041.7,
@@ -1269,6 +1292,16 @@
           "source": "https://www.tcichemicals.com/JP/en/p/B2379",
           "evidence": "approximate",
           "notes": "TCI representative product reference; wavelength and temperature unspecified.",
+          "provenance": "reference"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 42500.0,
+          "unit": "J/mol",
+          "temperature_k": 452,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C100527&Mask=4",
+          "evidence": "validated",
+          "notes": "Ambrose, Connett et al. (1975), evaluated normal boiling reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
           "provenance": "reference"
         }
       },
@@ -1976,7 +2009,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "henry_mol_kg_bar": {
           "value": 4100.0,
@@ -2022,6 +2056,16 @@
           "provenance": "measured",
           "uncertainty": 0.00068,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 23700.0,
+          "unit": "J/mol",
+          "temperature_k": 391.1,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64197&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), normal boiling reference; associating vapor, do not infer ideal-gas or mixture latent heat. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -2130,7 +2174,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64175&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "dynamic_viscosity_pa_s": {
           "value": 0.001084,
@@ -2167,6 +2212,16 @@
           "provenance": "measured",
           "uncertainty": 0.00031,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 38560.0,
+          "unit": "J/mol",
+          "temperature_k": 351.5,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C64175&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), saturation reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -2257,7 +2312,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141786&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "dynamic_viscosity_pa_s": {
           "value": 0.000426,
@@ -2294,6 +2350,18 @@
           "provenance": "measured",
           "uncertainty": 0.0024,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 31900.0,
+          "unit": "J/mol",
+          "temperature_k": 351,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C141786&Mask=4",
+          "evidence": "validated",
+          "notes": "Svoboda, Vesely et al. (1977), calorimetry. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference",
+          "uncertainty": 100.0,
+          "uncertainty_kind": "reported_plus_minus"
         }
       },
       "classification": {
@@ -3282,8 +3350,9 @@
           "temperature_k": null,
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Type=TBOIL",
-          "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "evidence": "approximate",
+          "notes": "Reported nominal normal boiling point; literature values scatter, and decomposition or high-temperature limitations may apply. Outside present 200 C sandbox ceiling. Not a supported atmospheric phase transition.",
+          "provenance": "reference"
         },
         "surface_tension_n_m": {
           "value": 0.0634,
@@ -3314,6 +3383,16 @@
           "evidence": "validated",
           "notes": "Rheims et al. (1997), rounded 589 nm reference.",
           "provenance": "measured"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 86800.0,
+          "unit": "J/mol",
+          "temperature_k": 316,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C56815&Mask=4",
+          "evidence": "validated",
+          "notes": "Cammenga, Schulze et al. (1977), reference derived from vapor-pressure measurements over 291–341 K. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -3409,7 +3488,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C71432&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 873.66,
@@ -3472,6 +3552,16 @@
           "provenance": "measured",
           "uncertainty": 0.0004,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 30720.0,
+          "unit": "J/mol",
+          "temperature_k": 353.3,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C71432&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), saturation reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -3581,7 +3671,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108883&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 862.24,
@@ -3644,6 +3735,16 @@
           "provenance": "measured",
           "uncertainty": 0.0004,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 33180.0,
+          "unit": "J/mol",
+          "temperature_k": 383.8,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108883&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), saturation reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -3875,7 +3976,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108861&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 1489,
@@ -3921,6 +4023,16 @@
           "source": "https://cdn.standards.iteh.ai/samples/4238/8680974cb7e54a66a5709bcb4249c11d/ISO-304-1985.pdf#page=9",
           "evidence": "validated",
           "notes": "Pure liquid against air, ISO 304 Annex A.",
+          "provenance": "reference"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 42300.0,
+          "unit": "J/mol",
+          "temperature_k": 348,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C108861&Mask=4",
+          "evidence": "validated",
+          "notes": "Stephenson and Malanowski (1987), reference based on 333–463 K source data. Pure-phase reference only, not a constant over all temperatures or mixtures.",
           "provenance": "reference"
         }
       },
@@ -4047,7 +4159,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C74964&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 1451,
@@ -4088,6 +4201,18 @@
           "evidence": "approximate",
           "notes": "Government of Canada report Table 1, historical reference; uncertainty unspecified. Mumford & Phillips (1950), dynamic viscosity.",
           "provenance": "reference"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 27000.0,
+          "unit": "J/mol",
+          "temperature_k": 312,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C74964&Mask=4",
+          "evidence": "validated",
+          "notes": "Svoboda, Majer et al. (1977), calorimetry. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference",
+          "uncertainty": 100.0,
+          "uncertainty_kind": "reported_plus_minus"
         }
       },
       "classification": {
@@ -4149,7 +4274,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C106956&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 1416.1,
@@ -4189,6 +4315,16 @@
           "source": "https://www.tcichemicals.com/JP/en/p/B0643",
           "evidence": "approximate",
           "notes": "TCI product reference; wavelength and temperature unspecified.",
+          "provenance": "reference"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 30240.0,
+          "unit": "J/mol",
+          "temperature_k": 343.3,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C106956&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), saturation reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
           "provenance": "reference"
         }
       },
@@ -4346,7 +4482,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C109999&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 882.37,
@@ -4395,6 +4532,16 @@
           "provenance": "measured",
           "uncertainty": 0.00033,
           "uncertainty_kind": "reported_expanded"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 29810.0,
+          "unit": "J/mol",
+          "temperature_k": 339.1,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C109999&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), saturation reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "classification": {
@@ -4451,7 +4598,8 @@
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C60297&Type=TBOIL",
           "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "density_kg_m3": {
           "value": 714.517,
@@ -4497,6 +4645,16 @@
           "source": "https://www.tcichemicals.com/JP/en/p/D3479",
           "evidence": "approximate",
           "notes": "TCI reference for anhydrous stabilized grade; wavelength and temperature unspecified.",
+          "provenance": "reference"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 26520.0,
+          "unit": "J/mol",
+          "temperature_k": 307.6,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C60297&Mask=4",
+          "evidence": "validated",
+          "notes": "Majer and Svoboda (1985), saturation reference. Pure-phase reference only, not a constant over all temperatures or mixtures.",
           "provenance": "reference"
         }
       },
@@ -7363,7 +7521,9 @@
           "temperature_k": null,
           "pressure_pa": 101325,
           "source": "https://doccenter.dow.com/content/dam/internal/documents/117/117-20803-pg-usp-ep-german-technical-data-sheet.pdf#page=1",
-          "evidence": "validated"
+          "evidence": "validated",
+          "notes": "Reported pure-substance normal boiling point at 101.325 kPa; not a mixture boiling point. Check the separate saturation and thermal model domains before using.",
+          "provenance": "reference"
         },
         "dynamic_viscosity_pa_s": {
           "value": 0.0486,
@@ -7394,6 +7554,18 @@
           "evidence": "approximate",
           "notes": "Dow pure-compound/product table, representative at 25 C; wavelength/uncertainty unspecified.",
           "provenance": "reference"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 52000.0,
+          "unit": "J/mol",
+          "temperature_k": 460,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C57556&Mask=4",
+          "evidence": "validated",
+          "notes": "Steele, Chirico et al. (2002), ebulliometry. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference",
+          "uncertainty": 300.0,
+          "uncertainty_kind": "reported_plus_minus"
         }
       },
       "model_volume": true,
@@ -7500,8 +7672,9 @@
           "temperature_k": null,
           "pressure_pa": 101325.0,
           "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Type=TBOIL",
-          "evidence": "validated",
-          "notes": "Pure-substance normal boiling reference; not a mixture boiling point or proof of applicable thermal model. High-boiling materials may decompose and are outside the sandbox thermal range."
+          "evidence": "approximate",
+          "notes": "Reported nominal normal boiling point; literature values scatter, and decomposition or high-temperature limitations may apply. Outside present 200 C sandbox ceiling. Not a supported atmospheric phase transition.",
+          "provenance": "reference"
         },
         "dynamic_viscosity_pa_s": {
           "value": 0.0174,
@@ -7534,6 +7707,16 @@
           "provenance": "measured",
           "uncertainty": 0.00025,
           "uncertainty_kind": "reported_plus_minus"
+        },
+        "enthalpy_vaporization_j_mol": {
+          "value": 82000.0,
+          "unit": "J/mol",
+          "temperature_k": 299,
+          "pressure_pa": null,
+          "source": "https://webbook.nist.gov/cgi/cbook.cgi?ID=C102761&Mask=4",
+          "evidence": "validated",
+          "notes": "Stephenson and Malanowski (1987), reference derived from Woodman and Adicoff (1963) data over 284–319 K. Pure-phase reference only, not a constant over all temperatures or mixtures.",
+          "provenance": "reference"
         }
       },
       "model_volume": true,

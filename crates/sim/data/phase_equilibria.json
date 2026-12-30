@@ -37,9 +37,9 @@
         ]
       ],
       "t_min_k": 278.15,
-      "t_max_k": 393.15,
+      "t_max_k": 454.0,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit."
     },
     {
       "name": "Benzaldehyde",
@@ -64,9 +64,9 @@
         ]
       ],
       "t_min_k": 278.15,
-      "t_max_k": 393.15,
+      "t_max_k": 452.0,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit."
     },
     {
       "name": "Water",
@@ -236,9 +236,9 @@
         ]
       ],
       "t_min_k": 278.15,
-      "t_max_k": 393.15,
+      "t_max_k": 432.0,
       "continuation_k": 15.0,
-      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval."
+      "note": "NIST pure saturation fit. Limited, explicitly approximate continuation within 15 K of a fitted interval. Pure curve extends near the reported normal boiling point; this does not extend any binary fit."
     },
     {
       "name": "Bromoethane",
@@ -362,9 +362,9 @@
         ]
       ],
       "t_min_k": 278.15,
-      "t_max_k": 393.15,
+      "t_max_k": 461.4,
       "continuation_k": 0.0,
-      "note": "Bounded log-pressure/reciprocal-temperature continuation to the documented ambient reference.",
+      "note": "Bounded log-pressure/reciprocal-temperature continuation to the documented ambient reference. Pure curve extends near the reported normal boiling point; this does not extend any binary fit.",
       "anchor_k": 293.15,
       "anchor_kpa": 0.009332565760000001
     },
