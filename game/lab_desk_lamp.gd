@@ -13,6 +13,7 @@ var uv_bulb_mat:StandardMaterial3D
 var uv_light:SpotLight3D
 var uv_enabled=true
 var visible_uv_scale=1.
+var bulb_glow_energy=2.15
 const UV_WAVELENGTH_NM=365.
 var bulb:MeshInstance3D
 var light:SpotLight3D
@@ -77,7 +78,7 @@ func build():
 func set_power(on:bool):
 	enabled=on;light.light_energy=lamp_energy if on else 0.
 	filament_flux=1.;light.light_color=LAMP_WARM
-	bulb_mat.emission_energy_multiplier=2.15 if on else 0.
+	bulb_mat.emission_energy_multiplier=bulb_glow_energy if on else 0.
 	bulb_mat.albedo_color=Color("fce4c5") if on else Color("8a8275")
 	button_mat.emission_energy_multiplier=.42 if on else 0.
 	button_mat.albedo_color=Color("c38a46") if on else Color("514535")
@@ -252,7 +253,7 @@ func _process(dt:float):
 		var envelope=1.+.017*sin(TAU*.78*filament_clock)+.008*sin(TAU*.41*filament_clock+1.1)+.004*sin(TAU*.19*filament_clock+2.)-dip
 		filament_flux=lerpf(filament_flux,envelope,1.-exp(-dt/.16))
 		if filament_update>=.12:
-			filament_update=0.;light.light_energy=lamp_energy*filament_flux;bulb_mat.emission_energy_multiplier=2.15*filament_flux
+			filament_update=0.;light.light_energy=lamp_energy*filament_flux;bulb_mat.emission_energy_multiplier=bulb_glow_energy*filament_flux
 			light.light_color=LAMP_WARM.lerp(LAMP_DIM,clampf((1.-filament_flux)*1.6,0.,.42))
 	if aim.distance_to(desired_aim)<.001:return
 	aim=aim.slerp(desired_aim,1.-exp(-dt*9.)).normalized()

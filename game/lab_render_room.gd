@@ -464,6 +464,12 @@ func build(environment:Environment):
 			_box(rear,Vector3(.045,.13,.012),Vector3(x+dx,.41,-5.369),slot)
 	_lab_details(rear)
 	_batch_static(self);_batch_static(rear);_batch_static(side)
+	# The old full custom RTX scans the entire lab every rendered frame. Only
+	# immutable built room meshes are eligible for a material/geometry cache.
+	# Apparatus, simulation, doors, and the adjustable lamp remain live.
+	if PT_ATLAS.fork_available() and not PT_ATLAS.active():
+		for room_mesh in find_children("*","MeshInstance3D",true,false):
+			if not desk_lamp.is_ancestor_of(room_mesh):room_mesh.add_to_group(&"rt_room_static_cache")
 	# Only one static-room reflection capture, never updated during the sim.
 	# Dynamic vessels are excluded from the probe's cull mask.
 	if forward_quality:
@@ -510,17 +516,17 @@ func set_native_pt_lighting(on:bool):
 	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
 	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
 	if on and native_pt_saved.is_empty():
-		native_pt_saved={"background":room_environment.background_color,"background_energy":room_environment.background_energy_multiplier,"sky":room_environment.sky,"ambient_source":room_environment.ambient_light_source,"ambient":room_environment.ambient_light_energy,"reflected_source":room_environment.reflected_light_source,"fill_energy":fill.light_energy,"fill_position":fill.position,"fill_range":fill.omni_range,"fill_attenuation":fill.omni_attenuation,"fill_size":fill.light_size,"fill_shadow":fill.shadow_enabled,"window_energy":window.light_energy,"desk_energy":desk_lamp.lamp_energy,"desk_position":desk_lamp.light.position,"desk_base":desk_lamp.position,"desk_angle":desk_lamp.light.spot_angle,"desk_attenuation":desk_lamp.light.spot_angle_attenuation,"desk_uv_scale":desk_lamp.visible_uv_scale,"glow_intensity":room_environment.glow_intensity,"glow_strength":room_environment.glow_strength,"glow_hdr_threshold":room_environment.glow_hdr_threshold,"emission":[],"neon_lights":[]}
+		native_pt_saved={"background":room_environment.background_color,"background_energy":room_environment.background_energy_multiplier,"sky":room_environment.sky,"ambient_source":room_environment.ambient_light_source,"ambient":room_environment.ambient_light_energy,"reflected_source":room_environment.reflected_light_source,"fill_energy":fill.light_energy,"fill_position":fill.position,"fill_range":fill.omni_range,"fill_attenuation":fill.omni_attenuation,"fill_size":fill.light_size,"fill_shadow":fill.shadow_enabled,"window_energy":window.light_energy,"desk_energy":desk_lamp.lamp_energy,"desk_position":desk_lamp.light.position,"desk_base":desk_lamp.position,"desk_angle":desk_lamp.light.spot_angle,"desk_attenuation":desk_lamp.light.spot_angle_attenuation,"desk_uv_scale":desk_lamp.visible_uv_scale,"bulb_glow_energy":desk_lamp.bulb_glow_energy,"glow_intensity":room_environment.glow_intensity,"glow_strength":room_environment.glow_strength,"glow_hdr_threshold":room_environment.glow_hdr_threshold,"emission":[],"neon_lights":[]}
 		# Three lighting groups: adjustable desk lamp, dim neon, weak existing
 		# pendant behind the viewing position. No synthetic task lights or sky.
 		window.light_energy=0.
 		fill.position.y=10.63;fill.light_energy=.42;fill.omni_range=24.;fill.omni_attenuation=1.25;fill.light_size=.82;fill.shadow_enabled=true
-		desk_lamp.lamp_energy=6.0;desk_lamp.light.position.z=-.49;desk_lamp.light.spot_angle=49.;desk_lamp.light.spot_angle_attenuation=1.55;desk_lamp.set_power(desk_lamp.enabled)
+		desk_lamp.bulb_glow_energy=3.0;desk_lamp.lamp_energy=6.0;desk_lamp.light.position.z=-.49;desk_lamp.light.spot_angle=49.;desk_lamp.light.spot_angle_attenuation=1.55;desk_lamp.set_power(desk_lamp.enabled)
 		# Keep UV excitation in the model, with the lamp's broad visible violet
 		# leakage disabled for the low-light PT art direction.
 		desk_lamp.visible_uv_scale=0.;desk_lamp.set_uv_power(desk_lamp.uv_enabled)
 		desk_lamp.position=Vector3(-6.75,1.58,-2.95)
-		room_environment.glow_intensity=.09;room_environment.glow_strength=.22;room_environment.glow_hdr_threshold=1.8
+		room_environment.glow_intensity=.14;room_environment.glow_strength=.29;room_environment.glow_hdr_threshold=1.55
 		var neon=find_child("ChemLab neon wall installation",true,false)
 		if is_instance_valid(neon):
 			for mesh in neon.find_children("*","MeshInstance3D",true,false):
@@ -545,7 +551,7 @@ func set_native_pt_lighting(on:bool):
 	elif not on and not native_pt_saved.is_empty():
 		fill.position=native_pt_saved.fill_position;fill.light_energy=native_pt_saved.fill_energy;fill.omni_range=native_pt_saved.fill_range;fill.omni_attenuation=native_pt_saved.fill_attenuation;fill.light_size=native_pt_saved.fill_size;fill.shadow_enabled=native_pt_saved.fill_shadow
 		window.light_energy=native_pt_saved.window_energy
-		desk_lamp.lamp_energy=native_pt_saved.desk_energy;desk_lamp.light.position=native_pt_saved.desk_position;desk_lamp.light.spot_angle=native_pt_saved.desk_angle;desk_lamp.light.spot_angle_attenuation=native_pt_saved.desk_attenuation;desk_lamp.set_power(desk_lamp.enabled)
+		desk_lamp.bulb_glow_energy=native_pt_saved.bulb_glow_energy;desk_lamp.lamp_energy=native_pt_saved.desk_energy;desk_lamp.light.position=native_pt_saved.desk_position;desk_lamp.light.spot_angle=native_pt_saved.desk_angle;desk_lamp.light.spot_angle_attenuation=native_pt_saved.desk_attenuation;desk_lamp.set_power(desk_lamp.enabled)
 		desk_lamp.visible_uv_scale=native_pt_saved.desk_uv_scale;desk_lamp.set_uv_power(desk_lamp.uv_enabled)
 		desk_lamp.position=native_pt_saved.desk_base
 		room_environment.glow_intensity=native_pt_saved.glow_intensity;room_environment.glow_strength=native_pt_saved.glow_strength;room_environment.glow_hdr_threshold=native_pt_saved.glow_hdr_threshold

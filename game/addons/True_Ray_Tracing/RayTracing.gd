@@ -2319,6 +2319,7 @@ var _mutex := Mutex.new()
 var _sync_queued: bool = false
 var _editor_needs_more_samples: bool = false
 var _known_surface_keys: Dictionary = {}
+var _room_instance_cache:Dictionary={}
 var _known_texture_ids: Dictionary = {}
 var _pending_new_surfaces: Array[Dictionary] = []
 var _pending_removed_keys: Array[String] = []
@@ -2483,6 +2484,7 @@ func _initialize_rt() -> void:
 	_mutex.unlock()
 
 	_known_surface_keys.clear()
+	_room_instance_cache.clear()
 	_known_texture_ids.clear()
 	_prev_inst_bytes = PackedByteArray()
 	_prev_light_bytes = PackedByteArray()
@@ -2693,6 +2695,7 @@ func _get_active_scene_root() -> Node:
 
 
 func _on_mesh_changed(mesh_id: int) -> void:
+	_room_instance_cache.clear()
 	var prefix := "%d:" % mesh_id
 	for k in _known_surface_keys.keys():
 		if str(k).begins_with(prefix):
@@ -2700,6 +2703,7 @@ func _on_mesh_changed(mesh_id: int) -> void:
 
 
 func _on_texture_changed(tex_id: int) -> void:
+	_room_instance_cache.clear()
 	_known_texture_ids.erase(tex_id)
 
 
@@ -3056,6 +3060,7 @@ func _sync_scene_from_main_thread() -> void:
 	_latest_bubble = bubble
 	_mutex.unlock()
 	stats["sync_ms"] = float(Time.get_ticks_usec() - t_sync) / 1000.0
+	stats["cached_room_meshes"]=_room_instance_cache.size()
 
 
 ## A scan of the scene tree that can run in slices (see _scan_step).
@@ -3121,9 +3126,27 @@ func _scan_step(job: Dictionary, budget_usec: int) -> bool:
 		elif node is MeshInstance3D or node is MultiMeshInstance3D or node is CSGShape3D:
 			if node.is_in_group(&"rt_dynamic"):
 				job["dynamic"].append(node)
+			elif node is MeshInstance3D and node.is_in_group(&"rt_room_static_cache") and (job["scan_bubble"] as Vector4).w<=0.:
+				_gather_cached_room(node,job)
 			else:
 				_gather_geometry(node, job["scan_bubble"], job["new_surfaces"], job["new_textures"], job["static"], job["seen"])
 	return true
+
+func _gather_cached_room(node:MeshInstance3D,job:Dictionary):
+	var id=node.get_instance_id();var cached:Dictionary=_room_instance_cache.get(id,{})
+	var valid=not cached.is_empty() and cached.mesh==node.mesh and cached.material==node.material_override and cached.transform==node.global_transform
+	if valid:
+		for key in cached.keys_seen:
+			if not _known_surface_keys.has(key):valid=false;break
+	if not valid:
+		var instances:Array[Dictionary]=[];var keys_seen:Dictionary={}
+		_gather_geometry(node,Vector4.ZERO,job["new_surfaces"],job["new_textures"],instances,keys_seen)
+		cached={"mesh":node.mesh,"material":node.material_override,"transform":node.global_transform,"instances":instances,"keys_seen":keys_seen}
+		_room_instance_cache[id]=cached
+	job["static"].append_array(cached.instances)
+	for key in cached.keys_seen:
+		job["seen"][key]=true
+		_known_surface_keys[key]=0
 
 
 ## Makes a finished scan the current one.

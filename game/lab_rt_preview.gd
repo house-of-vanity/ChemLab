@@ -20,6 +20,12 @@ var pt_status:Label
 var pt_active=false
 var pt_ready=false
 var pt_last_report=0
+var last_history_camera:Camera3D
+var last_history_transform=Transform3D.IDENTITY
+var last_history_fov=0.
+var last_history_lamp_on=true
+var last_history_lamp_aim=Vector3.ZERO
+var history_initialized=false
 var effect:RayTracingCompositorEffect
 var environment:WorldEnvironment
 var lab:Node3D
@@ -244,6 +250,7 @@ func _input(event):
 		toggle();get_viewport().set_input_as_handled()
 
 func _process(delta:float):
+	if pt_active or (is_instance_valid(legacy_dlss) and native_pt.mode>0):track_history_discontinuity()
 	if pt_active:
 		update_native_pt_status()
 		return
@@ -269,6 +276,23 @@ func _process(delta:float):
 	status.text="RTX · %.0f%% · %.1f ms GPU · F9"%[last_scale*100.,gpu_average] if gpu>0. else "RTX · Ray tracing starting (F9)"
 	if not stats.is_empty() and Time.get_ticks_msec()-last_report>3000:
 		last_report=Time.get_ticks_msec();print("LAB_RT_STATS ",stats," fps=",Engine.get_frames_per_second()," scale=",last_scale," ",native_pt.effective_dlss_label() if is_instance_valid(legacy_dlss) else "")
+
+func track_history_discontinuity():
+	var camera=get_viewport().get_camera_3d()
+	if camera==null:return
+	var pose=camera.global_transform
+	var room=lab.get_node_or_null("Laboratory room")
+	var lamp=room.desk_lamp if is_instance_valid(room) else null
+	var lamp_on=lamp.enabled if is_instance_valid(lamp) else true
+	var lamp_aim=lamp.aim if is_instance_valid(lamp) else Vector3.ZERO
+	# Ordinary camera and lamp motion uses RR's temporal reprojection. Reset
+	# only camera cuts, lens jumps or abrupt light switches/large pose jumps.
+	var reset=history_initialized and (last_history_camera!=camera or pose.origin.distance_to(last_history_transform.origin)>3.5 or pose.basis.z.dot(last_history_transform.basis.z)<.80 or absf(camera.fov-last_history_fov)>9. or lamp_on!=last_history_lamp_on or (lamp_on and lamp_aim.dot(last_history_lamp_aim)<.72))
+	if reset:
+		if native_pt.telemetry_available:native_pt.streamline.call("reset_runtime_dlss_status")
+		if fallback_denoiser!=null:fallback_denoiser.reset_history()
+		print("LAB_PT_HISTORY_RESET camera/light discontinuity")
+	last_history_camera=camera;last_history_transform=pose;last_history_fov=camera.fov;last_history_lamp_on=lamp_on;last_history_lamp_aim=lamp_aim;history_initialized=true
 
 func diagnostics()->Dictionary:
 	if pt_active:return {"mode":"PT" if pt_ready else "PT pending","gpu_ms":0.}
