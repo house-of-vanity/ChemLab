@@ -96,7 +96,7 @@ $metadataPath = Join-Path $tools 'cargo-metadata.json'
 $metadata | Set-Content -Encoding utf8 $metadataPath
 $sysroot = (& rustc "+$NativeToolchain" --print sysroot | Out-String).Trim()
 Check-Exit 'Rust sysroot'
-& python tools/stage_windows_notices.py $stage $metadataPath (Join-Path $sysroot 'share/doc/rust/html/COPYRIGHT-library.html')
+& python tools/stage_windows_notices.py $stage $metadataPath (Join-Path $sysroot 'share/doc/rust/COPYRIGHT-library.html')
 Check-Exit 'Stage desktop notices'
 $sha = (& git rev-parse HEAD | Out-String).Trim()
 Check-Exit 'Git revision'
@@ -105,5 +105,3 @@ Copy-Item -LiteralPath docs/windows-package.md -Destination (Join-Path $stage 'R
 & python tools/pack_windows.py $stage $dist $version
 Check-Exit 'Package Windows release'
 Write-Host "Release staged at $dist (no publishing performed)."
-
-
