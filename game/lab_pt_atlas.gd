@@ -2,6 +2,8 @@ extends RefCounted
 ## NVIDIA fork's custom RT shaders currently use a texture2D-only bindless
 ## table. Preserve exact voxel data in a horizontal 2D atlas, sampled with
 ## XY bilinear interpolation and explicit Z interpolation in the shader.
+static var native_render_active=false
+static var native_detail=0
 static func active()->bool:
 	return not OS.has_feature("web") and Engine.has_singleton("Streamline") and ClassDB.class_has_method(&"Environment",&"set_pathtracing_enabled")
 

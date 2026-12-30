@@ -1,6 +1,7 @@
 extends Node3D
 ## Reduced optical foam phase, driven by accepted solver gas transfers.
 ## No new chemical matter, heat, pressure, or actual flow is manufactured.
+const PT_RENDER_STATE=preload("res://lab_pt_atlas.gd")
 const GEOM=preload("res://vessel_geometry.gd")
 const CAP=preload("res://shaders/lab_bubble_cap.gdshader")
 const BODY_SHADER=preload("res://shaders/lab_foam.gdshader")
@@ -475,6 +476,9 @@ func render_caps(spin:float):
 	if OS.has_feature("web"):wall_max=[12,24,36,48][LabShell.web_quality]
 	var top_max=24 if mobile else TOP_COUNT
 	if OS.has_feature("web"):top_max=[6,12,18,24][LabShell.web_quality]
+	if PT_RENDER_STATE.native_render_active:
+		wall_max=[64,80,104,WALL_COUNT][PT_RENDER_STATE.native_detail]
+		top_max=[32,40,52,TOP_COUNT][PT_RENDER_STATE.native_detail]
 	var wall_height=maxf(0.,top-rim)
 	var clear=clear_film(mu,tint,.24,film) if procedural_mix>.001 else 0.
 	# Stable IDs for meniscus vs higher wall cells. Fractional population
@@ -525,7 +529,7 @@ func render_caps(spin:float):
 		batch.set_instance_transform(count,pose)
 		batch.set_instance_color(count,Color(t,film,seed,1.))
 		if not rt:batch.set_instance_custom_data(count,Color(t,seed,film,smoothstep(.88,1.,t)))
-		if contact_rims!=null:
+		if contact_rims!=null and (not PT_RENDER_STATE.native_render_active or PT_RENDER_STATE.native_detail>=2 or i%2==0):
 			var border=Transform3D(pose.basis,pose.origin+inward*.004)
 			contact_rims.multimesh.set_instance_transform(rim_count,border);rim_count+=1
 		count+=1

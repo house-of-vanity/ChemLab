@@ -510,12 +510,25 @@ func set_native_pt_lighting(on:bool):
 	if not PT_ATLAS.active() or room_environment==null:return
 	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
 	if on and native_pt_saved.is_empty():
-		native_pt_saved={"background":room_environment.background_color,"ambient":room_environment.ambient_light_energy,"fill_energy":fill.light_energy,"fill_position":fill.position,"desk_energy":desk_lamp.lamp_energy,"desk_position":desk_lamp.light.position}
+		native_pt_saved={"background":room_environment.background_color,"ambient":room_environment.ambient_light_energy,"fill_energy":fill.light_energy,"fill_position":fill.position,"desk_energy":desk_lamp.lamp_energy,"desk_position":desk_lamp.light.position,"desk_base":desk_lamp.position,"glow_intensity":room_environment.glow_intensity,"glow_strength":room_environment.glow_strength,"glow_hdr_threshold":room_environment.glow_hdr_threshold,"neon_emission":[]}
 		# The old point light intersects its physical pendant disc. Put the
 		# source just below the emitting face so native shadow rays reach it.
-		fill.position.y=10.63;fill.light_energy=4.8
-		desk_lamp.lamp_energy=5.5;desk_lamp.light.position.z=-.49;desk_lamp.set_power(desk_lamp.enabled)
-		room_environment.background_color=Color("#626765");room_environment.ambient_light_energy=.18
+		fill.position.y=10.63;fill.light_energy=3.0
+		desk_lamp.lamp_energy=7.6;desk_lamp.light.position.z=-.49;desk_lamp.set_power(desk_lamp.enabled)
+		# Existing fixed riser: x +/-7.4, z -4.9..-1.0, top y=1.55.
+		# Keep the separate lamp controls and adjustable head geometry unchanged.
+		desk_lamp.position=Vector3(-6.75,1.58,-2.95)
+		room_environment.glow_intensity=.17;room_environment.glow_strength=.36;room_environment.glow_hdr_threshold=1.6
+		var neon=find_child("ChemLab neon wall installation",true,false)
+		if is_instance_valid(neon):
+			for mesh in neon.find_children("*","MeshInstance3D",true,false):
+				var mat=mesh.material_override
+				if not mat is StandardMaterial3D or not mat.emission_enabled:continue
+				native_pt_saved.neon_emission.append([mat,mat.emission_energy_multiplier])
+				# Keep the sign's existing local point-light wash, reduce luminous
+				# tube surface clipping separately so the lettering stays legible.
+				mat.emission_energy_multiplier=1.25 if "Magenta" in mesh.name else .65
+		room_environment.background_color=Color("#434641");room_environment.ambient_light_energy=.13
 		if not is_instance_valid(native_pt_fixtures):
 			native_pt_fixtures=Node3D.new();native_pt_fixtures.name="Native PT suspended task lights";add_child(native_pt_fixtures)
 			# Broad fixtures below the ceiling, above the work surface. Geometry
@@ -526,11 +539,14 @@ func set_native_pt_lighting(on:bool):
 				_box(native_pt_fixtures,Vector3(3.0,.045,1.02),p+Vector3.DOWN*.095,_emit(Color("#fff0d6"),1.2))
 				var light=SpotLight3D.new();light.name="Bench task fixture";native_pt_fixtures.add_child(light)
 				light.position=p+Vector3.DOWN*.19;light.rotation_degrees=Vector3(-90.,0.,0.)
-				light.light_color=Color("#fff5e8");light.light_energy=9.8;light.light_size=1.18;light.spot_range=23.;light.spot_angle=76.;light.spot_attenuation=.9;light.spot_angle_attenuation=.7;light.shadow_enabled=true
+				light.light_color=Color("#fff3e3");light.light_energy=7.2;light.light_size=1.18;light.spot_range=23.;light.spot_angle=76.;light.spot_attenuation=.9;light.spot_angle_attenuation=.7;light.shadow_enabled=true
 		native_pt_fixtures.show()
 	elif not on and not native_pt_saved.is_empty():
 		fill.position=native_pt_saved.fill_position;fill.light_energy=native_pt_saved.fill_energy
 		desk_lamp.lamp_energy=native_pt_saved.desk_energy;desk_lamp.light.position=native_pt_saved.desk_position;desk_lamp.set_power(desk_lamp.enabled)
+		desk_lamp.position=native_pt_saved.desk_base
+		room_environment.glow_intensity=native_pt_saved.glow_intensity;room_environment.glow_strength=native_pt_saved.glow_strength;room_environment.glow_hdr_threshold=native_pt_saved.glow_hdr_threshold
+		for entry in native_pt_saved.neon_emission:entry[0].emission_energy_multiplier=entry[1]
 		room_environment.background_color=native_pt_saved.background;room_environment.ambient_light_energy=native_pt_saved.ambient
 		if is_instance_valid(native_pt_fixtures):native_pt_fixtures.hide()
 		native_pt_saved.clear()

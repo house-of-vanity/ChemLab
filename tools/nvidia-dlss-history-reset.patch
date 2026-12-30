@@ -1,0 +1,76 @@
+From 051ff26a1f08f0fe28d4d1756b251fcac22431df Mon Sep 17 00:00:00 2001
+From: AB <ab@hexor.cy>
+Date: Wed, 30 Dec 2026 22:08:12 +0200
+Subject: [PATCH] Reset DLSS temporal history after mode and denoiser changes
+
+---
+ .../rendering/renderer_rd/effects/dlss.cpp    | 20 ++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/servers/rendering/renderer_rd/effects/dlss.cpp b/servers/rendering/renderer_rd/effects/dlss.cpp
+index 4fd9c27..39af303 100644
+--- a/servers/rendering/renderer_rd/effects/dlss.cpp
++++ b/servers/rendering/renderer_rd/effects/dlss.cpp
+@@ -49,11 +49,13 @@ using namespace RendererRD;
+ // ChemLab prototype telemetry: one coherent atomic value, set only after
+ // successful Streamline slEvaluateFeature, never a requested configuration.
+ static std::atomic<uint64_t> chemlab_dlss_last_success{ 0 };
++static std::atomic<uint64_t> chemlab_dlss_reset_epoch{ 0 };
+ uint64_t chemlab_get_dlss_last_success() {
+ 	return chemlab_dlss_last_success.load(std::memory_order_relaxed);
+ }
+ void chemlab_reset_dlss_last_success() {
+ 	chemlab_dlss_last_success.store(0, std::memory_order_relaxed);
++	chemlab_dlss_reset_epoch.fetch_add(1, std::memory_order_relaxed);
+ }
+ static void chemlab_note_dlss_success(sl::DLSSMode mode, bool rr) {
+ 	const uint64_t stamp = OS::get_singleton()->get_ticks_msec() + 1;
+@@ -72,6 +74,10 @@ public:
+ 	sl::DLSSOptions currentDlssOptions;
+ 	sl::DLSSOptimalSettings currentOptimalSettings;
+ 	sl::DLSSDOptions currentDlssDOptions; // DLSS Ray Reconstruction options
++	bool chemlab_has_evaluated = false;
++	bool chemlab_prev_rr = false;
++	sl::DLSSMode chemlab_prev_mode = sl::DLSSMode::eOff;
++	uint64_t chemlab_prev_reset_epoch = 0;
+ 
+ 	DLSSContextInner();
+ 	virtual ~DLSSContextInner();
+@@ -462,7 +468,11 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 		context->constants.jitterOffset = sl::float2(p_params.jitter.x, p_params.jitter.y);
+ 		context->constants.mvecScale = sl::float2(1.0f, 1.0f);
+ 		context->constants.orthographicProjection = sl::Boolean::eFalse;
+-		context->constants.reset = p_params.reset_accumulation ? sl::Boolean::eTrue : sl::Boolean::eFalse;
++		// Upstream currently always passes reset_accumulation=false. Do not mix
++		// incompatible history on SR/RR/SR-ratio transitions in the prototype.
++		const uint64_t reset_epoch = chemlab_dlss_reset_epoch.load(std::memory_order_relaxed);
++		const bool reset_history = p_params.reset_accumulation || !context->chemlab_has_evaluated || context->chemlab_prev_rr != use_dlss_rr || context->chemlab_prev_mode != context->currentDlssOptions.mode || context->chemlab_prev_reset_epoch != reset_epoch;
++		context->constants.reset = reset_history ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+ 		sl::Result result = StreamlineContext::get().slSetConstants(context->constants, *StreamlineContext::get().render_token, context->viewport);
+ 		if (result == sl::Result::eErrorDuplicatedConstants) {
+ 			// Viewport drawn twice in one frame (e.g. editor preview redraws); SL keeps the first constants.
+@@ -564,6 +574,10 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Ray Reconstruction. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
+ 			chemlab_note_dlss_success(context->currentDlssDOptions.mode, true);
++			context->chemlab_has_evaluated = true;
++			context->chemlab_prev_rr = true;
++			context->chemlab_prev_mode = context->currentDlssOptions.mode;
++			context->chemlab_prev_reset_epoch = chemlab_dlss_reset_epoch.load(std::memory_order_relaxed);
+ 		} else if (StreamlineContext::get().streamline_capabilities.dlss_available) {
+ 			// Use regular DLSS
+ 			result = StreamlineContext::get().slEvaluateFeature(sl::kFeatureDLSS, *StreamlineContext::get().render_token, inputs, 1, nativeCmdlist);
+@@ -571,6 +585,10 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
+ 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Super Resolution. Result: " + String(StreamlineContext::result_to_string(result)));
+ 			}
+ 			chemlab_note_dlss_success(context->currentDlssOptions.mode, false);
++			context->chemlab_has_evaluated = true;
++			context->chemlab_prev_rr = false;
++			context->chemlab_prev_mode = context->currentDlssOptions.mode;
++			context->chemlab_prev_reset_epoch = chemlab_dlss_reset_epoch.load(std::memory_order_relaxed);
+ 		}
+ 	}
+ 
+-- 
+2.50.1.vfs.0.2
+

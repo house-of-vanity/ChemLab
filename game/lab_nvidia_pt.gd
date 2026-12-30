@@ -13,6 +13,8 @@ var tlas_enum := -1
 var spp := 2
 var bounces := 4
 var mode := 0
+var requested_mode := 0
+var pending_enum := -1
 var rr_requested := false
 var streamline: Object
 var telemetry_available := false
@@ -25,6 +27,7 @@ func probe(env: Environment,view: Viewport,hardware_rt: bool):
 	environment=env;viewport=view
 	api_available=env.has_method("set_pathtracing_enabled") and env.has_method("set_pathtracing_samples_per_pixel") and env.has_method("set_pathtracing_max_bounces") and view.has_method("set_use_pathtracing")
 	tlas_enum=enum_value(&"Viewport",PT_RENDER_INFO)
+	pending_enum=enum_value(&"Viewport",&"RENDER_INFO_RT_PENDING_SURFACES")
 	dlss_enum=enum_value(&"Viewport",&"SCALING_3D_MODE_DLSS")
 	supported=api_available and hardware_rt and RenderingServer.get_current_rendering_method()=="forward_plus" and not OS.has_feature("web")
 	if supported and dlss_enum>=0 and Engine.has_singleton("Streamline"):
@@ -52,8 +55,9 @@ func configure(quality: int,requested_dlss: int,requested_rr: bool):
 	if not supported:return
 	quality=clampi(quality,0,3)
 	if telemetry_available:streamline.call("reset_runtime_dlss_status")
-	spp=[1,2,4,8][quality];bounces=[3,4,6,8][quality]
-	mode=clampi(requested_dlss,0,3) if dlss_supported else 0
+	spp=[1,2,3,4][quality];bounces=[4,4,6,8][quality]
+	requested_mode=clampi(requested_dlss,0,4) if dlss_supported else 0
+	mode=auto_mode() if requested_mode==4 else requested_mode
 	rr_requested=mode>0 and requested_rr and rr_supported
 	environment.call("set_pathtracing_samples_per_pixel",spp)
 	environment.call("set_pathtracing_max_bounces",bounces)
@@ -64,6 +68,14 @@ func configure(quality: int,requested_dlss: int,requested_rr: bool):
 	if environment.has_method("set_pathtracing_denoiser"):
 		var denoiser=enum_value(&"RenderingServer",&"PT_DENOISER_DLSS_RAY_RECONSTRUCTION",1) if rr_requested else 0
 		environment.call("set_pathtracing_denoiser",denoiser)
+
+func auto_mode()->int:
+	var size=viewport.get_visible_rect().size
+	var pixels=size.x*size.y
+	return 1 if pixels<1450000. else (2 if pixels<2600000. else 3)
+
+func pending_surfaces()->int:
+	return int(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,pending_enum)) if supported and pending_enum>=0 else 0
 
 func tlas_instances()->int:
 	return int(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,tlas_enum)) if supported and tlas_enum>=0 else 0
@@ -80,5 +92,6 @@ func effective_dlss_label()->String:
 	return "DLSS %s evaluated%s"%[actual," · RR evaluated" if actual_rr else (" · RR not active" if rr_requested else " · SR")]
 
 func description(confirmed: bool)->String:
-	var render_label="PT geometry submitted" if confirmed else "PT requested (awaiting GPU geometry)"
+	var pending=pending_surfaces()
+	var render_label=("PT warming %d materials"%pending if pending>0 else "PT geometry submitted") if confirmed else "PT requested (awaiting GPU geometry)"
 	return "%s · %d spp · %d bounces · %s"%[render_label,spp,bounces,effective_dlss_label()]

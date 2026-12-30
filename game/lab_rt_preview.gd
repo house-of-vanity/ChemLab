@@ -2,8 +2,12 @@ extends Node
 ## An isolated, experimental desktop compositor. The original simulation and
 ## all view plumbing keep their shader materials as live data providers.
 const RT=preload("res://addons/True_Ray_Tracing/RayTracing.gd")
+const PT_DENOISE=preload("res://lab_pt_denoise.gd")
+const PT_RENDER_STATE=preload("res://lab_pt_atlas.gd")
 const NVIDIA_PT=preload("res://lab_nvidia_pt.gd")
 var native_pt
+var fallback_denoiser
+var fallback_compositor:Compositor
 var pt_mode:OptionButton
 var raster_resolution_control:OptionButton
 var raster_aa_control:OptionButton
@@ -32,7 +36,7 @@ var last_window=Vector2i.ZERO
 var baseline_exposure=1.
 var exposure_choice=.64
 var raster_exposure=.64
-var pt_exposure=1.00
+var pt_exposure=.92
 var exposure_control:HSlider
 var exposure_readout:Label
 var hdr_status:Label
@@ -56,6 +60,7 @@ var settings_enabled:CheckButton
 func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
 	native_pt=NVIDIA_PT.new();native_pt.probe(env.environment,get_viewport(),RT.hardware_supported())
+	if native_pt.api_available:quality_index=0
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
 	rt_switch=CheckButton.new();rt_switch.text="Path tracing" if native_pt.api_available else "Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(not native_pt.api_available);rt_switch.toggled.connect(func(_value:bool):toggle())
@@ -276,7 +281,7 @@ func build_graphics_settings(overlay:CanvasLayer):
 	LabShell.add_compute_setting(col)
 	if native_pt.api_available:build_native_pt_settings(col)
 	quality_control=OptionButton.new()
-	var quality_labels=["Fast - 1 spp", "Balanced - 2 spp", "High - 4 spp", "Ultra - 8 spp"] if native_pt.api_available else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
+	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp"] if native_pt.api_available else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
 	for label in quality_labels:quality_control.add_item(label)
 	quality_control.select(quality_index);graphics_row(col,"PT quality" if native_pt.api_available else "RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
 	quality_control.disabled=native_pt.api_available
@@ -348,8 +353,8 @@ func build_native_pt_settings(col:VBoxContainer):
 	pt_mode.set_item_disabled(1,not native_pt.supported);pt_mode.select(0)
 	graphics_row(col,"Renderer",pt_mode);pt_mode.item_selected.connect(func(i):set_native_pt(i==1))
 	pt_dlss=OptionButton.new()
-	for entry in ["Off - Native", "Quality", "Balanced", "Performance"]:pt_dlss.add_item(entry)
-	pt_dlss.select(1 if native_pt.dlss_supported else 0);pt_dlss.disabled=true
+	for entry in ["Off - Native", "Quality", "Balanced", "Performance", "Auto - recommended"]:pt_dlss.add_item(entry)
+	pt_dlss.select(4 if native_pt.dlss_supported else 0);pt_dlss.disabled=true
 	graphics_row(col,"PT DLSS Super Resolution",pt_dlss)
 	pt_dlss.item_selected.connect(func(_i):apply_native_pt_quality())
 	pt_rr=CheckButton.new();pt_rr.text="DLSS Ray Reconstruction";pt_rr.set_pressed_no_signal(native_pt.rr_supported);pt_rr.disabled=true;col.add_child(pt_rr)
@@ -365,6 +370,8 @@ func set_native_pt(on:bool):
 		rt_switch.set_pressed_no_signal(false)
 		return
 	pt_active=on;pt_ready=false
+	PT_RENDER_STATE.native_render_active=on
+	if not on and fallback_denoiser!=null:fallback_denoiser.enabled=false;fallback_denoiser.reset_history()
 	if on:raster_exposure=exposure_choice;exposure_choice=pt_exposure
 	else:pt_exposure=exposure_choice;exposure_choice=raster_exposure
 	if is_instance_valid(exposure_control):exposure_control.set_value_no_signal(exposure_choice)
@@ -396,17 +403,20 @@ func apply_native_pt_quality():
 	var mode=pt_dlss.selected if is_instance_valid(pt_dlss) else 0
 	var rr=is_instance_valid(pt_rr) and pt_rr.button_pressed
 	native_pt.configure(quality_index,mode,rr)
+	PT_RENDER_STATE.native_detail=quality_index
+	set_fallback_denoiser(not native_pt.rr_requested)
 	if is_instance_valid(pt_rr):pt_rr.disabled=not native_pt.rr_supported or mode==0
 	if is_instance_valid(quality_description):quality_description.text="Path tracing: %d spp, %d bounces. Native renderer experiment."%[native_pt.spp,native_pt.bounces]
-	if is_instance_valid(pt_status):pt_status.text=native_pt.description(false)
+	if is_instance_valid(pt_status):pt_status.text=native_pt.description(false)+fallback_denoise_label()
 	print("LAB_PT_CONFIG ",native_pt.description(false))
 
 func update_native_pt_status():
 	if Time.get_ticks_msec()-pt_last_report<2000:return
 	pt_last_report=Time.get_ticks_msec()
+	if native_pt.requested_mode==4 and native_pt.auto_mode()!=native_pt.mode:apply_native_pt_quality()
 	var count=native_pt.tlas_instances();pt_ready=count>0
-	if is_instance_valid(pt_status):pt_status.text=native_pt.description(pt_ready)
-	print("LAB_PT_STATS requested=true TLAS=",count," fps=",Engine.get_frames_per_second()," ",native_pt.description(pt_ready))
+	if is_instance_valid(pt_status):pt_status.text=native_pt.description(pt_ready)+fallback_denoise_label()
+	print("LAB_PT_STATS requested=true TLAS=",count," fps=",Engine.get_frames_per_second()," ",native_pt.description(pt_ready),fallback_denoise_label())
 
 # Opt-in desktop GPU smoke, never called during normal play. A positive native
 # TLAS count is evidence of PT geometry submission, not DLSS image quality.
@@ -429,3 +439,18 @@ func native_pt_smoke():
 	var fallback=not enabled and not pt_active and effect==null and not bool(environment.environment.call("is_pathtracing_enabled"))
 	print("LAB_PT_SMOKE ",submitted>0 and fallback," TLAS=",submitted," dlss_requested_mode=",requested_mode," restored_raster=",fallback)
 	get_tree().quit(0 if submitted>0 and fallback else 2)
+
+
+func set_fallback_denoiser(on:bool):
+	if not on:
+		if fallback_denoiser!=null:fallback_denoiser.enabled=false;fallback_denoiser.reset_history()
+		return
+	if fallback_denoiser==null:
+		fallback_denoiser=PT_DENOISE.new();fallback_compositor=Compositor.new()
+		fallback_compositor.compositor_effects=[fallback_denoiser];environment.compositor=fallback_compositor
+	fallback_denoiser.reset_history();fallback_denoiser.enabled=true
+
+func fallback_denoise_label()->String:
+	if native_pt.rr_requested:return ""
+	if fallback_denoiser!=null and fallback_denoiser.dispatched:return " · local temporal+spatial denoise"
+	return " · local denoise pending"
