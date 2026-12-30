@@ -114,7 +114,12 @@ pub fn boiling_cue(psat_bottom:f64,psat_bulk:f64,pressure:f64,heated:bool,evap:f
  let ratio=psat_bottom.max(psat_bulk)/pressure.max(0.01);
  let x=((ratio-1.0)/0.055).clamp(0.,1.);let gate=x*x*(3.-2.*x);
  let turnover=1.-(-evap.max(0.)/(0.001+liquid_ml*0.00035)).exp();
- gate*(0.32+0.68*turnover)
+ // Finite numerical/display onset: when the local saturation pressure
+ // just reaches mechanical pressure during heating, permit one rare
+ // marker instead of abruptly suppressing nucleation. Below saturation
+ // remains exactly zero; this is a visual cue, not a measured rate.
+ let onset:f64=if ratio>=1.{0.020}else{0.};
+ onset.max(gate*(0.32+0.68*turnover))
 }
 /// Invert only the registered pure saturation curve and thermal domain.
 pub fn saturation_temperature(name:&str,p_kpa:f64)->Option<f64>{

@@ -226,10 +226,37 @@ impl Vessel{
  let t=temperature+273.15;let c=MIX_CONSTANTS;let tau=1.-t/c[21];
  c[22]*(c[21]/t*(c[23]*tau+c[24]*tau.powf(1.5)+c[25]*tau.powi(3)+c[26]*tau.powf(3.5)+c[27]*tau.powi(4)+c[28]*tau.powf(7.5))).exp()
  }
+ /// Explicit solvent-dilute limit, not a measured multicomponent activity
+ /// model. Bound dissolved/formal solute load by conservative stoichiometric
+ /// particle counts (0.5% of water); water-only Psat is the limiting value.
+ /// A trace volatile acid is admitted only below 0.1 mole %; its own vapor
+ /// is not predicted. Insoluble/formal solid carbonate residue is not an
+ /// extra liquid solvent. Unknown/other solvent matrices stay unsupported.
+ fn dilute_water_limit(&self)->bool{
+  let water=self.inv.get("Water",Phase::Liquid);
+  if water<=1e-8{return false;}
+  let mut particles=0.;
+  for (name,p) in &self.inv.species{
+   if p[0]+p[1]<=1e-8{continue;}
+   let count=match name.as_str(){
+    "Water"|"Oxygen"|"Nitrogen"|"Argon"|"Carbon dioxide"|"Helium"|"Neon"=>0.,
+    "Bromothymol blue"|"Sodium chloride"|"Sodium hydroxide"|"Potassium hydroxide"=>2.*(p[0]+p[1]),
+    "Citric acid"=>4.*(p[0]+p[1]),
+    "Calcium carbonate"=>2.*p[0],
+    "Calcium citrate (formal ledger)"=>5.*p[0],
+    "Sucrose"=>p[0]+p[1],
+    "Potassium sulfate"=>3.*(p[0]+p[1]),
+    "Acetic acid" if p[0]+p[1]<=0.001*water=>2.*(p[0]+p[1]),
+    _=>return false,
+   };
+   particles+=count;
+  }
+  particles<=0.005*water
+ }
  /// The thermal model keeps its 95 C domain for unmodeled mixtures.
  pub fn thermal_source_limit(&self)->f64{
   let names:Vec<_>=self.inv.species.iter().filter(|(s,p)|p[0]>1e-8&&liquid_volume(s).is_some()).map(|(s,_)|s.as_str()).collect();
-  if names.len()==1&&crate::mixture_vle::pure_psat_kpa(names[0],110.).is_some(){110.}else{95.}
+  if self.dilute_water_limit()||names.len()==1&&names[0]!="Water"&&crate::mixture_vle::pure_psat_kpa(names[0],110.).is_some(){110.}else{95.}
  }
  /// Existing evaluated viscosity correlations for the current liquid matrix.
  /// No generic water viscosity is substituted for an unknown mixture.
@@ -257,10 +284,12 @@ impl Vessel{
   if self.kind.cooled()||self.liquid_ml()<0.05{return 0.;}
   let names:Vec<_>=self.inv.species.iter().filter(|(s,p)|p[0]>1e-8&&liquid_volume(s).is_some()).map(|(s,p)|(s.as_str(),p[0])).collect();
   let total=names.iter().map(|(_,n)|*n).sum::<f64>();if total<=0.{return 0.;}
-  let valid=names.len()==1||names.len()==2&&crate::mixture_vle::binary_model([names[0].0,names[1].0]).is_some();
+  let water_limit=self.dilute_water_limit();
+  let valid=water_limit||names.len()==1&&names[0].0!="Water"||names.len()==2&&crate::mixture_vle::binary_model([names[0].0,names[1].0]).is_some();
   if !valid{return 0.;}
   let bottom=self.thermal.temperatures[0].max(self.temperature);
   let sat=|t:f64|->Option<f64>{
+   if water_limit{return crate::mixture_vle::pure_psat_kpa("Water",t);}
    if names.len()==1{return crate::mixture_vle::pure_psat_kpa(names[0].0,t);}
    Some(crate::mixture_vle::equilibrium_partial_pressures([names[0].0,names[1].0],[names[0].1/total,names[1].1/total],t)?.iter().sum())
   };
@@ -279,6 +308,10 @@ impl Vessel{
  /// a missing pair, concentrated unknown solutes or pressure outside the fit.
  pub fn bubble_diagnostic(&self)->Option<(f64,Option<f64>)>{
   let names:Vec<_>=self.inv.species.iter().filter(|(s,p)|p[0]>1e-8&&liquid_volume(s).is_some()).map(|(s,p)|(s.as_str(),p[0])).collect();
+  if self.dilute_water_limit(){
+   let pressure=if self.closure==Closure::Open{101.325}else{self.gas_pressure()};
+   return crate::mixture_vle::saturation_temperature("Water",pressure).map(|t|(t,None));
+  }
   let total=names.iter().map(|(_,n)|*n).sum::<f64>();if total<=0.||names.len()>2{return None;}
   let unmodeled=self.inv.species.iter().filter(|(s,_)|!names.iter().any(|(n,_)|*n==s.as_str())).map(|(_,p)|p[0]).sum::<f64>();
   if unmodeled>0.01*total{return None;}
@@ -387,7 +420,8 @@ impl Vessel{
   if let Some(t)=self.heat_target{self.temperature+=(t-self.temperature)*(-(-dt/5.).exp_m1());}
   self.thermal.temperatures=[self.temperature;crate::sandbox_thermal::N];
  }else{
-  self.thermal.step(dt,self.air_liquid_area(),self.heat_target,self.motion.swirl.max(self.motion.turnover));
+  let target=self.heat_target.map(|t|t.min(self.thermal_source_limit()));
+  self.thermal.step(dt,self.air_liquid_area(),target,self.motion.swirl.max(self.motion.turnover));
   self.temperature=self.thermal.mean();
  }
  // Sample the onset before equilibrium redistribution can erase the
@@ -584,7 +618,8 @@ impl Vessel{
  }
  // If the liquid matrix includes an independently volume-bearing solvent
  // without a supported pair, do NOT silently run pure water VLE.
- let unsupported=self.inv.species.iter().any(|(s,p)|p[0]>1e-8&&s!="Water"&&liquid_volume(s).is_some());
+ let water_limit=self.dilute_water_limit();
+ let unsupported=!water_limit&&self.inv.species.iter().any(|(s,p)|p[0]>1e-8&&s!="Water"&&liquid_volume(s).is_some());
  if !binary&&unsupported{self.notice="VLE unsupported pair or temperature outside registered domain; no phase split asserted".into();}
  if !binary&&!unsupported{
   let total=self.inv.total("Water");let cap=if self.kind==VesselKind::Column{crate::stage_column::saturation_capacity(temps,headspace,Self::water_vapor_pressure)}else{self.vapor_pressure()*headspace/(IDEAL_GAS_R_J_MOL_K*(self.temperature+273.15))};
@@ -593,21 +628,33 @@ impl Vessel{
   // a supported pure water charge actually boils, each net mmol evaporated
   // must be paid for by the liquid slab superheat. No calibrated vent
   // transient, pressure-vessel or gas enthalpy model is asserted.
-  let pure_water=self.inv.species.iter().all(|(s,p)|p[0]+p[1]<=1e-8||matches!(s.as_str(),"Water"|"Oxygen"|"Nitrogen"|"Argon"|"Carbon dioxide"|"Helium"|"Neon"));
-  if pure_water&&!self.kind.cooled()&&d>0.&&onset>0.015{
+  if water_limit&&!self.kind.cooled(){
    let pressure=if self.closure==Closure::Open{101.325}else{self.gas_pressure()};
    if let Some(ts)=crate::mixture_vle::saturation_temperature("Water",pressure){
     if let Some(latent)=crate::mixture_vle::water_latent_j_mmol(ts){
      let available=self.thermal.superheat_j(ts);
-     d=d.min(available/latent).min(self.inv.get("Water",Phase::Liquid));
-     self.boiling_latent_j=self.thermal.debit_phase_heat(d*latent,ts);
-     self.temperature=self.thermal.mean();
+     // Open steam may leave in this same model tick. A sealed headspace
+     // accepts only its finite saturation deficit, never a fictitious vent.
+     if available>1e-8&&(self.closure==Closure::Open||d>0.&&onset>0.015){
+      let energy_limited=available/latent;
+      d=if self.closure==Closure::Open{energy_limited}else{d.min(energy_limited)};
+      d=d.min(self.inv.get("Water",Phase::Liquid));
+      self.boiling_latent_j=self.thermal.debit_phase_heat(d*latent,ts);
+      if self.boiling_latent_j>0.{
+       let activity=1.-(-d/dt/(0.035+self.liquid_ml()*0.012)).exp();
+       self.boiling_memory=self.boiling_memory.max(activity);
+      }
+      self.temperature=self.thermal.mean();
+     }
     }
    }
   }
   self.vapor_phase_rates[0]=-d/dt;
   if self.kind==VesselKind::Column{self.column_deposition=crate::stage_column::deposition(temps,headspace,self.inv.get("Water",Phase::Gas),-d/dt,Self::water_vapor_pressure);self.notice="Staged water condenser; external thermal boundary; no multivolatile VLE or tray hydrodynamics".into();}
   if pg>1e-12{self.notice="PG phase equilibrium outside modeled binary matrix/temperature; existing water-only exchange".into();}
+  if water_limit&&self.inv.species.iter().any(|(s,p)|s!="Water"&&p[0]+p[1]>1e-8&&!matches!(s.as_str(),"Oxygen"|"Nitrogen"|"Argon"|"Carbon dioxide"|"Helium"|"Neon")){
+   self.notice="Dilute aqueous solvent-limit VLE; pure-water saturation and bounded latent heat; trace-solute volatility/activity not predicted".into();
+  }
   if d>0.{self.inv.shift("Water",Phase::Liquid,Phase::Gas,d);}else{self.inv.shift("Water",Phase::Gas,Phase::Liquid,-d);}
  }
  for(i,name)in ["Water","Propylene glycol"].iter().enumerate(){if self.vapor_phase_rates[i]!=0.{self.volatile_rates.insert((*name).into(),self.vapor_phase_rates[i]);}}
@@ -1016,13 +1063,24 @@ impl Sandbox{
 
  }
  for v in self.vessels.values_mut(){v.ambient_flow_mmol_s=0.;v.ambient_species.clear();if v.closure==Closure::Open{
- let before_inv=v.inv.clone();let before=v.inv.phase_total(Phase::Gas);let total=v.reference_air_mmol();let vapor=v.inv.get("Water",Phase::Gas);
+ let before_inv=v.inv.clone();let before=v.inv.phase_total(Phase::Gas);let total=v.reference_air_mmol();
+ // Reduced atmospheric boundary for active boiling, not a pressure-vessel
+ // transient. Steam and displaced gas leave together; the ledger records
+ // every species and keeps the existing ordinary subcooled exchange.
+ if v.boiling_latent_j>0.{
+  let gas=v.inv.phase_total(Phase::Gas);let fraction=((gas-total).max(0.)/gas.max(1e-12)).clamp(0.,1.);
+  if fraction>0.{
+   let out:Vec<_>=v.inv.species.iter().filter(|(_,p)|p[2]>0.).map(|(s,p)|(s.clone(),p[2]*fraction)).collect();
+   for (s,q) in out{v.inv.add(&s,Phase::Gas,-q);*self.boundary.entry(s).or_default()+=q;}
+  }
+ }
+ let vapor=v.inv.get("Water",Phase::Gas);
  // Open boundary has finite ingress/egress; water vapor exchange first.
  let ambient_vapor=(crate::atmosphere::AIR_REFERENCE_WATER_VAPOR_PA/1000.)*v.headspace()/(IDEAL_GAS_R_J_MOL_K*(v.temperature+273.15));
- let leak=(vapor-ambient_vapor)*(-(-dt/6.).exp_m1());v.inv.add("Water",Phase::Gas,-leak);*self.boundary.entry("Water".into()).or_default()+=leak;
+ let leak=if v.boiling_latent_j>0.{0.}else{(vapor-ambient_vapor)*(-(-dt/6.).exp_m1())};v.inv.add("Water",Phase::Gas,-leak);*self.boundary.entry("Water".into()).or_default()+=leak;
  let vapor=v.inv.species.iter().filter(|(s,_)|crate::mixture_vle::pure_psat_kpa(s,v.temperature).is_some()).map(|(_,p)|p[2]).sum::<f64>();
  let names:std::collections::BTreeSet<_>=v.inv.species.keys().cloned().chain(AIR.map(str::to_string)).collect();
- let alpha=-(-dt/2.).exp_m1();
+ let alpha=if v.boiling_latent_j>0.{1.}else{-(-dt/2.).exp_m1()};
  let mut targets=BTreeMap::new();for(s,f)in AIR.into_iter().zip(DRY_AIR_MOLE_FRACTIONS){targets.insert(s.to_string(),(total-vapor).max(0.)*f);}
  for s in names{
  if s=="Water"{continue;}let n=v.inv.get(&s,Phase::Gas);let change=(targets.remove(&s).unwrap_or(0.)-n)*alpha;
@@ -1054,6 +1112,119 @@ mod expanded_phase_tests{
   sim.step(0.1);
   let v=&sim.vessels[&id];assert!(v.inv.get("Potassium hydroxide",Phase::Liquid)>0.);assert_eq!(v.inv.get("Potassium",Phase::Solid),0.);
   let emitted=v.inv.formal_released["Hydrogen"];sim.step(0.1);assert_eq!(sim.vessels[&id].inv.formal_released["Hydrogen"],emitted);
+ }
+
+
+ // Registered normalized vessel kinds are enumerated by the same index
+ // decoder as the UI, so new kinds inherit this fixture automatically.
+ fn thermal_fixture(kind:VesselKind,closure:Closure)->(Sandbox,u32){
+  let mut w=Sandbox::default();let id=w.add_vessel(kind).unwrap();
+  w.closure(id,Closure::Open);
+  w.add(id,"Water",Phase::Liquid,kind.capacity().min(250.)*0.20*WATER_MMOL_PER_ML);
+  for _ in 0..12{w.step(0.5);}
+  let v=w.vessels.get_mut(&id).unwrap();
+  v.temperature=95.;v.thermal.temperatures=[95.;8];
+  v.heat_target=Some(if kind.cooled(){15.}else{110.});v.stir=0.65;
+  w.closure(id,closure);
+  (w,id)
+ }
+ fn water_ledger(w:&Sandbox)->f64{
+  w.vessels.values().map(|v|v.inv.total("Water")).sum::<f64>()+w.boundary.get("Water").copied().unwrap_or(0.)
+ }
+ #[test]fn iapws_water_reference_and_latent_contract(){
+  // IAPWS SR1-86 saturation table; NISTIR 5078 Table 1 / DOI
+  // 10.6028/NIST.IR.5078: temperature C, pressure kPa, latent kJ/kg.
+  for (t,p,h) in [(40.,7.38494,2406.0),(60.,19.9464,2357.7),(90.,70.182,2282.5),(100.,101.418,2256.4),(110.,143.38,2229.6)]{
+   let actual=Vessel::water_vapor_pressure(t);
+   assert!((actual-p).abs()<0.55,"IAPWS t={t} expected={p}, actual={actual}");
+   let latent=crate::mixture_vle::water_latent_j_mmol(t).unwrap();
+   assert!((latent-h*0.01801528).abs()<0.15);
+  }
+  assert!(crate::mixture_vle::water_latent_j_mmol(111.).is_none());
+ }
+ #[test]fn thermal_vessel_contract_all_registered_open_and_sealed(){
+  let mut count=0;
+  for kind in (0..=255).filter_map(VesselKind::from_index){
+   for closure in [Closure::Open,Closure::Sealed]{
+    let (mut w,id)=thermal_fixture(kind,closure);let initial=w.vessels[&id].inv.total("Water");
+    let ledger=water_ledger(&w);let initial_pressure=w.vessels[&id].gas_pressure();
+    let mut cue:f64=0.;let mut latent=0.;
+    for _ in 0..180{
+     w.step(0.5);let v=&w.vessels[&id];
+     assert!((water_ledger(&w)-ledger).abs()<1e-6);
+     assert!(v.gas_pressure().is_finite()&&v.gas_pressure()<MAX_INPUT_PRESSURE_KPA);
+     cue=cue.max(v.boiling_visual());latent+=v.boiling_latent_j;
+    }
+    let v=&w.vessels[&id];let loss=initial-v.inv.total("Water");
+    println!("{:?} {:?} t={:.2} p={:.2} loss={:.3} cue={:.3} latent={:.2}",kind,closure,v.temperature,v.gas_pressure(),loss,cue,latent);
+    assert!(v.temperature.is_finite());
+    if closure==Closure::Sealed{assert!(loss.abs()<1e-7);}
+    if kind.cooled(){assert_eq!(cue,0.);assert_eq!(latent,0.);}
+    else if closure==Closure::Open{
+     assert!(v.temperature<=100.2&&v.temperature>96.,"atmospheric water: t={}",v.temperature);
+     assert!(loss>0.&&cue>0.015&&latent>0.);
+     assert!((v.gas_pressure()-101.325).abs()<2.);
+    }else{
+     assert!(v.temperature>100.&&v.temperature<=110.);
+     assert!(v.gas_pressure()>initial_pressure&&v.gas_pressure()>150.);
+    }
+    count+=1;
+   }
+  }
+  assert!(count>=14);println!("Vessel closure scenarios: {count}");
+ }
+ #[test]fn connected_thermal_contract_open_or_closed_receiver(){
+  for receiving in [Closure::Open,Closure::Sealed]{
+   let (mut w,a)=thermal_fixture(VesselKind::Flask,Closure::Sealed);
+   let b=w.add_vessel(VesselKind::Condenser).unwrap();w.closure(b,receiving);
+   let ledger=water_ledger(&w);let initial=w.vessels[&a].inv.total("Water");
+   assert!(w.connect(a,0,b,0));
+   let mut traffic:f64=0.;
+   for _ in 0..120{w.step(0.5);traffic=traffic.max(w.links[0].last_gas_mmol_s.abs());assert!((water_ledger(&w)-ledger).abs()<1e-6);}
+   let a=&w.vessels[&a];let b=&w.vessels[&b];
+   println!("Connected {:?}: source={} kPa receiver={} kPa transferred={} mmol peak={}",receiving,a.gas_pressure(),b.gas_pressure(),b.inv.total("Water"),traffic);
+   assert!(a.inv.total("Water")<initial&&b.inv.total("Water")>0.&&traffic>0.);
+   assert!(a.gas_pressure()<MAX_INPUT_PRESSURE_KPA&&b.gas_pressure()<MAX_INPUT_PRESSURE_KPA);
+   if receiving==Closure::Sealed{assert!((a.inv.total("Water")+b.inv.total("Water")-initial).abs()<1e-6);}
+  }
+ }
+ #[test]fn dilute_water_guard_rejects_concentrated_and_unknown_liquids(){
+  let mut v=Vessel::new(0,VesselKind::Beaker);v.inv.add("Water",Phase::Liquid,5000.);
+  v.inv.add("Acetic acid",Phase::Liquid,0.05);assert!(v.dilute_water_limit());
+  v.inv.add("Acetic acid",Phase::Liquid,100.);assert!(!v.dilute_water_limit());assert_eq!(v.thermal_source_limit(),95.);
+  let mut v=Vessel::new(0,VesselKind::Beaker);v.inv.add("Water",Phase::Liquid,5000.);
+  v.inv.add("Unknown solvent",Phase::Liquid,0.001);assert!(!v.dilute_water_limit());assert_eq!(v.thermal_source_limit(),95.);
+ }
+ #[test]fn foam_dilute_water_boils_open_and_retains_water_sealed(){
+  // Actual first foam station, before the user sets the heater.
+  fn charge(sealed:bool,mixture:bool)->(Sandbox,u32){
+   let mut world=Sandbox::default();let id=world.add_vessel(VesselKind::Beaker).unwrap();
+   world.closure(id,Closure::Open);
+   world.add(id,"Water",Phase::Liquid,90.*WATER_MMOL_PER_ML);
+   if mixture {
+    world.add(id,"Bromothymol blue",Phase::Liquid,0.001);
+    world.add(id,"Acetic acid",Phase::Liquid,0.05);
+    world.add(id,"Calcium carbonate",Phase::Solid,2.4);
+    world.add(id,"Citric acid",Phase::Solid,1.6);
+   }
+   let v=world.vessels.get_mut(&id).unwrap();v.heat_target=Some(v.thermal_source_limit().min(200.));
+   for _ in 0..20{world.step(0.5);}
+   if sealed{world.closure(id,Closure::Sealed);}
+   (world,id)
+  }
+  for (sealed,mixture) in [(false,false),(false,true),(true,true)]{
+   let (mut world,id)=charge(sealed,mixture);
+   let v=&world.vessels[&id];let initial=v.inv.total("Water");
+   assert!(v.thermal_source_limit()>100.,"95 C gate on dilute charge");
+   let mut peak:f64=0.;let mut energy:f64=0.;
+   for _ in 0..360{world.step(0.5);let v=&world.vessels[&id];peak=peak.max(v.boiling_visual());energy+=v.boiling_latent_j;}
+   let v=&world.vessels[&id];let loss=initial-v.inv.total("Water");
+   println!("sealed={sealed} mixture={mixture} T={} P={} loss_mmol={loss} cue={peak} latent_J={energy} generated_fraction={}",v.temperature,v.gas_pressure(),v.inv.generated_fraction("Water",Phase::Liquid));
+   assert!(v.temperature>98.&&v.temperature<=110.);
+   if sealed{assert!(loss.abs()<1e-7);assert!(v.gas_pressure()>130.);}
+   else{assert!(loss>10.&&peak>0.05&&energy>0.);}
+   if mixture{assert!(v.inv.generated_fraction("Water",Phase::Liquid)<0.005);}
+  }
  }
 
  #[test]fn ethanol_exchanges_phase_but_cold_start_does_not_boil(){
