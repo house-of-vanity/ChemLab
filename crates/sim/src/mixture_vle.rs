@@ -125,16 +125,16 @@ pub fn boiling_cue(psat_bottom:f64,psat_bulk:f64,pressure:f64,heated:bool,evap:f
 pub fn saturation_temperature(name:&str,p_kpa:f64)->Option<f64>{
  if !p_kpa.is_finite()||p_kpa<=0.{return None;}
  let spec=phase_registry()?.pure.iter().find(|r|r.name==name)?;
- let mut lo=spec.t_min_k-273.15;let mut hi=(spec.t_max_k-273.15).min(110.);
+ let mut lo=spec.t_min_k-273.15;let model_limit=if name=="Water"{200.}else{110.};let mut hi=(spec.t_max_k-273.15).min(model_limit);
  if pure_psat_kpa(name,lo)?>p_kpa||pure_psat_kpa(name,hi)?<p_kpa{return None;}
  for _ in 0..28{let mid=(lo+hi)*0.5;if pure_psat_kpa(name,mid)?>p_kpa{hi=mid;}else{lo=mid;}}
  Some((lo+hi)*0.5)
 }
 /// NISTIR 5078 Table 1: IAPWS-95 saturated liquid-vapor enthalpy
-/// difference in kJ/kg. Interpolate only the tabulated 40-110 C range.
+/// difference in kJ/kg. 40-200 C, interpolate between 10 C table entries.
 /// https://doi.org/10.6028/NIST.IR.5078
 pub fn water_latent_j_mmol(t_c:f64)->Option<f64>{
- const TABLE:[(f64,f64);8]=[(40.,2406.0),(50.,2381.9),(60.,2357.7),(70.,2333.0),(80.,2308.0),(90.,2282.5),(100.,2256.4),(110.,2229.6)];
+ const TABLE:[(f64,f64);17]=[(40.,2406.0),(50.,2381.9),(60.,2357.7),(70.,2333.0),(80.,2308.0),(90.,2282.5),(100.,2256.4),(110.,2229.6),(120.,2202.1),(130.,2173.7),(140.,2144.3),(150.,2113.7),(160.,2082.0),(170.,2048.8),(180.,2014.2),(190.,1977.9),(200.,1939.7)];
  Some(crate::mixture::tabulated_solubility(t_c,&TABLE)?*1000.*crate::mixture::WATER_KG_PER_MMOL)
 }
 /// For finite totals N_i and pure-saturation gas capacities C_i, ideal

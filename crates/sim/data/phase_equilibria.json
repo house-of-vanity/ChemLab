@@ -76,9 +76,9 @@
       "source": "https://iapws.org/public/documents/GmY0m/Supp-sat.pdf",
       "segments": [],
       "t_min_k": 278.15,
-      "t_max_k": 393.15,
+      "t_max_k": 473.15,
       "continuation_k": 0.0,
-      "note": "Existing IAPWS-compatible saturation correlation; restricted Sandbox range."
+      "note": "Existing IAPWS-compatible saturation correlation; bounded 5-200 C solvent-limit Sandbox range; not a vessel rating."
     },
     {
       "name": "Acetic acid",
