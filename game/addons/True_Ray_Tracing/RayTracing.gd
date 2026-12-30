@@ -813,18 +813,30 @@ vec3 lab_film_reflectance(float nv,float n1,float n2,float thickness){
  vec3 rp=(rp01*rp01+rp12*rp12+2.*rp01*rp12*c)/max(vec3(.0001),1.+(rp01*rp12)*(rp01*rp12)+2.*rp01*rp12*c);
  return clamp((rs+rp)*.5,0.,1.);
 }
-// Evolving non-round front with smooth, bounded optical thickness gradient.
-// No texture reads, particles or iterative cell search.
-float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl){
+// Angular waves integrate to zero over the disk; the wall band has unit
+// area-mean weight for the linear ramp. The bounded collected fraction is
+// subtracted from the interior instead of adding optical inventory.
+float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl,vec2 wall){
  float angle=atan(p.y,p.x)-swirl;
  float len=length(p);
- float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+clock*.30)+.045*cos(angle*8.-clock*.22));
- if(coverage>.94)edge=mix(edge,1.1,smoothstep(.94,1.,coverage));
+ float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+coverage*1.9)+.045*cos(angle*8.-coverage));
+ if(coverage>.94)edge=mix(edge,1.08,smoothstep(.94,1.,coverage));
  if(len>edge)return -1.;
- vec2 q=vec2(cos(angle),sin(angle))*len;
- float pattern=.95+.40*sin(q.x*9.+q.y*7.+.65*sin(q.y*13.-clock*.22))+.17*cos(q.y*15.-q.x*6.+clock*.31)+.13*sin(q.x*27.+q.y*19.-clock*.12);
- float taper=mix(.32,1.,smoothstep(0.,.16,edge-len));
- return max(0.,mean/max(.08,coverage)*pattern*taper);
+ float r=clamp(len/max(.001,edge),0.,1.);
+ float pattern=1.+smoothstep(.0,.28,r)*(.49*sin(3.*angle+12.*r)+.26*cos(5.*angle-8.*r)+.14*sin(9.*angle+20.*r));
+ float taper=mix(mix(.32,1.,smoothstep(0.,.16,edge-len)),1.,smoothstep(.93,1.,coverage));
+ float width=max(.001,wall.x),fraction=clamp(wall.y,0.,.18);
+ float band=clamp((len-1.+width)/width,0.,1.);
+ float band_mean=width-width*width/3.;
+ float distributed=(1.-fraction)*pattern*taper+fraction*band/max(.001,band_mean);
+ return max(0.,mean/max(.08,coverage)*distributed);
+}
+// Bounded optical slope at a wetted rim. No extra wall liquid volume or
+// fabricated 3-phase capillary rise. Actual contact-line mask gates it.
+vec2 lab_film_wall_slope(vec2 p,vec2 wall){
+ float len=length(p);
+ float ramp=smoothstep(1.-max(.001,wall.x),1.,len);
+ return p/max(.001,len)*ramp*clamp(wall.y/.18,0.,1.)*.22;
 }
 
 void main() {
@@ -1188,10 +1200,14 @@ void main() {
 					vec3 g_F;
 					float g_lit;
 					float glass_rough = max(.035,hit_roughness);
-					sample_col += throughput * ((surface_scatter<-.5?vec3(0.):hit_emission) + eval_direct_lighting(
-						hit_pos, hit_normal, (dome_bubble||film_surface)?vec3(1.):hit_albedo, glass_rough, 0.0,
-						V, ambient * 0.25, light_count, 0.0, hit_alpha * 0.25, false, false, r0, rng, g_F, g_lit
-					));
+                    bool thin_color=dome_bubble||film_surface;
+                    vec3 direct_glass=eval_direct_lighting(
+                        hit_pos, hit_normal, thin_color?vec3(1.):hit_albedo, glass_rough, 0.0,
+                        V, ambient*.25, light_count, 0.0, thin_color?0.:hit_alpha*.25, false, false, r0, rng, g_F, g_lit);
+                    // Reweight only the existing specular lobe by the actual
+                    // film reflection (no fictitious diffuse/pigment light).
+                    if(thin_color)direct_glass*=film_reflectance/max(vec3(.001),g_F);
+                    sample_col+=throughput*((surface_scatter<-.5?vec3(0.):hit_emission)+direct_glass);
 				}
 
 				vec3 refracted=refract(ray_dir,hit_normal,eta);
@@ -1203,7 +1219,7 @@ void main() {
 				// maximum contribution after earlier interfaces is negligible.
 				// The main transmitted ray and high-fresnel highlights are untouched.
 				float reflected_weight=fresnel*max(throughput.r,max(throughput.g,throughput.b));
-				if (!total_internal && fresnel > 0.018 && i < max_bounces && (!adaptive_matte || reflected_weight>.004)) {
+				if (!total_internal && fresnel > (film_surface?.003:.018) && i < max_bounces && (!adaptive_matte || reflected_weight>(film_surface?.0007:.004))) {
 					vec3 refl_dir = reflect(ray_dir, hit_normal);
 					if ((use_frosted && hit_roughness > 0.03) || water_floor) {
 						refl_dir = sample_cone(refl_dir, hit_roughness * hit_roughness * 0.45, rng);
@@ -1245,7 +1261,7 @@ void main() {
 					ray_dir = reflect(ray_dir, hit_normal);
 					if(dot(ray_dir,boundary_normal)<=.00001)ray_dir=reflect(ray_dir,boundary_normal);
 					ray_origin = hit_pos + boundary_normal * .00035;
-					throughput *= mix(vec3(1.0), hit_albedo, 0.15);
+					throughput *= film_surface?vec3(1.):mix(vec3(1.0), hit_albedo, 0.15);
 				} else {
 					vec3 refr_dir = normalize(refracted);
 					if (use_frosted && hit_roughness > 0.03) {
@@ -1566,18 +1582,30 @@ vec3 lab_film_reflectance(float nv,float n1,float n2,float thickness){
  vec3 rp=(rp01*rp01+rp12*rp12+2.*rp01*rp12*c)/max(vec3(.0001),1.+(rp01*rp12)*(rp01*rp12)+2.*rp01*rp12*c);
  return clamp((rs+rp)*.5,0.,1.);
 }
-// Evolving non-round front with smooth, bounded optical thickness gradient.
-// No texture reads, particles or iterative cell search.
-float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl){
+// Angular waves integrate to zero over the disk; the wall band has unit
+// area-mean weight for the linear ramp. The bounded collected fraction is
+// subtracted from the interior instead of adding optical inventory.
+float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl,vec2 wall){
  float angle=atan(p.y,p.x)-swirl;
  float len=length(p);
- float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+clock*.30)+.045*cos(angle*8.-clock*.22));
- if(coverage>.94)edge=mix(edge,1.1,smoothstep(.94,1.,coverage));
+ float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+coverage*1.9)+.045*cos(angle*8.-coverage));
+ if(coverage>.94)edge=mix(edge,1.08,smoothstep(.94,1.,coverage));
  if(len>edge)return -1.;
- vec2 q=vec2(cos(angle),sin(angle))*len;
- float pattern=.95+.40*sin(q.x*9.+q.y*7.+.65*sin(q.y*13.-clock*.22))+.17*cos(q.y*15.-q.x*6.+clock*.31)+.13*sin(q.x*27.+q.y*19.-clock*.12);
- float taper=mix(.32,1.,smoothstep(0.,.16,edge-len));
- return max(0.,mean/max(.08,coverage)*pattern*taper);
+ float r=clamp(len/max(.001,edge),0.,1.);
+ float pattern=1.+smoothstep(.0,.28,r)*(.49*sin(3.*angle+12.*r)+.26*cos(5.*angle-8.*r)+.14*sin(9.*angle+20.*r));
+ float taper=mix(mix(.32,1.,smoothstep(0.,.16,edge-len)),1.,smoothstep(.93,1.,coverage));
+ float width=max(.001,wall.x),fraction=clamp(wall.y,0.,.18);
+ float band=clamp((len-1.+width)/width,0.,1.);
+ float band_mean=width-width*width/3.;
+ float distributed=(1.-fraction)*pattern*taper+fraction*band/max(.001,band_mean);
+ return max(0.,mean/max(.08,coverage)*distributed);
+}
+// Bounded optical slope at a wetted rim. No extra wall liquid volume or
+// fabricated 3-phase capillary rise. Actual contact-line mask gates it.
+vec2 lab_film_wall_slope(vec2 p,vec2 wall){
+ float len=length(p);
+ float ramp=smoothstep(1.-max(.001,wall.x),1.,len);
+ return p/max(.001,len)*ramp*clamp(wall.y/.18,0.,1.)*.22;
 }
 
 void main() {
@@ -1695,9 +1723,16 @@ void main() {
         }
 		haze=front_face ? .012+max(0.,1.0-dot(base_albedo.rgb,vec3(.333)))*.32+max(0.,inst.diag1.z) : 0.0;
         if(inst.diag3.w>4.5 && local_normal.y>.65){
-            float thickness=lab_film_thickness(lp.xz/r,inst.diag3.x,inst.diag1.x,inst.uv_transform.z,inst.uv_transform.y);
+            vec2 film_wall=vec2(uintBitsToFloat(inst.geometry_info.w),inst.uv_transform.x);
+            vec2 film_p=lp.xz/r;
+            float thickness=lab_film_thickness(film_p,inst.diag3.x,inst.diag1.x,inst.uv_transform.z,inst.uv_transform.y,film_wall);
             if(thickness>=0.){
-                ior=1.004;base_albedo=vec4(thickness/1000.,inst.diag3.y,inst.diag1.w,.02);optic_rough=.035;
+                ior=1.004;base_albedo=vec4(thickness/1000.,inst.diag3.y,inst.diag1.w,.02);optic_rough=.045;
+                vec2 rim=lab_film_wall_slope(film_p,film_wall);
+                if(length(rim)>.001){
+                    vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*normalize(local_normal-vec3(rim.x,0.,rim.y)));
+                    world_normal=front_face?wn:-wn;
+                }
             }
         }
 
@@ -2819,6 +2854,8 @@ func _collect_mesh_surfaces(
 				if sm.has_meta("rt_thin_film"):
 					var film:Vector4=sm.get_meta("rt_thin_film")
 					diag3.x=film.x;diag3.y=film.y;diag3.w=5.;diag1.w=film.z;diag1.x=film.w;uv_scale.y=float(sm.get_meta("rt_film_angle",0.))
+					var film_wall:Vector2=sm.get_meta("rt_film_wall",Vector2.ZERO)
+					uv_scale.x=film_wall.y;wet_axis=film_wall.x
 				if sm.has_meta("rt_layer_boundary"):
 					var pair:Vector2=sm.get_meta("rt_layer_boundary");diag0=Vector4(pair.x,pair.y,0.,0.);diag3.w=-4.
 				if sm.has_meta("rt_fluorescence"):

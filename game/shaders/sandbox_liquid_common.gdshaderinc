@@ -36,6 +36,7 @@ uniform float vortex_radius=1.;
 uniform float effect_clock=0.;
 uniform vec4 thin_film=vec4(0.);
 uniform float thin_film_angle=0.;
+uniform vec2 thin_film_wall=vec2(0.);
 #include "res://shaders/lab_thin_film.gdshaderinc"
 varying vec3 local_pos;
 varying vec3 local_camera;
@@ -127,13 +128,14 @@ void fragment(){
   ripples+=pulse*(surface_wake_secondary.z<0.?.095:.050)*on_top;bulk+=pulse*.020;
  }
  ripples+=bulk*depth_mask;
+ if(thin_film.w>.001 && on_top>.01){ripples-=lab_film_wall_slope(local_pos.xz/max(.001,top_radius),thin_film_wall)*on_top;}
  NORMAL=normalize(NORMAL-radial_view*((geometric_meniscus?0.:wet_edge*.34)+(vortex_depth>.0001?0.:surface_swirl*radial*.20)*on_top)+view_x*ripples.x+view_z*ripples.y);
  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
  float r0=pow((liquid_ior-1.)/(liquid_ior+1.),2.);
  float fresnel=r0+(1.-r0)*pow(1.-nv,5.);
  vec3 film_reflection=vec3(fresnel);
  if(thin_film.w>.001 && on_top>.01){
-  float thickness=lab_film_thickness(local_pos.xz/max(.001,top_radius),thin_film.x,thin_film.w,effect_clock,thin_film_angle);
+  float thickness=lab_film_thickness(local_pos.xz/max(.001,top_radius),thin_film.x,thin_film.w,effect_clock,thin_film_angle,thin_film_wall);
   if(thickness>=0.){
    vec3 f=lab_film_reflectance(nv,thin_film.y,thin_film.z,thickness);
    film_reflection=mix(vec3(fresnel),f,on_top*(1.-smoothstep(1000.,2500.,thickness)));
@@ -152,7 +154,7 @@ void fragment(){
  if(puddle_mode) optical_distance=clamp((local_pos.y-fill_bottom)/max(abs(ray.y),.16),0.,max(.001,fill_top-fill_bottom)*3.);
  float cloud=1.-exp(-volume_scattering*optical_distance);
  ALBEDO=mix(col,vec3(.88,.87,.82),cloud);
- EMISSION=vec3(.15,.17,.18)*wet_edge+fluorescence*extent*.90+max(vec3(0.),film_reflection-vec3(fresnel))*.7;
+ EMISSION=vec3(.15,.17,.18)*wet_edge+fluorescence*extent*.90+film_reflection*float(thin_film.w>.001)*on_top*.55;
  ALPHA=clamp(max(mix(base_tint.a,.96,cloud)+fresnel*.055+wet_edge*.07,min(.83,max(fluorescence.r,max(fluorescence.g,fluorescence.b))*.45)),0.,.99);
  ROUGHNESS=mix(.095,.06,wet_edge);
  SPECULAR=.48;

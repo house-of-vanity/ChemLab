@@ -1,7 +1,7 @@
 //! Read-only, inventory-backed film optics; not a spreading-rate solver.
 use crate::sandbox::{Vessel,Phase,Closure,liquid_volume};
-#[derive(Clone, Copy, Debug)]
-pub struct SurfaceFilm {pub millilitres:f64,pub ior:f64,pub substrate_ior:f64,pub spreading_n_m:f64,pub coherence:f64}
+#[derive(Clone, Debug)]
+pub struct SurfaceFilm {pub material:String,pub millilitres:f64,pub ior:f64,pub substrate_ior:f64,pub spreading_n_m:f64,pub coherence:f64}
 /// Only a supported immiscible ordered pair, lighter film, positive spreading
 /// coefficient and quiescent room-temperature conditions. Pure reference
 /// properties are a bounded optical proxy in the pair's recorded domain.
@@ -30,7 +30,7 @@ pub fn surface_film(v:&Vessel)->Option<SurfaceFilm>{
  }else{(oil,0.)};
  let agitation=agitation.max(v.stir).max(v.motion.swirl);
  let coherence=(1.-agitation*2.7).clamp(0.,1.);
- Some(SurfaceFilm{millilitres:surface_oil,ior:get(film,"refractive_index")?,substrate_ior:get(base,"refractive_index")?,spreading_n_m:spreading,coherence})
+ Some(SurfaceFilm{material:film.into(),millilitres:surface_oil,ior:get(film,"refractive_index")?,substrate_ior:get(base,"refractive_index")?,spreading_n_m:spreading,coherence})
 }
 #[cfg(test)]
 mod tests{
@@ -42,7 +42,7 @@ mod tests{
   assert!(surface_film(&w.vessels[&id]).is_none());
   w.add(id,"Silicone oil",Phase::Liquid,0.02);
   let v=w.vessels.get_mut(&id).unwrap();let f=surface_film(v).unwrap();
-  assert!(f.ior>f.substrate_ior && f.spreading_n_m>0. && (f.millilitres-0.002).abs()<1e-8);
+  assert_eq!(f.material,"Silicone oil");assert!(f.ior>f.substrate_ior && f.spreading_n_m>0. && (f.millilitres-0.002).abs()<1e-8);
   v.stir=1.;assert_eq!(surface_film(v).unwrap().coherence,0.);
  }
 }

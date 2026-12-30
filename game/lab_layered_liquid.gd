@@ -146,7 +146,7 @@ func set_volume_samples(samples:int):
 	for node in sides+faces:
 		if is_instance_valid(node):node.material_override.set_shader_parameter("volume_samples",clampi(samples,12,64))
 
-func apply_surface_film(state:Vector4,angle:float=0.):
+func apply_surface_film(state:Vector4,angle:float=0.,wall:Vector2=Vector2.ZERO):
 	for i in sides.size():
 		if is_instance_valid(sides[i]):
-			preload("res://lab_thin_film.gd").apply(sides[i].material_override,state if i==last_count-1 and sides[i].visible else Vector4.ZERO,angle)
+			preload("res://lab_thin_film.gd").apply(sides[i].material_override,state if i==last_count-1 and sides[i].visible else Vector4.ZERO,angle,wall)

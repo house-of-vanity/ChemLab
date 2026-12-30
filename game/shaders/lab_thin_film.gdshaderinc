@@ -12,16 +12,28 @@ vec3 lab_film_reflectance(float nv,float n1,float n2,float thickness){
  vec3 rp=(rp01*rp01+rp12*rp12+2.*rp01*rp12*c)/max(vec3(.0001),1.+(rp01*rp12)*(rp01*rp12)+2.*rp01*rp12*c);
  return clamp((rs+rp)*.5,0.,1.);
 }
-// Evolving non-round front with smooth, bounded optical thickness gradient.
-// No texture reads, particles or iterative cell search.
-float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl){
+// Angular waves integrate to zero over the disk; the wall band has unit
+// area-mean weight for the linear ramp. The bounded collected fraction is
+// subtracted from the interior instead of adding optical inventory.
+float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl,vec2 wall){
  float angle=atan(p.y,p.x)-swirl;
  float len=length(p);
- float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+clock*.30)+.045*cos(angle*8.-clock*.22));
- if(coverage>.94)edge=mix(edge,1.1,smoothstep(.94,1.,coverage));
+ float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+coverage*1.9)+.045*cos(angle*8.-coverage));
+ if(coverage>.94)edge=mix(edge,1.08,smoothstep(.94,1.,coverage));
  if(len>edge)return -1.;
- vec2 q=vec2(cos(angle),sin(angle))*len;
- float pattern=.95+.40*sin(q.x*9.+q.y*7.+.65*sin(q.y*13.-clock*.22))+.17*cos(q.y*15.-q.x*6.+clock*.31)+.13*sin(q.x*27.+q.y*19.-clock*.12);
- float taper=mix(.32,1.,smoothstep(0.,.16,edge-len));
- return max(0.,mean/max(.08,coverage)*pattern*taper);
+ float r=clamp(len/max(.001,edge),0.,1.);
+ float pattern=1.+smoothstep(.0,.28,r)*(.49*sin(3.*angle+12.*r)+.26*cos(5.*angle-8.*r)+.14*sin(9.*angle+20.*r));
+ float taper=mix(mix(.32,1.,smoothstep(0.,.16,edge-len)),1.,smoothstep(.93,1.,coverage));
+ float width=max(.001,wall.x),fraction=clamp(wall.y,0.,.18);
+ float band=clamp((len-1.+width)/width,0.,1.);
+ float band_mean=width-width*width/3.;
+ float distributed=(1.-fraction)*pattern*taper+fraction*band/max(.001,band_mean);
+ return max(0.,mean/max(.08,coverage)*distributed);
+}
+// Bounded optical slope at a wetted rim. No extra wall liquid volume or
+// fabricated 3-phase capillary rise. Actual contact-line mask gates it.
+vec2 lab_film_wall_slope(vec2 p,vec2 wall){
+ float len=length(p);
+ float ramp=smoothstep(1.-max(.001,wall.x),1.,len);
+ return p/max(.001,len)*ramp*clamp(wall.y/.18,0.,1.)*.22;
 }

@@ -280,7 +280,7 @@ impl SandboxWorld{
  visual.set("water_partial_kpa",physical_visual.water_partial_kpa);visual.set("vent_out_mmol_s",physical_visual.vent_out_mmol_s);
  visual.set("vent_water_mmol_s",physical_visual.vent_water_mmol_s);visual.set("headspace_water_mist",physical_visual.headspace_water_mist);
  visual.set("vent_water_mist",physical_visual.vent_water_mist);d.set("phase_visual",&visual);
- if let Some(film)=chemlab_sim::thin_film::surface_film(v){let mut f=VarDictionary::new();f.set("ml",film.millilitres);f.set("ior",film.ior);f.set("substrate_ior",film.substrate_ior);f.set("spreading_n_m",film.spreading_n_m);f.set("coherence",film.coherence);d.set("surface_film",&f);}
+ if let Some(film)=chemlab_sim::thin_film::surface_film(v){let mut f=VarDictionary::new();f.set("material",film.material.as_str());f.set("ml",film.millilitres);f.set("ior",film.ior);f.set("substrate_ior",film.substrate_ior);f.set("spreading_n_m",film.spreading_n_m);f.set("coherence",film.coherence);d.set("surface_film",&f);}
  let mut born=PackedStringArray::new();
  for (name,a) in &v.inv.generated{if a.iter().any(|q|*q>1e-10){born.push(name.as_str());}}
  d.set("generated_species",&born);

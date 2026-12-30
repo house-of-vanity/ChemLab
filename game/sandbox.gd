@@ -2325,11 +2325,12 @@ func refresh_world(rebuild=false):
 			else:layer_renderer.clear()
 		var thin_film=preload("res://lab_thin_film.gd").parameters(d,profile,y,mode)
 		n["thin_film_target"]=thin_film
+		n["thin_film_wall_target"]=preload("res://lab_thin_film.gd").wall_reference(d,profile,y) if thin_film.x>0. else Vector2.ZERO
 		n["thin_film_swirl"]=float(d.get("swirl",0.))
 		var actual_film:Vector4=n.get("thin_film_state",Vector4.ZERO)
-		if thin_film.x<=0.:actual_film=Vector4.ZERO;n["thin_film_state"]=actual_film
-		preload("res://lab_thin_film.gd").apply(fm,actual_film,float(n.get("thin_film_angle",0.)))
-		if n.has("layered_visual"):n["layered_visual"].apply_surface_film(actual_film,float(n.get("thin_film_angle",0.)))
+		if thin_film.x<=0.:actual_film=Vector4.ZERO;n["thin_film_state"]=actual_film;n["thin_film_wall_state"]=Vector2.ZERO
+		preload("res://lab_thin_film.gd").apply(fm,actual_film,float(n.get("thin_film_angle",0.)),n.get("thin_film_wall_state",Vector2.ZERO))
+		if n.has("layered_visual"):n["layered_visual"].apply_surface_film(actual_film,float(n.get("thin_film_angle",0.)),n.get("thin_film_wall_state",Vector2.ZERO))
 		update_ph_badge(n,d,keys)
 		if int(n["kind"])==4:
 			n["liquid"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
@@ -7291,7 +7292,15 @@ func thin_film_smoke():
 	var ok=not row_for(id).has("surface_film")
 	world.dose(id,"Silicone oil",0,.055);refresh_world(true)
 	ok=ok and row_for(id).has("surface_film") and n.thin_film_target.x>20.
-	for i in 30:preload("res://lab_thin_film.gd").animate(n,.05,false)
+	var wall_ref:Vector2=n.thin_film_wall_target
+	ok=ok and wall_ref.x>.03 and wall_ref.y>.1
+	for i in 12:preload("res://lab_thin_film.gd").animate(n,.05,false)
+	ok=ok and n.thin_film_wall_state.y<.03
+	for i in 80:preload("res://lab_thin_film.gd").animate(n,.05,false)
+	ok=ok and n.thin_film_wall_state.y>.12 and n.thin_film_wall_state.y<wall_ref.y+.001
+	# Unknown coating does not inherit the clean-wall optical assumption.
+	var film_row:Dictionary=row_for(id).duplicate(true);film_row["wall_surface"]="hydrophobic-coated-glass"
+	ok=ok and preload("res://lab_thin_film.gd").wall_reference(film_row,n.profile,float(n.level))==Vector2.ZERO
 	ok=ok and n.thin_film_state.w>.9 and n.fluid_mat.has_meta("rt_thin_film")
 	var saved:Vector4=n.thin_film_state
 	preload("res://lab_thin_film.gd").animate(n,1.,true)
