@@ -1,7 +1,7 @@
 # Publishing ChemLab Web to GitHub Pages
 
 The workflow **Build and publish Web to Pages** in `.github/workflows/pages.yml`
-runs on newly pushed tags matching `v*` only. Ordinary commits and branch
+deploys on newly pushed tags matching `v*` only. Manual workflow dispatch builds and smoke-tests without deployment. Ordinary commits and branch
 pushes do not build or publish. It packages the exact tagged checkout, not a
 prebuilt DLL or WASM from somebody's computer.
 
