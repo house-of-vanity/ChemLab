@@ -4,3 +4,6 @@
 !/game/bin/.gitkeep
 *.tmp
 /AGENTS.local.md
+
+# Isolated experimental desktop settings
+game/override.cfg

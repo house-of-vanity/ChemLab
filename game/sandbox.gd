@@ -377,7 +377,7 @@ func _ready():
 	LabShell.sandbox_initialized=true
 	scenario_ui=SCENARIO_UI.new();scenario_ui.setup(self,preset_select);scenario_ui.mark_clean()
 	if OS.has_feature("web"):LabShell.notify_lab_playable.call_deferred(self)
-	elif not OS.has_feature("web") and "--raytrace-preview" in args:
+	elif not OS.has_feature("web") and ("--raytrace-preview" in args or "--nvidia-pt-preview" in args):
 		rt_preview=load("res://lab_rt_preview.gd").new();add_child(rt_preview);rt_preview.build(self,rt_environment)
 		if "--rt-crystal-check" in args:rt_crystal_check.call_deferred()
 		if "--azeotrope-preview" in args:rt_azeotrope_preview.call_deferred()

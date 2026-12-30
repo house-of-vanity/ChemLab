@@ -2,6 +2,15 @@ extends Node
 ## An isolated, experimental desktop compositor. The original simulation and
 ## all view plumbing keep their shader materials as live data providers.
 const RT=preload("res://addons/True_Ray_Tracing/RayTracing.gd")
+const NVIDIA_PT=preload("res://lab_nvidia_pt.gd")
+var native_pt
+var pt_switch:CheckButton
+var pt_dlss:OptionButton
+var pt_rr:CheckButton
+var pt_status:Label
+var pt_active=false
+var pt_ready=false
+var pt_last_report=0
 var effect:RayTracingCompositorEffect
 var environment:WorldEnvironment
 var lab:Node3D
@@ -40,6 +49,7 @@ var settings_enabled:CheckButton
 
 func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
+	native_pt=NVIDIA_PT.new();native_pt.probe(env.environment,get_viewport(),RT.hardware_supported())
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
 	rt_switch=CheckButton.new();rt_switch.text="Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(true);rt_switch.toggled.connect(func(_value:bool):toggle())
@@ -61,6 +71,9 @@ func build(owner:Node3D,env:WorldEnvironment):
 	# Set to normal optical presentation; existing live controls remain available.
 	lab.vessel_view_pins.clear();lab.link_view_pins.clear();lab.set_layer(0)
 	enabled=true;started=Time.get_ticks_msec();sync_meshes();status.text="RTX · Ray tracing starting (F9)";print("LAB_RT_HARDWARE true")
+	if "--nvidia-pt-preview" in OS.get_cmdline_user_args():
+		if native_pt.supported:set_native_pt(true)
+		else:print("LAB_PT_UNAVAILABLE stock RTX retained")
 
 func add_softbox(p:Vector3,size:Vector3,tint:Color,energy:float):
 	var m=StandardMaterial3D.new();m.albedo_color=tint;m.emission_enabled=true;m.emission=tint;m.emission_energy_multiplier=energy;m.roughness=.55
@@ -169,6 +182,9 @@ func update_resolution(force=false):
 		print("LAB_RT_SCALE ",wanted," window=",size," auto=",automatic_resolution)
 
 func toggle():
+	if pt_active:
+		set_native_pt(false)
+		return
 	if effect==null:return
 	enabled=not enabled;effect.enabled=enabled;rt_switch.set_pressed_no_signal(enabled)
 	if is_instance_valid(settings_enabled):settings_enabled.set_pressed_no_signal(enabled)
@@ -195,6 +211,9 @@ func _input(event):
 		toggle();get_viewport().set_input_as_handled()
 
 func _process(delta:float):
+	if pt_active:
+		update_native_pt_status()
+		return
 	if effect==null:return
 	sample_tick+=delta
 	if sample_tick<.5:return
@@ -218,6 +237,7 @@ func _process(delta:float):
 		last_report=Time.get_ticks_msec();print("LAB_RT_STATS ",stats," fps=",Engine.get_frames_per_second()," scale=",last_scale)
 
 func diagnostics()->Dictionary:
+	if pt_active:return {"mode":"PT" if pt_ready else "PT pending","gpu_ms":0.}
 	return {"mode":"RTX" if enabled else "Raster","gpu_ms":gpu_average if enabled else 0.}
 
 func build_graphics_settings(overlay:CanvasLayer):
@@ -229,9 +249,11 @@ func build_graphics_settings(overlay:CanvasLayer):
 	var title=Label.new();title.text="Settings";title.add_theme_font_size_override("font_size",23);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
 	var close=Button.new();close.text="X";header.add_child(close);close.pressed.connect(func():settings_panel.hide())
 	settings_enabled=CheckButton.new();settings_enabled.text="Hardware ray tracing";settings_enabled.set_pressed_no_signal(true);col.add_child(settings_enabled);settings_enabled.toggled.connect(func(v):
-		if effect!=null and enabled!=v:toggle()
+		if pt_active:set_native_pt(false)
+		elif effect!=null and enabled!=v:toggle()
 	)
 	LabShell.add_compute_setting(col)
+	if native_pt.api_available:build_native_pt_settings(col)
 	quality_control=OptionButton.new();for label in ["Fast — 2 rays", "Balanced — 4 rays", "High — 6 rays", "Ultra — 8 rays"]:quality_control.add_item(label)
 	quality_control.select(quality_index);graphics_row(col,"RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
 	quality_description=Label.new();quality_description.text="Balanced: clear glass, soft shadows, stable motion.";quality_description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;quality_description.custom_minimum_size.x=390.;col.add_child(quality_description)
@@ -239,13 +261,14 @@ func build_graphics_settings(overlay:CanvasLayer):
 	resolution.select(0);graphics_row(col,"Render resolution",resolution);resolution.item_selected.connect(func(i):
 		automatic_resolution=i==0
 		resolution_choice=[1.,1.,.85,.70,.55][i]
+		if pt_active:return
 		if enabled:update_resolution(true)
 		else:get_viewport().scaling_3d_scale=resolution_choice
 	)
 	var aa=OptionButton.new();for label in ["Off", "2× MSAA", "4× MSAA"]:aa.add_item(label)
 	aa.select(1);graphics_row(col,"Raster antialiasing",aa);aa.item_selected.connect(func(i):
 		raster_msaa=[Viewport.MSAA_DISABLED,Viewport.MSAA_2X,Viewport.MSAA_4X][i]
-		if not enabled:get_viewport().msaa_3d=raster_msaa
+		if not enabled and not pt_active:get_viewport().msaa_3d=raster_msaa
 	)
 	hdr_toggle=CheckButton.new();hdr_toggle.text="HDR display output";hdr_toggle.set_pressed_no_signal(false);col.add_child(hdr_toggle)
 	hdr_toggle.disabled=not DisplayServer.has_feature(DisplayServer.FEATURE_HDR_OUTPUT)
@@ -279,6 +302,9 @@ func graphics_row(col:VBoxContainer,label:String,control:Control):
 
 func apply_quality(index:int):
 	quality_index=clampi(index,0,3)
+	if pt_active:
+		apply_native_pt_quality()
+		return
 	if effect==null:return
 	effect.samples_per_frame=[2,4,6,8][quality_index]
 	effect.max_reflection_bounces=[8,10,12,12][quality_index]
@@ -288,3 +314,63 @@ func apply_quality(index:int):
 	effect.denoiser_strength=[.64,.62,.65,.68][quality_index]
 	if is_instance_valid(quality_description):quality_description.text=["Fast: crisp optics, lowest ray cost.","Balanced: clear glass, soft shadows, stable motion.","High: rough reflections and softer shadows.","Ultra: sixteen key-light shadow samples; expensive close-up."][quality_index]
 	print("LAB_RT_QUALITY ",quality_index," spp=",effect.samples_per_frame," shadow_samples=",effect.live_shadow_samples)
+
+
+func build_native_pt_settings(col:VBoxContainer):
+	pt_switch=CheckButton.new();pt_switch.text="NVIDIA Path Tracing (experimental)";col.add_child(pt_switch)
+	pt_switch.disabled=not native_pt.supported
+	pt_switch.toggled.connect(set_native_pt)
+	pt_dlss=OptionButton.new()
+	for entry in ["Off - Native", "Quality", "Balanced", "Performance"]:pt_dlss.add_item(entry)
+	pt_dlss.select(1 if native_pt.dlss_supported else 0);pt_dlss.disabled=true
+	graphics_row(col,"PT DLSS Super Resolution",pt_dlss)
+	pt_dlss.item_selected.connect(func(_i):apply_native_pt_quality())
+	pt_rr=CheckButton.new();pt_rr.text="DLSS Ray Reconstruction";pt_rr.set_pressed_no_signal(native_pt.rr_supported);pt_rr.disabled=true;col.add_child(pt_rr)
+	pt_rr.toggled.connect(func(_on):apply_native_pt_quality())
+	pt_status=Label.new();pt_status.custom_minimum_size.x=390.;pt_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;pt_status.add_theme_font_size_override("font_size",12);col.add_child(pt_status)
+	pt_status.text="Available: NVIDIA fork. Custom liquid optics may differ." if native_pt.supported else "Path tracing unavailable on this renderer/device."
+	settings_panel.custom_minimum_size.y=590.
+
+func set_native_pt(on:bool):
+	if on==pt_active:return
+	if on:
+		if not native_pt.supported:
+			if is_instance_valid(pt_switch):pt_switch.set_pressed_no_signal(false)
+			return
+		# The built-in renderer needs original camera layers and no custom RT compositor.
+		if enabled:toggle()
+		pt_active=true;pt_ready=false
+		if effect!=null:effect.enabled=false
+		get_viewport().msaa_3d=Viewport.MSAA_DISABLED
+		native_pt.activate()
+		apply_native_pt_quality()
+		rt_switch.set_pressed_no_signal(false)
+		if is_instance_valid(settings_enabled):settings_enabled.set_pressed_no_signal(false)
+	else:
+		pt_active=false;pt_ready=false;native_pt.deactivate()
+		get_viewport().scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR
+		if effect!=null:
+			toggle();apply_quality(quality_index)
+		if is_instance_valid(pt_status):pt_status.text="Custom RTX restored."
+	if is_instance_valid(pt_switch):pt_switch.set_pressed_no_signal(pt_active)
+	if is_instance_valid(pt_dlss):pt_dlss.disabled=not pt_active or not native_pt.dlss_supported
+	if is_instance_valid(pt_rr):pt_rr.disabled=not pt_active or not native_pt.rr_supported or pt_dlss.selected==0
+	print("LAB_PT_REQUEST ",pt_active)
+
+func apply_native_pt_quality():
+	if not pt_active:return
+	var mode=pt_dlss.selected if is_instance_valid(pt_dlss) else 0
+	var rr=is_instance_valid(pt_rr) and pt_rr.button_pressed
+	native_pt.configure(quality_index,mode,rr)
+	if is_instance_valid(pt_rr):pt_rr.disabled=not native_pt.rr_supported or mode==0
+	if is_instance_valid(quality_description):quality_description.text="Path tracing: %d spp, %d bounces. Native renderer experiment."%[native_pt.spp,native_pt.bounces]
+	if is_instance_valid(pt_status):pt_status.text=native_pt.description(false)
+	print("LAB_PT_CONFIG ",native_pt.description(false))
+
+func update_native_pt_status():
+	if Time.get_ticks_msec()-pt_last_report<2000:return
+	pt_last_report=Time.get_ticks_msec()
+	var count=native_pt.tlas_instances();pt_ready=count>0
+	if is_instance_valid(pt_status):pt_status.text=native_pt.description(pt_ready)
+	print("LAB_PT_STATS requested=true TLAS=",count," fps=",Engine.get_frames_per_second()," ",native_pt.description(pt_ready))
+
