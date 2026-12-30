@@ -11,8 +11,15 @@ static func fork_available()->bool:
 static var cached_profile=""
 static func installed_desktop()->bool:return OS.has_feature("chemlab_nvidia_desktop") and not OS.has_feature("web")
 static func hardware_rt()->bool:
-	var rd=RenderingServer.get_rendering_device()
-	return rd!=null and rd.has_feature(RenderingDevice.SUPPORTS_RAYTRACING_PIPELINE) and RenderingServer.get_current_rendering_method()=="forward_plus"
+	# Stock Web templates omit RenderingDevice entirely, including at parse time.
+	# Resolve the desktop-only capability dynamically so shared callers compile.
+	if OS.has_feature("web") or not RenderingServer.has_method(&"get_rendering_device") or not ClassDB.class_exists(&"RenderingDevice"):
+		return false
+	var rd=RenderingServer.call(&"get_rendering_device")
+	if rd==null or not ClassDB.class_has_integer_constant(&"RenderingDevice",&"SUPPORTS_RAYTRACING_PIPELINE"):
+		return false
+	var feature=ClassDB.class_get_integer_constant(&"RenderingDevice",&"SUPPORTS_RAYTRACING_PIPELINE")
+	return bool(rd.call(&"has_feature",feature)) and RenderingServer.get_current_rendering_method()=="forward_plus"
 static func prefer_native_supported()->bool:
 	if not fork_available() or not hardware_rt():return false
 	var vendor=RenderingServer.get_video_adapter_vendor().to_lower()
