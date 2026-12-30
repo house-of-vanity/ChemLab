@@ -2963,6 +2963,13 @@ func find_probe_slot(kind:String,id:int)->int:
 func render_diagnostics()->Dictionary:
 	if is_instance_valid(rt_preview) and rt_preview.has_method("diagnostics"):return rt_preview.diagnostics()
 	return {}
+func set_web_quality(quality:int,samples:int):
+	if not OS.has_feature("web"):return
+	RENDER_ROOM.change_optics_quality(self,quality>0 or LabShell.web_reflection_override>0)
+	set_web_volume_samples(samples)
+	for n in nodes.values():
+		var fx=n.get("phase_fx")
+		if is_instance_valid(fx) and is_instance_valid(fx.foam_fx):fx.foam_fx.apply_web_quality()
 func set_web_volume_samples(samples:int):
 	for n in nodes.values():n["fluid_mat"].set_shader_parameter("volume_samples",clampi(samples,12,64))
 func can_inspect()->bool:

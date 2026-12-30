@@ -24,6 +24,7 @@ const SAMPLE_WINDOW=2.
 const LOWER_FPS=28.
 const RAISE_FPS=43.
 var mobile=false
+var ipad=false
 var active=false
 var auto_scale=false
 var auto_reflection=false
@@ -39,7 +40,7 @@ var settle=2.
 static func parse_scale(override:String)->float:
 	if not override.is_valid_int():return 0.
 	var pct=int(override)
-	return float(pct)*.01 if pct in [50,65,72,80,90,100,125,150] else 0.
+	return float(pct)*.01 if pct in [40,50,65,72,80,90,100,125,150] else 0.
 
 static func selection(user_agent:String,platform:String,touch_points:int,override:String="")->float:
 	var explicit=parse_scale(override)
@@ -57,11 +58,12 @@ func configure(viewport:Viewport):
 	var override=str(JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('render_scale') || ''"))
 	var reflect_override=str(JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('reflection_steps') || ''"))
 	mobile=is_android_mobile(ua,touches)
+	ipad=is_ipad_webkit(ua,platform,touches)
 	auto_scale=mobile and parse_scale(override)<=0.
-	auto_reflection=mobile and not (reflect_override.is_valid_int() and int(reflect_override) in [0,8,12,16,24])
+	auto_reflection=mobile and not (reflect_override.is_valid_int() and int(reflect_override) in [0,8,12,16,24,32,48])
 	scale=selection(ua,platform,touches,override)
 	reflection_steps=MOBILE_REFLECTIONS[level] if mobile else 24
-	if reflect_override.is_valid_int() and int(reflect_override) in [0,8,12,16,24]:reflection_steps=int(reflect_override)
+	if reflect_override.is_valid_int() and int(reflect_override) in [0,8,12,16,24,32,48]:reflection_steps=int(reflect_override)
 	apply_current(viewport)
 	print("LAB_RENDER_SCALE ",roundi(scale*100),"% iPad WebKit=",is_ipad_webkit(ua,platform,touches)," Android adaptive=",mobile," output=",DisplayServer.window_get_size())
 
@@ -72,6 +74,15 @@ func apply_current(viewport:Viewport):
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.chemlabRenderBudget="+JSON.stringify({"scale":scale,"reflection_steps":reflection_steps,"level":level,"automatic":auto_scale or auto_reflection}))
 
+func apply_preset(viewport:Viewport,quality:int):
+	if quality==1:
+		configure(viewport)
+		if ipad:select_reflections(viewport,12)
+		return
+	var scales=[50,100,100,125] if not (mobile or ipad) else [40,65,80,100]
+	var steps=[0,24,24,48]
+	select_scale(viewport,scales[quality])
+	select_reflections(viewport,steps[quality])
 func select_scale(viewport:Viewport,pct:int):
 	auto_scale=mobile and pct==0
 	scale=MOBILE_SCALES[level] if auto_scale else float(pct)*.01

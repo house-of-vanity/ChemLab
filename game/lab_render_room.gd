@@ -44,7 +44,7 @@ static func hybrid_optics()->bool:
 	if desktop_quality():return false
 	# Public web rendering always uses the enhanced optics path. The native
 	# command-line benchmark may still exercise the previous path internally.
-	if OS.has_feature("web"):return true
+	if OS.has_feature("web"):return LabShell.web_quality>0 or LabShell.web_reflection_override>0
 	if _hybrid_preference<0:_hybrid_preference=0 if "--web-optics-lite" in OS.get_cmdline_user_args() else 1
 	return _hybrid_preference==1
 
@@ -469,23 +469,26 @@ func build(environment:Environment):
 		add_child(probe)
 	if not forward_quality:
 		optical_projection=WEB_TRANSMISSION.new();optical_projection.name="Optical bench transmission";add_child(optical_projection);optical_projection.setup(self);optical_projection.enable(hybrid_optics())
+	if OS.has_feature("web"):apply_optics_lighting()
 	print("LAB_RENDER_PROFILE ", "Desktop" if forward_quality else "Compatibility", " method=",op)
 
 func apply_optics_lighting():
 	if forward_quality or not is_instance_valid(room_environment):return
 	var enhanced=hybrid_optics()
-	if is_instance_valid(optical_projection):optical_projection.enable(enhanced)
+	var quality=LabShell.web_quality if OS.has_feature("web") else (2 if enhanced else 0)
+	var shadows=quality>=2
+	if is_instance_valid(optical_projection):optical_projection.enable(shadows)
 	# Same actual light objects and poses; exposure calibration for Compatibility.
 	if is_instance_valid(desk_lamp):
-		desk_lamp.lamp_energy=1.8 if enhanced else 1.25
+		desk_lamp.lamp_energy=[.45,1.55,1.80,2.0][quality] if OS.has_feature("web") else (1.80 if enhanced else 1.25)
 		desk_lamp.set_power(desk_lamp.enabled)
-		desk_lamp.light.shadow_enabled=enhanced;desk_lamp.uv_light.shadow_enabled=enhanced
+		desk_lamp.light.shadow_enabled=shadows;desk_lamp.uv_light.shadow_enabled=shadows
 	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
-	if is_instance_valid(fill):fill.light_energy=1.3
+	if is_instance_valid(fill):fill.light_energy=[0.,1.15,1.30,1.55][quality] if OS.has_feature("web") else 1.3
 	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
-	if is_instance_valid(window):window.light_energy=0.0;window.shadow_opacity=.42 if enhanced else .70
+	if is_instance_valid(window):window.light_energy=.24 if quality==3 else 0.;window.shadow_opacity=.42 if enhanced else .70
 	room_environment.ambient_light_color=Color("f3e9da") if enhanced else Color("dfdfd3")
-	room_environment.ambient_light_energy=.15
+	room_environment.ambient_light_energy=[.52,.20,.15,.18][quality] if OS.has_feature("web") else .15
 
 func update_view(camera_position:Vector3):
 	# A wall nearest an orbiting camera should not obscure the working area.

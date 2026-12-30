@@ -40,6 +40,9 @@ var timer=0.
 var active=false
 var rt=false
 var mobile=false
+var web_dt=0.
+var last_ior=-1.
+var full_profile=0.
 
 static func hash01(i:int,salt:int)->float:
 	return fposmod(sin(float(i)*127.1+float(salt)*311.7)*43758.5453,1.)
@@ -54,6 +57,7 @@ static func foam_tint(source:Color,wet:float)->Color:
 	return white.lerp(Color(source.r,source.g,source.b),saturation)
 func build(shape:PackedVector2Array):
 	profile=shape
+	full_profile=GEOM.volume_until(profile,profile[-1].x) if profile.size()>1 else 0.
 	mobile=OS.has_feature("web") or OS.has_feature("mobile")
 	body=MeshInstance3D.new();body.name="Continuous foam volume"
 	base_mat=StandardMaterial3D.new();base_mat.albedo_color=Color(.93,.95,.90)
@@ -83,6 +87,12 @@ func build(shape:PackedVector2Array):
 		contact_rims.multimesh=rings;contact_rims.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		rim_mat=StandardMaterial3D.new();rim_mat.roughness=.16;rim_mat.metallic_specular=.85
 		contact_rims.material_override=rim_mat;add_child(contact_rims);contact_rims.hide()
+	apply_web_quality()
+
+func apply_web_quality():
+	if OS.has_feature("web") and body!=null:
+		body.material_override=base_mat if LabShell.web_quality<=1 else raster_body_mat
+		body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if LabShell.web_quality>=2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func set_rt_enabled(on:bool):
 	rt=on
@@ -93,6 +103,7 @@ func set_rt_enabled(on:bool):
 	if body!=null:
 		body.layers=0 if on else 1
 		body.material_override=base_mat if on else raster_body_mat
+		apply_web_quality()
 
 func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled:bool,film_strength:float,viscosity:float,surface_tension:float,contact:float,liquid_ior:float):
 	active=enabled and profile.size()>1 and y-lo>.018 and head-y>.008
@@ -113,8 +124,10 @@ func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled
 	gas_rate=clampf(mmol*8.314462618*k/pressure,0.,capacity*2.) if active else 0.
 	# Thermal gross-nucleation cue is only a transient surface-film seed;
 	# it cannot create a foam column without a mass-ledger gas source.
-	if ray_mat!=null:ray_mat.set_meta("rt_bubble_ior",ior)
-	if raster_mat!=null:raster_mat.set_shader_parameter("film_ior",ior)
+	if not is_equal_approx(last_ior,ior):
+		last_ior=ior
+		if ray_mat!=null:ray_mat.set_meta("rt_bubble_ior",ior)
+		if raster_mat!=null:raster_mat.set_shader_parameter("film_ior",ior)
 	if not active:
 		held_ml=0.;coverage=0.;top=level
 		body.hide();domes.hide();domes.multimesh.visible_instance_count=0
@@ -122,6 +135,16 @@ func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled
 
 func advance(dt:float,boil:float,spin:float):
 	if not active:return
+	# Idle vessels must not execute a geometry solve or write a MultiMesh.
+	if gas_rate<.0001 and boil<.0001 and held_ml<.0001 and coverage<.0001:
+		top=level;held_ml=0.;coverage=0.
+		if body.visible or domes.visible:update_body();render_caps(spin)
+		return
+	if OS.has_feature("web"):
+		web_dt+=dt
+		var interval=[.15,.10,.066,.033][LabShell.web_quality]
+		if web_dt<interval:return
+		dt=web_dt;web_dt=0.
 	clock+=dt
 	# Five continuously varying optical controls: gas source, film retention,
 	# liquid viscosity, capillary scale/wetting and parent-liquid colour.
@@ -139,7 +162,7 @@ func advance(dt:float,boil:float,spin:float):
 	var foam_ml=held_ml/maxf(.1,1.-liquid_fraction)
 	# At first the available gas occupies only a single film/collar. The
 	# ring advances inward before surplus volume forms the higher cap.
-	var full_profile=GEOM.volume_until(profile,profile[-1].x)
+
 	var scene_per_ml=full_profile/maxf(.01,capacity)
 	var radius=maxf(.025,GEOM.radius_at(profile,rim))
 	var sigma_ratio=sqrt(sigma/.072)
@@ -212,7 +235,9 @@ func render_caps(spin:float):
 		if contact_rims!=null:contact_rims.hide();contact_rims.multimesh.visible_instance_count=0
 		return
 	var wall_max=48 if mobile else WALL_COUNT
+	if OS.has_feature("web"):wall_max=[12,24,36,48][LabShell.web_quality]
 	var top_max=24 if mobile else TOP_COUNT
+	if OS.has_feature("web"):top_max=[6,12,18,24][LabShell.web_quality]
 	var wall_height=maxf(0.,top-rim)
 	var near_ring=clampi(ceili(float(wall_max)*lerpf(.18,.37,wetting)*sqrt(coverage)),1,wall_max)
 	var upper=clampi(ceili(float(wall_max-near_ring)*smoothstep(cell*.45,.45,wall_height)),0,wall_max-near_ring)

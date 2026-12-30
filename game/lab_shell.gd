@@ -26,6 +26,11 @@ var web_volume_samples=24
 var web_quality=1
 const WEB_QUALITY_NAMES=["Low","Balanced","High","Ultra"]
 const WEB_QUALITY_VOLUME=[12,24,40,64]
+var web_scale_choice:OptionButton
+var web_samples_choice:OptionButton
+var web_reflection_choice:OptionButton
+var web_scale_override=-1
+var web_reflection_override=-2
 var hover_queries=0
 var sample_queries=0
 const PICK_INTERVAL=.065
@@ -95,29 +100,48 @@ var debug_suspended=false
 var debug_refresh_clock:int=0
 
 
-# Four web-only, real rendering budgets. Balanced uses the existing
-# device-specific adaptive policy (including iPad 65% and desktop 100%).
+# Presets also control actual shading paths. Manual controls remain available.
+func save_web_quality():
+	if not OS.has_feature("web"):return
+	JavaScriptBridge.eval("try {localStorage.setItem('chemlab.webGraphics.v2',"+JSON.stringify(JSON.stringify({"preset":web_quality,"scale":web_scale_override,"steps":web_reflection_override,"samples":web_volume_samples}))+ ")} catch (_) {}")
+	JavaScriptBridge.eval("window.chemlabWebQuality="+JSON.stringify({"preset":WEB_QUALITY_NAMES[web_quality],"volume_samples":web_volume_samples,"scale":web_render_budget.scale,"reflection_steps":web_render_budget.reflection_steps}))
+
+func select_web_control(choice:OptionButton,id:int):
+	if is_instance_valid(choice):
+		var idx=choice.get_item_index(id)
+		if idx>=0:choice.select(idx)
+
+func sync_web_controls():
+	select_web_control(web_scale_choice,0 if web_render_budget.auto_scale else roundi(web_render_budget.scale*100.))
+	select_web_control(web_samples_choice,web_volume_samples)
+	select_web_control(web_reflection_choice,100 if web_render_budget.auto_reflection else web_render_budget.reflection_steps)
+
 func apply_web_quality(index:int,remember:bool=true):
 	if not OS.has_feature("web"):return
 	web_quality=clampi(index,0,3)
+	web_scale_override=-1;web_reflection_override=-2
 	web_volume_samples=WEB_QUALITY_VOLUME[web_quality]
-	if web_quality==1:
-		web_render_budget.configure(get_window())
-	else:
-		var scales=[65,100,100,125]
-		var steps=[8,24,32,48]
-		web_render_budget.select_scale(get_window(),scales[web_quality])
-		web_render_budget.select_reflections(get_window(),steps[web_quality])
+	web_render_budget.apply_preset(get_window(),web_quality)
 	var scene=get_tree().current_scene
-	if is_instance_valid(scene) and scene.has_method("set_web_volume_samples"):scene.call("set_web_volume_samples",web_volume_samples)
-	JavaScriptBridge.eval("window.chemlabWebQuality="+JSON.stringify({"preset":WEB_QUALITY_NAMES[web_quality],"volume_samples":web_volume_samples}))
-	if remember:JavaScriptBridge.eval("try {localStorage.setItem('chemlab.webQuality',"+str(web_quality)+")} catch (_) {}")
+	if is_instance_valid(scene) and scene.has_method("set_web_quality"):scene.call("set_web_quality",web_quality,web_volume_samples)
+	sync_web_controls()
+	if remember:save_web_quality()
 
+func restore_web_quality():
+	var raw=str(JavaScriptBridge.eval("(()=>{try{return localStorage.getItem('chemlab.webGraphics.v2') || ''}catch(_){return ''}})()"))
+	var stored:Variant=JSON.parse_string(raw) if not raw.is_empty() else null
+	# Start existing installs in the safe baseline, not a stale heavy preset.
+	apply_web_quality(clampi(int(stored.get("preset",1)),0,3) if stored is Dictionary else 1,false)
+	if stored is Dictionary:
+		web_scale_override=int(stored.get("scale",-1));web_reflection_override=int(stored.get("steps",-2))
+		web_volume_samples=clampi(int(stored.get("samples",WEB_QUALITY_VOLUME[web_quality])),12,64)
+		if web_scale_override in [0,40,50,65,72,80,90,100,125,150]:web_render_budget.select_scale(get_window(),web_scale_override)
+		if web_reflection_override in [-1,0,8,12,16,24,32,48]:web_render_budget.select_reflections(get_window(),web_reflection_override)
+	save_web_quality()
 func _ready():
 	web_render_budget.configure(get_window())
 	if OS.has_feature("web"):
-		var saved=int(JavaScriptBridge.eval("(()=>{try{return Number(localStorage.getItem('chemlab.webQuality') ?? 1)}catch(_){return 1}})()"))
-		apply_web_quality(clampi(saved,0,3),false)
+		restore_web_quality()
 	layer=20
 	var canvas=full_canvas(self)
 	var bar=PanelContainer.new();nav_bar=bar;canvas.add_child(bar);bar.offset_left=0.;bar.offset_top=0.;bar.offset_right=116.;bar.offset_bottom=51.;bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -194,6 +218,33 @@ func build_compute_overlay(canvas:Control):
 			for quality in WEB_QUALITY_NAMES:quality_choice.add_item(quality)
 			quality_choice.select(web_quality)
 			quality_choice.item_selected.connect(func(index:int):apply_web_quality(index))
+			var resolution_label=Label.new();resolution_label.text="3D resolution";settings.add_child(resolution_label)
+			web_scale_choice=OptionButton.new();settings.add_child(web_scale_choice)
+			if web_render_budget.mobile:web_scale_choice.add_item("Auto (Android)",0)
+			for pct in [40,50,65,72,80,90,100,125,150]:web_scale_choice.add_item(str(pct)+"%",pct)
+			web_scale_choice.item_selected.connect(func(idx:int):
+				web_scale_override=web_scale_choice.get_item_id(idx);web_render_budget.select_scale(get_window(),web_scale_override);save_web_quality())
+			var sample_label=Label.new();sample_label.text="Volume optics samples";settings.add_child(sample_label)
+			web_samples_choice=OptionButton.new();settings.add_child(web_samples_choice)
+			for samples in [12,24,40,64]:web_samples_choice.add_item(str(samples),samples)
+			web_samples_choice.item_selected.connect(func(idx:int):
+				web_volume_samples=web_samples_choice.get_item_id(idx)
+				var scene=get_tree().current_scene
+				if is_instance_valid(scene) and scene.has_method("set_web_volume_samples"):scene.call("set_web_volume_samples",web_volume_samples)
+				save_web_quality())
+			var reflection_label=Label.new();reflection_label.text="Screen reflections";settings.add_child(reflection_label)
+			web_reflection_choice=OptionButton.new();settings.add_child(web_reflection_choice)
+			if web_render_budget.mobile:web_reflection_choice.add_item("Auto (Android)",100)
+			web_reflection_choice.add_item("Off (analytic)",0)
+			for steps in [8,12,16,24,32,48]:web_reflection_choice.add_item(str(steps)+" steps",steps)
+			web_reflection_choice.item_selected.connect(func(idx:int):
+				web_reflection_override=web_reflection_choice.get_item_id(idx)
+				if web_reflection_override==100:web_reflection_override=-1
+				web_render_budget.select_reflections(get_window(),web_reflection_override)
+				var scene=get_tree().current_scene
+				if is_instance_valid(scene) and scene.has_method("set_web_quality"):scene.call("set_web_quality",web_quality,web_volume_samples)
+				save_web_quality())
+			sync_web_controls()
 			settings.add_child(preload("res://lab_web_install.gd").new())
 		elif compute_device_available:add_compute_setting(settings)
 		solver_settings_button.pressed.connect(func():solver_settings_dialog.popup_centered())

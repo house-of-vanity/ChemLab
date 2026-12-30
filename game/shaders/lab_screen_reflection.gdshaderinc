@@ -46,8 +46,7 @@ vec4 lab_ssr_trace(vec3 position,vec3 normal,vec3 view,vec2 screen_uv,mat4 proje
  if(budgeted&&fresnel<.15) steps=min(steps,8);
  float prev_t=0.;
  bool was_front=false;
- for(int i=1;i<=48;i++){
-  if(i>steps) break;
+ for(int i=1;i<=steps;i++){
   float progress=float(i)/float(steps);
   float t=.035+max_distance*progress*progress;
   float ray_z=origin.z+direction.z*t;
