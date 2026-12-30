@@ -3,6 +3,7 @@ extends Node3D
 ## cannot change the real inventory, and is not a measured reaction duration.
 const GEOM=preload("res://vessel_geometry.gd")
 const COMPOSITION=preload("res://lab_composition.gd")
+const AEROSOL=preload("res://lab_aerosol_volume.gd")
 const CYCLES=12
 var rock:MeshInstance3D
 var rock_mat:StandardMaterial3D
@@ -40,6 +41,9 @@ var flame_outer:MeshInstance3D
 var flame_inner:MeshInstance3D
 var glow:OmniLight3D
 var reaction_confirmed=false
+var fume_volume
+var fume_strength=0.
+var fume_clock=0.
 
 func material(c:Color,metallic_value:float=0.)->StandardMaterial3D:
 	var m=StandardMaterial3D.new();m.albedo_color=c;m.metallic=metallic_value;m.roughness=.38
@@ -57,8 +61,11 @@ func build(p:PackedVector2Array):
 	for i in CYCLES:
 		var t=instance(ring,material(Color(.85,.92,.95,.20)));t.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;trails.append(t);trail_age.append(1.)
 		var b=instance(sphere,material(Color(.82,.93,.97,.55)));b.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;bubbles.append(b)
-	for i in 8:
-		var h=instance(sphere,material(Color(.90,.93,.96,.08)));h.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;haze.append(h);smoke_age.append(1.);smoke_origin.append(Vector3.ZERO);smoke_drift.append(Vector2.ZERO)
+	if AEROSOL.desktop():
+		fume_volume=AEROSOL.new();add_child(fume_volume);fume_volume.build(1)
+	else:
+		for i in 8:
+			var h=instance(sphere,material(Color(.90,.93,.96,.08)));h.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;haze.append(h);smoke_age.append(1.);smoke_origin.append(Vector3.ZERO);smoke_drift.append(Vector2.ZERO)
 	# Stylized, non-explosive reaction cue. Only an accepted symbolic ledger
 	# event can enable it; it is not a flame-temperature calculation.
 	var outer=material(Color(.64,.31,.96,.24));outer.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;outer.emission_enabled=true;outer.emission=Color(.72,.41,1.);outer.emission_energy_multiplier=.9
@@ -79,6 +86,8 @@ func start(level:float,density_ratio:float,name:String,style:String="lively",slo
 	species=name;reaction_confirmed=confirmed;flame_outer.hide();flame_inner.hide();glow.light_energy=0.;clock=0.;drop=.65;progress=0.;trail_credit=0.;cursor=0;active=true;ever_started=true;rock.show()
 	rng.seed=12371+slot*137;steer=0.;target_steer=0.;next_turn=0.;wake_strength=0.;smoke_credit=0.;smoke_cursor=0
 	for i in haze.size():smoke_age[i]=1.;haze[i].hide()
+	fume_strength=0.;fume_clock=0.
+	if is_instance_valid(fume_volume):fume_volume.clear()
 	for i in trails.size():trail_age[i]=1.;trails[i].hide();films[i].hide()
 	return true
 func water_y(level:float,p:Vector2,vortex:float)->float:
@@ -152,6 +161,23 @@ func tick(dt:float,paused:bool,rate:float,level:float,vortex:float):
 		var size=.013+reference_size*.24*sin(PI*t)*(1.-progress*.75)
 		b.position=Vector3(p.x,water_y(level,p,vortex)+size*.13,p.y);b.scale=Vector3(size,size*.64,size)
 		var m=b.material_override as StandardMaterial3D;m.albedo_color.a=.65*sin(PI*t)*visual_intensity
+	if is_instance_valid(fume_volume):
+		# Existing formal classroom event only. Neither the released hydrogen
+		# nor an unconfirmed animation manufactures real particulate matter.
+		var want=(1.-progress)*visual_intensity*.54 if cue and reaction_confirmed else 0.
+		fume_strength=lerpf(fume_strength,want,1.-exp(-step*4.))
+		fume_clock+=step
+		if fume_strength>.002:
+			var outlet=Vector3(pos.x,water_y(level,pos,vortex)+reference_size*.15,pos.y)
+			var axis=Vector3(velocity.x*.13,1.,velocity.y*.13).normalized()
+			var head=maxf(0.,profile[-1].x-outlet.y)
+			var bore=maxf(.005,GEOM.radius_at(profile,outlet.y)-pos.length())
+			var max_radius=minf(reference_size*.76,bore*.76)
+			if head>.045 and max_radius>.015:fume_volume.jet(outlet,axis,minf(head*.75,reference_size*3.8),.012,max_radius,fume_strength,fume_clock)
+			else:fume_volume.clear()
+		else:fume_volume.clear()
+		for h in haze:h.hide()
+		return
 	if cue and step>0.:
 		smoke_credit+=step
 		if smoke_credit>.13:
@@ -169,7 +195,10 @@ func tick(dt:float,paused:bool,rate:float,level:float,vortex:float):
 		var m=h.material_override as StandardMaterial3D;m.albedo_color.a=.13*sin(PI*t)*(1.-t)*visual_intensity
 func optical_wake()->Vector4:
 	return Vector4(pos.x,pos.y,wake_strength,clock)
+func set_aerosol_custom_rt(on:bool):
+	if is_instance_valid(fume_volume):fume_volume.set_custom_rt(on)
 func for_clear():
+	if is_instance_valid(fume_volume):fume_volume.clear()
 	for n in trails:n.hide()
 	for n in bubbles:n.hide()
 	for n in haze:n.hide()

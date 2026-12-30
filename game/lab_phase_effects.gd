@@ -7,6 +7,7 @@ const GEOM=preload("res://vessel_geometry.gd")
 const ASSETS=preload("res://lab_assets.gd")
 const BULK=preload("res://lab_optical_profiles.gd")
 const COND_FIELD=preload("res://lab_condensation_field.gd")
+const AEROSOL=preload("res://lab_aerosol_volume.gd")
 const SHADER=preload("res://shaders/lab_phase_particles.gdshader")
 var bubbles:MultiMeshInstance3D
 var mist:MultiMeshInstance3D
@@ -54,6 +55,12 @@ var vent_mist_density=0.
 var vent_mist_clock=0.
 var vent_mouth=0.
 var vent_mist_tick=0.
+var vent_volume
+var headspace_volume
+var vent_out_flow=0.
+var vent_flow_smooth=0.
+var headspace_tick=0.
+var desktop_aerosol=false
 var bulk_thermal_source:PackedByteArray
 var wet_target=0.
 var runoff_target=0.
@@ -344,7 +351,7 @@ func advance_bubble_flow(step:float):
 			bubble_cycles[i]=.78125+.15625*minf(f,1.)
 			if f>=1. and bulk_thermal_source[i]>0 and steam_hot_active:
 				steam_pulse=minf(1.,steam_pulse+.22)
-				if not rt_enabled and steam_plumes.size()<4:
+				if not desktop_aerosol and not rt_enabled and steam_plumes.size()<4:
 					var plume_pos=surface_pos[i];steam_plumes.append({"pos":Vector3(plume_pos.x,maxf(surface_height(plume_pos.length()),foam_wall_floor(atan2(plume_pos.y,plume_pos.x)))+.02,plume_pos.y),"age":0.,"seed":bubble_rng.randf()})
 			if f>=1.:surface_pops+=1
 		else:
@@ -397,6 +404,7 @@ func update_particle_visibility():
 
 func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:ShaderMaterial):
 	self.profile=profile;liquid_mat=fluid;glass_mat=glass;mobile=OS.has_feature("web") or OS.has_feature("mobile")
+	desktop_aerosol=AEROSOL.desktop()
 	condensation_kind=kind;wall_field.rng.seed=127+get_instance_id()%8192
 	condensation_bands.resize(8);condensation_bands.fill(-1.)
 	glass_mat.set_shader_parameter("wet_field",wall_field.texture);glass_mat.set_shader_parameter("wet_field_ready",true)
@@ -445,6 +453,10 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 		vent_mist=instances(quad,4 if mobile else 8,vm,r,lo,hi)
 		vent_mist.name="Moisture aerosol at open vent"
 		vent_mist.custom_aabb=AABB(Vector3(-.8,hi,-.8),Vector3(1.6,1.8,1.6))
+	if desktop_aerosol:
+		headspace_volume=AEROSOL.new();add_child(headspace_volume);headspace_volume.build(2)
+		if kind not in [4,5]:
+			vent_volume=AEROSOL.new();add_child(vent_volume);vent_volume.build(0)
 
 
 func ray_batch(mesh:Mesh,m:Material,count:int)->MultiMeshInstance3D:
@@ -454,6 +466,8 @@ func ray_batch(mesh:Mesh,m:Material,count:int)->MultiMeshInstance3D:
 func set_rt_enabled(on:bool):
 	if rt_enabled==on:return
 	rt_enabled=on
+	if is_instance_valid(vent_volume):vent_volume.set_custom_rt(on)
+	if is_instance_valid(headspace_volume):headspace_volume.set_custom_rt(on)
 	if foam_fx!=null:foam_fx.set_rt_enabled(on)
 	# The existing RTX volume integrator already traces headspace extinction.
 	# Raster mist cards would be composited on top of that volume, without
@@ -541,6 +555,21 @@ static func cues(d:Dictionary)->Vector3:
 # values or schematic arrows. Geometry stays outside the vent and is fixed
 # capacity, with cheaper populations in the Web presets.
 func update_vent_mist(dt:float):
+	if is_instance_valid(vent_volume):
+		if vent_mist!=null and vent_mist.visible:vent_mist.hide();vent_mist.multimesh.visible_instance_count=0
+		# A continuous envelope, rather than separately spawned sprites.
+		# Flow is the actual outward sum supplied by the common projection.
+		vent_mist_density=lerpf(vent_mist_density,vent_mist_target,1.-exp(-dt*3.8))
+		vent_flow_smooth=lerpf(vent_flow_smooth,vent_out_flow,1.-exp(-dt*4.5))
+		var shape=AEROSOL.flow_shape(vent_flow_smooth,vent_mist_density)
+		vent_mist_clock+=dt*lerpf(.65,2.10,1.-exp(-vent_flow_smooth/.12))
+		if shape.z<.002:
+			vent_volume.clear();return
+		# The vent geometry/nearfield solver owns its outward +Y direction.
+		# No native m/s value exists for this aggregate boundary; use actual
+		# throughput to scale the optical length and advected shape.
+		vent_volume.jet(Vector3(0.,vent_mouth,0.),Vector3.UP,shape.x,.025,shape.y,shape.z,vent_mist_clock)
+		return
 	if vent_mist==null:return
 	if vent_mist_target<.001 and vent_mist_density<.001:
 		if vent_mist.visible:vent_mist.hide();vent_mist.multimesh.visible_instance_count=0
@@ -660,6 +689,7 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	haze_target=c.y if enabled and not wall_only and hi-level>.06 else 0.
 	var vapor=COND_FIELD.vapor_bands(d,wall)
 	vent_mist_target=clampf(float(vapor.get("vent_water_mist",0.)),0.,1.) if enabled and bool(d.get("normal_phase_visual",false)) and int(d.get("closure",1))==0 else 0.
+	vent_out_flow=maxf(0.,float(vapor.get("vent_out_mmol_s",0.))) if vent_mist_target>0. else 0.
 	vent_mouth=float(d.get("vent_mouth_y",hi))
 	condensation_bands=vapor["bands"]
 	var maximum=0.
@@ -756,7 +786,7 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 func configure(node:MultiMeshInstance3D,mat:ShaderMaterial,lo:float,hi:float,value:float):
 	# Fixed population for the soft mist envelope; avoid popping cards as a
 	# snapshot crosses a ceil(activity*N) boundary. Shader alpha fades the lot.
-	var count=0 if value<.002 or (node==mist and rt_enabled) else node.multimesh.instance_count
+	var count=0 if value<.002 or (node==mist and (rt_enabled or desktop_aerosol)) else node.multimesh.instance_count
 	if node==bubbles or node==ripples:
 		mat.set_shader_parameter("phase_bottom",lo);mat.set_shader_parameter("phase_top",hi);mat.set_shader_parameter("activity",value)
 		return
@@ -849,12 +879,23 @@ func tick(dt:float,paused:bool,rate:float):
 		steam_pulse=maxf(0.,steam_pulse-visual_step*.48)
 		update_vent_mist(visual_step)
 		haze=lerpf(haze,haze_target,1.-exp(-visual_step/0.55))
-		steam_density=lerpf(steam_density,minf(.85,haze+steam_pulse*.085),1.-exp(-visual_step/.32))
+		steam_density=lerpf(steam_density,minf(.85,haze+(0. if desktop_aerosol else steam_pulse*.085)),1.-exp(-visual_step/.32))
 		# The RTX pass integrates this continuous density through the actual
 		# refracted headspace. No independent quads over the ray-traced glass.
-		glass_mat.set_meta("rt_haze",steam_density)
+		glass_mat.set_meta("rt_haze",0. if is_instance_valid(headspace_volume) else steam_density)
 		update_foam_vapor_boundary()
-		if not rt_enabled and (not steam_plumes.is_empty() or (plume_mesh!=null and plume_mesh.visible)):update_steam_plumes(visual_step)
+		if is_instance_valid(headspace_volume):
+			if steam_density<.002:headspace_volume.clear()
+			else:
+				headspace_tick+=dt
+				if headspace_tick>=.06:
+					headspace_tick=0.
+					var floor_y=fill_level
+					if is_instance_valid(foam_fx) and foam_fx.boundary_active:
+						floor_y=foam_fx.vapor_floor()
+						for offset in foam_fx.boundary_offsets:floor_y=maxf(floor_y,foam_fx.vapor_floor()+offset)
+					headspace_volume.headspace(profile,floor_y+.012,profile[-1].x-.015,steam_density*.54)
+		if not desktop_aerosol and not rt_enabled and (not steam_plumes.is_empty() or (plume_mesh!=null and plume_mesh.visible)):update_steam_plumes(visual_step)
 		if wet_target>.001 or wall_feed_flux>0. or wall_field.visual_volume>.0000001 or wet>.001:
 			condensation_tick=minf(FILM_STEP*2.,condensation_tick+visual_step)
 			while condensation_tick>=FILM_STEP:

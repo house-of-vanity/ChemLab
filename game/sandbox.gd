@@ -2787,6 +2787,7 @@ func _process(delta:float):
 				var wake=Vector4.ZERO;var wake_secondary=Vector4.ZERO
 				var labels=PackedStringArray()
 				for surface_fx in n.get("surface_activity",{}).values():
+					surface_fx.set_aerosol_custom_rt(is_instance_valid(rt_preview) and rt_preview.enabled)
 					surface_fx.tick(delta,paused,animation_rate,float(n["level"]),maxf(0.,float(n.get("vortex_mesh_depth",0.))))
 					if surface_fx.ever_started:labels.append(str(CAT.registry_info(surface_fx.species).get("formula",surface_fx.species)))
 					var current:Vector4=surface_fx.optical_wake()

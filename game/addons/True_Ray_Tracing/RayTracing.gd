@@ -139,6 +139,8 @@ static func hardware_supported() -> bool:
 @export var fallback_light_color: Color = Color.WHITE
 @export var fallback_light_energy: float = 1.2
 
+const AEROSOL_DENSITY_SOURCE=preload("res://shaders/lab_aerosol_density.gdshaderinc")
+const MAX_LOCAL_AEROSOLS=12
 const RAYGEN_SOURCE := """
 #version 460
 #extension GL_EXT_ray_tracing : enable
@@ -192,6 +194,8 @@ layout(set = 0, binding = 2, std140) uniform SceneParams {
 	vec4 gi_params;           // x = hybrid GI strength (0 = off), y = GI ray length
 	vec4 bubble;              // RT bubble: xyz = centre, w = radius (0 = off)
 	vec4 bubble2;             // x = width of the fade at its edge
+	vec4 aerosol_params;      // x = actual active count, fixed bounded capacity
+	vec4 aerosol_fields[60];  // 5 vec4 per local source; 8 radii for headspace
 } params;
 
 // Hybrid mode: Godot's own buffers for this view (1x1 placeholders when off).
@@ -664,6 +668,66 @@ vec3 volume_lighting(vec3 P, vec3 view_dir, float sigma, int light_count, float 
     return max(vec3(0.),fill);
 }
 
+// Shared renderer-neutral envelope function. Substituted from ShaderInclude
+// before creating the RT program, not a separate approximated chemistry model.
+/*LAB_AEROSOL_FIELD*/
+void local_aerosols(vec3 ray_o,vec3 ray_d,float segment,int light_count,float ambient,inout vec3 transmittance,inout vec3 radiance){
+    int count=min(12,int(params.aerosol_params.x+.5));
+    if(count<=0)return;
+    float optical_depth=0.,centroid=0.,scattering=0.;
+    // Bounding cylinder plus axial slab: unaffected pixels pay only these
+    // cheap intersections. Four deterministic density evaluations on hits;
+    // one lighting query for the combined segment (not per sample or source).
+    for(int index=0;index<count;index++){
+        vec4 info=params.aerosol_fields[index*5];
+        vec4 axis_len=params.aerosol_fields[index*5+1];
+        vec4 shape=params.aerosol_fields[index*5+2];
+        vec3 relative=ray_o-info.xyz;vec3 axis=normalize(axis_len.xyz);
+        float ax=dot(relative,axis),ad=dot(ray_d,axis);
+        float lower=0.,upper=segment;
+        if(abs(ad)<.000001){if(ax<=0.||ax>=axis_len.w)continue;}
+        else{
+            float a=-ax/ad,b=(axis_len.w-ax)/ad;
+            lower=max(lower,min(a,b));upper=min(upper,max(a,b));
+        }
+        vec3 r0=relative-axis*ax,rd=ray_d-axis*ad;
+        float outer=shape.y*(shape.w>1.5?1.:1.35);
+        float A=dot(rd,rd),B=dot(r0,rd),C=dot(r0,r0)-outer*outer;
+        if(A<.000001){if(C>0.)continue;}
+        else{
+            float det=B*B-A*C;if(det<=0.)continue;
+            float sq=sqrt(det);lower=max(lower,(-B-sq)/A);upper=min(upper,(-B+sq)/A);
+        }
+        if(upper<=lower)continue;
+        vec3 side=normalize(cross(axis,abs(axis.z)<.9?vec3(0.,0.,1.):vec3(1.,0.,0.)));
+        vec3 cross_side=cross(side,axis);
+        float step_size=(upper-lower)*.25;
+        for(int sample_index=0;sample_index<4;sample_index++){
+            float t=lower+(float(sample_index)+.5)*step_size;
+            vec3 point=relative+ray_d*t;
+            vec3 local=vec3(dot(point,side),dot(point,axis)/max(.025,axis_len.w),dot(point,cross_side));
+            float density;
+            if(shape.w>1.5){
+                vec4 r_a=params.aerosol_fields[index*5+3],r_b=params.aerosol_fields[index*5+4];
+                float k=clamp(local.y,0.,1.)*7.;int i=int(floor(k)),j=min(i+1,7);
+                float ra=i<4?r_a[i]:r_b[i-4],rb=j<4?r_a[j]:r_b[j-4];
+                float radius=mix(ra,rb,fract(k));
+                density=1.-smoothstep(max(0.,radius-.008),radius,length(local.xz));
+            }else density=lab_aerosol_field(local,shape.z,shape.x,shape.y,shape.w);
+            float tau=info.w*density*step_size;
+            optical_depth+=tau;centroid+=tau*t;scattering+=tau*(shape.w>.5 && shape.w<1.5?.72:.95);
+        }
+    }
+    if(optical_depth>.001){
+        float atten=exp(-optical_depth);
+        float albedo=clamp(scattering/max(.00001,optical_depth),0.,1.);
+        float distance=centroid/max(.00001,optical_depth);
+        vec3 lit=volume_lighting(ray_o+ray_d*distance,ray_d,optical_depth/max(.035,min(segment,.5)),light_count,ambient);
+        radiance+=transmittance*(1.-atten)*lit*albedo;
+        transmittance*=atten;
+    }
+}
+
 vec3 hybrid_visibility(vec3 origin, vec3 N, vec3 L, float cone, float max_dist, inout uint rng) {
 	vec3 dir = sample_cone(L, cone, rng);
 	if (dot(dir, N) <= 0.001) {
@@ -1049,6 +1113,12 @@ void main() {
 				0
 			);
 
+			// No fake hull hit or G-buffer normal. Integrate only within bounded
+			// sources before the actual surface or sky along this ray segment.
+			if(debug_mode==0 && i<4 && params.aerosol_params.x>0.5 && (payload.hit || !(i==0 && raster_fallback))) {
+                float aerosol_segment=payload.hit?payload.dist:10000.0;
+                local_aerosols(ray_origin,ray_dir,aerosol_segment,light_count,ambient,throughput,sample_col);
+            }
 			if (!payload.hit) {
 				if (i == 0 && raster_fallback) {
 					keep_raster = true;
@@ -1824,10 +1894,10 @@ void main() {
 		}
 		// Back face of the inner wall transmits into headspace.
 		if (inside && !front_face && world_y>floor_y) {
-            // Low-frequency, slowly advected variation of the integrated
-            // headspace volume, never a hard sheet or a frame-random sample.
-            float cloud=.82+.13*sin(lp.y*2.7+sin(lp.x*2.3+lp.z*2.1)-t*.55)+.05*cos(lp.z*3.1-lp.y*2.4+t*.38);
-            haze=clamp(moisture,0.,1.)*.54*cloud*smoothstep(floor_y,floor_y+.10,world_y);
+            // Uniform optical extinction of condensed droplets suspended in
+            // the gas headspace. The actual refracted segment ends at the
+            // next surface; no noisy patches or opaque steam particles.
+            haze=clamp(moisture,0.,1.)*.54;
         }
 		if(inst.uv_transform.w<-.5) {
 			// Subtle handmade irregularity of the glass bore, no animated noise.
@@ -2326,6 +2396,7 @@ var _pending_removed_keys: Array[String] = []
 var _pending_new_textures: Array[Dictionary] = []
 var _latest_instances: Array[Dictionary] = []
 var _latest_lights: Array[Dictionary] = []
+var _latest_aerosols=PackedFloat32Array()
 var _latest_env_sky: Dictionary = {}
 
 
@@ -2479,6 +2550,7 @@ func _initialize_rt() -> void:
 	_pending_new_textures.clear()
 	_latest_instances.clear()
 	_latest_lights.clear()
+	_latest_aerosols.clear()
 	_latest_env_sky.clear()
 	_sync_queued = false
 	_mutex.unlock()
@@ -2498,7 +2570,7 @@ func _initialize_rt() -> void:
 
 	var src := RDShaderSource.new()
 	src.language = RenderingDevice.SHADER_LANGUAGE_GLSL
-	src.source_raygen = RAYGEN_SOURCE
+	src.source_raygen = RAYGEN_SOURCE.replace("/*LAB_AEROSOL_FIELD*/",AEROSOL_DENSITY_SOURCE.code)
 	src.source_miss = MISS_SOURCE
 	src.source_closest_hit = CLOSEST_HIT_SOURCE
 
@@ -2583,7 +2655,7 @@ func _initialize_rt() -> void:
 	copy_pipeline = rd.compute_pipeline_create(copy_shader)
 
 	var empty_ubo := PackedByteArray()
-	empty_ubo.resize(416)
+	empty_ubo.resize(416+16+MAX_LOCAL_AEROSOLS*80)
 	params_ubo = rd.uniform_buffer_create(empty_ubo.size(), empty_ubo)
 
 	var samp_state := RDSamplerState.new()
@@ -3049,6 +3121,18 @@ func _sync_scene_from_main_thread() -> void:
 		for dn in _scan_dynamic:
 			if is_instance_valid(dn) and dn.is_visible_in_tree():
 				_gather_geometry(dn, bubble, new_surfaces, new_textures, frame_instances, seen_keys)
+	# Read the tiny authoritative descriptor list on the main thread, not
+	# Godot nodes from the render thread. No per-frame BVH geometry changes.
+	var aerosol_candidates=[]
+	if root.is_inside_tree():
+		for source in root.get_tree().get_nodes_in_group("lab_aerosol_source"):
+			if not is_instance_valid(source) or not source.has_method("rt_descriptor"):continue
+			if source!=root and not root.is_ancestor_of(source):continue
+			var descriptor:PackedFloat32Array=source.rt_descriptor()
+			if descriptor.size()==20:aerosol_candidates.append(descriptor)
+	aerosol_candidates.sort_custom(func(a,b):return a[3]>b[3])
+	var frame_aerosols=PackedFloat32Array()
+	for j in mini(MAX_LOCAL_AEROSOLS,aerosol_candidates.size()):frame_aerosols.append_array(aerosol_candidates[j])
 	_mutex.lock()
 	if not new_surfaces.is_empty():
 		_pending_new_surfaces.append_array(new_surfaces)
@@ -3056,6 +3140,7 @@ func _sync_scene_from_main_thread() -> void:
 		_pending_new_textures.append_array(new_textures)
 	_latest_instances = frame_instances
 	_latest_lights = frame_lights
+	_latest_aerosols=frame_aerosols
 	_latest_env_sky = _scan_env
 	_latest_bubble = bubble
 	_mutex.unlock()
@@ -3411,6 +3496,7 @@ func _render_callback(p_effect_callback_type: int, p_render_data: RenderData) ->
 	_pending_removed_keys.clear()
 	var frame_instances := _latest_instances
 	var frame_lights := _latest_lights
+	var frame_aerosols:PackedFloat32Array=_latest_aerosols
 	var frame_env_sky: Dictionary = _latest_env_sky
 	var frame_bubble: Vector4 = _latest_bubble
 	_mutex.unlock()
@@ -3579,6 +3665,7 @@ func _render_callback(p_effect_callback_type: int, p_render_data: RenderData) ->
 		soft_shadow_radius,
 		quality_flags,
 		gi_intensity,
+		hash(frame_aerosols),
 	]
 
 	var cam_tr: Transform3D = render_scene_data.get_cam_transform()
@@ -3669,6 +3756,9 @@ func _render_callback(p_effect_callback_type: int, p_render_data: RenderData) ->
 		ubo_data.append_array([hybrid_gi_strength if hybrid_on else 0.0, hybrid_gi_distance, 0.0, 0.0])
 		ubo_data.append_array([frame_bubble.x, frame_bubble.y, frame_bubble.z, frame_bubble.w if raster_fallback else 0.0])
 		ubo_data.append_array([minf(bubble_fade, frame_bubble.w), 0.0, 0.0, 0.0])
+		ubo_data.append_array([float(frame_aerosols.size()/20),0.,0.,0.])
+		ubo_data.append_array(frame_aerosols)
+		ubo_data.resize(104+4+MAX_LOCAL_AEROSOLS*20) # 416 base bytes + count + fixed descriptors
 		var ubo_bytes := ubo_data.to_byte_array()
 		rd.buffer_update(params_ubo, 0, ubo_bytes.size(), ubo_bytes)
 		_frame_index = (_frame_index + 1) % 65536
