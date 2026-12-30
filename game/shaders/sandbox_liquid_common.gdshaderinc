@@ -34,6 +34,9 @@ uniform float vortex_depth=0.;
 uniform float vortex_rim=0.;
 uniform float vortex_radius=1.;
 uniform float effect_clock=0.;
+uniform vec4 thin_film=vec4(0.);
+uniform float thin_film_angle=0.;
+#include "res://shaders/lab_thin_film.gdshaderinc"
 varying vec3 local_pos;
 varying vec3 local_camera;
 varying vec3 view_x;
@@ -128,6 +131,15 @@ void fragment(){
  float nv=clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.,1.);
  float r0=pow((liquid_ior-1.)/(liquid_ior+1.),2.);
  float fresnel=r0+(1.-r0)*pow(1.-nv,5.);
+ vec3 film_reflection=vec3(fresnel);
+ if(thin_film.w>.001 && on_top>.01){
+  float thickness=lab_film_thickness(local_pos.xz/max(.001,top_radius),thin_film.x,thin_film.w,effect_clock,thin_film_angle);
+  if(thickness>=0.){
+   vec3 f=lab_film_reflectance(nv,thin_film.y,thin_film.z,thickness);
+   film_reflection=mix(vec3(fresnel),f,on_top*(1.-smoothstep(1000.,2500.,thickness)));
+  }
+ }
+
  // Analytic chord approximation through the displayed volume. It is
  // deliberately bounded: cheap single-scattering, not path tracing on Web.
  vec3 ray=normalize(local_pos-local_camera);
@@ -140,7 +152,7 @@ void fragment(){
  if(puddle_mode) optical_distance=clamp((local_pos.y-fill_bottom)/max(abs(ray.y),.16),0.,max(.001,fill_top-fill_bottom)*3.);
  float cloud=1.-exp(-volume_scattering*optical_distance);
  ALBEDO=mix(col,vec3(.88,.87,.82),cloud);
- EMISSION=vec3(.15,.17,.18)*wet_edge+fluorescence*extent*.90;
+ EMISSION=vec3(.15,.17,.18)*wet_edge+fluorescence*extent*.90+max(vec3(0.),film_reflection-vec3(fresnel))*.7;
  ALPHA=clamp(max(mix(base_tint.a,.96,cloud)+fresnel*.055+wet_edge*.07,min(.83,max(fluorescence.r,max(fluorescence.g,fluorescence.b))*.45)),0.,.99);
  ROUGHNESS=mix(.095,.06,wet_edge);
  SPECULAR=.48;
@@ -161,8 +173,8 @@ void fragment(){
   vec4 reflected=lab_ssr_trace(VERTEX,n,v,SCREEN_UV,PROJECTION_MATRIX,INV_PROJECTION_MATRIX,fresnel,liquid_roughness+cloud*.30+.035);
   vec3 world_reflected=normalize((INV_VIEW_MATRIX*vec4(reflect(-v,n),0.)).xyz);
   vec3 environment=mix(vec3(.10,.13,.16),vec3(.55,.60,.66),smoothstep(-.1,.8,world_reflected.y));
-  vec3 reflection=mix(environment,reflected.rgb,reflected.a)*fresnel*(1.-cloud*.70);
-  EMISSION=bg*absorption*transmittance*(1.-fresnel)*.97+reflection+vec3(.10,.12,.13)*wet_edge+fluorescence*extent*.90;
+  vec3 reflection=mix(environment,reflected.rgb,reflected.a)*film_reflection*(1.-cloud*.70);
+  EMISSION=bg*absorption*transmittance*(vec3(1.)-film_reflection)*.97+reflection+vec3(.10,.12,.13)*wet_edge+fluorescence*extent*.90;
   ALPHA=clamp(.36+transmittance*.38+cloud*.54+fresnel*.15+wet_edge*.06,0.,.97);
   ROUGHNESS=clamp(liquid_roughness+cloud*.3+.035,.04,.42);
   SPECULAR=.38;

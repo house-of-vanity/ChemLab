@@ -10188,7 +10188,7 @@
       "kind": "miscibility",
       "status": "approximate",
       "source": "https://doi.org/10.1016/j.colsurfa.2013.03.010",
-      "notes": "PDMS representative 20 cSt and water are immiscible; bounded two-phase parcel exchange and emulsion transport-scattering, not an equilibrium solubility prediction. 0.038 N/m is the reference estimate discussed by Peters & Arabali, not a measurement quoted from their figure.",
+      "notes": "PDMS representative 20 cSt and water are immiscible; bounded two-phase parcel exchange and emulsion transport-scattering, not an equilibrium solubility prediction. 0.038 N/m is the reference estimate discussed by Peters & Arabali, not a measurement quoted from their figure. Surface-film display uses the ordered spreading coefficient S = gamma_water-air - gamma_oil-air - gamma_oil-water; positive sign independently measured on silicone oil/water in ACS Nano 2024 (doi:10.1021/acsnano.3c07407). Restricted to thin surface inventory at rest, not measured film kinetics.",
       "provenance": "derived",
       "derivation_method": "Reference interfacial estimate, Hinze-type breakup, Stokes creaming, measured pure densities, and an illustrative stirred parcel closure.",
       "derivation_domain": "20-30 C, low-pressure educational water/PDMS 20 cSt surrogate. No surfactants calibrated.",

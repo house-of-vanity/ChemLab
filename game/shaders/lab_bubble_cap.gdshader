@@ -7,6 +7,7 @@ uniform bool ring_mode=false;
 uniform float film_ior=1.333;
 varying vec4 state;
 varying vec3 cap_local;
+#include "res://shaders/lab_thin_film.gdshaderinc"
 void vertex(){state=INSTANCE_CUSTOM;cap_local=VERTEX;}
 void fragment(){
  if(ring_mode){
@@ -18,8 +19,8 @@ void fragment(){
   float ct=sqrt(max(0.,1.-(1.-nv*nv)/(film_ior*film_ior)));
   // Drainage creates curved isothickness bands, not a rainbow color ramp.
   float thick=mix(490.,28.,pow(state.r,.72))*(.70+.30*cap_local.y)+30.*sin(cap_local.x*5.+cap_local.y*5.+state.g*6.28+state.r*2.);
-  vec3 phase=12.56637*film_ior*max(thick,3.)*ct/vec3(650.,550.,450.);
-  vec3 color=clamp(vec3(.5)-.5*cos(phase),0.,1.);
+  vec3 reflectance=lab_film_reflectance(nv,film_ior,1.,thick);
+  vec3 color=clamp(reflectance*4.,0.,1.);
   float rim=pow(1.-nv,2.7);
   float spec=pow(max(0.,dot(normalize(NORMAL),normalize(vec3(-.43,.68,.59)))),35.);
   float film=state.b*(1.-smoothstep(.80,1.,state.r));

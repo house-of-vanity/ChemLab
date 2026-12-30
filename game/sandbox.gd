@@ -367,8 +367,8 @@ func _ready():
 		for d in rows:build_vessel(int(d["id"]),int(d["kind"]),positions.get(int(d["id"]),Vector3.ZERO))
 		if not rows.is_empty():choose_vessel(int(rows[0]["id"]))
 		elif not LabShell.sandbox_initialized and not fixture and not "--sandbox-touch-smoke" in args and not "--sandbox-preset-smoke" in args:
-			load_preset(PRESETS.FOAM_SHOWCASE if "--foam-preview" in args else PRESETS.POTASSIUM_SHOWCASE if "--potassium-preview" in args else PRESETS.LAYERED_SHOWCASE if "--layered-showcase-preview" in args else PRESETS.CONDENSATION_SHOWCASE if "--condensation-preview" in args else PRESETS.BUBBLE_SHOWCASE if "--bubble-showcase-preview" in args else PRESETS.SURFACE_ACTIVITY if ("--surface-activity-preview" in args or OS.has_feature("web")) else PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
-			set_layer(0 if OS.has_feature("web") or "--foam-preview" in args or "--potassium-preview" in args or "--layered-showcase-preview" in args or "--condensation-preview" in args or "--bubble-showcase-preview" in args or "--surface-activity-preview" in args or "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
+			load_preset(PRESETS.THIN_FILM_SHOWCASE if "--thin-film-preview" in args else PRESETS.SOAP_BUBBLES if "--soap-preview" in args else PRESETS.FOAM_SHOWCASE if "--foam-preview" in args else PRESETS.POTASSIUM_SHOWCASE if "--potassium-preview" in args else PRESETS.LAYERED_SHOWCASE if "--layered-showcase-preview" in args else PRESETS.CONDENSATION_SHOWCASE if "--condensation-preview" in args else PRESETS.BUBBLE_SHOWCASE if "--bubble-showcase-preview" in args else PRESETS.SURFACE_ACTIVITY if ("--surface-activity-preview" in args or OS.has_feature("web")) else PRESETS.PROVENANCE if "--provenance-preview" in args else PRESETS.ACYL_REFERENCE if "--acyl-preview" in args else PRESETS.REACTION_CONTACT if "--reaction-contact-preview" in args else PRESETS.CONNECTED) # Fresh session.
+			set_layer(0 if "--thin-film-preview" in args or "--soap-preview" in args or OS.has_feature("web") or "--foam-preview" in args or "--potassium-preview" in args or "--layered-showcase-preview" in args or "--condensation-preview" in args or "--bubble-showcase-preview" in args or "--surface-activity-preview" in args or "--provenance-preview" in args or "--acyl-preview" in args else 2 if "--reaction-contact-preview" in args else 5) # Initial diagnostic view.
 			print("LAB_LAYER ",view_layer," ",LAYERS[view_layer])
 	preset_select.select(preset_select.get_item_index(active_preset))
 	rebuild_notes()
@@ -388,6 +388,7 @@ func _ready():
 		if "--rt-optical-medium-check" in args:rt_optical_medium_check.call_deferred()
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
 	if "--foam-check" in args:foam_showcase_check.call_deferred()
+	if "--thin-film-smoke" in args:thin_film_smoke.call_deferred()
 	if "--solid-material-check" in args:solid_material_check.call_deferred()
 	if "--condensate-material-check" in args:condensate_material_check.call_deferred()
 	if "--condensate-boiloff-check" in args:condensate_boiloff_check.call_deferred()
@@ -2304,7 +2305,7 @@ func refresh_world(rebuild=false):
 		if int(n["kind"])!=4 and n["root"].has_meta("render_glass_material"):
 			n["root"].get_meta("render_glass_material").set_shader_parameter("liquid_level",n["root"].global_position.y+y)
 		fm.set_shader_parameter("extent",sqrt(4.*r*r+height*height)*1.05)
-		d["aeration_activity"]=float(n.get("aeration_activity",0.));d["aeration_mmol_s"]=float(n.get("aeration_mmol_s",0.));d["film_stability"]=float(n.get("film_stability",0.));d["foam_tint"]=color if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0. else Color(.96,.97,.94)
+		d["soaplike_bubbles"]=bool(n.get("soaplike_bubbles",false));d["aeration_activity"]=float(n.get("aeration_activity",0.));d["aeration_mmol_s"]=float(n.get("aeration_mmol_s",0.));d["film_stability"]=float(n.get("film_stability",0.));d["foam_tint"]=color if mode in [0,5] and keys.has("Bromothymol blue") and float(d["ph"])>=0. else Color(.96,.97,.94)
 		d["wall_feed_ml_s"]=float(n.get("wall_feed_ml_s",0.));d["wall_feed_material"]=str(n.get("wall_feed_material",""));d["wall_surface"]=str(n.get("wall_wetting",WETTING.CLEAN))
 		d["normal_phase_visual"]=mode in [0,5];d["vent_mouth_y"]=h+.17
 		n["phase_fx"].refresh(d,bottom,y,top,true,int(n["kind"]),world.surface_wall(id),mode in [1,6,SURFACE.LAYER],wet)
@@ -2322,6 +2323,13 @@ func refresh_world(rebuild=false):
 			var layer_renderer=n["layered_visual"]
 			if visible_fill and layer_renderer.refresh(n,d,profile,y,mode):n["liquid"].hide()
 			else:layer_renderer.clear()
+		var thin_film=preload("res://lab_thin_film.gd").parameters(d,profile,y,mode)
+		n["thin_film_target"]=thin_film
+		n["thin_film_swirl"]=float(d.get("swirl",0.))
+		var actual_film:Vector4=n.get("thin_film_state",Vector4.ZERO)
+		if thin_film.x<=0.:actual_film=Vector4.ZERO;n["thin_film_state"]=actual_film
+		preload("res://lab_thin_film.gd").apply(fm,actual_film,float(n.get("thin_film_angle",0.)))
+		if n.has("layered_visual"):n["layered_visual"].apply_surface_film(actual_film,float(n.get("thin_film_angle",0.)))
 		update_ph_badge(n,d,keys)
 		if int(n["kind"])==4:
 			n["liquid"].hide();n["cap"].hide();n["heater"].hide();n["stir"].hide();n["grid"].visible_instance_count=0
@@ -2755,6 +2763,7 @@ func _process(delta:float):
 			var n=nodes[id];var mode=vessel_layer(id)
 			update_motion_appearance(n,d,delta)
 			n["phase_fx"].tick(delta,paused,animation_rate)
+			preload("res://lab_thin_film.gd").animate(n,delta,paused)
 			update_vortex_surface(n)
 			if n.has("surface_activity") or n["phase_fx"].has_dose_wake():
 				var wakes:Array=n["phase_fx"].dose_wakes()
@@ -3404,6 +3413,7 @@ func load_preset(index:int):
 		ids.append(id)
 		if id>=0 and bool(v.get("wall_game_sample",false)):nodes[id]["wall_game_sample"]=true
 		if id>=0 and bool(v.get("aerator",false)):build_aerator(id)
+		if id>=0 and v.get("soaplike_bubbles",false):nodes[id]["soaplike_bubbles"]=true
 		if id>=0 and v.has("foam_film_proxy"):nodes[id]["film_stability"]=clampf(float(v["foam_film_proxy"]),0.,1.)
 		if id>=0 and WETTING.valid_surface(str(v.get("wall_wetting",""))):nodes[id]["wall_wetting"]=str(v["wall_wetting"])
 		if id>=0 and experiment_integer(v.get("view_pin",-1),0,LAYERS.size()-1):vessel_view_pins[str(id)]=int(v["view_pin"])
@@ -7151,7 +7161,7 @@ func curated_menu_index(id:int)->int:
 	return -1
 func curated_showcase_smoke():
 	set_process(false);LabShell.set_process(false)
-	var ok=PRESETS.VISIBLE.size()==9 and presets.size()>=35
+	var ok=PRESETS.VISIBLE.size()==12 and presets.size()>=40
 	var root=get_window()
 	for dims in [Vector2i(1280,800),Vector2i(390,844)]:
 		root.content_scale_size=dims;root.size=dims;LabShell.compact_layout=dims.x<940;LabShell.compact_layout_changed.emit(LabShell.compact_layout)
@@ -7273,3 +7283,21 @@ func solid_material_check():
 		await get_tree().create_timer(1.7).timeout;await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/solids-metals-rtx.png"))
 	get_tree().quit(0 if ok else 2)
+
+func thin_film_smoke():
+	set_process(false);LabShell.set_process(false)
+	load_preset(PRESETS.THIN_FILM_SHOWCASE)
+	var id=int(nodes.keys()[0]);var n:Dictionary=nodes[id]
+	var ok=not row_for(id).has("surface_film")
+	world.dose(id,"Silicone oil",0,.055);refresh_world(true)
+	ok=ok and row_for(id).has("surface_film") and n.thin_film_target.x>20.
+	for i in 30:preload("res://lab_thin_film.gd").animate(n,.05,false)
+	ok=ok and n.thin_film_state.w>.9 and n.fluid_mat.has_meta("rt_thin_film")
+	var saved:Vector4=n.thin_film_state
+	preload("res://lab_thin_film.gd").animate(n,1.,true)
+	ok=ok and n.thin_film_state==saved
+	world.take(id,"Silicone oil",0,10.);refresh_world(true)
+	ok=ok and not n.fluid_mat.has_meta("rt_thin_film")
+	load_preset(PRESETS.SOAP_BUBBLES);ok=ok and nodes.size()==2
+	print("THIN_FILM_SMOKE ",ok)
+	get_tree().quit(0 if ok else 1)

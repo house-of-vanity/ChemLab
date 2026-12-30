@@ -94,6 +94,7 @@ var departures=0
 var bulk_merges=0
 var bubble_serial:PackedFloat32Array
 var film_strength=0.
+var soaplike_bubbles=false
 var surface_sigma=.072
 var surface_ior=1.333
 var bubble_rng=RandomNumberGenerator.new()
@@ -155,7 +156,7 @@ func start_cap(i:int):
 	var d=maxf(.012,bulk_diam[i])
 	var room=maxf(0.,GEOM.radius_at(profile,fill_level)-d*.9-.02)
 	surface_pos[i]=Vector2(bulk_pos[i].x,bulk_pos[i].z).limit_length(room)
-	surface_diam[i]=d*1.12
+	surface_diam[i]=minf(d*(1.9 if soaplike_bubbles else 1.12),maxf(.015,GEOM.radius_at(profile,fill_level)*.55))
 	surface_age[i]=0.
 	surface_film[i]=film_strength
 	# Illustrative drainage lifetime; viscosity and capillary properties
@@ -448,7 +449,7 @@ func update_ray_bubbles():
 					var orientation=atan2(-axis.y,axis.x) if axis.length_squared()>.001 else seed*TAU
 					var shape=Basis(Vector3.UP,orientation)*Basis.from_scale(Vector3(size*squeeze,size*.92,size/squeeze))
 					var pose=Transform3D(shape,pos)
-					var optical_strength=maxf(.20,surface_film[i]) # a brief pure-liquid film may also interfere
+					var optical_strength=maxf(.08,surface_film[i])*lerpf(.45,1.,smoothstep(.035,.12,diam)) # a brief pure-liquid film may also interfere
 					var data=Color(life,seed,optical_strength,pop)
 					if rt_enabled and b!=null:
 						b.set_instance_transform(cb,pose);b.set_instance_color(cb,Color(life,optical_strength,seed,1.))
@@ -637,6 +638,7 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	# Persistent/stabilized foam is independent of bulk viscosity, tension and
 	# IOR. A future explicit pure-material film coefficient can opt in; an
 	# unknown mixture is not a linear blending rule. Demo proxy is explicit.
+	soaplike_bubbles=bool(d.get("soaplike_bubbles",false))
 	film_strength=clampf(float(d.get("film_stability",0.)),0.,1.)
 	if film_strength<=0.:film_strength=clampf(float(bulk.get("film_stability",0.)),0.,1.)
 	var density=maxf(1.,float(wetting.get("density_kg_m3",bulk.get("density_kg_m3",997.))))
@@ -646,7 +648,7 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	var scene_to_m=float(wetting.get("capillary_length_m",lc_m))/lc_scene
 	bulk_sigma=sigma;bulk_density=density;bulk_length_scene=lc_scene;bulk_scene_to_m=scene_to_m;bulk_contact_angle=float(wetting.get("angle",34.))
 	if foam_fx!=null:
-		foam_fx.refresh(d,lo,level,hi,vortex_rim if vortex_depth>.0001 else level,enabled and not wall_only and kind not in [4,5],film_strength,liquid_viscosity,sigma,wall_attraction,surface_ior)
+		foam_fx.refresh(d,lo,level,hi,vortex_rim if vortex_depth>.0001 else level,enabled and not wall_only and kind not in [4,5],0. if soaplike_bubbles else film_strength,liquid_viscosity,sigma,wall_attraction,surface_ior)
 	condensation_radius=maxf(.08,GEOM.radius_at(profile,lerpf(level,hi,.5))) if not profile.is_empty() else .5
 	var ml_to_scene=.000001/maxf(.000000001,pow(scene_to_m,3.))
 	var actual_cond=maxf(0.,float(d.get("condensing_ml_s",0.)))

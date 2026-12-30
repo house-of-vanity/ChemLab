@@ -377,7 +377,7 @@ vec3 trace_shadow_transmittance_focused(vec3 origin, vec3 dir, float max_dist, b
 		bool internal_layer=payload.scatter < -3.5;
 		bool bubble=!internal_layer && (abs(payload.ior-1.002)<.0002 || abs(payload.ior-1.003)<.0002);
 		if (!bubble) shadow_haze=max(payload.haze,0.);
-		float n=bubble?clamp(payload.haze,1.01,2.5):(payload.ior>1.000005?payload.ior:1.5);
+		float n=abs(payload.ior-1.004)<.0002?clamp(payload.albedo.b,1.01,2.5):bubble?clamp(payload.haze,1.01,2.5):(payload.ior>1.000005?payload.ior:1.5);
 		float c=clamp(abs(dot(dir,payload.normal)),0.,1.);
 		float eta_ratio=internal_layer?n:(payload.front_face?n/max(1.,medium_ior):max(n,medium_ior));
 		// Schlick interface transmission; haze is integrated separately along
@@ -386,7 +386,7 @@ vec3 trace_shadow_transmittance_focused(vec3 origin, vec3 dir, float max_dist, b
 		float F=r0+(1.-r0)*pow(1.-c,5.);
 		if(bubble) F*=.72;
 		if(!bubble && !internal_layer)medium_ior=payload.front_face?n:1.;
-		vec3 glass_filter=bubble?vec3(1.):mix(vec3(1.),clamp(payload.albedo,0.,1.),clamp(payload.alpha*.65+.035,0.,.55));
+		vec3 glass_filter=(bubble||abs(payload.ior-1.004)<.0002)?vec3(1.):mix(vec3(1.),clamp(payload.albedo,0.,1.),clamp(payload.alpha*.65+.035,0.,.55));
 		float scatter_loss=1.-clamp(max(payload.scatter,0.)*.65,0.,.6);
 		transmittance*=glass_filter*(1.-F)*scatter_loss;
 		// Bounded caustic visibility shaping along this existing shadow
@@ -799,6 +799,34 @@ vec3 hybrid_light_ratio(vec3 P, vec3 N, float cam_dist, int light_count, float s
 	return lit / max(total, vec3(1e-5));
 }
 
+// Unpolarized three-band Airy film. Signed interface amplitudes preserve
+// the phase inversion and the zero-thickness bare-substrate limit.
+vec3 lab_film_reflectance(float nv,float n1,float n2,float thickness){
+ float ct=sqrt(max(.0000001,1.-(1.-nv*nv)/(n1*n1)));
+ float c2=sqrt(max(.0000001,1.-(1.-nv*nv)/(n2*n2)));
+ float rs01=(nv-n1*ct)/max(.0001,nv+n1*ct);
+ float rs12=(n1*ct-n2*c2)/max(.0001,n1*ct+n2*c2);
+ float rp01=(n1*nv-ct)/max(.0001,n1*nv+ct);
+ float rp12=(n2*ct-n1*c2)/max(.0001,n2*ct+n1*c2);
+ vec3 c=cos(12.5663706*n1*max(0.,thickness)*ct/vec3(650.,550.,450.));
+ vec3 rs=(rs01*rs01+rs12*rs12+2.*rs01*rs12*c)/max(vec3(.0001),1.+(rs01*rs12)*(rs01*rs12)+2.*rs01*rs12*c);
+ vec3 rp=(rp01*rp01+rp12*rp12+2.*rp01*rp12*c)/max(vec3(.0001),1.+(rp01*rp12)*(rp01*rp12)+2.*rp01*rp12*c);
+ return clamp((rs+rp)*.5,0.,1.);
+}
+// Evolving non-round front with smooth, bounded optical thickness gradient.
+// No texture reads, particles or iterative cell search.
+float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl){
+ float angle=atan(p.y,p.x)-swirl;
+ float len=length(p);
+ float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+clock*.30)+.045*cos(angle*8.-clock*.22));
+ if(coverage>.94)edge=mix(edge,1.1,smoothstep(.94,1.,coverage));
+ if(len>edge)return -1.;
+ vec2 q=vec2(cos(angle),sin(angle))*len;
+ float pattern=.95+.40*sin(q.x*9.+q.y*7.+.65*sin(q.y*13.-clock*.22))+.17*cos(q.y*15.-q.x*6.+clock*.31)+.13*sin(q.x*27.+q.y*19.-clock*.12);
+ float taper=mix(.32,1.,smoothstep(0.,.16,edge-len));
+ return max(0.,mean/max(.08,coverage)*pattern*taper);
+}
+
 void main() {
 	ivec2 pixel = ivec2(gl_LaunchIDEXT.xy);
 	ivec2 img_size = ivec2(gl_LaunchSizeEXT.xy);
@@ -1127,7 +1155,8 @@ void main() {
 			if (is_glass && debug_mode != 3) {
 				bool air_bubble=surface_scatter>-3.5 && abs(hit_ior-1.002)<.0002;
 				bool dome_bubble=surface_scatter>-3.5 && abs(hit_ior-1.003)<.0002;
-				float ior = (air_bubble||dome_bubble) ? clamp(surface_haze,1.01,2.5) : (hit_ior > 1.000005 ? hit_ior : 1.5);
+				bool film_surface=abs(hit_ior-1.004)<.0002;
+				float ior = film_surface?clamp(hit_albedo.b,1.01,2.5):(air_bubble||dome_bubble) ? clamp(surface_haze,1.01,2.5) : (hit_ior > 1.000005 ? hit_ior : 1.5);
 				float eta = air_bubble ? (front_face ? ior : 1.0/ior) : (front_face ? 1.0/ior : ior);
 				float cos_theta = clamp(dot(V, hit_normal), 0.0, 1.0);
 				float r0 = (1.0 - ior) / (1.0 + ior);
@@ -1143,20 +1172,24 @@ void main() {
 					float stability=clamp(hit_albedo.g,0.,1.);
 					float ct=sqrt(max(0.,1.-(1.-cos_theta*cos_theta)/(ior*ior)));
 					float thickness=max(3.,mix(490.,28.,pow(age,.72))*(.70+.30*abs(hit_normal.y))+30.*sin(hit_normal.x*5.+hit_normal.y*5.+hit_albedo.b*6.28+age*2.));
-					vec3 phase=12.56637*ior*thickness*ct/vec3(650.,550.,450.);
-					vec3 airy=(2.*r0*(1.-cos(phase)))/max(vec3(.001),1.+r0*r0-2.*r0*cos(phase));
+					vec3 airy=lab_film_reflectance(cos_theta,ior,1.,thickness);
 					float drain=stability*(1.-smoothstep(.80,1.,age));
-					film_reflectance=clamp(mix(vec3(fresnel),airy+(1.-airy)*pow(1.-cos_theta,5.),drain),0.,1.);
+					film_reflectance=clamp(mix(vec3(fresnel),airy,drain),0.,1.);
 					fresnel=max(film_reflectance.r,max(film_reflectance.g,film_reflectance.b));
 				}
 
+                if(film_surface){
+                    float thickness=hit_albedo.r*1000.;
+                    film_reflectance=mix(lab_film_reflectance(cos_theta,hit_albedo.g,ior,thickness),vec3(fresnel),smoothstep(1000.,2500.,thickness));
+                    fresnel=max(film_reflectance.r,max(film_reflectance.g,film_reflectance.b));
+                }
 				// Direct specular from the lights + a light surface tint on the glass
 				if (front_face) {
 					vec3 g_F;
 					float g_lit;
 					float glass_rough = max(.035,hit_roughness);
 					sample_col += throughput * ((surface_scatter<-.5?vec3(0.):hit_emission) + eval_direct_lighting(
-						hit_pos, hit_normal, dome_bubble?vec3(1.):hit_albedo, glass_rough, 0.0,
+						hit_pos, hit_normal, (dome_bubble||film_surface)?vec3(1.):hit_albedo, glass_rough, 0.0,
 						V, ambient * 0.25, light_count, 0.0, hit_alpha * 0.25, false, false, r0, rng, g_F, g_lit
 					));
 				}
@@ -1203,7 +1236,7 @@ void main() {
 						float r_met = clamp(payload.metallic, 0.0, 1.0);
 						refl_col = r_emi + eval_direct_lighting(r_pos, r_norm, r_alb, r_rough, r_met, -refl_dir, ambient, light_count, 0.0, 1.0, false, false, .04, rng, r_F, r_lit);
 					}
-					sample_col += throughput * (dome_bubble?film_reflectance:vec3(fresnel)) * refl_col;
+					sample_col += throughput * ((dome_bubble||film_surface)?film_reflectance:vec3(fresnel)) * refl_col;
 				}
 
 				if (total_internal) {
@@ -1227,8 +1260,8 @@ void main() {
 						sample_col += throughput * surface_scatter * vec3(.57,.61,.64);
 						throughput *= 1.0-surface_scatter;
 					}
-					vec3 glass_tint = dome_bubble?vec3(1.):mix(vec3(1.0), hit_albedo, clamp(hit_alpha + 0.15, 0.0, 1.0));
-					throughput *= glass_tint * (vec3(1.) - (dome_bubble?film_reflectance:vec3(fresnel)));
+					vec3 glass_tint = (dome_bubble||film_surface)?vec3(1.):mix(vec3(1.0), hit_albedo, clamp(hit_alpha + 0.15, 0.0, 1.0));
+					throughput *= glass_tint * (vec3(1.) - ((dome_bubble||film_surface)?film_reflectance:vec3(fresnel)));
 				}
 
 				if (!any(greaterThan(throughput, vec3(0.002)))) {
@@ -1519,6 +1552,34 @@ float stream_pulse(float u,float t,float speed,float activity){
  float p=u*31.-t*speed*5.;
  return .77+.14*sin(p+1.5*sin(p*.43))+.09*sin(p*1.73+.8*sin(p*.67+2.3));
 }
+// Unpolarized three-band Airy film. Signed interface amplitudes preserve
+// the phase inversion and the zero-thickness bare-substrate limit.
+vec3 lab_film_reflectance(float nv,float n1,float n2,float thickness){
+ float ct=sqrt(max(.0000001,1.-(1.-nv*nv)/(n1*n1)));
+ float c2=sqrt(max(.0000001,1.-(1.-nv*nv)/(n2*n2)));
+ float rs01=(nv-n1*ct)/max(.0001,nv+n1*ct);
+ float rs12=(n1*ct-n2*c2)/max(.0001,n1*ct+n2*c2);
+ float rp01=(n1*nv-ct)/max(.0001,n1*nv+ct);
+ float rp12=(n2*ct-n1*c2)/max(.0001,n2*ct+n1*c2);
+ vec3 c=cos(12.5663706*n1*max(0.,thickness)*ct/vec3(650.,550.,450.));
+ vec3 rs=(rs01*rs01+rs12*rs12+2.*rs01*rs12*c)/max(vec3(.0001),1.+(rs01*rs12)*(rs01*rs12)+2.*rs01*rs12*c);
+ vec3 rp=(rp01*rp01+rp12*rp12+2.*rp01*rp12*c)/max(vec3(.0001),1.+(rp01*rp12)*(rp01*rp12)+2.*rp01*rp12*c);
+ return clamp((rs+rp)*.5,0.,1.);
+}
+// Evolving non-round front with smooth, bounded optical thickness gradient.
+// No texture reads, particles or iterative cell search.
+float lab_film_thickness(vec2 p,float mean,float coverage,float clock,float swirl){
+ float angle=atan(p.y,p.x)-swirl;
+ float len=length(p);
+ float edge=sqrt(clamp(coverage,.001,1.))*(1.+.10*sin(angle*5.+clock*.30)+.045*cos(angle*8.-clock*.22));
+ if(coverage>.94)edge=mix(edge,1.1,smoothstep(.94,1.,coverage));
+ if(len>edge)return -1.;
+ vec2 q=vec2(cos(angle),sin(angle))*len;
+ float pattern=.95+.40*sin(q.x*9.+q.y*7.+.65*sin(q.y*13.-clock*.22))+.17*cos(q.y*15.-q.x*6.+clock*.31)+.13*sin(q.x*27.+q.y*19.-clock*.12);
+ float taper=mix(.32,1.,smoothstep(0.,.16,edge-len));
+ return max(0.,mean/max(.08,coverage)*pattern*taper);
+}
+
 void main() {
 	InstanceData inst = instance_data.items[gl_InstanceCustomIndexEXT];
 	uint base_idx = inst.geometry_info.x + uint(gl_PrimitiveID) * 3u;
@@ -1633,6 +1694,13 @@ void main() {
             }
         }
 		haze=front_face ? .012+max(0.,1.0-dot(base_albedo.rgb,vec3(.333)))*.32+max(0.,inst.diag1.z) : 0.0;
+        if(inst.diag3.w>4.5 && local_normal.y>.65){
+            float thickness=lab_film_thickness(lp.xz/r,inst.diag3.x,inst.diag1.x,inst.uv_transform.z,inst.uv_transform.y);
+            if(thickness>=0.){
+                ior=1.004;base_albedo=vec4(thickness/1000.,inst.diag3.y,inst.diag1.w,.02);optic_rough=.035;
+            }
+        }
+
         if(fluorescent){
             // 4^3 actual local solution cells, each 6-bit, packed as 16
             // exactly representable 24-bit float words; only UV liquid uses
@@ -2732,6 +2800,9 @@ func _collect_mesh_surfaces(
 				diag3.x=rt_float(sm,"surface_micro_frequency",2.15)
 				diag1.w=rt_float(sm,"surface_micro_edge",.12)
 				wet_extent=rt_float(sm,"fill_top",1.)
+				if sm.has_meta("rt_thin_film"):
+					var film:Vector4=sm.get_meta("rt_thin_film")
+					diag3.x=film.x;diag3.y=film.y;diag3.w=5.;diag1.w=film.z;diag1.x=film.w;uv_scale.y=float(sm.get_meta("rt_film_angle",0.))
 				if sm.has_meta("rt_layer_boundary"):
 					var pair:Vector2=sm.get_meta("rt_layer_boundary");diag0=Vector4(pair.x,pair.y,0.,0.);diag3.w=-4.
 				if sm.has_meta("rt_fluorescence"):
