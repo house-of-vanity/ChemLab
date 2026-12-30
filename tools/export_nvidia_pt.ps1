@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory=$true)][string]$StockEditor,
     [Parameter(Mandatory=$true)][string]$ForkTemplate,
     [Parameter(Mandatory=$true)][string]$StreamlineReleaseBin,
-    [ValidatePattern("^[a-zA-Z0-9_-]+$")][string]$Variant="nvidia-pt"
+    [ValidatePattern("^[a-zA-Z0-9_-]+$")][string]$Variant="nvidia-pt",
+    [switch]$ReleaseLayout,
+    [switch]$ReleaseTemplate
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -18,7 +20,16 @@ $orig=[IO.File]::ReadAllText($project)
 if($old -match '\[preset\.1\]') {throw 'Expected isolated project with only Web preset; refusing to overwrite another Windows preset.'}
 $target=Join-Path (Join-Path $root 'target') $Variant
 New-Item -ItemType Directory -Path $target -Force | Out-Null
-$sdkFiles=Get-ChildItem -LiteralPath $sdk -File | Where-Object Extension -in '.dll','.txt'
+# Only actual SR/RR runtime modules. No standalone SDK, FG, Reflex, NIS,
+# DeepDVC, Nsight Perf, debug plugins or downloaded runtime components.
+$allowedDlls=@('sl.interposer.dll','sl.common.dll','sl.dlss.dll','sl.dlss_d.dll','nvngx_dlss.dll','nvngx_dlssd.dll')
+$sdkFiles=@(foreach($name in $allowedDlls){Get-Item -LiteralPath (Join-Path $sdk $name) -ErrorAction Stop})
+$runtimeNotice=Get-Item -LiteralPath (Join-Path $sdk 'nvngx_dlss.license.txt') -ErrorAction Stop
+$sdkRoot=Split-Path -Parent (Split-Path -Parent $sdk)
+$noticeDir=Join-Path $target 'ThirdPartyNotices'
+New-Item -ItemType Directory -Path $noticeDir -Force | Out-Null
+foreach($name in @('license.txt','3rd-party-licenses.md')){Copy-Item -LiteralPath (Join-Path $sdkRoot $name) -Destination (Join-Path $noticeDir ("NVIDIA-Streamline-$name")) -Force}
+Copy-Item -LiteralPath $runtimeNotice.FullName -Destination $noticeDir -Force
 foreach($dll in ($sdkFiles | Where-Object Extension -eq '.dll')) {
     $sig=Get-AuthenticodeSignature -LiteralPath $dll.FullName
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'NVIDIA Corporation') {throw "Invalid NVIDIA signature: $($dll.Name)"}
@@ -31,7 +42,7 @@ platform="Windows Desktop"
 runnable=true
 advanced_options=false
 dedicated_server=false
-custom_features=""
+custom_features="chemlab_nvidia_desktop"
 export_filter="all_resources"
 include_filter="molecules/catalog.json"
 exclude_filter=""
@@ -50,10 +61,14 @@ texture_format/etc2_astc=false
 "@
 try {
     [IO.File]::WriteAllText($cfg,$old+$ptPreset)
-    [IO.File]::WriteAllText($project,$orig.Replace('[application]',"[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"ChemLab-NVIDIA-PT-Prototype`"").Replace('[rendering]',"[rendering]`nstreamline/streamline_log=true`nrendering_device/pipeline_cache/enable=true`nrendering_device/pipeline_cache/max_size_mb=256`npathtracing/dynamic_quality_budget=false`npathtracing/cache_custom_spirv=true`npathtracing/max_transparency_layers=8`npathtracing/max_transparency_layers_reflection=6`npathtracing/max_transparency_layers_indirect=2"))
+    $desktopProject=$orig
+    $logFlag=if($ReleaseLayout){'false'}else{'true'}
+    if(-not $ReleaseLayout){$desktopProject=$desktopProject.Replace('[application]',"[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"ChemLab-NVIDIA-PT-Prototype`"")}
+    [IO.File]::WriteAllText($project,$desktopProject.Replace('[rendering]',"[rendering]`nstreamline/streamline_log=$logFlag`nrendering_device/pipeline_cache/enable=true`nrendering_device/pipeline_cache/max_size_mb=256`npathtracing/dynamic_quality_budget=false`npathtracing/cache_custom_spirv=true`npathtracing/max_transparency_layers=8`npathtracing/max_transparency_layers_reflection=6`npathtracing/max_transparency_layers_indirect=2"))
     & $editor --headless --editor --path $projectDir --import --quit
     if($LASTEXITCODE -ne 0){throw "Import failed: $LASTEXITCODE"}
-    & $editor --headless --path $projectDir --export-debug 'NVIDIA PT local' "$target\ChemLab-PT.exe"
+    $exportMode=if($ReleaseTemplate){'--export-release'}else{'--export-debug'}
+    & $editor --headless --path $projectDir $exportMode 'NVIDIA PT local' "$target\ChemLab-PT.exe"
     if($LASTEXITCODE -ne 0){throw "Export failed: $LASTEXITCODE"}
 } finally {
     [IO.File]::WriteAllText($cfg,$old)

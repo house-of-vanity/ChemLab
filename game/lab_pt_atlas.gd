@@ -8,10 +8,37 @@ static var native_fast_optics=false
 static func fork_available()->bool:
 	return not OS.has_feature("web") and Engine.has_singleton("Streamline") and ClassDB.class_has_method(&"Environment",&"set_pathtracing_enabled")
 
+static var cached_profile=""
+static func installed_desktop()->bool:return OS.has_feature("chemlab_nvidia_desktop") and not OS.has_feature("web")
+static func hardware_rt()->bool:
+	var rd=RenderingServer.get_rendering_device()
+	return rd!=null and rd.has_feature(RenderingDevice.SUPPORTS_RAYTRACING_PIPELINE) and RenderingServer.get_current_rendering_method()=="forward_plus"
+static func prefer_native_supported()->bool:
+	if not fork_available() or not hardware_rt():return false
+	var vendor=RenderingServer.get_video_adapter_vendor().to_lower()
+	if not vendor.contains("nvidia"):return false
+	var stream=Engine.get_singleton("Streamline")
+	var sr=ClassDB.class_get_integer_constant(&"Streamline",&"STREAMLINE_CAPABILITY_DLSS")
+	return stream.has_method("get_capability") and bool(stream.call("get_capability",sr))
+static func profile()->String:
+	if not cached_profile.is_empty():return cached_profile
+	var args=OS.get_cmdline_user_args()
+	if OS.has_feature("web") or not fork_available():cached_profile="stock"
+	elif "--safe-raster" in args:cached_profile="raster"
+	elif "--raytrace-preview" in args:cached_profile="legacy" if hardware_rt() else "raster"
+	elif "--nvidia-pt-preview" in args or "--nvidia-pt-smoke" in args:cached_profile="native" if hardware_rt() else "raster"
+	elif installed_desktop():
+		var cfg=ConfigFile.new();cfg.load("user://renderer-profile.cfg")
+		var preference=str(cfg.get_value("renderer","mode","auto"))
+		if preference=="raster":cached_profile="raster"
+		elif preference=="legacy":cached_profile="legacy" if hardware_rt() else "raster"
+		elif prefer_native_supported():cached_profile="native"
+		else:cached_profile="legacy" if hardware_rt() else "raster"
+	else:cached_profile="stock"
+	return cached_profile
 static func active()->bool:
-	# PT bindless and legacy custom optics use different texture types.
-	# Select a material profile before the scene creates its texture fields.
-	return fork_available() and ("--nvidia-pt-preview" in OS.get_cmdline_user_args() or "--nvidia-pt-smoke" in OS.get_cmdline_user_args())
+	# Select one compatible material profile before the scene creates texture fields.
+	return profile()=="native"
 
 static func image_from_slices(slices:Array[Image])->Image:
 	assert(not slices.is_empty())

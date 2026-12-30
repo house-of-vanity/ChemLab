@@ -1,0 +1,119 @@
+From 4cf8b2a48bbc3130c5336e81c0ac40856abf5524 Mon Sep 17 00:00:00 2001
+From: AB <ab@hexor.cy>
+Date: Thu, 31 Dec 2026 00:10:51 +0200
+Subject: [PATCH 18/18] Expose atomic live transparency peel budgets for
+ verified renderer profiles
+
+---
+ drivers/streamline/streamline.cpp             | 25 +++++++++++++++++++
+ drivers/streamline/streamline.h               |  2 ++
+ drivers/streamline/streamline_context.cpp     |  2 +-
+ .../forward_clustered/render_raytracing.cpp   | 12 +++++++++
+ 4 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/streamline/streamline.cpp b/drivers/streamline/streamline.cpp
+index ccacf5f..ce801f2 100644
+--- a/drivers/streamline/streamline.cpp
++++ b/drivers/streamline/streamline.cpp
+@@ -40,6 +40,8 @@
+ extern uint64_t chemlab_get_dlss_last_success();
+ extern uint64_t chemlab_get_dlss_sizes();
+ extern uint64_t chemlab_get_rt_compile_status();
++extern void chemlab_set_rt_peel_budget(uint32_t);
++extern uint32_t chemlab_get_rt_peel_budget();
+ extern void chemlab_reset_dlss_last_success();
+ #endif
+ 
+@@ -50,6 +52,8 @@ void Streamline::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("get_capability", "capability_type"), &Streamline::get_capability);
+ 	ClassDB::bind_method(D_METHOD("get_runtime_dlss_status"), &Streamline::get_runtime_dlss_status);
+ 	ClassDB::bind_method(D_METHOD("get_rt_compile_progress"), &Streamline::get_rt_compile_progress);
++	ClassDB::bind_method(D_METHOD("set_rt_peel_budget", "primary", "mirror", "indirect", "max_bounce"), &Streamline::set_rt_peel_budget);
++	ClassDB::bind_method(D_METHOD("get_rt_peel_budget"), &Streamline::get_rt_peel_budget);
+ 	ClassDB::bind_method(D_METHOD("get_supported_dlss_modes", "width", "height", "ray_reconstruction"), &Streamline::get_supported_dlss_modes);
+ 	ClassDB::bind_method(D_METHOD("reset_runtime_dlss_status"), &Streamline::reset_runtime_dlss_status);
+ 
+@@ -272,6 +276,27 @@ bool Streamline::get_capability(StreamlineCapabilityType p_capability_type) {
+ #endif
+ 	return false;
+ }
++void Streamline::set_rt_peel_budget(int p_primary, int p_mirror, int p_indirect, int p_max_bounce) {
++#ifdef STREAMLINE_ENABLED
++	ERR_FAIL_COND(p_primary < 0 || p_primary > 64 || p_mirror < 0 || p_mirror > 64 || p_indirect < 0 || p_indirect > 64 || p_max_bounce < 0 || p_max_bounce > 8);
++	chemlab_set_rt_peel_budget(uint32_t(p_primary) | (uint32_t(p_mirror) << 7) | (uint32_t(p_indirect) << 14) | (uint32_t(p_max_bounce) << 21));
++#endif
++}
++
++Dictionary Streamline::get_rt_peel_budget() const {
++	Dictionary result;
++#ifdef STREAMLINE_ENABLED
++	const uint32_t budget = chemlab_get_rt_peel_budget();
++	if (budget != 0u) {
++		result["primary"] = int(budget & 0x7fu);
++		result["mirror"] = int((budget >> 7) & 0x7fu);
++		result["indirect"] = int((budget >> 14) & 0x7fu);
++		result["max_bounce"] = int((budget >> 21) & 0xfu);
++	}
++#endif
++	return result;
++}
++
+ Dictionary Streamline::get_rt_compile_progress() const {
+ 	Dictionary result;
+ #ifdef STREAMLINE_ENABLED
+diff --git a/drivers/streamline/streamline.h b/drivers/streamline/streamline.h
+index 1869368..78c264f 100644
+--- a/drivers/streamline/streamline.h
++++ b/drivers/streamline/streamline.h
+@@ -53,6 +53,8 @@ public:
+ 	bool get_capability(StreamlineCapabilityType p_capability_type);
+ 	Dictionary get_runtime_dlss_status() const;
+ 	Dictionary get_rt_compile_progress() const;
++	void set_rt_peel_budget(int p_primary, int p_mirror, int p_indirect, int p_max_bounce);
++	Dictionary get_rt_peel_budget() const;
+ 	Array get_supported_dlss_modes(int p_width, int p_height, bool p_rr) const;
+ 	void reset_runtime_dlss_status();
+ 
+diff --git a/drivers/streamline/streamline_context.cpp b/drivers/streamline/streamline_context.cpp
+index 904f21f..16fbdbd 100644
+--- a/drivers/streamline/streamline_context.cpp
++++ b/drivers/streamline/streamline_context.cpp
+@@ -570,7 +570,7 @@ void StreamlineContext::initialize(bool d3d12) {
+ 		StreamlineContext::get().slGetFeatureFunction = nullptr;
+ 		StreamlineContext::get().slIsFeatureSupported = nullptr;
+ 		StreamlineContext::get().streamline_capabilities = {};
+-		WARN_PRINT("Streamline initialization failed; DLSS disabled: " + StreamlineContext::result_to_string(result));
++		WARN_PRINT(vformat("Streamline initialization failed; DLSS disabled: %s", StreamlineContext::result_to_string(result)));
+ 	} else {
+ 		print_verbose("Streamline: local verified SR/RR plugins, OTA disabled.");
+ 	}
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+index 512e322..594eeda 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_raytracing.cpp
+@@ -55,6 +55,11 @@
+ 
+ using namespace RendererSceneRenderImplementation;
+ 
++// Four live peel limits in a single atomic; zero means use the project defaults.
++static SafeNumeric<uint32_t> chemlab_rt_peel_budget;
++void chemlab_set_rt_peel_budget(uint32_t p_budget) { chemlab_rt_peel_budget.set(p_budget); }
++uint32_t chemlab_get_rt_peel_budget() { return chemlab_rt_peel_budget.get(); }
++
+ // Device addresses written into the geometry and material tables must follow the RT validation rules in
+ // render_raytracing_validation.h. Strict validation reports what was missed.
+ 
+@@ -5789,6 +5794,13 @@ RID RenderRaytracing::update_uniform_set(RTViewportState *p_state, const RenderD
+ 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_MAX_TRANSPARENCY_LAYERS_REFLECTION] = (float)GLOBAL_GET_CACHED(int, "rendering/pathtracing/max_transparency_layers_reflection");
+ 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_MAX_TRANSPARENCY_LAYERS_INDIRECT] = (float)GLOBAL_GET_CACHED(int, "rendering/pathtracing/max_transparency_layers_indirect");
+ 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_MAX_BOUNCE] = (float)GLOBAL_GET_CACHED(int, "rendering/pathtracing/transparency_max_bounce");
++		const uint32_t custom_peel_budget = chemlab_get_rt_peel_budget();
++		if (custom_peel_budget != 0u) {
++			rt_ubo.params[SceneShaderRaytracing::RT_PARAM_MAX_TRANSPARENCY_LAYERS] = float(custom_peel_budget & 0x7fu);
++			rt_ubo.params[SceneShaderRaytracing::RT_PARAM_MAX_TRANSPARENCY_LAYERS_REFLECTION] = float((custom_peel_budget >> 7) & 0x7fu);
++			rt_ubo.params[SceneShaderRaytracing::RT_PARAM_MAX_TRANSPARENCY_LAYERS_INDIRECT] = float((custom_peel_budget >> 14) & 0x7fu);
++			rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_MAX_BOUNCE] = float((custom_peel_budget >> 21) & 0xfu);
++		}
+ 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENT_COUNT] = (float)p_state->transparent_instance_count;
+ 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_INDIRECT_RANGE] = (float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/transparency_indirect_range");
+ 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_INDIRECT_FADE] = (float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/transparency_indirect_fade");

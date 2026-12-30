@@ -96,7 +96,7 @@ static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMateri
 	m.set_shader_parameter("glass_seed",float(m.get_instance_id()%997)*.017)
 	m.set_shader_parameter("optical_glass_tint",Color(.985,.995,1.,.035))
 	m.set_shader_parameter("ior",1.47);m.set_shader_parameter("glass_roughness",.045)
-	if PT_ATLAS.active() and "--pt-glass-v2" in OS.get_cmdline_user_args():m.set_shader_parameter("refined_dielectric",true);m.set_shader_parameter("ior",1.473)
+	if PT_ATLAS.active() and (PT_ATLAS.installed_desktop() or "--pt-glass-v2" in OS.get_cmdline_user_args()):m.set_shader_parameter("refined_dielectric",true);m.set_shader_parameter("ior",1.473)
 	m.set_shader_parameter("refraction_strength",.016 if tint.a>.07 else .045 if hybrid_optics() else .028)
 	return m
 

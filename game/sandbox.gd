@@ -386,8 +386,15 @@ func _ready():
 	LabShell.visual_mode_changed.connect(func(on):set_layer(0 if on else 1))
 	LabShell.sandbox_initialized=true
 	scenario_ui=SCENARIO_UI.new();scenario_ui.setup(self,preset_select);scenario_ui.mark_clean()
+	if PT_ATLAS.installed_desktop() and "--renderer-resume" in args and FileAccess.file_exists("user://renderer-resume.json"):
+		var resume=JSON.parse_string(FileAccess.get_file_as_string("user://renderer-resume.json"))
+		if resume is Dictionary:
+			var error=restore_experiment_scene(resume)
+			if error.is_empty():
+				DirAccess.remove_absolute(ProjectSettings.globalize_path("user://renderer-resume.json"));message("Renderer changed; your experiment was restored.")
+			else:message("Could not restore renderer handoff; saved copy remains: "+error)
 	if OS.has_feature("web"):LabShell.notify_lab_playable.call_deferred(self)
-	elif not OS.has_feature("web") and ("--raytrace-preview" in args or "--nvidia-pt-preview" in args):
+	elif not OS.has_feature("web") and (PT_ATLAS.installed_desktop() or "--raytrace-preview" in args or "--nvidia-pt-preview" in args):
 		rt_preview=load("res://lab_rt_preview.gd").new();add_child(rt_preview);rt_preview.build(self,rt_environment)
 		if "--rt-crystal-check" in args:rt_crystal_check.call_deferred()
 		if "--azeotrope-preview" in args:rt_azeotrope_preview.call_deferred()
@@ -7313,7 +7320,7 @@ func cinematic_pose(t:float):
 	# the table, deliberate shallow immersion, rise, then closing wide.
 	var times=[0.,.11,.25,.38,.48,.56,.63,.70,.78,.88,1.]
 	var eyes=[Vector3(.48,3.44,11.90),Vector3(-4.9,3.0,6.1),Vector3(-3.1,2.08,3.65),Vector3(-.6,3.36,3.4),Vector3(anchor.x-.8,2.65,4.2),Vector3(inside_x,below,anchor.z+rad+.32),Vector3(inside_x,below,anchor.z+rad*.08),Vector3(inside_x,above,anchor.z+rad*.12),Vector3(anchor.x+.65,above+.26,anchor.z+rad+1.6),Vector3(5.4,3.15,5.5),Vector3(.48,3.44,11.90)]
-	var looks=[Vector3(0.,2.,0.),Vector3(-3.3,1.65,0.),Vector3(-1.3,1.65,0.),Vector3(-.8,1.25,0.),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(inside_x,below,anchor.z-.35),Vector3(inside_x-.22,anchor.y+level+.19,anchor.z-.45),Vector3(anchor.x,anchor.y+level+.17,anchor.z-.48),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(2.6,1.7,0.),Vector3(0.,2.,0.)]
+	var looks=[Vector3(0.,2.,0.),Vector3(-3.3,1.65,0.),Vector3(-1.3,1.65,0.),Vector3(-.8,1.25,0.),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(inside_x,below,anchor.z-.35),Vector3(inside_x-.22,below+.18,anchor.z-.60),Vector3(anchor.x,anchor.y+level-.02,anchor.z-.48),Vector3(anchor.x,anchor.y+level,anchor.z),Vector3(2.6,1.7,0.),Vector3(0.,2.,0.)]
 	var index=0
 	while index<times.size()-2 and t>times[index+1]:index+=1
 	var u=clampf((t-times[index])/maxf(.001,times[index+1]-times[index]),0.,1.)

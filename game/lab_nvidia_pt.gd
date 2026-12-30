@@ -24,6 +24,7 @@ const SCALE_REQUEST={0:1.,1:.667,2:.58,3:.5,5:.333,6:.77,7:1.}
 var mode_support_sr:Dictionary={}
 var mode_support_rr:Dictionary={}
 var mode_query_available=false
+var fast_secondary_budget=true
 var queried_size=Vector2i.ZERO
 
 func refresh_mode_support():
@@ -106,6 +107,10 @@ func configure(quality: int,requested_dlss: int,requested_rr: bool,bounce_overri
 	if not mode_available(mode,rr_requested):mode=2 if mode_available(2,rr_requested) else 0
 	environment.call("set_pathtracing_samples_per_pixel",spp)
 	environment.call("set_pathtracing_max_bounces",bounces)
+	if streamline!=null and streamline.has_method("set_rt_peel_budget"):
+		var fast=fast_secondary_budget and quality==0 and mode==5
+		streamline.call("set_rt_peel_budget",8,4 if fast else 6,1 if fast else 2,2)
+		print("LAB_PT_PEEL_BUDGET ",streamline.call("get_rt_peel_budget"))
 	# These scale presets request conventional DLSS SR ratios; the fork chooses
 	# the supported optimal rendering mode internally through Streamline.
 	viewport.scaling_3d_mode=dlss_enum if mode>0 else Viewport.SCALING_3D_MODE_BILINEAR

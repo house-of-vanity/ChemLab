@@ -30,6 +30,8 @@ var rim_mat:StandardMaterial3D
 var base_mat:StandardMaterial3D
 var raster_body_mat:ShaderMaterial
 var native_body_mat:ShaderMaterial
+var native_dense_mat:ShaderMaterial
+var native_clear_body=false
 var ray_mat:StandardMaterial3D
 var raster_mat:ShaderMaterial
 var capacity=350.
@@ -162,7 +164,8 @@ func build(shape:PackedVector2Array):
 	raster_body_mat=ShaderMaterial.new();raster_body_mat.shader=BODY_SHADER
 	if PT_RENDER_STATE.active():
 		native_body_mat=ShaderMaterial.new();native_body_mat.shader=preload("res://shaders/lab_foam_pt.gdshader")
-	body.material_override=native_body_mat if native_body_mat!=null else raster_body_mat;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		native_dense_mat=ShaderMaterial.new();native_dense_mat.shader=preload("res://shaders/lab_foam_pt_dense.gdshader")
+	body.material_override=native_dense_mat if native_dense_mat!=null else raster_body_mat;body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(body);body.hide()
 	var dome=preload("res://lab_assets.gd").open_cap(12 if mobile else 20,5 if mobile else 9)
 	var batch=MultiMesh.new();batch.transform_format=MultiMesh.TRANSFORM_3D
@@ -205,7 +208,7 @@ func set_rt_enabled(on:bool):
 	if contact_rims!=null:contact_rims.layers=0 if on else 1
 	if body!=null:
 		body.layers=0 if on else 1
-		body.material_override=base_mat if on else (native_body_mat if native_body_mat!=null else raster_body_mat)
+		body.material_override=base_mat if on else ((native_body_mat if native_clear_body else native_dense_mat) if native_body_mat!=null else raster_body_mat)
 		apply_web_quality()
 
 func refresh(d:Dictionary,lo:float,y:float,head:float,meniscus_rim:float,enabled:bool,film_strength:float,viscosity:float,surface_tension:float,contact:float,liquid_ior:float):
@@ -406,10 +409,19 @@ func update_body():
 	raster_body_mat.set_shader_parameter("liquid_fraction",liquid_fraction)
 	raster_body_mat.set_shader_parameter("clock",clock)
 	if native_body_mat!=null:
-		native_body_mat.set_shader_parameter("tint",base_mat.albedo_color)
-		native_body_mat.set_shader_parameter("cell_size",cell)
-		native_body_mat.set_shader_parameter("liquid_fraction",liquid_fraction)
-		native_body_mat.set_shader_parameter("optical_clear",optical_clear)
+		# Hysteresis changes optical category only where the transparent shader
+		# is essentially opaque. This preserves dense cell contrast and avoids
+		# additional peel work when the foam extinguishes light almost entirely.
+		if optical_clear>.35:native_clear_body=true
+		elif optical_clear<.25:native_clear_body=false
+		var mat:ShaderMaterial=native_body_mat if native_clear_body else native_dense_mat
+		if not rt and body.material_override!=mat:body.material_override=mat
+		mat.set_shader_parameter("tint",base_mat.albedo_color)
+		mat.set_shader_parameter("cell_size",cell)
+		mat.set_shader_parameter("liquid_fraction",liquid_fraction)
+		mat.set_shader_parameter("optical_clear",optical_clear)
+		mat.set_shader_parameter("clock",clock)
+		mat.set_shader_parameter("film_ior",ior)
 	body.show()
 
 # A real closed shell follows the bore. A small optical clearance prevents

@@ -96,10 +96,11 @@ var settings_enabled:CheckButton
 
 func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
+	if is_instance_valid(LabShell.solver_settings_button):LabShell.solver_settings_button.hide()
 	native_pt=NVIDIA_PT.new();native_pt.probe(env.environment,get_viewport(),RT.hardware_supported())
 	pt_profile=PT_RENDER_STATE.active()
 	benchmark_requested=pt_profile and "--pt-benchmark" in OS.get_cmdline_user_args()
-	recommended_2k=pt_profile and ("--pt-recommended-2k" in OS.get_cmdline_user_args() or get_window().mode==Window.MODE_FULLSCREEN) and not "--pt-matrix" in OS.get_cmdline_user_args()
+	recommended_2k=pt_profile and (PT_RENDER_STATE.installed_desktop() or "--pt-recommended-2k" in OS.get_cmdline_user_args() or get_window().mode==Window.MODE_FULLSCREEN) and not "--pt-matrix" in OS.get_cmdline_user_args()
 	if recommended_2k:get_window().content_scale_aspect=Window.CONTENT_SCALE_ASPECT_EXPAND
 	if pt_profile or native_pt.api_available:quality_index=1 if benchmark_requested and not recommended_2k else 0
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
@@ -117,13 +118,13 @@ func build(owner:Node3D,env:WorldEnvironment):
 		get_viewport().msaa_3d=raster_msaa
 		native_pt.deactivate()
 		lab.vessel_view_pins.clear();lab.link_view_pins.clear();lab.set_layer(0)
-		if native_pt.supported and "--nvidia-pt-preview" in OS.get_cmdline_user_args():set_native_pt(true)
+		if native_pt.supported and (PT_RENDER_STATE.installed_desktop() or "--nvidia-pt-preview" in OS.get_cmdline_user_args()):set_native_pt(true)
 		if benchmark_requested:run_pt_benchmark.call_deferred()
 		if "--nvidia-pt-smoke" in OS.get_cmdline_user_args():native_pt_smoke.call_deferred()
 		return
 	if native_pt.api_available:native_pt.deactivate()
-	if not RT.hardware_supported():
-		rt_switch.set_pressed_no_signal(false);rt_switch.disabled=true;status.text="RT unavailable: raster fallback";print("LAB_RT_UNAVAILABLE");return
+	if not RT.hardware_supported() or PT_RENDER_STATE.profile()=="raster":
+		rt_switch.set_pressed_no_signal(false);rt_switch.disabled=true;quality_control.disabled=true;status.text="Raster graphics | hardware RT not selected or unavailable";print("LAB_RT_RASTER_FALLBACK");return
 	# Full hardware pass (not just raster shadows) with bounded desktop cost.
 	effect=RT.new();effect.hybrid_mode=false;effect.hybrid_interleave=false;effect.samples_per_frame=4;effect.max_reflection_bounces=10;effect.max_accumulated_samples=24;effect.live_stable_sampling=true
 	effect.denoiser_enabled=true;effect.denoiser_strength=.68;effect.temporal_accumulation=true
@@ -351,6 +352,7 @@ func build_graphics_settings(overlay:CanvasLayer):
 	LabShell.add_compute_setting(col)
 	if pt_profile:build_native_pt_settings(col)
 	elif native_pt.api_available:build_legacy_dlss_settings(col)
+	if PT_RENDER_STATE.installed_desktop():build_profile_switch(col)
 	quality_control=OptionButton.new()
 	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp", "Studio - 8 spp", "Maximum - 16 spp"] if pt_profile else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
 	for label in quality_labels:quality_control.add_item(label)
@@ -427,7 +429,37 @@ func build_legacy_dlss_settings(col:VBoxContainer):
 	graphics_row(col,"DLSS Super Resolution",legacy_dlss)
 	legacy_dlss.item_selected.connect(func(_i):apply_legacy_dlss())
 	legacy_dlss_status=Label.new();legacy_dlss_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;legacy_dlss_status.custom_minimum_size.x=390.;col.add_child(legacy_dlss_status)
-	var note=Label.new();note.text="Native path tracing: optional launch profile, --nvidia-pt-preview. RR belongs to PT only.";note.custom_minimum_size.x=390.;note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;col.add_child(note)
+	var note=Label.new();note.text="Classic RTX optical refraction; DLSS SR on supported hardware. Ray Reconstruction belongs to native PT only.";note.custom_minimum_size.x=390.;note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;col.add_child(note)
+
+func _exit_tree():
+	if is_instance_valid(LabShell.solver_settings_button):LabShell.solver_settings_button.show()
+
+func build_profile_switch(col:VBoxContainer):
+	var credit=Label.new();credit.text="Graphics technology: NVIDIA DLSS Super Resolution / Ray Reconstruction on supported hardware. NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.";credit.custom_minimum_size.x=390.;credit.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;credit.add_theme_font_size_override("font_size",12);col.add_child(credit)
+	var label=Label.new();label.text="Renderer profile (restarts and restores current experiment)";label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;col.add_child(label)
+	var current=PT_RENDER_STATE.profile()
+	if is_instance_valid(LabShell.solver_settings_dialog):
+		var solver=Button.new();solver.text="Simulation settings";col.add_child(solver);solver.pressed.connect(func():settings_panel.hide();LabShell.solver_settings_dialog.popup_centered())
+	var can_trial=current=="raster" and PT_RENDER_STATE.installed_desktop()
+	for pair in [["native","Native path tracing + RR"],["legacy","Classic hardware RTX + SR"],["raster","Safe raster renderer"]]:
+		var b=Button.new();b.text=pair[1]+(" (current)" if current==pair[0] else "");b.disabled=current==pair[0] or (pair[0]=="native" and not PT_RENDER_STATE.prefer_native_supported() and not can_trial) or (pair[0]=="legacy" and not PT_RENDER_STATE.hardware_rt() and not can_trial);col.add_child(b)
+		b.pressed.connect(switch_renderer_profile.bind(pair[0]))
+
+func switch_renderer_profile(mode:String):
+	if benchmark_running or warmup_visible:return
+	var file=FileAccess.open("user://renderer-resume.json",FileAccess.WRITE)
+	if file==null:lab.message("Could not save your experiment before restart.");return
+	file.store_string(JSON.stringify(lab.capture_experiment_scene(),"",true,true));file.close()
+	var cfg=ConfigFile.new();cfg.load("user://renderer-profile.cfg");cfg.set_value("renderer","mode",mode)
+	if cfg.save("user://renderer-profile.cfg")!=OK:lab.message("Could not save renderer preference.");return
+	# Default device selection may fall back on unsupported hardware; only
+	# explicitly choose compatibility when the user requests Safe Raster.
+	var args=PackedStringArray()
+	if mode=="raster":args.append_array(PackedStringArray(["--rendering-method","gl_compatibility"]))
+	if get_window().mode==Window.MODE_FULLSCREEN:args.append("--fullscreen")
+	else:args.append_array(PackedStringArray(["--resolution","%dx%d"%[get_window().size.x,get_window().size.y]]))
+	args.append_array(PackedStringArray(["--","--renderer-resume"]))
+	OS.set_restart_on_exit(true,args);get_tree().quit()
 
 func apply_legacy_dlss():
 	if not is_instance_valid(legacy_dlss) or not native_pt.dlss_supported:return
@@ -721,7 +753,8 @@ func run_pt_benchmark():
 	var fast_only="--pt-fast-only" in args
 	var target_orbit="--pt-target-orbit" in args
 	var depth_orbit="--pt-depth-orbit" in args
-	var presets_test="--pt-preset-matrix" in args or personal_orbit or fast_only or target_orbit or depth_orbit
+	var budget_ab="--pt-budget-ab" in args
+	var presets_test="--pt-preset-matrix" in args or personal_orbit or fast_only or target_orbit or depth_orbit or budget_ab
 	var matrix="--pt-matrix" in args or presets_test
 	if matrix or recommended_2k:
 		get_window().mode=Window.MODE_FULLSCREEN
@@ -744,15 +777,18 @@ func run_pt_benchmark():
 	if fast_only:cases=[[1,5,4,true]]
 	if target_orbit:cases=[[1,3,4,true],[2,3,8,true]]
 	if depth_orbit:cases=[[1,5,4,true],[1,5,3,true],[1,3,3,true]]
+	if budget_ab:cases=[[1,5,4,true,false],[1,5,4,true,true],[2,5,4,true,false],[2,3,6,true,false]]
 	var results:Array=[]
 	for entry in cases:
 		if presets_test:
 			lab.paused=true;start_warmup();lab.prepare_native_pt_benchmark(true)
+		if budget_ab:native_pt.fast_secondary_budget=bool(entry[4])
 		quality_index=5 if entry[0]==16 else (1 if entry[0]==2 else 0)
 		quality_control.select(quality_index);set_bounce_override(entry[2]);pt_rr.set_pressed_no_signal(entry[3]);refresh_dlss_disabled(pt_dlss,entry[3]);select_dlss(pt_dlss,entry[1])
 		apply_native_pt_quality()
 		var label="%dspp-%s-%db-%s"%[entry[0],native_pt.DLSS_NAMES[entry[1]].replace(" ","-"),entry[2],"RR" if entry[3] else "SR-local"]
-		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix),orbit or personal_orbit or target_orbit or depth_orbit)
+		if budget_ab:label+=("-peels-fast" if entry[4] else "-peels-full")
+		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix),orbit or personal_orbit or target_orbit or depth_orbit or budget_ab)
 		if result.is_empty() or bool(result.get("cancelled",false)):
 			lab.paused=false;return
 		results.append(result)
@@ -867,7 +903,7 @@ func sample_pt_benchmark(label:String,expected_spp:int,expected_mode:int,expecte
 					if not stage_samples.has(name):stage_samples[name]=[]
 					stage_samples[name].append(float(stamps[i+1].gpu_ms)-float(stamps[i].gpu_ms))
 	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
-	var result={"case":label,"world_time_end":lab.world.time(),"orbit":orbit,"captures_excluded":captures,"cancelled":benchmark_cancel_requested or not pt_active,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
+	var result={"case":label,"world_time_end":lab.world.time(),"peel_budget":native_pt.streamline.call("get_rt_peel_budget") if native_pt.streamline.has_method("get_rt_peel_budget") else {},"orbit":orbit,"captures_excluded":captures,"cancelled":benchmark_cancel_requested or not pt_active,"spp":expected_spp,"mode":expected_mode,"bounces":expected_bounces,"rr":expected_rr,"live":live,"input":str(runtime.get("input_size")),"output":str(runtime.get("output_size")),"frames":frame_ms.size(),"dropped_pending":dropped,"median_ms":percentile(frame_ms,.5),"p95_ms":percentile(frame_ms,.95),"median_fps":1000./maxf(.001,percentile(frame_ms,.5)),"pathtrace_ms":percentile(stage_samples.get("Pathtracer",[]),.5),"dlss_ms":percentile(stage_samples.get("DLSS",[]),.5)}
 	print("LAB_PT_BENCH_RESULT ",JSON.stringify(result))
 	for name in stage_samples:
 		print("LAB_PT_BENCH_GPU ",name," median_ms=",percentile(stage_samples[name],.5)," p95_ms=",percentile(stage_samples[name],.95))
