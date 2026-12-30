@@ -1724,13 +1724,13 @@ void main() {
         float lens=1.-smoothstep(.02,.65,sqrt(max(first,0.)));
         float gleam=pow(max(0.,dot(normalize(to_cell+vec2(.0001)),vec2(-.55,.835))),14.)*rim;
         vec3 body_col=base_albedo.rgb;
-        vec3 cavity=body_col*(.46+.33*seed)+vec3(.06)*lens;
+        vec3 cavity=body_col*(.62+.23*seed)+vec3(.035)*lens;
         vec3 edge_col=mix(body_col,vec3(.98,.995,1.),.45+wet*.30);
-        base_albedo.rgb=mix(body_col,mix(cavity,edge_col,rim)+vec3(gleam*.11),detail);
-        optic_rough=clamp(mix(.43,.19,wet)+lens*.07-rim*.10*detail,.10,.55);
+        base_albedo.rgb=mix(body_col,mix(cavity,edge_col,rim)+vec3(gleam*.19),detail);
+        optic_rough=clamp(mix(.34,.115,wet)+lens*.045-rim*.075*detail,.065,.45);
         vec3 tu=top_face?vec3(1.,0.,0.):normalize(vec3(-lp.z,0.,lp.x)+vec3(.00001));
         vec3 tv=top_face?vec3(0.,0.,1.):vec3(0.,1.,0.);
-        vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*(.70+.36*wet)*detail);
+        vec3 perturbed=normalize(local_normal-(tu*to_cell.x+tv*to_cell.y)*(.42+.32*wet)*detail);
         vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*perturbed);
         world_normal=front_face?wn:-wn;
 	} else if (inst.uv_transform.z < -90.0) {

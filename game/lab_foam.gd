@@ -76,7 +76,7 @@ func build(shape:PackedVector2Array):
 	# Narrow Plateau-border rims make the actual glass-contact footprints
 	# readable even when the film is almost transparent.
 	if not mobile:
-		var ring=TorusMesh.new();ring.inner_radius=.458;ring.outer_radius=.502;ring.rings=18;ring.ring_segments=5
+		var ring=TorusMesh.new();ring.inner_radius=.465;ring.outer_radius=.501;ring.rings=18;ring.ring_segments=5
 		var rings=MultiMesh.new();rings.transform_format=MultiMesh.TRANSFORM_3D;rings.mesh=ring
 		rings.instance_count=WALL_COUNT;rings.visible_instance_count=0
 		contact_rims=MultiMeshInstance3D.new();contact_rims.name="Wet wall contact borders"
@@ -257,12 +257,12 @@ func render_caps(spin:float):
 		var t=fposmod(clock/maxf(.25,lerpf(.75,4.8,film)*lerpf(.6,1.5,phase))+seed,1.)
 		var envelope=smoothstep(.0,.10,t)*(1.-smoothstep(.82,1.,t))
 		if envelope<.025:continue
-		var diam=cell*lerpf(.65,1.75,phase)*envelope
+		var diam=cell*lerpf(.65,1.75,phase)*envelope*(1.34 if rt else 1.)
 		var a=float(i)*2.39996323+clock*(.04+spin*.22)
 		var height=top if body.visible else level
 		var rr=maxf(.01,GEOM.radius_at(profile,height)-diam*.75-.006)
 		var rad=rr*sqrt(lerpf(1.-coverage,1.,hash01(i,54)))
-		height=minf(hi-diam*.52,height+sin(clock*.85+seed*TAU)*diam*.20)
+		height=minf(hi-diam*.56,height+sin(clock*.85+seed*TAU)*diam*.20+(diam*.20 if rt and body.visible else 0.))
 		var pos=Vector3(cos(a)*rad,height,sin(a)*rad)
 		var pose=Transform3D(Basis(Vector3.UP,a)*Basis.from_scale(Vector3(diam,diam*.76,diam)),pos)
 		batch.set_instance_transform(count,pose)

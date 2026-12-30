@@ -6981,7 +6981,7 @@ func foam_showcase_check():
 		await get_tree().create_timer(2.).timeout;await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/foam-overview-"+("rtx" if hardware else "raster")+".png"))
 		for j in [0,3]:
-			pivot=nodes[ids[j]]["root"].position+Vector3(0.,1.05,0.);zoom=3.1;yaw=.14;pitch=.13;update_camera()
+			pivot=nodes[ids[j]]["root"].position+Vector3(0.,.70,0.);zoom=3.5;yaw=.12;pitch=.04;update_camera()
 			await get_tree().create_timer(1.4).timeout;await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/foam-close-"+str(j)+"-"+("rtx" if hardware else "raster")+".png"))
 	print("FOAM_CHECK ",ok," hardware=",hardware," caps=",cap_peak," peak=",peak)
