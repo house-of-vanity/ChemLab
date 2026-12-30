@@ -674,7 +674,7 @@ vec3 volume_lighting(vec3 P, vec3 view_dir, float sigma, int light_count, float 
 void local_aerosols(vec3 ray_o,vec3 ray_d,float segment,int light_count,float ambient,inout vec3 transmittance,inout vec3 radiance){
     int count=min(12,int(params.aerosol_params.x+.5));
     if(count<=0)return;
-    float optical_depth=0.,centroid=0.,scattering=0.;
+    float optical_depth=0.,weighted_distance=0.,scattering=0.;
     // Bounding cylinder plus axial slab: unaffected pixels pay only these
     // cheap intersections. Four deterministic density evaluations on hits;
     // one lighting query for the combined segment (not per sample or source).
@@ -715,13 +715,13 @@ void local_aerosols(vec3 ray_o,vec3 ray_d,float segment,int light_count,float am
                 density=1.-smoothstep(max(0.,radius-.008),radius,length(local.xz));
             }else density=lab_aerosol_field(local,shape.z,shape.x,shape.y,shape.w);
             float tau=info.w*density*step_size;
-            optical_depth+=tau;centroid+=tau*t;scattering+=tau*(shape.w>.5 && shape.w<1.5?.72:.95);
+            optical_depth+=tau;weighted_distance+=tau*t;scattering+=tau*(shape.w>.5 && shape.w<1.5?.72:.95);
         }
     }
     if(optical_depth>.001){
         float atten=exp(-optical_depth);
         float albedo=clamp(scattering/max(.00001,optical_depth),0.,1.);
-        float distance=centroid/max(.00001,optical_depth);
+        float distance=weighted_distance/max(.00001,optical_depth);
         vec3 lit=volume_lighting(ray_o+ray_d*distance,ray_d,optical_depth/max(.035,min(segment,.5)),light_count,ambient);
         radiance+=transmittance*(1.-atten)*lit*albedo;
         transmittance*=atten;

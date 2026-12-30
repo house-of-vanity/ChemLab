@@ -24,7 +24,7 @@ var pt_personal:OptionButton
 var applying_personal=false
 var pt_bounce_override=-1
 # Candidate settings, overwritten only after actual active 2K measurements.
-const PERSONAL_PRESETS=[[0,5,4,true],[0,3,4,true],[1,3,8,true],[5,7,8,true]]
+const PERSONAL_PRESETS=[[0,5,4,true],[0,3,4,true],[0,1,6,true],[4,7,8,true]]
 var pt_rr:CheckButton
 var pt_status:Label
 var pt_active=false
@@ -102,7 +102,7 @@ func build(owner:Node3D,env:WorldEnvironment):
 	benchmark_requested=pt_profile and "--pt-benchmark" in OS.get_cmdline_user_args()
 	recommended_2k=pt_profile and (PT_RENDER_STATE.installed_desktop() or "--pt-recommended-2k" in OS.get_cmdline_user_args() or get_window().mode==Window.MODE_FULLSCREEN) and not "--pt-matrix" in OS.get_cmdline_user_args()
 	if recommended_2k:get_window().content_scale_aspect=Window.CONTENT_SCALE_ASPECT_EXPAND
-	if pt_profile or native_pt.api_available:quality_index=1 if benchmark_requested and not recommended_2k else 0
+	if pt_profile or native_pt.api_available:quality_index=PERSONAL_PRESETS[1][0] if recommended_2k else (1 if benchmark_requested else 0)
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
 	rt_switch=CheckButton.new();rt_switch.text="Path tracing" if pt_profile else "Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(not pt_profile);rt_switch.toggled.connect(func(_value:bool):toggle())
@@ -120,6 +120,7 @@ func build(owner:Node3D,env:WorldEnvironment):
 		lab.vessel_view_pins.clear();lab.link_view_pins.clear();lab.set_layer(0)
 		if native_pt.supported and (PT_RENDER_STATE.installed_desktop() or "--nvidia-pt-preview" in OS.get_cmdline_user_args()):set_native_pt(true)
 		if benchmark_requested:run_pt_benchmark.call_deferred()
+		if "--renderer-handoff-smoke" in OS.get_cmdline_user_args():renderer_handoff_smoke.call_deferred()
 		if "--nvidia-pt-smoke" in OS.get_cmdline_user_args():native_pt_smoke.call_deferred()
 		return
 	if native_pt.api_available:native_pt.deactivate()
@@ -354,9 +355,9 @@ func build_graphics_settings(overlay:CanvasLayer):
 	elif native_pt.api_available:build_legacy_dlss_settings(col)
 	if PT_RENDER_STATE.installed_desktop():build_profile_switch(col)
 	quality_control=OptionButton.new()
-	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp", "Studio - 8 spp", "Maximum - 16 spp"] if pt_profile else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
+	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp", "Studio - 8 spp", "Experimental - 16 spp (GPU watchdog risk)"] if pt_profile else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
 	for label in quality_labels:quality_control.add_item(label)
-	quality_control.select(quality_index);graphics_row(col,"PT quality" if pt_profile else "RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
+	quality_control.select(quality_index);graphics_row(col,"PT quality" if pt_profile else "RTX quality",quality_control);quality_control.item_selected.connect(request_quality)
 	quality_control.disabled=pt_profile
 	quality_description=Label.new();quality_description.text="Path tracing quality is available in PT mode." if pt_profile else "Balanced: clear glass, soft shadows, stable motion.";quality_description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;quality_description.custom_minimum_size.x=390.;col.add_child(quality_description)
 	var resolution=OptionButton.new();for label in ["Auto - GPU budget", "100% - Native", "85% - Performance", "70% - Fast", "55% - Fastest"]:resolution.add_item(label)
@@ -405,6 +406,13 @@ func update_hdr_status():
 func graphics_row(col:VBoxContainer,label:String,control:Control):
 	var row=HBoxContainer.new();col.add_child(row);var l=Label.new();l.text=label;l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(l);row.add_child(control)
 
+func request_quality(index:int):
+	if not pt_profile or index!=5:apply_quality(index);return
+	quality_control.select(quality_index)
+	var confirm=ConfirmationDialog.new();confirm.title="Experimental heavy path tracing";confirm.dialog_text="16 samples per pixel can exceed the GPU watchdog at high resolution, especially with complex glass. Windows may reset the renderer. The studio preset is the highest validated interactive configuration. Continue with 16 samples at your own risk?"
+	confirm.confirmed.connect(func():quality_control.select(5);apply_quality(5);confirm.queue_free())
+	confirm.canceled.connect(confirm.queue_free);add_child(confirm);confirm.popup_centered()
+
 func apply_quality(index:int):
 	quality_index=clampi(index,0,5 if pt_profile else 3)
 	if pt_profile:mark_manual()
@@ -449,7 +457,10 @@ func switch_renderer_profile(mode:String):
 	if benchmark_running or warmup_visible:return
 	var file=FileAccess.open("user://renderer-resume.json",FileAccess.WRITE)
 	if file==null:lab.message("Could not save your experiment before restart.");return
-	file.store_string(JSON.stringify(lab.capture_experiment_scene(),"",true,true));file.close()
+	var scene:Dictionary=lab.capture_experiment_scene()
+	scene["renderer_handoff"]={"paused":lab.paused,"rate":lab.rate,"pivot":[lab.pivot.x,lab.pivot.y,lab.pivot.z],"zoom":lab.zoom,"yaw":lab.yaw,"pitch":lab.pitch}
+	file.store_string(JSON.stringify(scene,"",true,true));file.close()
+	print("LAB_RENDERER_HANDOFF_SAVE mode=",mode," vessels=",lab.nodes.size()," paused=",lab.paused," rate=",lab.rate)
 	var cfg=ConfigFile.new();cfg.load("user://renderer-profile.cfg");cfg.set_value("renderer","mode",mode)
 	if cfg.save("user://renderer-profile.cfg")!=OK:lab.message("Could not save renderer preference.");return
 	# Default device selection may fall back on unsupported hardware; only
@@ -460,6 +471,12 @@ func switch_renderer_profile(mode:String):
 	else:args.append_array(PackedStringArray(["--resolution","%dx%d"%[get_window().size.x,get_window().size.y]]))
 	args.append_array(PackedStringArray(["--","--renderer-resume"]))
 	OS.set_restart_on_exit(true,args);get_tree().quit()
+
+func renderer_handoff_smoke():
+	var deadline=Time.get_ticks_msec()+90000
+	while warmup_visible and Time.get_ticks_msec()<deadline:await get_tree().process_frame
+	if warmup_visible:push_error("LAB_RENDERER_HANDOFF warmup timeout");return
+	lab.paused=true;lab.set_rate(3.);switch_renderer_profile("legacy")
 
 func apply_legacy_dlss():
 	if not is_instance_valid(legacy_dlss) or not native_pt.dlss_supported:return
@@ -754,7 +771,9 @@ func run_pt_benchmark():
 	var target_orbit="--pt-target-orbit" in args
 	var depth_orbit="--pt-depth-orbit" in args
 	var budget_ab="--pt-budget-ab" in args
-	var presets_test="--pt-preset-matrix" in args or personal_orbit or fast_only or target_orbit or depth_orbit or budget_ab
+	var release_matrix="--pt-release-matrix" in args
+	var responsive_ab="--pt-responsive-ab" in args
+	var presets_test="--pt-preset-matrix" in args or personal_orbit or fast_only or target_orbit or depth_orbit or budget_ab or release_matrix or responsive_ab
 	var matrix="--pt-matrix" in args or presets_test
 	if matrix or recommended_2k:
 		get_window().mode=Window.MODE_FULLSCREEN
@@ -764,7 +783,7 @@ func run_pt_benchmark():
 		print("LAB_PT_MATRIX_SCREEN physical=",DisplayServer.screen_get_size()," window=",get_window().size)
 	warmup_saved_pause=true;lab.paused=true;lab.render_warmup_hold=true
 	lab.prepare_native_pt_benchmark()
-	var cases=[[2,1,4,true],[2,2,4,true],[2,3,4,true],[1,1,4,true],[1,2,4,true],[1,3,4,true]] if matrix else ([[1,PERSONAL_PRESETS[1][1],4,true]] if recommended_2k else [[2,1,4,true]])
+	var cases=[[2,1,4,true],[2,2,4,true],[2,3,4,true],[1,1,4,true],[1,2,4,true],[1,3,4,true]] if matrix else ([[ [1,2,3,4,8,16][PERSONAL_PRESETS[1][0]],PERSONAL_PRESETS[1][1],PERSONAL_PRESETS[1][2],PERSONAL_PRESETS[1][3] ]] if recommended_2k else [[2,1,4,true]])
 	if presets_test:
 		native_pt.refresh_mode_support()
 		var fast_rr_mode=5 if native_pt.mode_available(5,true) else 3
@@ -778,17 +797,19 @@ func run_pt_benchmark():
 	if target_orbit:cases=[[1,3,4,true],[2,3,8,true]]
 	if depth_orbit:cases=[[1,5,4,true],[1,5,3,true],[1,3,3,true]]
 	if budget_ab:cases=[[1,5,4,true,false],[1,5,4,true,true],[2,5,4,true,false],[2,3,6,true,false]]
+	if release_matrix:cases=[[1,5,4,true],[1,3,4,true],[2,3,4,true],[2,3,6,true],[8,7,8,true]]
+	if responsive_ab:cases=[[1,3,4,true,false],[1,3,4,true,true],[1,1,6,true,false],[8,7,8,true,false]]
 	var results:Array=[]
 	for entry in cases:
 		if presets_test:
 			lab.paused=true;start_warmup();lab.prepare_native_pt_benchmark(true)
-		if budget_ab:native_pt.fast_secondary_budget=bool(entry[4])
-		quality_index=5 if entry[0]==16 else (1 if entry[0]==2 else 0)
+		if budget_ab or responsive_ab:native_pt.fast_secondary_budget=bool(entry[4])
+		quality_index=maxi(0,[1,2,3,4,8,16].find(entry[0]))
 		quality_control.select(quality_index);set_bounce_override(entry[2]);pt_rr.set_pressed_no_signal(entry[3]);refresh_dlss_disabled(pt_dlss,entry[3]);select_dlss(pt_dlss,entry[1])
 		apply_native_pt_quality()
 		var label="%dspp-%s-%db-%s"%[entry[0],native_pt.DLSS_NAMES[entry[1]].replace(" ","-"),entry[2],"RR" if entry[3] else "SR-local"]
-		if budget_ab:label+=("-peels-fast" if entry[4] else "-peels-full")
-		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix),orbit or personal_orbit or target_orbit or depth_orbit or budget_ab)
+		if budget_ab or responsive_ab:label+=("-peels-fast" if entry[4] else "-peels-full")
+		var result:Dictionary=await sample_pt_benchmark(label,entry[0],entry[1],entry[2],entry[3],presets_test or ("--pt-bench-live" in args and not matrix),orbit or personal_orbit or target_orbit or depth_orbit or budget_ab or release_matrix or responsive_ab)
 		if result.is_empty() or bool(result.get("cancelled",false)):
 			lab.paused=false;return
 		results.append(result)
