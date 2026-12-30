@@ -7228,6 +7228,18 @@ func curated_showcase_visual():
 	print("CURATED_VISUAL_DONE")
 	get_tree().quit(0)
 
+func prepare_native_pt_benchmark():
+	if active_preset!=PRESETS.FOAM_SHOWCASE:load_preset(PRESETS.FOAM_SHOWCASE)
+	set_layer(0);paused=true
+	var ids=nodes.keys();ids.sort()
+	for i in 120:
+		advance_aerators(.10);world.step(.10);refresh_world(false)
+		for id in ids:nodes[id]["phase_fx"].tick(.10,false,1.)
+	pivot=Vector3(0.,1.15,0.);zoom=12.;yaw=.04;pitch=.12;update_camera()
+	for id in ids:
+		var fx=nodes[id]["phase_fx"].foam_fx
+		print("LAB_PT_BENCH_FOAM vessel=",id," ml=",fx.held_ml," visible=",fx.body.visible," coverage=",fx.coverage)
+
 func foam_showcase_check():
 	set_process(false);LabShell.set_process(false);paused=true
 	if active_preset!=PRESETS.FOAM_SHOWCASE:load_preset(PRESETS.FOAM_SHOWCASE)

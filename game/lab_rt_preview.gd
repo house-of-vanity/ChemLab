@@ -27,6 +27,10 @@ var warmup_saved_pause=false
 var warmup_cancel:Button
 var warmup_visible=false
 var warmup_seen_pending=false
+var warmup_peak=0
+var warmup_progress:ProgressBar
+var benchmark_requested=false
+var benchmark_finished=false
 var pt_last_report=0
 var last_history_camera:Camera3D
 var last_history_transform=Transform3D.IDENTITY
@@ -78,7 +82,8 @@ func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
 	native_pt=NVIDIA_PT.new();native_pt.probe(env.environment,get_viewport(),RT.hardware_supported())
 	pt_profile=PT_RENDER_STATE.active()
-	if pt_profile or native_pt.api_available:quality_index=0
+	benchmark_requested=pt_profile and "--pt-benchmark" in OS.get_cmdline_user_args()
+	if pt_profile or native_pt.api_available:quality_index=1 if benchmark_requested else 0
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
 	rt_switch=CheckButton.new();rt_switch.text="Path tracing" if pt_profile else "Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(not pt_profile);rt_switch.toggled.connect(func(_value:bool):toggle())
@@ -95,6 +100,7 @@ func build(owner:Node3D,env:WorldEnvironment):
 		native_pt.deactivate()
 		lab.vessel_view_pins.clear();lab.link_view_pins.clear();lab.set_layer(0)
 		if native_pt.supported and "--nvidia-pt-preview" in OS.get_cmdline_user_args():set_native_pt(true)
+		if benchmark_requested:run_pt_benchmark.call_deferred()
 		if "--nvidia-pt-smoke" in OS.get_cmdline_user_args():native_pt_smoke.call_deferred()
 		return
 	if native_pt.api_available:native_pt.deactivate()
@@ -417,7 +423,7 @@ func build_native_pt_settings(col:VBoxContainer):
 	graphics_row(col,"Renderer",pt_mode);pt_mode.item_selected.connect(func(i):set_native_pt(i==1))
 	pt_dlss=OptionButton.new()
 	for entry in ["Off - Native", "Quality", "Balanced", "Performance", "Auto - recommended"]:pt_dlss.add_item(entry)
-	pt_dlss.select(4 if native_pt.dlss_supported else 0);pt_dlss.disabled=true
+	pt_dlss.select((1 if benchmark_requested else 4) if native_pt.dlss_supported else 0);pt_dlss.disabled=true
 	graphics_row(col,"PT DLSS Super Resolution",pt_dlss)
 	pt_dlss.item_selected.connect(func(_i):apply_native_pt_quality())
 	pt_rr=CheckButton.new();pt_rr.text="DLSS Ray Reconstruction";pt_rr.set_pressed_no_signal(native_pt.rr_supported);pt_rr.disabled=true;col.add_child(pt_rr)
@@ -436,6 +442,7 @@ func build_warmup_overlay():
 	var column=VBoxContainer.new();column.add_theme_constant_override("separation",12);panel.add_child(column)
 	var title=Label.new();title.text="Preparing path-traced materials";title.add_theme_font_size_override("font_size",22);title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;column.add_child(title)
 	warmup_text=Label.new();warmup_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;warmup_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;warmup_text.custom_minimum_size.x=360.;column.add_child(warmup_text)
+	warmup_progress=ProgressBar.new();warmup_progress.custom_minimum_size=Vector2(360.,7.);warmup_progress.show_percentage=false;warmup_progress.max_value=1.;warmup_progress.value=0.;column.add_child(warmup_progress)
 	var hint=Label.new();hint.text="Simulation is held at its current state.";hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;hint.add_theme_color_override("font_color",Color("9fb8c0"));column.add_child(hint)
 	warmup_cancel=Button.new();warmup_cancel.text="Use Raster instead";column.add_child(warmup_cancel);warmup_cancel.pressed.connect(func():set_native_pt(false))
 	warmup_layer.hide()
@@ -446,7 +453,7 @@ func start_warmup():
 		warmup_saved_pause=lab.paused
 		lab.render_warmup_hold=true
 		lab.paused=true
-	warmup_visible=true;warmup_started=Time.get_ticks_msec();warmup_clean_frames=0;warmup_seen_pending=false;pt_ready=false
+	warmup_visible=true;warmup_started=Time.get_ticks_msec();warmup_clean_frames=0;warmup_seen_pending=false;warmup_peak=0;warmup_progress.value=0.;pt_ready=false
 	warmup_text.text="Preparing GPU pipeline…";warmup_layer.show()
 	if is_instance_valid(settings_panel):settings_panel.hide()
 	print("LAB_PT_WARMUP_START paused_before=",warmup_saved_pause)
@@ -460,14 +467,16 @@ func update_warmup():
 	if not warmup_visible:return
 	var pending=native_pt.pending_surfaces();var count=native_pt.tlas_instances();var elapsed=Time.get_ticks_msec()-warmup_started
 	warmup_seen_pending=warmup_seen_pending or pending>0
+	warmup_peak=maxi(warmup_peak,pending)
+	warmup_progress.value=(float(warmup_peak-pending)/float(warmup_peak) if warmup_peak>0 else 0.)
 	warmup_clean_frames=warmup_clean_frames+1 if pending==0 and count>0 else 0
 	# Require several complete submissions, not just the first zero observed
 	# before the asynchronous compiler has queued this scene's materials.
-	warmup_text.text="%d material surfaces awaiting compilation"%pending if pending>0 else ("Preparing scene acceleration structures…" if count==0 else "Finishing first complete frames…")
+	warmup_text.text="%d of %d observed material surfaces awaiting compilation"%[pending,warmup_peak] if pending>0 else ("Preparing scene acceleration structures…" if count==0 else "Finishing first complete frames…")
 	if warmup_clean_frames>=4 and elapsed>=450:
 		end_warmup("complete")
 	elif elapsed>=45000:
-		warmup_text.text="Still waiting for the GPU pipeline. You can continue in Raster or keep waiting."
+		warmup_text.text="%d material surfaces remaining. You can continue in Raster or keep waiting."%pending
 
 func set_native_pt(on:bool):
 	if not pt_profile or on==pt_active:return
@@ -565,3 +574,54 @@ func fallback_denoise_label()->String:
 	if native_pt.rr_requested:return ""
 	if fallback_denoiser!=null and fallback_denoiser.dispatched:return " · local temporal+spatial denoise"
 	return " · local denoise pending"
+
+func percentile(samples:Array,p:float)->float:
+	if samples.is_empty():return -1.
+	var sorted=samples.duplicate();sorted.sort();return float(sorted[clampi(int(ceil(p*sorted.size()))-1,0,sorted.size()-1)])
+
+func run_pt_benchmark():
+	if not pt_active:return
+	var args=OS.get_cmdline_user_args()
+	# Benchmark-only fixture: exact physical state after 12 simulation seconds,
+	# all four foam experiments instantiated before material warm-up completes.
+	warmup_saved_pause=true;lab.paused=true;lab.render_warmup_hold=true
+	lab.prepare_native_pt_benchmark()
+	var deadline=Time.get_ticks_msec()+180000
+	var stable=0
+	while Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+		stable=stable+1 if not warmup_visible and native_pt.pending_surfaces()==0 and native_pt.tlas_instances()>0 else 0
+		if stable>=30:break
+	if stable<30:
+		print("LAB_PT_BENCH_FAILED pending=",native_pt.pending_surfaces()," TLAS=",native_pt.tlas_instances());return
+	if "--pt-bench-live" in args:lab.paused=false
+	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",true)
+	for _i in range(20):await RenderingServer.frame_post_draw
+	var camera=get_viewport().get_camera_3d()
+	var runtime:Dictionary=native_pt.streamline.call("get_runtime_dlss_status") if native_pt.telemetry_available else {}
+	print("LAB_PT_BENCH_BEGIN window=",get_window().size," output=",runtime.get("output_size")," input=",runtime.get("input_size")," spp=",native_pt.spp," bounces=",native_pt.bounces," RR=",runtime.get("ray_reconstruction")," mode=",runtime.get("mode")," camera=",camera.global_transform," world_time=",lab.world.time()," frozen=",lab.paused)
+	var frame_ms:Array=[];var stage_samples:Dictionary={};var last_frame=-1;var last_tick=Time.get_ticks_usec();var stop=last_tick+30000000;var dropped=0
+	while Time.get_ticks_usec()<stop and pt_active:
+		await RenderingServer.frame_post_draw
+		var now=Time.get_ticks_usec();var dt=float(now-last_tick)/1000.;last_tick=now
+		if native_pt.pending_surfaces()!=0:dropped+=1;continue
+		frame_ms.append(dt)
+		if RenderingServer.has_method("chemlab_get_frame_profile"):
+			var serial=int(RenderingServer.call("get_frame_profile_frame"))
+			if serial!=last_frame:
+				last_frame=serial
+				var stamps:Array=RenderingServer.call("chemlab_get_frame_profile")
+				for i in range(stamps.size()-1):
+					var name:String=stamps[i].name;var next_name:String=stamps[i+1].name
+					if not stage_samples.has(name):stage_samples[name]=[]
+					stage_samples[name].append(float(stamps[i+1].gpu_ms)-float(stamps[i].gpu_ms))
+	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
+	print("LAB_PT_BENCH_RESULT frames=",frame_ms.size()," dropped_pending=",dropped," frame_median_ms=",percentile(frame_ms,.5)," frame_p95_ms=",percentile(frame_ms,.95)," median_fps=",1000./maxf(.001,percentile(frame_ms,.5)))
+	for name in stage_samples:
+		print("LAB_PT_BENCH_GPU ",name," median_ms=",percentile(stage_samples[name],.5)," p95_ms=",percentile(stage_samples[name],.95))
+	var image=get_viewport().get_texture().get_image()
+	if image!=null and not image.is_empty():
+		var path=OS.get_executable_path().get_base_dir().path_join("benchmark-%dx%d.png"%[get_window().size.x,get_window().size.y]);image.save_png(path);print("LAB_PT_BENCH_IMAGE ",path)
+	benchmark_finished=true
+	if "--pt-benchmark-quit" in args:get_tree().quit()
+	else:lab.paused=false
