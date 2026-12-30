@@ -1442,27 +1442,63 @@ float wet_cell(float words[16],ivec2 c){
  int i=c.y*8+c.x;uint word=uint(words[i/4]);
  return float((word>>uint((i%4)*6))&63u)/63.;
 }
-// Subpixel fog is diffuse scatter, not a displacement of the glass wall.
-// Local bead density/size grows with the cumulative visual film; gravity
-// moves only bounded visible drops. Cells stay fixed in material space.
+// The optical layer depicts a dense, clinging population of unresolved droplets.
+// Larger beads and narrow gravity-wiped lanes are material-space, not extra meshes.
+// All three scales stay coherent with the evolving physical condensate coverage.
 float condensate_hash(vec2 p){vec3 v=fract(p.xyx*.1031);v+=dot(v,v.yzx+33.33);return fract((v.x+v.y)*v.z);}
-vec3 condensate_optics(vec2 uv,float coverage,out vec2 slope){
- float fog=smoothstep(.025,.88,coverage);
- vec2 uv_cells=vec2(uv.x*96.,uv.y*40.);
- vec2 cell=floor(uv_cells);cell.x=mod(cell.x,96.);
- float a=condensate_hash(cell+vec2(21.,7.));float b=condensate_hash(cell+vec2(51.,19.));
- float threshold=.16+.72*condensate_hash(cell+vec2(7.,23.));
- float presence=smoothstep(threshold,threshold+.14,coverage);
- vec2 offset=fract(uv_cells)-vec2(.26+.48*a,.26+.48*b);
- float radius=mix(.055,.245,coverage)*mix(.65,1.15,b);
- float dist=length(offset);
- float bead=presence*(1.-smoothstep(radius*.76,radius+.025,dist));
- float edge=presence*smoothstep(radius*.60,radius*.92,dist)*(1.-smoothstep(radius*.98,radius+.035,dist));
- slope=offset/max(radius,.035)*bead*.0015;
- return vec3(fog*(1.-bead*.53),bead,edge);
+vec3 condensate_beads(vec2 uv,vec2 cells,float wet,float threshold,float filter_width){
+ vec2 p=uv*cells;
+ p.x+=.60*sin(uv.y*61.+1.8*sin(uv.x*43.9823));
+ p.y+=.49*sin(uv.x*150.7964+1.5*sin(uv.y*38.));
+ p.x+=condensate_hash(vec2(floor(p.y),13.))*.86;
+ vec2 c=floor(p);c.x=mod(c.x,cells.x);
+ float a=condensate_hash(c+vec2(21.,7.)),b=condensate_hash(c+vec2(51.,19.));
+ float rnd=condensate_hash(c+vec2(7.,23.));
+ float presence=smoothstep(threshold+rnd*.42,threshold+rnd*.42+.16,wet);
+ vec2 d=fract(p)-vec2(.5+(.5-a)*.42,.5+(.5-b)*.42);
+ d.y*=mix(.78,1.18,b);
+ float radius=mix(.11,.37,smoothstep(.04,.88,wet))*mix(.65,1.14,a);
+ float dist=length(d);
+ float aa=max(.022,filter_width*max(cells.x,cells.y)*.65);
+ float core=presence*(1.-smoothstep(max(.0,radius-aa),radius+aa,dist));
+ float ring=presence*smoothstep(radius*.64-aa,radius*.86+aa,dist)*(1.-smoothstep(radius+aa,radius*1.12+aa,dist));
+ float light=clamp(.53+.45*dot(d/max(radius,.05),vec2(-.45,.89)),.1,1.);
+ return vec3(core,ring*light,ring*(1.-light));
+}
+vec3 condensate_optics(vec2 uv,float coverage,float clock,float footprint,out vec2 slope){
+ slope=vec2(0.); // Keep large-scale wall refraction independent of this microtexture.
+ float wet=clamp(coverage,0.,1.);
+ float fog=smoothstep(.012,.64,wet);
+ // Two dissimilar populations avoid regular tiled beads. At a distance, their
+ // subpixel contrast fades to the same diffuse matte instead of sparkling.
+ float micro_lod=1.-smoothstep(.004,.012,footprint);
+ float mid_lod=1.-smoothstep(.008,.025,footprint);
+ vec3 micro=vec3(0.);if(micro_lod>.01)micro=condensate_beads(uv,vec2(268.,132.),wet,.025,footprint)*micro_lod;
+ vec3 medium=vec3(0.);if(mid_lod>.01 && wet>.60)medium=condensate_beads(uv+vec2(.018,.007),vec2(108.,52.),wet,.70,footprint)*mid_lod;
+ float x=uv.x*38.;float lane=mod(floor(x),38.);
+ float seed=condensate_hash(vec2(lane,91.)),speed=condensate_hash(vec2(lane,17.));
+ float track=.25+.50*seed+.055*sin(uv.y*13.+seed*21.)+.018*sin(uv.y*34.+speed*8.);
+ float lane_dist=abs(fract(x)-track);
+ float phase=fract(clock*(.055+.065*speed)+seed);
+ float head=1.05-phase*1.12;
+ float length_y=.19+.53*speed;
+ float strength=smoothstep(.30,.78,wet)*smoothstep(.27,.75,seed);
+ float history=smoothstep(head-.018,head+.02,uv.y)*(1.-smoothstep(head+length_y*.75,head+length_y,uv.y));
+ float cycle=smoothstep(0.,.07,phase)*(1.-smoothstep(.86,1.,phase));
+ float width=mix(.065,.19,speed)*mix(.65,1.12,wet);
+ float line=1.-smoothstep(width*.45,width+max(.012,footprint*38.),lane_dist);
+ float trail=strength*line*max(cycle*history,.42*smoothstep(.04,.2,uv.y)*(1.-smoothstep(.87,.99,uv.y)));
+ float runhead=strength*cycle*(1.-smoothstep(.60,1.12,length(vec2(lane_dist/max(.03,width*1.45),(uv.y-head)/.026))));
+ float beads=max(micro.x*.83,medium.x*.78);
+ float rim=max(micro.y*.83,medium.y*.95);
+ float dark=max(micro.z*.65,medium.z*.76);
+ // Clear cores and wiped paths admit more stable transmission; dense tiny
+ // beads scatter ambient light, while their asymmetric rim catches it.
+ float matte=clamp(fog*(.88-.37*beads+.23*rim-.10*dark)*(1.-trail*.96),0.,1.);
+ return vec3(matte,clamp(beads*(1.-trail)+runhead,0.,1.),clamp(rim*(1.-trail)+runhead*.65,0.,1.));
 }
 
-vec3 wet_film(vec3 p,float wet,float axis,float extent,vec3 cold,float words[16],bool mapped,out vec2 slope){
+vec3 wet_film(vec3 p,float wet,float axis,float extent,vec3 cold,float words[16],bool mapped,float clock,float footprint,out vec2 slope){
  float h=clamp(p.y/max(extent,.1)+(axis<0.? .5:0.),0.,1.);
  float lon=(atan(p.z,p.x)+3.14159265)/6.2831853;
  float f=h<.5?mix(cold.x,cold.y,h*2.):mix(cold.y,cold.z,h*2.-1.);
@@ -1471,7 +1507,7 @@ vec3 wet_film(vec3 p,float wet,float axis,float extent,vec3 cold,float words[16]
   ivec2 c=ivec2(floor(xy));vec2 b=fract(xy);
   f=mix(mix(wet_cell(words,c),wet_cell(words,c+ivec2(1,0)),b.x),mix(wet_cell(words,c+ivec2(0,1)),wet_cell(words,c+ivec2(1,1)),b.x),b.y);
  }else f*=wet;
- return condensate_optics(vec2(lon,h),clamp(f,0.,1.),slope);
+ return condensate_optics(vec2(lon,h),clamp(f,0.,1.),clock,footprint,slope);
 }
 vec3 normal_atlas_raw(vec3 encoded){
 	return mix(encoded*12.92,1.055*pow(max(encoded,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),encoded));
@@ -1521,10 +1557,13 @@ void main() {
 	vec3 fluorescent_emission=vec3(0.);
 	vec3 lp=gl_ObjectRayOriginEXT+gl_ObjectRayDirectionEXT*gl_HitTEXT;
 	float ior=inst.emission.w;
+	// Emission energy is nonnegative for emitting materials. A negative tag
+	// explicitly identifies glass before interpreting any packed optical words.
+	bool glass_material=inst.material_params.z<-.5 && inst.material_params.w<0.;
 	// Only an opaque surface-temperature descriptor is diagnostic.
 	// Condensation and fluorescence reuse this instance word for packed
 	// optical data; its positive numerical value is NOT a mode marker.
-	bool diagnostic=ior<=.001 && (abs(inst.diag3.w-1.)<.01 || abs(inst.diag3.w-2.)<.01);
+	bool diagnostic=!glass_material && ior<=.001 && (abs(inst.diag3.w-1.)<.01 || abs(inst.diag3.w-2.)<.01);
 	if(diagnostic){
 		vec3 wp=gl_WorldRayOriginEXT+gl_WorldRayDirectionEXT*gl_HitTEXT;
 		vec2 uv=uv0*bary.x+uv1*bary.y+uv2*bary.z;
@@ -1539,11 +1578,11 @@ void main() {
 		else c=mix(vec3(.88,.16,.80),vec3(1.,.86,.95),clamp((t-120.)/80.,0.,1.));
 		base_albedo=vec4(c*(.85+.15*abs(dot(world_normal,gl_WorldRayDirectionEXT))),1.);
 		optic_rough=.95;
-	} else if(inst.diag3.w < -3.5) {
+	} else if(!glass_material && inst.diag3.w < -3.5) {
         // One shared interface oriented toward its lower-index medium.
         // Entering from either side switches to the corresponding next haze.
         haze=front_face ? inst.diag0.x : inst.diag0.y;scatter=-4.;
-    } else if(inst.diag3.w < -2.5) {
+    } else if(!glass_material && inst.diag3.w < -2.5) {
 		// Stream geometry already follows gravity and actual visual fill; animate
 		// only small travelling normal disturbances along the cached path.
 		vec2 uv=uv0*bary.x+uv1*bary.y+uv2*bary.z;
@@ -1558,7 +1597,7 @@ void main() {
 			world_normal=normalize(world_normal+wave*(.014+.046*rate)*pulse);
 			optic_rough=.034+.022*rate;
 		}
-	} else if (inst.diag3.z>.5 && inst.material_params.w<0.0) {
+	} else if (!glass_material && abs(inst.diag3.z-1.)<.01 && inst.material_params.w<0.0) {
 		bool fluorescent=inst.diag3.w<-.5 && inst.diag3.w>-2.5;
 		float r=max(inst.uv_transform.w,.001);
 		// The actual surface mesh contains the meniscus/vortex and the scene
@@ -1608,7 +1647,7 @@ void main() {
             fluorescent_emission=inst.emission.rgb*inst.material_params.z*intensity*6.0;
             scatter=-1.;
         }
-	} else if (abs(ior-1.47)<.002 && inst.material_params.w<0.0) {
+	} else if (glass_material) {
 		float wet=clamp(inst.uv_transform.x,0.0,1.0);
 		float floor_y=inst.uv_transform.y;
 		float t=inst.uv_transform.z;
@@ -1624,11 +1663,11 @@ void main() {
         vec3 formed_world=normalize(transpose(mat3(gl_WorldToObjectEXT))*formed);
         world_normal=front_face ? formed_world : -formed_world;
         if(dot(world_normal,gl_WorldRayDirectionEXT)>=0.) world_normal=front_face ? normalize(raw_world) : -normalize(raw_world);
-		if (inside && world_y>floor_y && wet>.005) {
+		if (!inside && front_face && world_y>floor_y && wet>.005) {
 			float axis=uintBitsToFloat(inst.geometry_info.w);
 			float extent=max(.1,uintBitsToFloat(inst.geometry_info.z));
 			float words[16]=float[16](inst.diag0.w,inst.diag1.x,inst.diag1.y,inst.diag1.z,inst.diag1.w,inst.diag2.x,inst.diag2.y,inst.diag2.z,inst.diag2.w,inst.diag3.x,inst.diag3.y,inst.diag3.z,inst.diag3.w,inst.emission.r,inst.emission.g,inst.emission.b);
-			vec2 wet_slope;vec3 w=wet_film(lp,wet,axis,extent,inst.emission.rgb,words,inst.diag0.x<-.5,wet_slope);
+			vec2 wet_slope;vec3 w=wet_film(lp,wet,axis,extent,inst.emission.rgb,words,inst.diag0.x<-.5,t,max(.001,gl_HitTEXT/(float(gl_LaunchSizeEXT.y)*max(extent,.1))*.45),wet_slope);
 			float wet_zone=vertical*smoothstep(floor_y,floor_y+.10,world_y);
             w.x*=(1.-clamp(-inst.diag0.x-1.,0.,1.)*.82)*wet_zone;
             w.yz*=wet_zone;
@@ -1639,8 +1678,8 @@ void main() {
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			world_normal=front_face ? wn : -wn;
             if(dot(world_normal,gl_WorldRayDirectionEXT)>=0.) world_normal=front_face ? normalize(raw_world) : -normalize(raw_world);
-			scatter=clamp(w.x*.37+w.z*.025,0.,.40);
-			optic_rough=.045+w.x*.43;
+			scatter=clamp(w.x*.74+w.z*.12-w.y*.045,0.,.70);
+			optic_rough=.045+w.x*.17+w.z*.075;
 		}
 		// Back face of the inner wall transmits into headspace.
 		if (inside && !front_face && world_y>floor_y) {
@@ -1777,7 +1816,7 @@ void main() {
 	payload.geometric_normal=geometric_normal;
 	payload.albedo = base_albedo.rgb;
 	payload.alpha = base_albedo.a;
-	payload.emission = scatter<-.5?fluorescent_emission:inst.emission.rgb * inst.material_params.z;
+	payload.emission = glass_material?vec3(0.):(scatter<-.5?fluorescent_emission:inst.emission.rgb * inst.material_params.z);
 	payload.roughness = optic_rough;
 	// For bubble-tagged instances haze is unused by path/shadow haze;
 	// carry actual surrounding-liquid/film IOR through this existing slot.
@@ -2520,6 +2559,7 @@ func _collect_mesh_surfaces(
 				albedo=optical_glass if optical_glass is Color else Color(.985,.995,1.,.035)
 				roughness=rt_float(sm,"glass_roughness",.045)
 				ior=rt_float(sm,"ior",1.47)
+				emission_energy=-1.0 # explicit glass descriptor tag, never emitted light
 				uv_scale = Vector2(rt_float(sm,"condensation",0.0),rt_float(sm,"condensation_floor",-100.0))
 				uv_offset = Vector2(rt_float(sm,"effect_clock",0.0),float(sm.get_meta("rt_haze",0.)))
 				var cold:Variant=sm.get_shader_parameter("wet_cold")

@@ -473,6 +473,9 @@ func update_steam_plumes(dt:float):
 	batch.visible_instance_count=count;plume_mesh.visible=count>0
 func update_wall_drops(alpha:float):
 	if drop_mesh==null:return
+	# Vapor condensate is a microfilm; geometry is reserved for a real wall inlet.
+	if wall_feed_flux<=0.:
+		drop_mesh.hide();drop_mesh.multimesh.visible_instance_count=0;return
 	var batch=drop_mesh.multimesh;var count=0
 	for d in wall_field.drops:
 		var sample=wall_field.render_drop(d,alpha);var uv=Vector2(sample.x,sample.y);var y=uv.y*condensation_extent

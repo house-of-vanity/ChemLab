@@ -66,10 +66,10 @@ void fragment(){
   vec2 wet_slope;vec3 w=wet_pattern(glass_local,condensation,wet_slope)*wet_zone;
   wet_slope*=wet_zone;
   vec3 frosted=textureLod(opaque_scene,suv,1.1+2.65*w.x).rgb;
-  EMISSION=mix(EMISSION,frosted*.82+vec3(.035),w.x*.78)+vec3(.065)*w.z*glint;
+  EMISSION=mix(EMISSION,frosted*.64+vec3(.14),w.x*.91)+vec3(.085)*w.z*(.28+glint);
   NORMAL=normalize(n+vec3(wet_slope*.18,0.));
   ROUGHNESS=mix(ROUGHNESS,.58,w.x);
-  ALPHA=clamp(ALPHA+w.x*.29+w.z*.028,0.,.85);
+  ALPHA=clamp(ALPHA+w.x*.56+w.z*.055-w.y*.03,0.,.91);
  }
  // Back faces are a weaker secondary optical interface, not another full exposed wall.
  ALPHA*=FRONT_FACING?1.:.48;

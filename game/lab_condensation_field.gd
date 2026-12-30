@@ -112,9 +112,18 @@ func tick(dt:float,bands:PackedFloat32Array,source:float,available:float,lo:floa
 	update_map()
 func update_map():
 	peak=0.
-	for i in film.size():
-		var wet=clampf(1.-exp(-film[i]/CELL_VOLUME),0.,1.)*(1.-trails[i]*.78)
-		coverage[i]=wet;peak=maxf(peak,wet)
+	# Preserve physical cold-zone stratification, but display unresolved film as
+	# a continuous fine-grained optical background. A single physical track
+	# must not erase a whole 1/8-wide patch; narrow paths are shaded separately.
+	for y in SIZE:
+		var mean=0.
+		for x in SIZE:mean+=1.-exp(-film[y*SIZE+x]/CELL_VOLUME)
+		mean/=SIZE
+		for x in SIZE:
+			var i=y*SIZE+x
+			var local=clampf(1.-exp(-film[i]/CELL_VOLUME),0.,1.)
+			var wet=maxf(local,mean*.77)*(1.-trails[i]*.20)
+			coverage[i]=wet;peak=maxf(peak,wet)
 
 # Interpolate across the fixed visual-film interval. The 8x8 field is packed
 # only when its six-bit optical values actually differ; cold/dry glass makes

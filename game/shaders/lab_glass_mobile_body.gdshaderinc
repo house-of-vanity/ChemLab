@@ -74,10 +74,10 @@ void fragment(){
  ROUGHNESS=max(.075,glass_roughness+.05+.07*(1.-reflection_scale));
 #endif
  if(condensation>.002){
-  ALBEDO=mix(ALBEDO,vec3(.75),w.x*.28);
-  EMISSION=EMISSION*(1.-w.x*.38)+vec3(.065)*w.x+vec3(.05)*w.z*glint;
-  ROUGHNESS=mix(ROUGHNESS,.59,w.x*.90);
-  ALPHA=clamp(ALPHA+w.x*.28+w.z*.025,0.,.88);
+  ALBEDO=mix(ALBEDO,vec3(.77,.79,.80),w.x*.57);
+  EMISSION=EMISSION*(1.-w.x*.66)+vec3(.14)*w.x+vec3(.11)*w.z*(.28+glint);
+  ROUGHNESS=mix(ROUGHNESS,.69,w.x*.90);
+  ALPHA=clamp(ALPHA+w.x*.56+w.z*.06-w.y*.03,0.,.91);
  }
  // Back faces are a weaker secondary optical interface, not another full exposed wall.
  ALPHA*=FRONT_FACING?1.:.48;

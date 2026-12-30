@@ -379,6 +379,8 @@ func _ready():
 		if "--rt-surface-activity-check" in args:rt_surface_activity_check.call_deferred()
 		if "--rt-optical-medium-check" in args:rt_optical_medium_check.call_deferred()
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
+	if "--condensate-material-check" in args:condensate_material_check.call_deferred()
+	if "--condensate-boiloff-check" in args:condensate_boiloff_check.call_deferred()
 	if "--reaction-card-smoke" in args:reaction_card_smoke.call_deferred()
 	if "--provenance-smoke" in args:provenance_smoke.call_deferred()
 	if "--surface-activity-smoke" in args:surface_activity_smoke.call_deferred()
@@ -5983,6 +5985,57 @@ func platform_smoke():
 	ok=ok and absf(nodes[a]["root"].position.y-1.3)<.01 and absf(note_visuals[0].global_basis.z.normalized().dot(Vector3.BACK))>.99
 	print("PLATFORM_SMOKE ",ok," saved=",err," elevated_port=",port_transform(a,1).origin," sticker=",note_visuals[0].position)
 	get_tree().quit(0 if ok else 2)
+
+func condensate_boiloff_check():
+	set_process(false);LabShell.set_process(false);paused=true
+	load_preset(PRESETS.BUBBLE_SHOWCASE);set_layer(0);await get_tree().process_frame
+	var id=1;var fx=nodes[id]["phase_fx"]
+	world.closure(id,1);world.equipment(id,true,200.,0.,true)
+	var volume=float(row_for(id).get("volume",0.))
+	world.take(id,"Water",0,maxf(0.,volume-29.27)/world.molar_volume("Water"))
+	refresh_world(true)
+	for i in 100:
+		world.step(.15);refresh_world(false);fx.tick(.15,false,1.)
+	fx.render_wall_film(1.)
+	pivot=nodes[id]["root"].position+Vector3(0.,.9,0.);zoom=3.0;yaw=.10;pitch=.12;update_camera()
+	if is_instance_valid(rt_preview):rt_preview.sync_meshes()
+	await get_tree().create_timer(2.).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/condensate-low-water.png"))
+	print("CONDENSATE_LOW_WATER ",row_for(id).get("volume")," pressure=",row_for(id).get("pressure")," wet=",fx.wall_field.peak)
+	var remaining=float(row_for(id).get("volume",0.));var ok=remaining>0. and remaining<50. and fx.wall_field.peak>.5
+	# Force the optically dry end state without altering the chemical model.
+	# This exercises the zero-wet descriptor even after dense six-bit words.
+	fx.wall_field.coverage.fill(0.);fx.wall_field.prior_coverage.fill(0.);fx.render_wall_film(1.)
+	if is_instance_valid(rt_preview):rt_preview.sync_meshes()
+	await get_tree().create_timer(1.0).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/condensate-low-water-dry.png"))
+	print("CONDENSATE_LOW_WATER_DRY ",fx.glass_mat.get_shader_parameter("condensation"))
+	get_tree().quit(0 if ok and float(fx.glass_mat.get_shader_parameter("condensation"))<.002 else 2)
+
+
+func condensate_material_check():
+	set_process(false);LabShell.set_process(false);paused=true
+	load_preset(PRESETS.CONDENSATION_SHOWCASE);set_layer(0);await get_tree().process_frame
+	var warm=nodes[0]["phase_fx"];var cool=nodes[1]["phase_fx"]
+	for i in 130:
+		world.step(.1);refresh_world(false)
+		warm.tick(.1,false,1.);cool.tick(.1,false,1.)
+	warm.render_wall_film(1.);cool.render_wall_film(1.)
+	print("CONDENSATE_MATERIAL_INPUT ",warm.glass_mat.get_shader_parameter("condensation")," floor=",warm.glass_mat.get_shader_parameter("condensation_floor")," extent=",warm.glass_mat.get_shader_parameter("wet_extent"))
+	if is_instance_valid(rt_preview):rt_preview.sync_meshes()
+	pivot=nodes[0]["root"].position+Vector3(.6,.9,0.);zoom=4.8;yaw=.10;pitch=.21;update_camera()
+	await get_tree().create_timer(1.8).timeout
+	await RenderingServer.frame_post_draw
+	var hardware=rt_preview!=null and rt_preview.enabled
+	var mode="rtx" if hardware else "raster"
+	var output=ProjectSettings.globalize_path("res://../target/condensate-material-"+mode+".png")
+	get_viewport().get_texture().get_image().save_png(output)
+	var ok=warm.wall_field.peak>.15 and warm.wall_field.peak>cool.wall_field.peak
+	print("CONDENSATE_MATERIAL_CHECK ",ok," hardware=",hardware," warm=",warm.wall_field.peak," cool=",cool.wall_field.peak)
+	get_tree().quit(0 if ok else 2)
+
 
 func condensation_field_smoke():
 	set_process(false);LabShell.set_process(false);load_preset(PRESETS.CONDENSATION_SHOWCASE);await get_tree().process_frame

@@ -1,6 +1,6 @@
 # Condensate appearance (visual layer)
 
-Visual goal: a largely stable glass silhouette and background, matte fog from unresolved droplets, uneven clear local beads as coverage grows, and existing bounded growing/draining visible drops. The solver's vapor inventory, wall-temperature profile and condensate exchange remain authoritative. The 8×8 optical map and the shader's stable cell pattern are inexpensive display proxies, not independent material inventories or a resolved droplet simulation.
+Visual goal: a largely stable glass silhouette and background, matte fog from unresolved droplets, uneven clear local beads as coverage grows, and thin gravity-wiped tracks with occasional moving heads. The solver's vapor inventory, wall-temperature profile and condensate exchange remain authoritative. The 8×8 optical map and the shader's stable cell pattern are inexpensive display proxies, not independent material inventories or a resolved droplet simulation.
 
 ## References used for appearance
 - [MIT: fogging versus continuous wetting film, photograph of glass slides](https://news.mit.edu/2005/fog). Dense microscopic drops scatter light and obscure detail without large geometric shifts; a uniform film is clearer.
@@ -8,4 +8,11 @@ Visual goal: a largely stable glass silhouette and background, matte fog from un
 - [Wikimedia Commons: condensed drops inside a laboratory condenser](https://commons.wikimedia.org/wiki/File:Condenser-droplets.jpg), visual reference for localized transparent beads on glass.
 - User-supplied photograph of wet glass: a continuous matte background in cold regions, with differing local sizes and density of visible beads. No reference photograph is bundled in the game.
 
-The shared GPU paths use a stationary hashed material-space pattern with moisture-dependent coverage and size, haze/scatter as the dominant response, and very small refraction changes confined to a bead. Only the existing small set of moving, volume-ledger-backed drops creates geometry. This is intentionally a stylized reduced visualization.
+The shared GPU paths use a stationary hashed material-space pattern with moisture-dependent coverage and size, haze/scatter as the dominant response, and very small refraction changes confined to a bead. Vapor-derived droplets are shaded, not additional geometry. The bounded moving-drop ledger still accounts for available condensate and wall drainage, while visible 3D droplets are reserved for a real liquid inlet. This is intentionally a stylized reduced visualization.
+
+## Dense mist and streaks, follow-up
+- [Condair: condensation on glass](https://www.condair.co.in/knowledge-hub/improving-food-productivity-with-humidity), close-up with fine droplets, larger beads and gravity-oriented tracks. The second user photograph documents a dense microbead layer with clearer wiped paths.
+- Two warped, staggered cell scales have coverage-dependent size and birth thresholds. Coarse droplets appear only in dense moisture, and gravity paths have material-space seeded width, location and lifetime. Far away, subpixel detail fades to matte scatter rather than flicker. The WebGL path uses the same pattern and one screen sample; RTX keeps coherent refraction unchanged.
+- Fixed descriptor aliasing: wet glass has an explicit non-emissive material tag, so packed six-bit optical words cannot select the liquid branch or drive its bulk haze. A concentrated wet film must never turn glass into an opaque gray diagnostic surface.
+- The 8x8 field is smoothed in the horizontal dimension only as a visual proxy; the original finite-film volume ledger and wall temperature/gas inventory remain unchanged. The fine wiped lanes are resolved in the material, not exaggerated by a whole cell of transparency.
+- Reproduce with `--raytrace-preview --condensation-preview --condensate-material-check` and `--raytrace-preview --bubble-showcase-preview --condensate-boiloff-check` on Windows. The latter checks a sealed low-water virtual beaker and the zero-wet state without changing the model for normal use.
