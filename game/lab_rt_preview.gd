@@ -527,7 +527,7 @@ func update_native_pt_status():
 	if native_pt.requested_mode==4 and native_pt.auto_mode()!=native_pt.mode:apply_native_pt_quality()
 	var count=native_pt.tlas_instances();pt_ready=count>0 and native_pt.pending_surfaces()==0 and not warmup_visible
 	if is_instance_valid(pt_status):pt_status.text=native_pt.description(pt_ready)+fallback_denoise_label()
-	print("LAB_PT_STATS requested=true TLAS=",count," fps=",Engine.get_frames_per_second()," ",native_pt.description(pt_ready),fallback_denoise_label())
+	print("LAB_PT_STATS requested=true TLAS=",count," pending=",native_pt.pending_surfaces()," warmup=",warmup_visible," fps=",Engine.get_frames_per_second()," ",native_pt.description(pt_ready),fallback_denoise_label())
 
 # Opt-in desktop GPU smoke, never called during normal play. A positive native
 # TLAS count is evidence of PT geometry submission, not DLSS image quality.
