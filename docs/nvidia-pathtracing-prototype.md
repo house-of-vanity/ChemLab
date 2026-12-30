@@ -12,13 +12,14 @@ This **optional isolated desktop experiment** keeps the ordinary Godot build and
 scons platform=windows target=template_debug arch=x86_64 use_streamline=yes use_aftermath=no accesskit=no d3d12=no angle=no sdl=no debug_symbols=no optimize=speed -j6
 ```
 
-This produces a standalone Vulkan debug game template (no editor). Use installed stock 4.8 to import the isolated project first and copy the matching ChemLab native Rust bridge into `game/bin`. Copy the official Streamline SDK `bin/x64` release DLLs/licenses beside the fork executable. Preserve both upstream source and SDK hashes. No NVIDIA driver or system Godot replacement is needed.
+This build succeeded in 8m34s, producing `godot.windows.template_debug.x86_64.exe` (67.5 MB). The template disallows `--path`, so export a separate Windows PCK + executable instead, using stock Godot 4.8 editor and the compiled fork as custom debug template. Copy the matching ChemLab native Rust bridge into `game/bin`. The export helper validates official SDK release DLL signatures before staging them beside the packed executable and restores project/export config after packaging. Preserve upstream and SDK hashes. No driver or system Godot replacement is needed.
 
 ## Launch
 
 ```powershell
-# Explicitly pass the isolated NVIDIA fork executable; preserve stock executable.
-.\tools\launch_nvidia_pt.ps1 -Engine 'C:\path\to\NVIDIA\godot.windows.template_debug.x86_64.exe'
+'# First export in the isolated worktree; preserve the stock executable.'
+.\tools\export_nvidia_pt.ps1 -StockEditor 'C:\path\to\stock\godot_win64_console.exe' -ForkTemplate 'C:\path\to\NVIDIA\godot.windows.template_debug.x86_64.exe' -StreamlineReleaseBin 'C:\path\to\sdk\bin\x64'
+.\tools\launch_nvidia_pt.ps1
 ```
 
 The launcher starts the thin-film experiment and uses an isolated `user://` directory. Add `-Foam` or `-Soap` to select the corresponding scene. In Settings, swap between ordinary hardware RTX and native Path Tracing. Existing quality presets select 1/2/4/8 spp and 3/4/6/8 bounces for native PT. DLSS offers Native/Quality/Balanced/Performance using conventional render ratios (the engine maps to valid Streamline modes); Ray Reconstruction is optional only with DLSS selected and supported. No frame generation mode is enabled. In project code all NVIDIA-only methods/enums are resolved dynamically, and Streamline's own `get_capability` gates each feature. Stock Godot cannot accidentally enable PT or DLSS. Native PT restores original camera layers and disables our compositor before activation; switching off restores the original RTX renderer.
@@ -31,4 +32,5 @@ The fork provides multi-bounce path-traced lighting, material evaluation, explic
 
 ## Verification
 
-Stock Godot 4.8 import plus headless `--nvidia-pt-preview --thin-film-preview` smoke passed, with API=false, SR/RR=false, no engine exception. Native fork build/runtime status is separate; don't mistake stock smoke for native graphics validation. Compare identical scene and settings at native resolution in the current RTX implementation and optional path tracer while observing reflections, liquid transmission, glass, foam, readable controls and dynamic animation. Report FPS and the exact device only from real rendering runs.
+Stock Godot 4.8 import plus headless `--nvidia-pt-preview --thin-film-preview` smoke passed, with API=false, SR/RR=false, no engine exception. The isolated fork build and packed headless startup also passed: native API=true, hardware/SR/RR=false because no rendering device exists headlessly. The pack contains the matching GDExtension, official signed SDK DLLs, and separate `user://ChemLab-NVIDIA-PT-Prototype` directory. Do not mistake either headless test for native graphics validation. Compare identical scene and settings at native resolution in the current RTX implementation and optional path tracer while observing reflections, liquid transmission, glass, foam, readable controls and dynamic animation. Report FPS and the exact device only from real rendering runs.
+
