@@ -18,5 +18,6 @@
     "nvngx_dlssd.dll"
   ],
   "installer_license_approved": false,
-  "approval_reference": null
+  "approval_reference": null,
+  "release_source_commit": null
 }

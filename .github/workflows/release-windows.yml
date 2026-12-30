@@ -3,15 +3,23 @@ on:
   push:
     tags: ['v[0-9]*']
   workflow_dispatch:
+    inputs:
+      task:
+        description: Windows task (public backfill is release-gated)
+        type: choice
+        default: engine-preflight
+        options:
+          - engine-preflight
+          - rc16-windows-backfill
 permissions:
   contents: read
 concurrency:
-  group: chemlab-windows-${{ github.ref }}
+  group: chemlab-windows-${{ github.event_name == 'workflow_dispatch' && inputs.task == 'rc16-windows-backfill' && 'v0.1.0-rc16' || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   release-gate:
-    if: github.event.deleted != true && !startsWith(github.ref_name, 'v-ci-')
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.event.deleted != true && !startsWith(github.ref_name, 'v-ci-'))
     runs-on: ubuntu-24.04
     outputs:
       approved: ${{ steps.gate.outputs.approved }}
@@ -21,13 +29,17 @@ jobs:
           persist-credentials: false
       - id: gate
         name: Verify NVIDIA runtime redistribution gate
+        env:
+          BACKFILL: ${{ github.event_name == 'workflow_dispatch' && inputs.task == 'rc16-windows-backfill' }}
         run: |
           python - <<'PY'
-          import json, os
+          import json, os, re
           from pathlib import Path
           lock = json.loads(Path('tools/nvidia-engine-lock.json').read_text())
           ok = (lock['status'] == 'release-approved' and lock['installer_license_approved'] is True
                 and isinstance(lock.get('approval_reference'), str) and bool(lock['approval_reference'].strip()))
+          if os.environ['BACKFILL'] == 'true':
+              ok = ok and bool(re.fullmatch(r'[a-f0-9]{40}', lock.get('release_source_commit') or ''))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'approved={str(ok).lower()}\n')
           if not ok:
@@ -35,7 +47,7 @@ jobs:
           PY
 
   preflight-engine:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.task == 'engine-preflight'
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
@@ -51,29 +63,66 @@ jobs:
 
   build:
     needs: release-gate
-    if: github.event_name == 'push' && needs.release-gate.outputs.approved == 'true'
+    if: needs.release-gate.outputs.approved == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.task == 'rc16-windows-backfill'))
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Checkout immutable RC16 for approved backfill
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v0.1.0-rc16
+          path: release-source
+          persist-credentials: false
+      - name: Verify RC16 source and approved lock without changing application code
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $approved = Get-Content tools/nvidia-engine-lock.json -Raw | ConvertFrom-Json
+          $actual = (& git -C release-source rev-parse HEAD | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $approved.release_source_commit) { throw 'RC16 tag does not match approved immutable source' }
+          @'
+          import json
+          from pathlib import Path
+          approved = json.loads(Path("tools/nvidia-engine-lock.json").read_text())
+          tagged = json.loads(Path("release-source/tools/nvidia-engine-lock.json").read_text())
+          gate = {"status", "installer_license_approved", "approval_reference", "release_source_commit"}
+          assert {k:v for k,v in approved.items() if k not in gate} == {k:v for k,v in tagged.items() if k not in gate}, "Engine/runtime changed; new version required."
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Approved lock does not match tagged engine and runtime' }
+          foreach ($file in @('tools/build_nvidia_engine.ps1','tools/build_windows.ps1','tools/build_windows_installer.ps1','tools/pack_windows.py','tools/test_pack_windows.py','tools/stage_windows_notices.py','tools/chemlab.iss','tools/nvidia-engine-lock.json')) {
+            Copy-Item -LiteralPath $file -Destination (Join-Path 'release-source' $file) -Force
+          }
+          # Engine patch, application code, export preset, and license text are from the immutable tag.
+          $changed = @(git -C release-source diff --name-only)
+          if (@($changed | Where-Object { $_ -notmatch '^tools/(build_nvidia_engine\.ps1|build_windows\.ps1|build_windows_installer\.ps1|pack_windows\.py|test_pack_windows\.py|stage_windows_notices\.py|chemlab\.iss|nvidia-engine-lock\.json)$' }).Count) { throw "Unexpected backfill source differences: $changed" }
       - name: Verify release archive and checksum fixtures
         shell: pwsh
+        working-directory: ${{ github.event_name == 'workflow_dispatch' && 'release-source' || '.' }}
         run: python -m unittest discover -s tools -p test_pack_windows.py -v
       - name: Build exact NVIDIA fork and verify signed production runtime
         shell: pwsh
+        working-directory: ${{ github.event_name == 'workflow_dispatch' && 'release-source' || '.' }}
         run: ./tools/build_nvidia_engine.ps1
       - name: Build exact tagged native source and smoke-test exported package
         shell: pwsh
-        run: ./tools/build_windows.ps1 -Tag $env:GITHUB_REF_NAME -Nvidia
+        working-directory: ${{ github.event_name == 'workflow_dispatch' && 'release-source' || '.' }}
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc16' || github.ref_name }}
+        run: ./tools/build_windows.ps1 -Tag $env:RELEASE_TAG -Nvidia
       - name: Verify consent, install, RC15 upgrade and uninstall
         shell: pwsh
-        run: ./tools/build_windows_installer.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1)) -VerifyInstall
+        working-directory: ${{ github.event_name == 'workflow_dispatch' && 'release-source' || '.' }}
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc16' || github.ref_name }}
+        run: ./tools/build_windows_installer.ps1 -Version ($env:RELEASE_TAG.Substring(1)) -VerifyInstall
       - uses: actions/upload-artifact@v7
         with:
           name: chemlab-windows-x86_64
-          path: target/windows-release/*
+          path: ${{ github.event_name == 'workflow_dispatch' && 'release-source/target/windows-release/*' || 'target/windows-release/*' }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -89,7 +138,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc16' || github.ref_name }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -132,7 +181,7 @@ jobs:
       - uses: house-of-vanity/arch_repo/.github/actions/wait-publication@dc574acaf74a7b65d3dc95995981d5189f98ee40
         with:
           repository: ${{ github.repository }}
-          tag: ${{ github.ref_name }}
+          tag: ${{ github.event_name == 'workflow_dispatch' && 'v0.1.0-rc16' || github.ref_name }}
           release-id: ${{ needs.publish.outputs.release_id }}
           format: winget
 

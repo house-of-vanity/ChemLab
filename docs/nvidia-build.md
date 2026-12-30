@@ -24,3 +24,5 @@ terms, an isolated local upgrade+uninstall check is possible only on a machine
 without an existing ChemLab install using -VerifyInstallLocal -OwnerConsentConfirmed.
 The public CI upgrade test runs on its own disposable runner only after the
 public license/branding gate has been explicitly approved.
+
+If Web RC16 is tagged/deployed while the Windows license gate remains closed, never move the original tag. After NVIDIA approval only, record that immutable RC16 commit in the approved main branch lock and dispatch the rc16-windows-backfill task. It checks the original tag SHA and the entire engine/runtime lock (excluding approval metadata), overlays only packaging scripts and approval lock from main, and publishes the original application source. If engine/runtime/marks changes are required, publish a new version instead. This task is closed while approval fields are false/empty.
