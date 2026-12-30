@@ -17,8 +17,8 @@ static func sealed_cap_profile(profile:PackedVector2Array,seat:float,r:float,h:f
 	for k in range(9):
 		var y=lerpf(-insert,.010,float(k)/8.)
 		var bore=GEOM.radius_at(profile,seat+y)
-		result.append(Vector2(y,maxf(.001,minf(r*lerpf(.68,.94,float(k)/8.),bore-.004))))
-	result.append_array(PackedVector2Array([Vector2(.016,r*.96),Vector2(maxf(.024,h*.34),r),Vector2(h*.76,r),Vector2(h*.95,r*.93),Vector2(h,r*.80)]))
+		result.append(Vector2(y,maxf(.001,minf(r*lerpf(.68,.94,float(k)/8.),bore-.008))))
+	result.append_array(PackedVector2Array([Vector2(.011,r*.98),Vector2(maxf(.024,h*.34),r),Vector2(h*.76,r),Vector2(h*.95,r*.93),Vector2(h,r*.80)]))
 	return result
 
 # Shape-preserving Hermite interpolation: no overshoot at the bulb, shoulder,

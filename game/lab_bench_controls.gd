@@ -12,6 +12,12 @@ const STIR_BUTTON=2
 const STIR_SLIDER=3
 const FACE_BLANK=4
 const FACE_Y=.184
+# The glass floor is y=.160 in the vessel profile. Do not bury it in
+# the opaque heater; even a tiny real seating gap is optically unambiguous.
+const PLATE_TOP=.1575
+const PLATE_HEIGHT=.045
+const RIM_TOP=.153
+const RIM_HEIGHT=.058
 const W=360.
 const H=126.
 var face_width=2.18
@@ -109,8 +115,8 @@ func build(r:float):
 	var vent=material(Color("20272a"),.72)
 	var depth=r*2.+face_depth+.16;var center=.5*(face_z+face_depth*.5-r)
 	box(Vector3(face_width*.985,.025,depth*.988),Vector3(0,.129,center),edge)
-	mesh(ASSETS.cylinder(r*.99,.058,48),Vector3(0,.143,0),edge)
-	surface_plate=mesh(ASSETS.cylinder(r*.95,.045,48),Vector3(0,.168,0),ceramic)
+	mesh(ASSETS.cylinder(r*.99,RIM_HEIGHT,48),Vector3(0,RIM_TOP-RIM_HEIGHT*.5,0),edge)
+	surface_plate=mesh(ASSETS.cylinder(r*.95,PLATE_HEIGHT,48),Vector3(0,PLATE_TOP-PLATE_HEIGHT*.5,0),ceramic)
 	for sx in [-1.,1.]:
 		for zz in [-r*.69,face_z+.19]:
 			mesh(ASSETS.cylinder(.105,.048,16),Vector3(sx*face_width*.40,-.054,zz),rubber)

@@ -597,9 +597,10 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Ring support for round-bottom flasks, rather than a full flashing disc.
 	if kind==1:
-		var support=add_mesh(root,LABWARE.straight_glass(.11,r*.47,.065),Vector3(0,.22,0),mat(Color("52616a"),.45));support.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		var support_radius=GEOM.radius_at(outer,.275)+.065+.006
+		var support=add_mesh(root,LABWARE.straight_glass(.11,support_radius,.065),Vector3(0,.22,0),mat(Color("52616a"),.45));support.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	elif kind==2:box(root,Vector3(.68,.16,.68),Vector3(0,.07,0),mat(Color("52616a"),.52))
-	elif kind==3:add_mesh(root,LABWARE.straight_glass(.16,r*.86,.062),Vector3(0,.085,0),mat(Color("52616a"),.52))
+	elif kind==3:add_mesh(root,LABWARE.straight_glass(.155,r*.86,.062),Vector3(0,.0775,0),mat(Color("52616a"),.52))
 	# Only physical parts are hose blockers. Never include liquid, labels,
 	# selection rings, diagnostic grids, or hidden editor port markers.
 	var hose_obstacles:Array=root.find_children("*","MeshInstance3D",true,false)

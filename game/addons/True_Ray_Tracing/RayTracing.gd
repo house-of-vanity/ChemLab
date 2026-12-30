@@ -147,6 +147,7 @@ struct HitPayload {
 	vec3 position;
 	float dist;
 	vec3 normal;
+	vec3 geometric_normal; // incident-side triangle normal (never a perturbed shading normal)
 	vec3 albedo;
 	vec3 emission;
 	float alpha;
@@ -1099,6 +1100,7 @@ void main() {
 			}
 			vec3 hit_pos = payload.position;
 			vec3 hit_normal = payload.normal;
+			vec3 boundary_normal=payload.geometric_normal;
 			vec3 hit_albedo = payload.albedo;
 			vec3 hit_emission = payload.emission;
 			float hit_alpha = clamp(payload.alpha, 0.0, 1.0);
@@ -1159,18 +1161,22 @@ void main() {
 					));
 				}
 
+				vec3 refracted=refract(ray_dir,hit_normal,eta);
+				// A smooth shading normal can refract to the wrong side of a
+				// bevel at grazing angles. Fall back only for that invalid path.
+				if(length(refracted)>.001 && dot(refracted,boundary_normal)>=-.00001)refracted=refract(ray_dir,boundary_normal,eta);
+				bool total_internal=length(refracted)<.001;
 				// In Balanced alone, skip a secondary reflected ray only if its
 				// maximum contribution after earlier interfaces is negligible.
 				// The main transmitted ray and high-fresnel highlights are untouched.
 				float reflected_weight=fresnel*max(throughput.r,max(throughput.g,throughput.b));
-				if (fresnel > 0.018 && i < max_bounces && (!adaptive_matte || reflected_weight>.004)) {
+				if (!total_internal && fresnel > 0.018 && i < max_bounces && (!adaptive_matte || reflected_weight>.004)) {
 					vec3 refl_dir = reflect(ray_dir, hit_normal);
 					if ((use_frosted && hit_roughness > 0.03) || water_floor) {
 						refl_dir = sample_cone(refl_dir, hit_roughness * hit_roughness * 0.45, rng);
-						if (dot(refl_dir, hit_normal) <= 0.0) {
-							refl_dir = reflect(refl_dir, hit_normal);
-						}
+						if(dot(refl_dir,boundary_normal)<=0.)refl_dir=reflect(ray_dir,hit_normal);
 					}
+					if(dot(refl_dir,boundary_normal)<=.00001)refl_dir=reflect(ray_dir,boundary_normal);
 					payload.hit = false;
 					traceRayEXT(
 						tlas,
@@ -1179,8 +1185,8 @@ void main() {
 						0,
 						0,
 						0,
-						hit_pos + hit_normal * 0.002,
-						0.001,
+						hit_pos + boundary_normal * .00035,
+						.00015,
 						refl_dir,
 						10000.0,
 						0
@@ -1200,17 +1206,20 @@ void main() {
 					sample_col += throughput * (dome_bubble?film_reflectance:vec3(fresnel)) * refl_col;
 				}
 
-				vec3 refracted = refract(ray_dir, hit_normal, eta);
-				if (length(refracted) < 0.001) {
+				if (total_internal) {
+					// TIR follows the existing reflected path once, not an additional
+					// reflection sample plus the full-energy main path.
 					ray_dir = reflect(ray_dir, hit_normal);
-					ray_origin = hit_pos + ray_dir * .00035;
+					if(dot(ray_dir,boundary_normal)<=.00001)ray_dir=reflect(ray_dir,boundary_normal);
+					ray_origin = hit_pos + boundary_normal * .00035;
 					throughput *= mix(vec3(1.0), hit_albedo, 0.15);
 				} else {
 					vec3 refr_dir = normalize(refracted);
 					if (use_frosted && hit_roughness > 0.03) {
-						refr_dir = sample_cone(refr_dir, hit_roughness * hit_roughness * 0.4, rng);
+						vec3 blurred=sample_cone(refr_dir, hit_roughness * hit_roughness * 0.4, rng);
+						if(dot(blurred,boundary_normal)<-.00001)refr_dir=blurred;
 					}
-					ray_origin = hit_pos + refr_dir * .00035;
+					ray_origin = hit_pos - boundary_normal * .00035;
 					ray_dir = refr_dir;
 					// Liquid/air segments enter or leave their medium on a transmitted hit.
 					if(!air_bubble && !dome_bubble) {path_haze = surface_haze;path_fluorescence=surface_scatter<-.5 && surface_scatter>-3.5 && front_face?hit_emission:vec3(0.);}
@@ -1277,7 +1286,7 @@ void main() {
 				break;
 			}
 
-			ray_origin = hit_pos + hit_normal * 0.002;
+			ray_origin = hit_pos + boundary_normal * .00035;
 			if (choose_spec) {
 				vec3 next_dir = reflect(ray_dir, hit_normal);
 				if (use_glossy && hit_roughness > 0.02) {
@@ -1286,9 +1295,10 @@ void main() {
 						next_dir = reflect(next_dir, hit_normal);
 					}
 				}
-				ray_dir = next_dir;
+				ray_dir = dot(next_dir,boundary_normal)>.00001?next_dir:reflect(ray_dir,boundary_normal);
 			} else {
 				ray_dir = sample_cosine_hemisphere(hit_normal, rng);
+				if(dot(ray_dir,boundary_normal)<=.00001)ray_dir=sample_cosine_hemisphere(boundary_normal,rng);
 			}
 		}
 
@@ -1352,6 +1362,7 @@ struct HitPayload {
 	vec3 position;
 	float dist;
 	vec3 normal;
+	vec3 geometric_normal; // incident-side triangle normal (never a perturbed shading normal)
 	vec3 albedo;
 	vec3 emission;
 	float alpha;
@@ -1380,6 +1391,7 @@ struct HitPayload {
 	vec3 position;
 	float dist;
 	vec3 normal;
+	vec3 geometric_normal; // incident-side triangle normal (never a perturbed shading normal)
 	vec3 albedo;
 	vec3 emission;
 	float alpha;
@@ -1480,13 +1492,13 @@ void main() {
 	uint i1 = mega_indices.indices[base_idx + 1u] + base_vtx;
 	uint i2 = mega_indices.indices[base_idx + 2u] + base_vtx;
 
-	vec3 n0 = mega_vertices.items[i0].normal.xyz;
-	vec3 n1 = mega_vertices.items[i1].normal.xyz;
-	vec3 n2 = mega_vertices.items[i2].normal.xyz;
-
-	vec2 uv0 = mega_vertices.items[i0].uv.xy;
-	vec2 uv1 = mega_vertices.items[i1].uv.xy;
-	vec2 uv2 = mega_vertices.items[i2].uv.xy;
+	VertexData v0=mega_vertices.items[i0], v1=mega_vertices.items[i1], v2=mega_vertices.items[i2];
+	vec3 n0=v0.normal.xyz,n1=v1.normal.xyz,n2=v2.normal.xyz;
+	vec2 uv0=v0.uv.xy,uv1=v1.uv.xy,uv2=v2.uv.xy;
+	// Reuse the three previously unused vertex attribute lanes for local
+	// positions. This keeps the GPU stride intact and gives an exact faceted
+	// boundary normal, independent of smooth/optical normal perturbations.
+	vec3 p0=vec3(v0.normal.w,v0.uv.zw),p1=vec3(v1.normal.w,v1.uv.zw),p2=vec3(v2.normal.w,v2.uv.zw);
 
 	vec3 bary = vec3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
 	vec3 raw_local = n0 * bary.x + n1 * bary.y + n2 * bary.z;
@@ -1495,10 +1507,14 @@ void main() {
 	vec3 raw_world = transpose(mat3(gl_WorldToObjectEXT)) * local_normal;
 	vec3 world_normal = length(raw_world) > 0.0001 ? normalize(raw_world) : vec3(0.0, 1.0, 0.0);
 
-	bool front_face = dot(world_normal, gl_WorldRayDirectionEXT) < 0.0;
-	if (!front_face) {
-		world_normal = -world_normal;
-	}
+	vec3 face_local=cross(p2-p0,p1-p0); // Godot clockwise winding
+	if(dot(face_local,n0+n1+n2)<0.)face_local=-face_local;
+	vec3 face_world=transpose(mat3(gl_WorldToObjectEXT))*face_local;
+	face_world=dot(face_world,face_world)>1e-24?normalize(face_world):world_normal;
+	bool front_face=dot(face_world,gl_WorldRayDirectionEXT)<0.;
+	vec3 geometric_normal=front_face?face_world:-face_world;
+	world_normal=front_face?world_normal:-world_normal;
+	if(dot(world_normal,gl_WorldRayDirectionEXT)>=0. || dot(world_normal,geometric_normal)<=0.)world_normal=geometric_normal;
 
 	vec4 base_albedo = inst.albedo;
 	float haze=0.0, scatter=0.0, optic_rough=inst.material_params.x;
@@ -1802,7 +1818,10 @@ void main() {
 	payload.front_face = front_face;
 	payload.dist = gl_HitTEXT;
 	payload.position = gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * gl_HitTEXT;
+	// Never let an authored normal throw rays through the wrong face of a seam.
+	if(dot(world_normal,gl_WorldRayDirectionEXT)>=0. || dot(world_normal,geometric_normal)<=0.)world_normal=geometric_normal;
 	payload.normal = world_normal;
+	payload.geometric_normal=geometric_normal;
 	payload.albedo = base_albedo.rgb;
 	payload.alpha = base_albedo.a;
 	payload.emission = scatter<-.5?fluorescent_emission:inst.emission.rgb * inst.material_params.z;
@@ -2979,11 +2998,11 @@ func _build_blas_for_surface(surf: Dictionary) -> void:
 		vtx_attr_floats[b + 0] = n.x
 		vtx_attr_floats[b + 1] = n.y
 		vtx_attr_floats[b + 2] = n.z
-		vtx_attr_floats[b + 3] = 0.0
+		vtx_attr_floats[b + 3] = verts[i].x
 		vtx_attr_floats[b + 4] = uv.x
 		vtx_attr_floats[b + 5] = uv.y
-		vtx_attr_floats[b + 6] = 0.0
-		vtx_attr_floats[b + 7] = 0.0
+		vtx_attr_floats[b + 6] = verts[i].y
+		vtx_attr_floats[b + 7] = verts[i].z
 
 	_blas_cache[key] = {
 		"blas": new_blas,
