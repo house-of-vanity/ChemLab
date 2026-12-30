@@ -36,6 +36,7 @@ const PHASE_FX=preload("res://lab_phase_effects.gd")
 const OPTICAL=preload("res://lab_optical_profiles.gd")
 const TUBE_CONTENT=preload("res://lab_tube_content.gd")
 const COMPOSITION=preload("res://lab_composition.gd")
+const SOLID_RENDER=preload("res://lab_solid_render.gd")
 const FLUORESCENCE=preload("res://lab_fluorescence_view.gd")
 const SURFACE_ACTIVITY_FX=preload("res://lab_surface_activity.gd")
 const WALL_GAME_VIEW=preload("res://lab_wall_game_view.gd")
@@ -384,6 +385,7 @@ func _ready():
 		if "--rt-optical-medium-check" in args:rt_optical_medium_check.call_deferred()
 	if nodes.is_empty():message("Choose glassware from Parts to begin.")
 	if "--foam-check" in args:foam_showcase_check.call_deferred()
+	if "--solid-material-check" in args:solid_material_check.call_deferred()
 	if "--condensate-material-check" in args:condensate_material_check.call_deferred()
 	if "--condensate-boiloff-check" in args:condensate_boiloff_check.call_deferred()
 	if "--reaction-card-smoke" in args:reaction_card_smoke.call_deferred()
@@ -727,7 +729,8 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 		# Unlinked process sockets are closed, even if the separate central vent is open.
 		var stopper=rubber_stop(root,mount.radius*1.08,maxf(.035,mount.radius*.68),mount.radius*.52,mount.origin+mount.axis*.016,Color("3c494b") if i<2 else Color("51483b"))
 		stopper.basis=mount.local_transform().basis;stoppers.append(stopper);outline_parts.append(stopper)
-	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;sm.mesh=COMPOSITION.granule_mesh();sm.instance_count=COMPOSITION.MAX_GRANULES;sm.visible_instance_count=0;var solids=MultiMeshInstance3D.new();solids.multimesh=sm;var smat=mat(Color.WHITE,.38);smat.vertex_color_use_as_albedo=true;solids.material_override=smat;solids.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;root.add_child(solids)
+	var sm=MultiMesh.new();sm.transform_format=MultiMesh.TRANSFORM_3D;sm.use_colors=true;sm.mesh=COMPOSITION.granule_mesh();sm.instance_count=COMPOSITION.MAX_GRANULES;sm.visible_instance_count=0
+	var solid_draw=SOLID_RENDER.new();solid_draw.name="Composition solids";root.add_child(solid_draw)
 	var stage_overlay:MeshInstance3D=null
 	var stage_up:MeshInstance3D=null
 	var stage_out:MeshInstance3D=null
@@ -749,7 +752,7 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var ph_badge=text3(root,"",Vector3(0,h+.95,0),.0048);ph_badge.hide()
 	var ph_strip=Sprite3D.new();ph_strip.pixel_size=.007;ph_strip.billboard=BaseMaterial3D.BILLBOARD_ENABLED;ph_strip.position=Vector3(0,h+1.12,0);root.add_child(ph_strip);ph_strip.hide()
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
-	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"rim_radius":rim_radius,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"condenser_vapor":condenser_vapor,"condenser_liquid":condenser_liquid,"steam_in":0.,"steam_reverse":false,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"phase_fx":phase_fx,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"vent_plume":plume,"vent_out_rate":0.,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"extra_crystals":extra_crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
+	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"rim_radius":rim_radius,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"condenser_vapor":condenser_vapor,"condenser_liquid":condenser_liquid,"steam_in":0.,"steam_reverse":false,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"phase_fx":phase_fx,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"vent_plume":plume,"vent_out_rate":0.,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"extra_crystals":extra_crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm,"solid_draw":solid_draw}
 	positions[id]=pos
 func fit_fixed_platform(pos:Vector3,kind:int)->Vector3:
 	var fixed=platforms.get(FIXED_PLATFORM);var half=Vector2.ONE*dimensions(kind).x
@@ -2306,6 +2309,7 @@ func refresh_world(rebuild=false):
 		var solid_mesh:MultiMesh=n["solid_mesh"]
 		COMPOSITION.fill_solids(solid_mesh,d,profile,mode==6)
 		if int(n["kind"])==4:solid_mesh.visible_instance_count=0
+		n["solid_draw"].refresh(solid_mesh,mode==6,int(n["kind"])!=4,y)
 		n["crystal_node"].material_override.albedo_color=COMPOSITION.SOLID_COLOR if mode==6 else Color(.91,.96,1.,.24)
 		var grains:PackedFloat32Array=d["grains"];var mm:MultiMesh=n["crystals"]
 		COMPOSITION.fill_crystals(mm,grains,profile)
@@ -6985,4 +6989,31 @@ func foam_showcase_check():
 			await get_tree().create_timer(1.4).timeout;await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/foam-close-"+str(j)+"-"+("rtx" if hardware else "raster")+".png"))
 	print("FOAM_CHECK ",ok," hardware=",hardware," caps=",cap_peak," peak=",peak)
+	get_tree().quit(0 if ok else 2)
+
+func solid_material_check():
+	set_process(false);LabShell.set_process(false);paused=true
+	load_preset(PRESETS.FOAM_SHOWCASE);set_layer(0)
+	for i in 80:
+		world.step(.10);refresh_world(false)
+	var a=nodes[0]["solid_draw"]
+	var species:Array=nodes[0]["solid_mesh"].get_meta("composition_species",[])
+	var ok=not species.is_empty()
+	print("SOLID_MATERIAL_SAMPLE ",species," groups=",a.batches.keys())
+	if is_instance_valid(rt_preview):rt_preview.sync_meshes()
+	if DisplayServer.get_name()!="headless":
+		pivot=nodes[0]["root"].position+Vector3(0.,.32,0.);zoom=3.0;yaw=.15;pitch=.12;update_camera()
+		await get_tree().create_timer(1.7).timeout;await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/solids-mineral-rtx.png"))
+	load_preset(0);set_layer(0);var id=place_vessel(0,Vector3.ZERO)
+	world.dose(id,"Water",0,90./world.molar_volume("Water"));world.dose(id,"Iron",1,30.);world.dose(id,"Magnesium",1,15.);world.dose(id,"Iodine",1,7.)
+	refresh_world(true)
+	var compared=nodes[id]["solid_draw"]
+	ok=ok and compared.batches.size()>=3
+	print("SOLID_MATERIAL_METALS ",compared.batches.keys()," active=",compared.batches.values().map(func(n):return n.multimesh.visible_instance_count)," ok=",ok)
+	if is_instance_valid(rt_preview):rt_preview.sync_meshes()
+	if DisplayServer.get_name()!="headless":
+		pivot=Vector3(0.,.42,0.);zoom=3.1;yaw=.18;pitch=.18;update_camera()
+		await get_tree().create_timer(1.7).timeout;await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://../target/solids-metals-rtx.png"))
 	get_tree().quit(0 if ok else 2)

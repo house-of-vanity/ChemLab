@@ -12,6 +12,15 @@ const REFERENCE={
 # Particle transport proxy, separate from a pure liquid's optical constants.
 # Effective diameter and transport efficiency describe a representative fine
 # powder, not all forms of the chemical identity. Unknown particles remain unknown.
+const SOLID_APPEARANCE={
+	"Calcium carbonate":{"class":"chalk","evidence":"white crystalline powder; representative wet agglomerate","source":"https://pubchem.ncbi.nlm.nih.gov/compound/Calcium-Carbonate"},
+	"Calcium citrate (formal ledger)":{"class":"precipitate","evidence":"illustrative, hydration and size unresolved; white powder reference for hydrated calcium citrate only","source":"https://www.fao.org/fileadmin/user_upload/jecfa_additives/docs/monograph4/additive-077-m4.pdf"},
+	"Sodium hydroxide":{"class":"crystal","evidence":"white solid reference; granule morphology representative","source":"https://pubchem.ncbi.nlm.nih.gov/compound/Sodium-hydroxide"},
+	"Citric acid":{"class":"crystal","evidence":"white or colourless crystals; geometric size illustrative","source":"https://pubchem.ncbi.nlm.nih.gov/compound/Citric-acid"},
+	"Iron":{"class":"iron","evidence":"silvery-gray metal and reddish-brown corrosion appearance; no modeled oxide amount","source":"https://pubchem.ncbi.nlm.nih.gov/element/Fe"},
+	"Magnesium":{"class":"magnesium","evidence":"neutral metallic reference, no oxide identity/amount inferred from appearance","source":"https://pubchem.ncbi.nlm.nih.gov/element/Mg"},
+	"Iodine":{"class":"iodine","evidence":"bluish-black solid; no metallic identity assigned","source":"https://pubchem.ncbi.nlm.nih.gov/element/Iodine"},
+}
 const PARTICULATE={
 	"Calcium carbonate":{"density_kg_m3":2710.,"molar_mass_g_mol":100.09,"diameter_m":1.9e-6,"transport_efficiency":.7,"evidence":"illustrative transport efficiency; measured example size and density","source":"https://pmc.ncbi.nlm.nih.gov/articles/PMC9545571/; https://handbookofmineralogy.org/wp-content/uploads/2022/07/calcite.pdf"}
 }

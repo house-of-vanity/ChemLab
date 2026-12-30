@@ -1554,6 +1554,7 @@ void main() {
 
 	vec4 base_albedo = inst.albedo;
 	float haze=0.0, scatter=0.0, optic_rough=inst.material_params.x;
+	float optic_metal=inst.material_params.y;
 	vec3 fluorescent_emission=vec3(0.);
 	vec3 lp=gl_ObjectRayOriginEXT+gl_ObjectRayDirectionEXT*gl_HitTEXT;
 	float ior=inst.emission.w;
@@ -1694,6 +1695,47 @@ void main() {
 			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
 			world_normal=front_face ? wn : -wn;
 		}
+	} else if (abs(inst.uv_transform.z+94.)<.1) {
+        // Material identity is selected by the actual solid inventory, not
+        // arbitrary metal-looking granules. Fine relief is optical only.
+        float kind=inst.diag0.x, wet=clamp(inst.diag0.y,0.,1.);
+        vec3 ln=local_normal;
+        vec3 p=lp+vec3(fract(inst.albedo.r*19.7)*1.7);
+        float coarse=(bench_noise(p.xy*8.+p.z*2.)+bench_noise(p.yz*9.+p.x*3.))*.5;
+        float fine=(bench_noise(p.xy*41.+p.z*11.)+bench_noise(p.zx*47.+p.y*9.))*.5;
+        float scuff=sin(p.x*134.+p.z*37.+sin(p.y*44.)*.7);
+        float pits=smoothstep(.64,.86,bench_noise(p.xy*53.+p.z*12.));
+        vec3 bump=vec3(bench_noise(p.yz*35.)-.5,bench_noise(p.zx*37.)-.5,bench_noise(p.xy*34.)-.5);
+        if(kind<1.5){
+            // Chalk/precipitate: whitish mineral agglomerates and shallow
+            // porosity, never metallic oxidation.
+            float granularity=kind<.5?.22:.12;
+            base_albedo.rgb*=1.-pits*granularity+(coarse-.5)*.11+(fine-.5)*.10;
+            optic_rough=clamp(mix(.84,.49,wet)+fine*.07,.30,.96);
+            optic_metal=0.;
+            bump*=mix(.24,.12,wet);
+        }else if(kind<3.5){
+            bool iron=kind<2.5;
+            // Illustrative pre-existing surface patina only, not a reaction
+            // or a time-dependent corrosion amount.
+            float oxide=smoothstep(iron?.53:.42,iron?.72:.69,coarse+fine*.15);
+            vec3 oxide_tone=iron?vec3(.30,.105,.043):vec3(.66,.65,.59);
+            base_albedo.rgb=mix(base_albedo.rgb*(.83+.24*coarse),oxide_tone*(.72+.35*fine),oxide*(iron?.82:.55));
+            optic_metal=mix(inst.material_params.y,.05,oxide);
+            optic_rough=clamp(mix(mix(.26,.17,wet),iron?.78:.59,oxide)+(fine-.5)*.07,.11,.9);
+            bump=bump*(.07+.10*oxide)+vec3(scuff*.03,0.,-scuff*.014)*(1.-oxide);
+        }else if(kind<4.5){
+            base_albedo.rgb*=.78+.38*coarse;
+            optic_rough=.25+.10*fine;optic_metal=0.;bump*=.035;
+        }else{
+            // Neutral crystalline or unresolved solid: rough fracture
+            // variation without an invented spectral or refractive constant.
+            base_albedo.rgb*=.91+.14*coarse-pits*.065;
+            optic_rough=clamp(optic_rough+(fine-.5)*.15,.22,.85);
+            optic_metal=0.;bump*=.09;
+        }
+        vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*normalize(ln+bump));
+        world_normal=front_face?wn:-wn;
 	} else if (abs(inst.uv_transform.z+93.)<.1) {
         // Dense foam is one real volume. Resolve sub-cell film curvature on
         // its envelope rather than tracing thousands of dielectric spheres.
@@ -1863,7 +1905,7 @@ void main() {
 	payload.haze=haze;
 	payload.scatter=scatter;
 	payload.diagnostic=diagnostic;
-	payload.metallic = inst.material_params.y;
+	payload.metallic = optic_metal;
 	payload.ior = ior;
 }
 """
@@ -2705,6 +2747,9 @@ func _collect_mesh_surfaces(
 				wear_id=wid;uv_offset=Vector2(-89.,0.);diag0.y=mat.normal_scale
 		if mat!=null and bool(mat.get_meta("rt_bench",false)):
 			uv_offset=Vector2(-81.,0.)
+		if mat!=null and mat.has_meta("rt_solid_surface"):
+			uv_offset=Vector2(-94.,0.)
+			diag0=Vector4(float(mat.get_meta("rt_solid_surface",6)),float(mat.get_meta("rt_solid_wetness",0.)),0.,0.)
 		if mat!=null and bool(mat.get_meta("rt_foam",false)):
 			uv_offset=Vector2(-93.,0.)
 			diag0=Vector4(float(mat.get_meta("rt_foam_cell",.043)),float(mat.get_meta("rt_foam_wet",.16)),float(mat.get_meta("rt_foam_clock",0.)),0.)
