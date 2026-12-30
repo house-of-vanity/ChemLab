@@ -86,6 +86,13 @@ var bulk_diam:PackedFloat32Array
 var bulk_departure:PackedFloat32Array
 var bulk_dwell:PackedFloat32Array
 var bulk_pinned:PackedByteArray
+# An ordinary rising bubble hands off to the foam at the liquid interface.
+# Age -1 denotes a normal bulk bubble; the short terminal contraction is
+# display-only (the actual gas production already drives the foam ledger).
+const ABSORB_DURATION=.14
+var bulk_absorb_age=PackedFloat32Array()
+var foam_absorbed=0
+var foam_surface_retired=0
 var bulk_sigma=.072
 var bulk_density=997.
 var bulk_length_scene=.035
@@ -156,10 +163,48 @@ func diameter_for(i:int,t:float)->float:
 	return minf(minf(GEOM.radius_at(profile,fill_level)*.39,(fill_level-fill_lo)*.23),lerpf(.032,.125,bubble_birth_strength[i])*bubble_size)*lerpf(.7,1.25,variation)*lerpf(.64,1.14,minf(t/.78,1.))
 func surface_height(rad:float)->float:
 	return vortex_rim-vortex_depth+vortex_depth*pow(clampf(rad/maxf(.001,vortex_radius),0.,1.),2.) if vortex_depth>.0001 else fill_level
+func foam_cover_at(pos:Vector2,diameter:float=0.)->float:
+	if not is_instance_valid(foam_fx):return 0.
+	return foam_fx.liquid_footprint_at(pos,surface_height(pos.length()),diameter*.5)
+func foam_covers(pos:Vector2,diameter:float=0.)->bool:
+	return foam_cover_at(pos,diameter)>=.64
+func begin_foam_absorption(i:int,center:Vector2,diameter:float):
+	# Reuse the existing bulk slot; do not allocate a cap or popup ring.
+	# A compact submerged sphere shrinks into the foam boundary.
+	bulk_diam[i]=maxf(.002,diameter)
+	bulk_absorb_age[i]=0.;bulk_pinned[i]=0
+	bulk_pos[i]=Vector3(center.x,surface_height(center.length())-diameter*.52,center.y)
+	bubble_cycles[i]=.75
+	surface_contacts.reset(i)
+	foam_absorbed+=1
+func bulk_absorb_scale(i:int)->float:
+	return 1. if bulk_absorb_age[i]<0. else 1.-smoothstep(0.,ABSORB_DURATION,bulk_absorb_age[i])
+func bulk_render_pose(i:int)->Transform3D:
+	var shape=bulk_shape(i).scaled(Vector3.ONE*maxf(.001,bulk_absorb_scale(i)))
+	var p=bulk_pos[i]
+	# Conservative ellipsoidal support, including the tilted long axis.
+	# The vortex can lower the surface inside the bubble footprint.
+	var horizontal=.5*maxf(shape.x.length(),maxf(shape.y.length(),shape.z.length()))
+	var vertical=.5*Vector3(shape.x.y,shape.y.y,shape.z.y).length()
+	var surface=surface_height(maxf(0.,Vector2(p.x,p.z).length()-horizontal))
+	p.y=minf(p.y,surface-vertical-.001)
+	if bulk_absorb_age[i]>=0.:p.y=surface-vertical-.001
+	# Surface falls can transiently leave very little liquid; don't drive
+	# geometry below the actual bottom just to maintain a marker.
+	if p.y-vertical<fill_lo:
+		var room=maxf(.001,surface-fill_lo-.002)
+		shape=shape.scaled(Vector3.ONE*minf(1.,room/maxf(.002,2.*vertical)))
+		p.y=clampf(p.y,fill_lo+room*.5,surface-room*.5)
+	return Transform3D(shape,p)
 func start_cap(i:int):
 	var d=maxf(.012,bulk_diam[i])
 	var room=maxf(0.,GEOM.radius_at(profile,fill_level)-d*.9-.02)
-	surface_pos[i]=Vector2(bulk_pos[i].x,bulk_pos[i].z).limit_length(room)
+	var contact=Vector2(bulk_pos[i].x,bulk_pos[i].z)
+	if foam_covers(contact,d):
+		begin_foam_absorption(i,contact,d);return
+	surface_pos[i]=contact.limit_length(room)
+	if foam_covers(surface_pos[i],d):
+		begin_foam_absorption(i,surface_pos[i],d);return
 	surface_diam[i]=minf(d*(1.9 if soaplike_bubbles else 1.12),maxf(.015,GEOM.radius_at(profile,fill_level)*.55))
 	surface_age[i]=0.
 	surface_contacts.reset(i)
@@ -178,6 +223,7 @@ func start_cap(i:int):
 func departure_diameter(seed:float)->float:
 	return clampf(bulk_length_scene*(.85+.016*bulk_contact_angle)*lerpf(.75,1.24,seed),.012,maxf(.012,minf(.15,(fill_level-fill_lo)*.40)))
 func birth_bulk(i:int):
+	bulk_absorb_age[i]=-1.
 	var seed=fposmod(float(i+1)*.618034,1.)
 	bulk_departure[i]=departure_diameter(seed)
 	var pinned=boil_target>0.015 and bubble_rng.randf()<boil_target/maxf(.001,boil_target+pump_target)
@@ -206,6 +252,11 @@ func bulk_shape(i:int)->Basis:
 	var rock=sin(bubble_clock*3.7+bubble_serial[i])*minf(.20,(1.-flat)*.7) if bulk_pinned[i]==0 else 0.
 	return Basis(Vector3(cos(bubble_angles[i]),0.,sin(bubble_angles[i])),rock)*Basis.from_scale(Vector3(diam/sqrt(flat),diam*flat,diam/sqrt(flat)))
 func advance_bulk(i:int,step:float,cells:Dictionary,cell_size:float)->int:
+	if bulk_absorb_age[i]>=0.:
+		bulk_absorb_age[i]+=step
+		if bulk_absorb_age[i]>=ABSORB_DURATION:
+			bubble_cycles[i]=1.;bulk_absorb_age[i]=-1.
+		return 0
 	var p=bulk_pos[i];var d=bulk_diam[i]
 	bulk_dwell[i]+=step
 	if bulk_pinned[i]>0:
@@ -249,7 +300,7 @@ func advance_bulk(i:int,step:float,cells:Dictionary,cell_size:float)->int:
 				for j in cells.get(key+Vector3i(x,y,z),[]):
 					checks+=1
 					if checks>6:break
-					if bubble_cycles[j]>=.78125 or p.distance_to(bulk_pos[j])>(d+bulk_diam[j])*.44:continue
+					if bubble_cycles[j]>=.78125 or bulk_absorb_age[j]>=0. or p.distance_to(bulk_pos[j])>(d+bulk_diam[j])*.44:continue
 					if bubble_rng.randf()>step*2.:continue
 					var v1=pow(d,3.);var v2=pow(bulk_diam[j],3.);var merged=pow(v1+v2,1./3.)
 					if merged>maxf(.13,bulk_departure[i]*1.8):continue
@@ -276,6 +327,8 @@ func advance_bubble_flow(step:float):
 			var result=advance_bulk(i,step,bulk_cells,maxf(.06,bulk_length_scene*2.8))
 			if result<0:active+=result
 		elif t<.9375:
+			if foam_covers(surface_pos[i],surface_diam[i]):
+				begin_foam_absorption(i,surface_pos[i],surface_diam[i]*.66);foam_surface_retired+=1;active+=1;continue
 			surface_age[i]+=step
 			var f=surface_age[i]/maxf(.001,surface_life[i])
 			var drift=Vector2(cos(bubble_serial[i]+bubble_clock*.72),sin(bubble_serial[i]+bubble_clock*.57))*.018*viscosity_slip
@@ -286,6 +339,8 @@ func advance_bubble_flow(step:float):
 			var wall_near=smoothstep(.15,.95,p.length()/maxf(.01,top_r))
 			p+=radial*wall_attraction*(.018+.060*wall_near)*step
 			surface_pos[i]=p.limit_length(maxf(0.,top_r-surface_diam[i]*.65-.01))
+			if foam_covers(surface_pos[i],surface_diam[i]):
+				begin_foam_absorption(i,surface_pos[i],surface_diam[i]*.66);foam_surface_retired+=1;active+=1;continue
 			bubble_cycles[i]=.78125+.15625*minf(f,1.)
 			if f>=1. and bulk_thermal_source[i]>0 and steam_hot_active:
 				steam_pulse=minf(1.,steam_pulse+.22)
@@ -293,25 +348,35 @@ func advance_bubble_flow(step:float):
 					var plume_pos=surface_pos[i];steam_plumes.append({"pos":Vector3(plume_pos.x,maxf(surface_height(plume_pos.length()),foam_wall_floor(atan2(plume_pos.y,plume_pos.x)))+.02,plume_pos.y),"age":0.,"seed":bubble_rng.randf()})
 			if f>=1.:surface_pops+=1
 		else:
-			# Rupture propagates over ~0.22 seconds, followed by a fading ring.
-			bubble_cycles[i]=minf(1.,t+step*.0625/.30)
+			# A newly covered ripple cannot persist above the liquid.
+			if foam_covers(surface_pos[i],surface_diam[i]):bubble_cycles[i]=1.;surface_contacts.reset(i)
+			else:bubble_cycles[i]=minf(1.,t+step*.0625/.30)
 		if bubble_cycles[i]<1.:active+=1
 	# Contact resolution after all independent advection, one shared
 	# bounded grid for ordinary boiling and foam surface representatives.
-	var eligible=PackedByteArray();eligible.resize(count)
+	var free_caps=0
 	for i in count:
-		if bubble_cycles[i]>=.78125 and bubble_cycles[i]<.9375:eligible[i]=1
-	var before=surface_contacts.merge_count
-	var solved=surface_contacts.step(surface_pos,surface_diam,eligible,surface_film,step,top_r,bulk_length_scene,viscosity_slip)
-	surface_pos=solved.pos;surface_diam=solved.diam;contact_count=solved.contacts;contact_axis=solved.axes
-	for i in solved.consumed:
-		bubble_cycles[i]=1.;active-=1
-	for i in solved.grown:
-		# A large merged cap depletes its wet film and ruptures naturally;
-		# don't reset the receiver lifetime forever on each merge.
-		if surface_diam[i]>top_r*.24:
-			surface_life[i]=minf(surface_life[i],surface_age[i]+lerpf(1.35,.20,smoothstep(top_r*.24,top_r*.60,surface_diam[i])))
-	surface_merges+=surface_contacts.merge_count-before
+		if bubble_cycles[i]>=.78125 and bubble_cycles[i]<.9375:free_caps+=1
+	if free_caps>1:
+		var eligible=PackedByteArray();eligible.resize(count)
+		for i in count:
+			if bubble_cycles[i]>=.78125 and bubble_cycles[i]<.9375:eligible[i]=1
+		var before=surface_contacts.merge_count
+		var solved=surface_contacts.step(surface_pos,surface_diam,eligible,surface_film,step,top_r,bulk_length_scene,viscosity_slip)
+		surface_pos=solved.pos;surface_diam=solved.diam;contact_count=solved.contacts;contact_axis=solved.axes
+		for i in solved.consumed:
+			bubble_cycles[i]=1.;active-=1
+		for i in solved.grown:
+			# A large merged cap depletes its wet film and ruptures naturally.
+			if surface_diam[i]>top_r*.24:
+				surface_life[i]=minf(surface_life[i],surface_age[i]+lerpf(1.35,.20,smoothstep(top_r*.24,top_r*.60,surface_diam[i])))
+		surface_merges+=surface_contacts.merge_count-before
+	else:
+		# No surface-pair grid/allocation in dense foam. Stale pairs cannot
+		# remain attached to a future newly born ordinary cap.
+		for i in count:surface_contacts.reset(i)
+		surface_contacts.checks=0
+
 	spawn_credit=minf(5.,spawn_credit+step*float(desired)*maxf(.14,bubble_rate)*1.7) if desired>active else 0.
 	for i in cap:
 		if desired<=active or spawn_credit<1.:break
@@ -357,7 +422,7 @@ func build(profile:PackedVector2Array,kind:int,fluid:ShaderMaterial,glass:Shader
 	ripples=instances(ring_mesh,24 if mobile else 48,rm,r,lo,hi)
 	bubble_angular_speed.resize(bubbles.multimesh.instance_count);bubble_rise_speed.resize(bubbles.multimesh.instance_count)
 	bubble_angles.resize(bubbles.multimesh.instance_count);bubble_cycles.resize(bubbles.multimesh.instance_count);bubble_birth_strength.resize(bubbles.multimesh.instance_count)
-	bulk_pos.resize(bubble_angles.size());bulk_diam.resize(bubble_angles.size());bulk_departure.resize(bubble_angles.size());bulk_dwell.resize(bubble_angles.size());bulk_pinned.resize(bubble_angles.size());bulk_thermal_source.resize(bubble_angles.size());contact_axis.resize(bubble_angles.size());contact_count.resize(bubble_angles.size());surface_contacts.configure(bubble_angles.size());surface_pos.resize(bubble_angles.size());surface_age.resize(bubble_angles.size());surface_life.resize(bubble_angles.size());surface_diam.resize(bubble_angles.size());surface_film.resize(bubble_angles.size());bubble_serial.resize(bubble_angles.size())
+	bulk_absorb_age.resize(bubble_angles.size());bulk_absorb_age.fill(-1.);bulk_pos.resize(bubble_angles.size());bulk_diam.resize(bubble_angles.size());bulk_departure.resize(bubble_angles.size());bulk_dwell.resize(bubble_angles.size());bulk_pinned.resize(bubble_angles.size());bulk_thermal_source.resize(bubble_angles.size());contact_axis.resize(bubble_angles.size());contact_count.resize(bubble_angles.size());surface_contacts.configure(bubble_angles.size());surface_pos.resize(bubble_angles.size());surface_age.resize(bubble_angles.size());surface_life.resize(bubble_angles.size());surface_diam.resize(bubble_angles.size());surface_film.resize(bubble_angles.size());bubble_serial.resize(bubble_angles.size())
 	bubble_rng.seed=12317+get_instance_id()%1024
 	var dome=SphereMesh.new();dome.radius=.5;dome.height=.5;dome.radial_segments=16 if mobile else 24;dome.rings=8;dome.is_hemisphere=true
 	var cap_mat=ShaderMaterial.new();cap_mat.shader=CAP_SHADER;cap_mat.render_priority=3
@@ -416,14 +481,20 @@ func update_ray_bubbles():
 			var t=bubble_cycles[i]
 			if t>=1.:continue
 			if t<.78125:
-				var pose=Transform3D(bulk_shape(i),bulk_pos[i])
+				if bulk_absorb_scale(i)<.025:continue
+				if surface_height(Vector2(bulk_pos[i].x,bulk_pos[i].z).length())<=fill_lo+.003:continue
+				var pose=bulk_render_pose(i)
 				if rt_enabled and a!=null:a.set_instance_transform(ca,pose)
 				else:
 					bulk_web.set_instance_transform(ca,pose)
 					bulk_web.set_instance_custom_data(ca,Color(fposmod(float(i+1)*.618034,1.),bubble_angles[i]/TAU,maxf(.08,t),bubble_birth_strength[i]))
 				ca+=1
 			else:
-				var center=surface_pos[i];var pos=Vector3(center.x,surface_height(center.length())+.001,center.y)
+				var center=surface_pos[i]
+				# Guard even paused/edited snapshots against showing a cap or
+				# ripple inside the current foam footprint.
+				if foam_covers(center,surface_diam[i]):continue
+				var pos=Vector3(center.x,surface_height(center.length())+.001,center.y)
 				var life=clampf(surface_age[i]/maxf(.001,surface_life[i]),0.,1.)
 				var pop=clampf((t-.9375)/.0625,0.,1.)
 				var diam=surface_diam[i];var seed=fposmod(bubble_serial[i]/TAU,1.)
@@ -766,13 +837,13 @@ func tick(dt:float,paused:bool,rate:float):
 			bm.set_shader_parameter("deform_factor",clampf(viscosity_slip,0.,1.))
 			for mat in [bm,rm]:
 				mat.set_shader_parameter("vortex_depth",vortex_depth);mat.set_shader_parameter("vortex_rim",vortex_rim);mat.set_shader_parameter("vortex_radius",vortex_radius)
+	if not paused and foam_fx!=null:
+		foam_fx.advance(minf(dt*1.25,dt*maxf(.20,rate)),boil_target,spin_surface)
 	rt_tick+=dt
 	if rt_tick>=.0167:
 		rt_tick=0.
 		if not paused and (bubble_target>.015 or bubble_alive>0):advance_bubble_flow(flow_dt)
 		flow_dt=0.;update_ray_bubbles()
-	if not paused and foam_fx!=null:
-		foam_fx.advance(minf(dt*1.25,dt*maxf(.20,rate)),boil_target,spin_surface)
 	if not paused:
 		var visual_step=minf(dt*1.25,dt*maxf(.20,rate))
 		steam_pulse=maxf(0.,steam_pulse-visual_step*.48)

@@ -97,6 +97,24 @@ static func optical_state(clear:float,wet:float,liquid_ior:float)->Vector4:
 	return Vector4(maxf(1.018,1.+clampf(liquid_ior-1.,.02,1.5)*clampf(wet,.08,.24)),lerpf(.88,.12,c),lerpf(3.2,.22,c),lerpf(.88-.24*clampf(wet/.24,0.,1.),.08,c))
 func vapor_floor()->float:
 	return maxf(level,top) if boundary_active else level
+func liquid_footprint_at(pos:Vector2,surface_y:float,bubble_radius:float=0.)->float:
+	# Same annular filling relation as the foam top pool (r/R squared).
+	# Dense raised foam is continuous across its shell; sparse foam only
+	# occupies its advancing wet rim. A dose indentation is not a hole.
+	if not active or coverage<.015 or profile.size()<2:return 0.
+	# Dense raised foam masks every ordinary liquid cap, fast path.
+	if body!=null and body.visible and coverage>.96 and top>surface_y+.004:return 1.
+	var radius=maxf(.012,GEOM.radius_at(profile,maxf(rim,surface_y)))
+	var radial=pos.length()
+	var inner=sqrt(maxf(0.,1.-coverage))*radius
+	var band=clampf(cell*.45+maxf(0.,bubble_radius)*.4,.008,.07)
+	var collar=smoothstep(inner-band,inner+band,radial)*smoothstep(.025,.18,coverage)
+	var dense=smoothstep(.72,.96,coverage)*smoothstep(.003,maxf(.012,cell*.65),top-surface_y)
+	# The interior of a generated full-height foam column is never a
+	# second free liquid surface, even when its visual optical shell is
+	# partly translucent.
+	return clampf(maxf(collar,dense),0.,1.)
+
 func boundary_at(angle:float)->float:
 	var u=fposmod(angle,TAU)*6./TAU
 	var i=floori(u)
