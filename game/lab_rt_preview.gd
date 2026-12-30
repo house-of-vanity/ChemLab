@@ -598,12 +598,23 @@ func run_pt_benchmark():
 	if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",true)
 	for _i in range(20):await RenderingServer.frame_post_draw
 	var camera=get_viewport().get_camera_3d()
+	var fixed_camera=camera.global_transform
+	var fixed_output=get_window().size
+	var marker=CanvasLayer.new();marker.layer=101;add_child(marker)
+	var marker_label=Label.new();marker_label.text="GPU benchmark · please do not interact";marker_label.position=Vector2(16.,105.);marker_label.add_theme_font_size_override("font_size",14);marker_label.add_theme_color_override("font_outline_color",Color("152027"));marker_label.add_theme_constant_override("outline_size",8);marker.add_child(marker_label)
+	lab.render_warmup_hold=true
 	var runtime:Dictionary=native_pt.streamline.call("get_runtime_dlss_status") if native_pt.telemetry_available else {}
 	print("LAB_PT_BENCH_BEGIN window=",get_window().size," output=",runtime.get("output_size")," input=",runtime.get("input_size")," spp=",native_pt.spp," bounces=",native_pt.bounces," RR=",runtime.get("ray_reconstruction")," mode=",runtime.get("mode")," camera=",camera.global_transform," world_time=",lab.world.time()," frozen=",lab.paused)
 	var frame_ms:Array=[];var stage_samples:Dictionary={};var last_frame=-1;var last_tick=Time.get_ticks_usec();var stop=last_tick+30000000;var dropped=0
 	while Time.get_ticks_usec()<stop and pt_active:
 		await RenderingServer.frame_post_draw
 		var now=Time.get_ticks_usec();var dt=float(now-last_tick)/1000.;last_tick=now
+		marker_label.text="GPU benchmark · %ds left · please do not interact"%maxi(0,int(ceil(float(stop-now)/1000000.)))
+		if not camera.global_transform.is_equal_approx(fixed_camera) or get_window().size!=fixed_output or native_pt.spp!=2 or native_pt.bounces!=4 or native_pt.mode!=1 or not native_pt.rr_requested:
+			print("LAB_PT_BENCH_INVALID camera, output or quality changed; no comparable result")
+			marker.queue_free();lab.render_warmup_hold=false
+			if RenderingServer.has_method("set_frame_profiling_enabled"):RenderingServer.call("set_frame_profiling_enabled",false)
+			return
 		if native_pt.pending_surfaces()!=0:dropped+=1;continue
 		frame_ms.append(dt)
 		if RenderingServer.has_method("chemlab_get_frame_profile"):
@@ -619,6 +630,7 @@ func run_pt_benchmark():
 	print("LAB_PT_BENCH_RESULT frames=",frame_ms.size()," dropped_pending=",dropped," frame_median_ms=",percentile(frame_ms,.5)," frame_p95_ms=",percentile(frame_ms,.95)," median_fps=",1000./maxf(.001,percentile(frame_ms,.5)))
 	for name in stage_samples:
 		print("LAB_PT_BENCH_GPU ",name," median_ms=",percentile(stage_samples[name],.5)," p95_ms=",percentile(stage_samples[name],.95))
+	marker.hide();await RenderingServer.frame_post_draw;lab.render_warmup_hold=false;marker.queue_free()
 	var image=get_viewport().get_texture().get_image()
 	if image!=null and not image.is_empty():
 		var path=OS.get_executable_path().get_base_dir().path_join("benchmark-%dx%d.png"%[get_window().size.x,get_window().size.y]);image.save_png(path);print("LAB_PT_BENCH_IMAGE ",path)
