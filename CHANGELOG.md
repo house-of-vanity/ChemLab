@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.0-rc16 (release candidate)
+
+- Expanded shared chemical/physical models and phase visuals, including thin films, surface foam, gas handling, and experimental controls.
+- Stock WebGL 2 edition retains the shared simulation and Web-compatible renderer; desktop-only GPU capability lookups are isolated from Web parsing.
+- NVIDIA desktop renderer is an internal evaluation candidate with verified native Path Tracing / Ray Reconstruction and classic RTX / DLSS Super Resolution profiles; public Windows distribution remains gated pending runtime marks/terms approval. The existing RC15 public Windows installer remains available.
+
 ## v0.1.0-rc15
 
 - Enclosed shared laboratory with a fixed common workbench, compatible placement and saved experiment restoration.

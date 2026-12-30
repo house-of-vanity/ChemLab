@@ -3,7 +3,8 @@
 param(
   [Parameter(Mandatory)][string]$EngineCheckout,
   [Parameter(Mandatory)][string]$StreamlineArchive,
-  [Parameter(Mandatory)][string]$VerifiedTemplateSha256
+  [Parameter(Mandatory)][string]$VerifiedTemplateSha256,
+  [string]$VerifiedTemplatePath = ""
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -17,7 +18,7 @@ $tree = (& git -C $engine rev-parse 'HEAD^{tree}' | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $tree -ne $lock.tree) { throw 'Renderer agent tree differs from lock' }
 & git -C $engine diff --quiet HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Renderer engine has uncommitted tracked changes' }
-$sourceTemplate = Join-Path $engine "bin/godot.windows.$($lock.target).x86_64.exe"
+$sourceTemplate = if ($VerifiedTemplatePath) { (Resolve-Path -LiteralPath $VerifiedTemplatePath).Path } else { Join-Path $engine "bin/godot.windows.$($lock.target).x86_64.exe" }
 $sourceConsole = Join-Path $engine "bin/godot.windows.$($lock.target).x86_64.console.exe"
 if ((Get-FileHash -LiteralPath $sourceTemplate -Algorithm SHA256).Hash -ne $VerifiedTemplateSha256) { throw 'Engine bytes differ from renderer agent verified template' }
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $lock.streamline_sha256) { throw 'Official SDK archive digest mismatch' }
@@ -27,7 +28,8 @@ $destEngine = Join-Path $work 'engine'
 $sdk = Join-Path $work 'sdk'
 New-Item -ItemType Directory -Force (Join-Path $destEngine 'bin'),$sdk | Out-Null
 foreach ($name in @('LICENSE.txt','COPYRIGHT.txt','AUTHORS.md')) { Copy-Item -LiteralPath (Join-Path $engine $name) -Destination $destEngine }
-Copy-Item -LiteralPath $sourceTemplate,$sourceConsole -Destination (Join-Path $destEngine 'bin')
+Copy-Item -LiteralPath $sourceTemplate -Destination (Join-Path $destEngine "bin/godot.windows.$($lock.target).x86_64.exe")
+Copy-Item -LiteralPath $sourceConsole -Destination (Join-Path $destEngine 'bin')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($archive)
 try {
