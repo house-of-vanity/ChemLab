@@ -1560,61 +1560,14 @@ void main() {
 		}
 	} else if (inst.diag3.z>.5 && inst.material_params.w<0.0) {
 		bool fluorescent=inst.diag3.w<-.5 && inst.diag3.w>-2.5;
-		float boil=fluorescent?0.:clamp(inst.uv_transform.x,0.0,1.0);
-		float swirl=fluorescent?0.:clamp(inst.uv_transform.y,0.0,1.0);
-		float t=fluorescent?0.:inst.uv_transform.z;
 		float r=max(inst.uv_transform.w,.001);
-		vec2 wake=vec2(0.);
-		if(!fluorescent && inst.diag0.z>.001){
-			vec2 delta=lp.xz-inst.diag0.xy;float wr=length(delta);
-			wake+=delta/max(.001,wr)*sin(wr*34.-inst.diag0.w*13.)*exp(-wr*4.)*clamp(inst.diag0.z,0.,1.);
-		}
-		if(!fluorescent && inst.diag2.z>.001){
-			vec2 delta=lp.xz-inst.diag2.xy;float wr=length(delta);
-			wake+=delta/max(.001,wr)*sin(wr*34.-inst.diag2.w*13.)*exp(-wr*4.)*clamp(inst.diag2.z,0.,1.);
-		}
-		bool flat_top=local_normal.y>.88;
-		bool meniscus_micro=!fluorescent && inst.diag3.y>.001 && local_normal.y>.22 && lp.y>uintBitsToFloat(inst.geometry_info.z)-.12;
-		if(flat_top || meniscus_micro){
-			float q=clamp(length(lp.xz)/r,0.,1.);
-			vec2 rad=lp.xz/max(length(lp.xz),.001);
-			float edge=smoothstep(.86,.99,q);
-			vec2 tilt=flat_top?-rad*(edge*.24):vec2(0.);
-			if(flat_top && boil+swirl>.005){
-				vec2 wave=vec2(cos(lp.x*19.+lp.z*12.-t*5.)+.4*cos(lp.x*33.-lp.z*14.+t*7.),sin(lp.z*21.-lp.x*12.+t*5.)+.4*sin(lp.z*30.+lp.x*15.-t*6.));
-				tilt+=wave*(.065*boil+.025*swirl)*(1.-edge*.8);
-			}
-			if(flat_top && boil>.015){
-				vec2 cells=lp.xz*12.;vec2 cell=floor(cells);vec2 off=fract(cells)-.5;
-				float rh=fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.5453);
-				float age=fract(t*.46+rh);
-				float ring=exp(-pow((length(off)-age*.46)*20.,2.))*(1.-age)*step(rh,boil);
-				tilt+=normalize(off+vec2(.0001))*ring*.13*boil*(1.-edge*.8);
-			}
-			if(!fluorescent && inst.diag3.y>.001){
-				float frequency=inst.diag3.x;
-				float a=sin(dot(lp.xz,vec2(18.,11.))-t*frequency);
-				float b=sin(dot(lp.xz,vec2(-13.,23.))+t*frequency*.72);
-				float rim_damping=1.-.84*smoothstep(1.-clamp(inst.diag1.w,.09,.38),1.,q);
-				tilt+=(vec2(.73,.45)*a+vec2(-.37,.66)*b)*inst.diag3.y*rim_damping*smoothstep(.22,.80,local_normal.y);
-			}
-			tilt+=wake*.10;
-			vec3 ln=normalize(local_normal+vec3(tilt.x,0.,tilt.y));
-			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
-			if(front_face) world_normal=wn;else world_normal=-wn;
-			if(dot(world_normal,gl_WorldRayDirectionEXT)>-.002) world_normal=normalize(world_normal-gl_WorldRayDirectionEXT*.09);
-		} else if (!fluorescent && boil+inst.diag1.x+inst.diag0.z+inst.diag2.z>.005) {
-			float ph=lp.x*4.+lp.z*3.+lp.y*7.-t*3.*inst.diag1.x;
-			vec3 shear=vec3(sin(ph),.5*cos(ph+lp.y*3.),cos(ph))*inst.diag1.x*.035;
-			shear+=vec3(sin(lp.y*24.+lp.x*15.-t*5.),.5*cos(lp.y*18.-t*4.),cos(lp.y*19.-lp.z*17.+t*4.))*boil*.025;
-			shear+=vec3(wake.x,0.,wake.y)*.035;
-			// The floor is planar, not a radial phase fan. Fade motion out smoothly at the lower interface.
-			shear*=smoothstep(inst.diag1.y+.015,inst.diag1.y+.18,lp.y)*(1.-smoothstep(.65,.97,-local_normal.y));
-			vec3 ln=normalize(local_normal+shear);
-			vec3 wn=normalize(transpose(mat3(gl_WorldToObjectEXT))*ln);
-			world_normal=front_face ? wn : -wn;
-			if(dot(world_normal,gl_WorldRayDirectionEXT)>-.002) world_normal=normalize(world_normal-gl_WorldRayDirectionEXT*.09);
-		}
+		// The actual surface mesh contains the meniscus/vortex and the scene
+		// contains the moving bubble geometry. A second animated normal field
+		// on that dielectric interface steers rays across the critical angle
+		// on a regular pattern, creating intermittent hard bright/dark cells.
+		// Keep the smooth mesh normal for transmitted and reflected paths.
+		// No phase-clock sine lattice, synthetic rings or exaggerated shear.
+		// Geometry, material IOR, extinction and all actual bubbles are retained.
 		// Reduce hard mirror contrast on the lower liquid interface without changing top highlights.
 		float bottom_weight=smoothstep(.55,.95,-local_normal.y)*(1.-smoothstep(inst.diag1.y+.015,inst.diag1.y+.16,lp.y));
 		optic_rough=mix(optic_rough,.14,bottom_weight);

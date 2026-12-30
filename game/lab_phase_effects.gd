@@ -589,7 +589,7 @@ func refresh(d:Dictionary,lo:float,level:float,hi:float,enabled:bool,kind:int,wa
 	var omega=sqrt((9.80665*k+sigma/density*k*k*k)*tanh(k*depth_m))
 	var frequency=clampf(omega*.018,.8,3.8)
 	var edge=clampf(2.*lc_scene/surface_radius,.09,.38)
-	surface_micro=.024*mobility*clampf(sqrt(.072/sigma),.55,1.35) if enabled and not wall_only and kind not in [4,5] and level-lo>.00005 else 0.
+	surface_micro=.010*mobility*clampf(sqrt(.072/sigma),.55,1.35) if enabled and not wall_only and kind not in [4,5] and level-lo>.00005 else 0.
 	liquid_mat.set_shader_parameter("surface_micro",surface_micro)
 	liquid_mat.set_shader_parameter("surface_micro_frequency",frequency)
 	liquid_mat.set_shader_parameter("surface_micro_edge",edge)

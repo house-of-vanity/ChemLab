@@ -90,7 +90,8 @@ void fragment(){
  if(boil_strength>.01 && on_top>.0){
   vec2 p=local_pos.xz;
   float phase=effect_clock*5.;
-  ripples+=vec2(cos(p.x*19.+p.y*11.-phase)+.5*cos(p.x*33.-p.y*16.+phase*1.42),sin(p.y*21.-p.x*12.+phase)+.5*sin(p.y*30.+p.x*15.-phase*1.27))*boil_strength*.13*on_top*(1.-wet_edge*.75);
+  // Subtle nonstationary waves; real caps and local wakes carry boiling.
+  ripples+=vec2(cos(p.x*8.3+p.y*5.7-phase*.38+.43*sin(p.y*4.1+phase*.14))+.22*cos(p.x*15.1-p.y*8.9+phase*.54),sin(p.y*9.7-p.x*6.1+phase*.44+.37*sin(p.x*3.4-phase*.12))+.22*sin(p.y*13.9+p.x*7.7-phase*.46))*boil_strength*.042*on_top*(1.-wet_edge*.75);
  }
  // Cheap optical shear below the meniscus; fades with the solver's spin.
  vec2 bulk=vec2(0.);
@@ -98,20 +99,20 @@ void fragment(){
  float depth_mask=smoothstep(.02,.16,wet_depth)*(1.-on_top)*smoothstep(fill_bottom+.015,fill_bottom+.18,local_pos.y);
  if(bulk_swirl+boil_strength>.005){
   float phase=local_pos.x*4.+local_pos.z*3.+local_pos.y*7.-effect_clock*3.*bulk_swirl;
-  bulk=vec2(sin(phase),cos(phase+local_pos.y*3.))*bulk_swirl*.045;
-  bulk+=vec2(sin(local_pos.y*24.+local_pos.x*15.-effect_clock*5.),cos(local_pos.y*19.-local_pos.z*17.+effect_clock*4.))*boil_strength*.034;
+  bulk=vec2(sin(phase),cos(phase+local_pos.y*3.))*bulk_swirl*.022;
+  bulk+=vec2(sin(local_pos.y*24.+local_pos.x*15.-effect_clock*5.),cos(local_pos.y*19.-local_pos.z*17.+effect_clock*4.))*boil_strength*.012;
  }
  if(surface_wake.z>.003){
   vec2 d=local_pos.xz-surface_wake.xy;
   float dist=length(d);
   vec2 pulse=d/max(dist,.001)*sin(dist*34.-surface_wake.w*13.)*exp(-dist*4.-wet_depth*2.)*surface_wake.z;
-  ripples+=pulse*.12*on_top;bulk+=pulse*.047;
+  ripples+=pulse*.050*on_top;bulk+=pulse*.020;
  }
  if(surface_wake_secondary.z>.003){
   vec2 d=local_pos.xz-surface_wake_secondary.xy;
   float dist=length(d);
   vec2 pulse=d/max(dist,.001)*sin(dist*34.-surface_wake_secondary.w*13.)*exp(-dist*4.-wet_depth*2.)*surface_wake_secondary.z;
-  ripples+=pulse*.12*on_top;bulk+=pulse*.047;
+  ripples+=pulse*.050*on_top;bulk+=pulse*.020;
  }
  ripples+=bulk*depth_mask;
  NORMAL=normalize(NORMAL-radial_view*((geometric_meniscus?0.:wet_edge*.34)+(vortex_depth>.0001?0.:surface_swirl*radial*.20)*on_top)+view_x*ripples.x+view_z*ripples.y);
