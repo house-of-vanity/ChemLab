@@ -6,6 +6,9 @@ const PT_DENOISE=preload("res://lab_pt_denoise.gd")
 const PT_RENDER_STATE=preload("res://lab_pt_atlas.gd")
 const NVIDIA_PT=preload("res://lab_nvidia_pt.gd")
 var native_pt
+var pt_profile=false
+var legacy_dlss:OptionButton
+var legacy_dlss_status:Label
 var fallback_denoiser
 var fallback_compositor:Compositor
 var pt_mode:OptionButton
@@ -60,15 +63,16 @@ var settings_enabled:CheckButton
 func build(owner:Node3D,env:WorldEnvironment):
 	lab=owner;environment=env
 	native_pt=NVIDIA_PT.new();native_pt.probe(env.environment,get_viewport(),RT.hardware_supported())
-	if native_pt.api_available:quality_index=0
+	pt_profile=PT_RENDER_STATE.active()
+	if pt_profile:quality_index=0
 	var overlay=CanvasLayer.new();overlay.layer=20;add_child(overlay)
 	status=Label.new();status.position=Vector2(12.,60.);status.add_theme_font_size_override("font_size",14);status.add_theme_color_override("font_color",Color("e3eefa"));status.add_theme_color_override("font_outline_color",Color("152027"));status.add_theme_constant_override("outline_size",6);status.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(status);status.hide() # Fold status into the passive unified diagnostics HUD.
-	rt_switch=CheckButton.new();rt_switch.text="Path tracing" if native_pt.api_available else "Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(not native_pt.api_available);rt_switch.toggled.connect(func(_value:bool):toggle())
+	rt_switch=CheckButton.new();rt_switch.text="Path tracing" if pt_profile else "Ray tracing";rt_switch.position=Vector2(205.,12.);rt_switch.add_theme_font_size_override("font_size",16);rt_switch.add_theme_color_override("font_color",Color("e3eefa"));overlay.add_child(rt_switch);rt_switch.set_pressed_no_signal(not pt_profile);rt_switch.toggled.connect(func(_value:bool):toggle())
 	build_graphics_settings(overlay)
-	if native_pt.api_available:
-		# NVIDIA fork uses its own incompatible RT pipeline ABI. Never create
-		# the stock custom compositor here, even briefly at initialization.
-		print("LAB_PT_FORK_RASTER_FALLBACK legacy RTX unavailable in this fork")
+	if pt_profile:
+		# Native PT profile loads atlas-backed shaders. Legacy optics are in
+		# the separate default startup profile, which uses 3D fields.
+		print("LAB_PT_FORK_NATIVE_PROFILE")
 		rt_switch.disabled=not native_pt.supported
 		baseline_exposure=environment.environment.tonemap_exposure
 		environment.environment.tonemap_exposure=exposure_choice
@@ -79,6 +83,7 @@ func build(owner:Node3D,env:WorldEnvironment):
 		if native_pt.supported and "--nvidia-pt-preview" in OS.get_cmdline_user_args():set_native_pt(true)
 		if "--nvidia-pt-smoke" in OS.get_cmdline_user_args():native_pt_smoke.call_deferred()
 		return
+	if native_pt.api_available:native_pt.deactivate()
 	if not RT.hardware_supported():
 		rt_switch.set_pressed_no_signal(false);rt_switch.disabled=true;status.text="RT unavailable: raster fallback";print("LAB_RT_UNAVAILABLE");return
 	# Full hardware pass (not just raster shadows) with bounded desktop cost.
@@ -96,9 +101,7 @@ func build(owner:Node3D,env:WorldEnvironment):
 	# Set to normal optical presentation; existing live controls remain available.
 	lab.vessel_view_pins.clear();lab.link_view_pins.clear();lab.set_layer(0)
 	enabled=true;started=Time.get_ticks_msec();sync_meshes();status.text="RTX · Ray tracing starting (F9)";print("LAB_RT_HARDWARE true")
-	if "--nvidia-pt-preview" in OS.get_cmdline_user_args():
-		if native_pt.supported:set_native_pt(true)
-		else:print("LAB_PT_UNAVAILABLE stock RTX retained")
+	if native_pt.dlss_supported:apply_legacy_dlss()
 	if "--nvidia-pt-smoke" in OS.get_cmdline_user_args():native_pt_smoke.call_deferred()
 
 func add_softbox(p:Vector3,size:Vector3,tint:Color,energy:float):
@@ -187,6 +190,9 @@ func sync_physical_sprite(sprite:Sprite3D):
 # Keep the selected material and ray depth; regulate ray count through the
 # internal render size, leaving the full-resolution UI and FSR output.
 func update_resolution(force=false):
+	if is_instance_valid(legacy_dlss) and native_pt.mode>0:
+		if native_pt.requested_mode==4 and native_pt.auto_mode()!=native_pt.mode:apply_legacy_dlss()
+		return
 	var size=get_window().size;var area=maxf(1.,float(size.x)*float(size.y))
 	var resized=size!=last_window
 	var wanted=resolution_choice
@@ -208,7 +214,7 @@ func update_resolution(force=false):
 		print("LAB_RT_SCALE ",wanted," window=",size," auto=",automatic_resolution)
 
 func toggle():
-	if native_pt.api_available:
+	if pt_profile:
 		set_native_pt(not pt_active)
 		return
 	if effect==null:return
@@ -228,6 +234,7 @@ func toggle():
 				sprite.layers=int(data.layers)
 				if is_instance_valid(data.proxy):data.proxy.queue_free()
 		sprite_changes.clear();get_viewport().msaa_3d=raster_msaa;get_viewport().scaling_3d_scale=resolution_choice;environment.environment.tonemap_exposure=exposure_choice
+		if native_pt.dlss_supported:apply_legacy_dlss()
 	status.text="RTX · Ray tracing (F9)" if enabled else "Raster · comparison (F9)"
 
 func _input(event):
@@ -245,6 +252,7 @@ func _process(delta:float):
 	if sample_tick<.5:return
 	sample_tick=0.
 	update_hdr_status()
+	if is_instance_valid(legacy_dlss_status):legacy_dlss_status.text=native_pt.effective_dlss_label()+" (SR; glass motion guides limited)"
 	if not enabled:return
 	if Time.get_ticks_msec()-started>2000 and effect._init_attempted and not effect.rt_supported:
 		if not failure_logged:print("LAB_RT_FAILED; reverting to raster");failure_logged=true
@@ -260,7 +268,7 @@ func _process(delta:float):
 	if scale_tick>=2.0:scale_tick=0.;update_resolution()
 	status.text="RTX · %.0f%% · %.1f ms GPU · F9"%[last_scale*100.,gpu_average] if gpu>0. else "RTX · Ray tracing starting (F9)"
 	if not stats.is_empty() and Time.get_ticks_msec()-last_report>3000:
-		last_report=Time.get_ticks_msec();print("LAB_RT_STATS ",stats," fps=",Engine.get_frames_per_second()," scale=",last_scale)
+		last_report=Time.get_ticks_msec();print("LAB_RT_STATS ",stats," fps=",Engine.get_frames_per_second()," scale=",last_scale," ",native_pt.effective_dlss_label() if is_instance_valid(legacy_dlss) else "")
 
 func diagnostics()->Dictionary:
 	if pt_active:return {"mode":"PT" if pt_ready else "PT pending","gpu_ms":0.}
@@ -274,23 +282,24 @@ func build_graphics_settings(overlay:CanvasLayer):
 	var header=HBoxContainer.new();col.add_child(header)
 	var title=Label.new();title.text="Settings";title.add_theme_font_size_override("font_size",23);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
 	var close=Button.new();close.text="X";header.add_child(close);close.pressed.connect(func():settings_panel.hide())
-	if not native_pt.api_available:
+	if not pt_profile:
 		settings_enabled=CheckButton.new();settings_enabled.text="Hardware ray tracing";settings_enabled.set_pressed_no_signal(true);col.add_child(settings_enabled);settings_enabled.toggled.connect(func(v):
 			if effect!=null and enabled!=v:toggle()
 		)
 	LabShell.add_compute_setting(col)
-	if native_pt.api_available:build_native_pt_settings(col)
+	if pt_profile:build_native_pt_settings(col)
+	elif native_pt.api_available:build_legacy_dlss_settings(col)
 	quality_control=OptionButton.new()
-	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp"] if native_pt.api_available else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
+	var quality_labels=["Interactive - 1 spp", "Balanced - 2 spp", "High - 3 spp", "Ultra - 4 spp"] if pt_profile else ["Fast - 2 rays", "Balanced - 4 rays", "High - 6 rays", "Ultra - 8 rays"]
 	for label in quality_labels:quality_control.add_item(label)
-	quality_control.select(quality_index);graphics_row(col,"PT quality" if native_pt.api_available else "RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
-	quality_control.disabled=native_pt.api_available
-	quality_description=Label.new();quality_description.text="Path tracing quality is available in PT mode." if native_pt.api_available else "Balanced: clear glass, soft shadows, stable motion.";quality_description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;quality_description.custom_minimum_size.x=390.;col.add_child(quality_description)
+	quality_control.select(quality_index);graphics_row(col,"PT quality" if pt_profile else "RTX quality",quality_control);quality_control.item_selected.connect(apply_quality)
+	quality_control.disabled=pt_profile
+	quality_description=Label.new();quality_description.text="Path tracing quality is available in PT mode." if pt_profile else "Balanced: clear glass, soft shadows, stable motion.";quality_description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;quality_description.custom_minimum_size.x=390.;col.add_child(quality_description)
 	var resolution=OptionButton.new();for label in ["Auto - GPU budget", "100% - Native", "85% - Performance", "70% - Fast", "55% - Fastest"]:resolution.add_item(label)
-	raster_resolution_control=resolution;resolution.select(0);graphics_row(col,"Raster resolution" if native_pt.api_available else "Render resolution",resolution);resolution.item_selected.connect(func(i):
+	raster_resolution_control=resolution;resolution.select(0);graphics_row(col,"Raster resolution" if pt_profile else "Render resolution",resolution);resolution.item_selected.connect(func(i):
 		automatic_resolution=i==0
 		resolution_choice=[1.,1.,.85,.70,.55][i]
-		if pt_active:return
+		if pt_active or (is_instance_valid(legacy_dlss) and native_pt.mode>0):return
 		if enabled:update_resolution(true)
 		else:get_viewport().scaling_3d_scale=resolution_choice
 	)
@@ -309,16 +318,16 @@ func build_graphics_settings(overlay:CanvasLayer):
 	update_hdr_status()
 	var exposure_row=HBoxContainer.new();col.add_child(exposure_row)
 	var exposure_label=Label.new();exposure_label.text="Exposure";exposure_row.add_child(exposure_label)
-	var slider=HSlider.new();exposure_control=slider;slider.min_value=.30;slider.max_value=3.0 if native_pt.api_available else 1.25;slider.step=.025;slider.value=exposure_choice;slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;exposure_row.add_child(slider)
+	var slider=HSlider.new();exposure_control=slider;slider.min_value=.30;slider.max_value=3.0 if pt_profile else 1.25;slider.step=.025;slider.value=exposure_choice;slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;exposure_row.add_child(slider)
 	var value=Label.new();exposure_readout=value;value.text="%.2f"%exposure_choice;exposure_row.add_child(value)
 	slider.value_changed.connect(func(v):
 		exposure_choice=v;value.text="%.2f"%v
-		if native_pt.api_available:
+		if pt_profile:
 			if pt_active:pt_exposure=v
 			else:raster_exposure=v
 		if environment!=null:environment.environment.tonemap_exposure=v
 	)
-	var hint=Label.new();hint.text="F9 switches Raster / Path tracing. Legacy RTX requires the stock build." if native_pt.api_available else "Changes apply immediately. F9 toggles RTX.";hint.add_theme_color_override("font_color",Color("9fb8c0"));col.add_child(hint)
+	var hint=Label.new();hint.text="F9 switches Raster / Path tracing. Legacy optics use the default startup profile." if pt_profile else "Changes apply immediately. F9 toggles RTX.";hint.add_theme_color_override("font_color",Color("9fb8c0"));col.add_child(hint)
 	settings_panel.hide();gear.pressed.connect(func():
 		settings_panel.visible=not settings_panel.visible
 		if settings_panel.visible:settings_panel.position=(get_viewport().get_visible_rect().size-settings_panel.size)*.5
@@ -348,6 +357,26 @@ func apply_quality(index:int):
 	print("LAB_RT_QUALITY ",quality_index," spp=",effect.samples_per_frame," shadow_samples=",effect.live_shadow_samples)
 
 
+func build_legacy_dlss_settings(col:VBoxContainer):
+	legacy_dlss=OptionButton.new()
+	for label in ["Off - Native/FSR", "Quality", "Balanced", "Performance", "Auto"]:legacy_dlss.add_item(label)
+	legacy_dlss.select(4 if native_pt.dlss_supported else 0);legacy_dlss.disabled=not native_pt.dlss_supported
+	graphics_row(col,"DLSS Super Resolution",legacy_dlss)
+	legacy_dlss.item_selected.connect(func(_i):apply_legacy_dlss())
+	legacy_dlss_status=Label.new();legacy_dlss_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;legacy_dlss_status.custom_minimum_size.x=390.;col.add_child(legacy_dlss_status)
+	var note=Label.new();note.text="Native path tracing: optional launch profile, --nvidia-pt-preview. RR belongs to PT only.";note.custom_minimum_size.x=390.;note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;col.add_child(note)
+
+func apply_legacy_dlss():
+	if not is_instance_valid(legacy_dlss) or not native_pt.dlss_supported:return
+	native_pt.configure_sr(legacy_dlss.selected)
+	if native_pt.mode==0:
+		if enabled:update_resolution(true)
+		else:get_viewport().scaling_3d_scale=resolution_choice
+	else:
+		last_scale=get_viewport().scaling_3d_scale;get_viewport().msaa_3d=Viewport.MSAA_DISABLED
+	if is_instance_valid(raster_resolution_control):raster_resolution_control.disabled=native_pt.mode>0
+	print("LAB_LEGACY_DLSS_CONFIG ",native_pt.effective_dlss_label())
+
 func build_native_pt_settings(col:VBoxContainer):
 	pt_mode=OptionButton.new();pt_mode.add_item("Raster");pt_mode.add_item("NVIDIA Path tracing")
 	pt_mode.set_item_disabled(1,not native_pt.supported);pt_mode.select(0)
@@ -364,7 +393,7 @@ func build_native_pt_settings(col:VBoxContainer):
 	settings_panel.custom_minimum_size.y=590.
 
 func set_native_pt(on:bool):
-	if not native_pt.api_available or on==pt_active:return
+	if not pt_profile or on==pt_active:return
 	if on and not native_pt.supported:
 		if is_instance_valid(pt_mode):pt_mode.select(0)
 		rt_switch.set_pressed_no_signal(false)
@@ -387,7 +416,7 @@ func set_native_pt(on:bool):
 		get_viewport().scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR
 		get_viewport().scaling_3d_scale=resolution_choice
 		get_viewport().msaa_3d=raster_msaa
-		if is_instance_valid(pt_status):pt_status.text="Raster active. Legacy custom RTX requires the stock build."
+		if is_instance_valid(pt_status):pt_status.text="Raster active. Legacy optics available in the default startup profile."
 		if is_instance_valid(quality_description):quality_description.text="Path tracing quality is available in PT mode."
 	rt_switch.set_pressed_no_signal(pt_active)
 	if is_instance_valid(pt_mode):pt_mode.select(1 if pt_active else 0)

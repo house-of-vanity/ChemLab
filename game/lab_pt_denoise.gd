@@ -24,10 +24,11 @@ void main(){
  vec3 center=safe_color(texelFetch(color_tex,p,0).rgb);
  float depth=texelFetch(depth_tex,p,0).r;
  vec3 sum=vec3(0.),sum2=vec3(0.); float total=0.;
- // A 5x5 edge-aware spatial estimate handles disocclusions. Preserve same-plane
- // texture contrast through temporal convergence and a center contribution.
- for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){
-  ivec2 q=clamp(p+ivec2(x,y),ivec2(0),sz-1);
+ // Nine-tap edge-aware spatial estimate with a wider footprint on large
+ // buffers. Temporal accumulation supplies the remaining samples.
+ int stride=pc.width>=1800?2:1;
+ for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+  ivec2 q=clamp(p+ivec2(x,y)*stride,ivec2(0),sz-1);
   vec3 c=safe_color(texelFetch(color_tex,q,0).rgb);
   float d=texelFetch(depth_tex,q,0).r;
   float w=exp(-float(x*x+y*y)*.14)*depth_match(depth,d);

@@ -4,8 +4,13 @@ extends RefCounted
 ## XY bilinear interpolation and explicit Z interpolation in the shader.
 static var native_render_active=false
 static var native_detail=0
-static func active()->bool:
+static func fork_available()->bool:
 	return not OS.has_feature("web") and Engine.has_singleton("Streamline") and ClassDB.class_has_method(&"Environment",&"set_pathtracing_enabled")
+
+static func active()->bool:
+	# PT bindless and legacy custom optics use different texture types.
+	# Select a material profile before the scene creates its texture fields.
+	return fork_available() and ("--nvidia-pt-preview" in OS.get_cmdline_user_args() or "--nvidia-pt-smoke" in OS.get_cmdline_user_args())
 
 static func image_from_slices(slices:Array[Image])->Image:
 	assert(not slices.is_empty())

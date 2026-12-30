@@ -103,6 +103,9 @@ func _mount(builder:SurfaceTool,p:Vector2,center_z:float,radius:float,length:flo
 
 func _omni(n:String,p:Vector3,color:Color,energy:float,r:float,size:float):
 	var light=OmniLight3D.new();light.name=n;light.position=p;light.light_color=color;light.light_energy=energy;light.omni_range=r;light.omni_attenuation=1.35;light.light_size=size;light.shadow_enabled=false;add_child(light)
+	# Native fork raster area-light specular highlights are visible as solid
+	# disks on the sign acrylic. Use tube material for specular, not proxies.
+	if preload("res://lab_pt_atlas.gd").fork_available():light.light_specular=0.;light.light_energy*=.24
 
 # Compatibility has no reliable diffuse emissive GI. One static, soft
 # additive irradiance field follows the actual tube strokes.
@@ -130,6 +133,7 @@ func build(acrylic:Material,desktop:bool):
 	var plate=_backplate(outline);_mesh("Polished acrylic cutout",plate,acrylic)
 	var pink=_material(Color(1.,.035,.32),.24,0.,4.5)
 	var white=_material(Color(.73,.91,1.),.21,0.,3.85)
+	if preload("res://lab_pt_atlas.gd").fork_available():pink.emission_energy_multiplier=.38;white.emission_energy_multiplier=.27
 	_mesh("Magenta outline - emissive glass tube",_tubes([outline],.028,true),pink)
 	# Handwritten 'ChemLab': each stroke is a physical glass tube.
 	var paths:Array=[]

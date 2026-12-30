@@ -530,7 +530,6 @@ func set_native_pt_lighting(on:bool):
 				mat.emission_energy_multiplier=.38 if "Magenta" in mesh.name else .27
 			for node in neon.find_children("*","OmniLight3D",true,false):
 				native_pt_saved.neon_lights.append([node,node.light_energy])
-				node.light_energy*=.24
 		# Visible face of the weak rear pendant is already modelled on the
 		# front wall. Its luminous geometry must not be a fourth bright source.
 		for mesh in front_wall.find_children("*","MeshInstance3D",true,false):

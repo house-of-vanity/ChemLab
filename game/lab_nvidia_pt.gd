@@ -69,8 +69,17 @@ func configure(quality: int,requested_dlss: int,requested_rr: bool):
 		var denoiser=enum_value(&"RenderingServer",&"PT_DENOISER_DLSS_RAY_RECONSTRUCTION",1) if rr_requested else 0
 		environment.call("set_pathtracing_denoiser",denoiser)
 
+func configure_sr(requested_dlss:int):
+	if not dlss_supported:return
+	if telemetry_available:streamline.call("reset_runtime_dlss_status")
+	requested_mode=clampi(requested_dlss,0,4)
+	mode=auto_mode() if requested_mode==4 else requested_mode
+	rr_requested=false
+	viewport.scaling_3d_mode=dlss_enum if mode>0 else Viewport.SCALING_3D_MODE_FSR
+	viewport.scaling_3d_scale=[1.,.667,.58,.5][mode]
+
 func auto_mode()->int:
-	var size=viewport.get_visible_rect().size
+	var size=viewport.get_window().size
 	var pixels=size.x*size.y
 	return 1 if pixels<1450000. else (2 if pixels<2600000. else 3)
 

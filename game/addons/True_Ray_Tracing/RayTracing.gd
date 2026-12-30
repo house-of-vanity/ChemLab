@@ -2527,6 +2527,11 @@ func _initialize_rt() -> void:
 		1
 	)
 
+	if not raytracing_pipeline.is_valid():
+		push_error("RayTracingCompositorEffect: custom RT pipeline creation failed; keeping raster fallback.")
+		rt_supported = false
+		return
+
 	sbt = rd.hit_sbt_create(raytracing_pipeline, 1024)
 	sbt_range = rd.hit_sbt_range_alloc(sbt, 1)
 	if sbt_range == 0:
