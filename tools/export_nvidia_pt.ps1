@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$StockEditor,
     [Parameter(Mandatory=$true)][string]$ForkTemplate,
-    [Parameter(Mandatory=$true)][string]$StreamlineReleaseBin
+    [Parameter(Mandatory=$true)][string]$StreamlineReleaseBin,
+    [ValidatePattern("^[a-zA-Z0-9_-]+$")][string]$Variant="nvidia-pt"
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -15,7 +16,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $projectDir 'bin/chemlab_godot.dll')
 $old=[IO.File]::ReadAllText($cfg)
 $orig=[IO.File]::ReadAllText($project)
 if($old -match '\[preset\.1\]') {throw 'Expected isolated project with only Web preset; refusing to overwrite another Windows preset.'}
-$target=Join-Path $root 'target/nvidia-pt'
+$target=Join-Path (Join-Path $root 'target') $Variant
 New-Item -ItemType Directory -Path $target -Force | Out-Null
 $sdkFiles=Get-ChildItem -LiteralPath $sdk -File | Where-Object Extension -in '.dll','.txt'
 foreach($dll in ($sdkFiles | Where-Object Extension -eq '.dll')) {
@@ -34,7 +35,7 @@ custom_features=""
 export_filter="all_resources"
 include_filter="molecules/catalog.json"
 exclude_filter=""
-export_path="../target/nvidia-pt/ChemLab-PT.exe"
+export_path="../target/$Variant/ChemLab-PT.exe"
 script_export_mode=0
 
 [preset.1.options]

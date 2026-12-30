@@ -12,9 +12,15 @@ uniform sampler2D opaque_liquid_scene : hint_screen_texture, filter_linear, repe
 #undef LAB_REFLECTION_COLOR
 #endif
 uniform float volume_scattering=0.;
+#ifdef LAB_NATIVE_PT_ATLAS
+uniform sampler2D fluorescence_tex : filter_linear, repeat_disable;
+uniform sampler2D field_tex : filter_linear, repeat_disable;
+#include "res://shaders/lab_pt_atlas.gdshaderinc"
+#else
 uniform sampler3D fluorescence_tex : filter_linear, repeat_disable;
-uniform bool fluorescence_active=false;
 uniform sampler3D field_tex : filter_linear, repeat_disable;
+#endif
+uniform bool fluorescence_active=false;
 uniform sampler2D radius_tex : filter_linear, repeat_disable;
 uniform bool field_active=false;
 uniform int volume_samples : hint_range(12,64)=24;
@@ -80,8 +86,13 @@ void fragment(){
    if(r<.0001||length(p.xz)>r)continue;
    vec3 uv=vec3(p.x/(2.*r)+.5,y,p.z/(2.*r)+.5);
    vec3 lookup=clamp(uv,vec3(.001),vec3(.999));
+   #ifdef LAB_NATIVE_PT_ATLAS
+   if(field_active){vec4 field=PT_ATLAS_SAMPLE(field_tex,lookup,8.);sum+=field.rgb;weight+=field.a;}
+   if(fluorescence_active)fluorescence+=PT_ATLAS_SAMPLE(fluorescence_tex,lookup,8.).rgb*(24./float(volume_samples));
+#else
    if(field_active){vec4 field=texture(field_tex,lookup);sum+=field.rgb;weight+=field.a;}
    if(fluorescence_active)fluorescence+=texture(fluorescence_tex,lookup).rgb*(24./float(volume_samples));
+#endif
   }
   if(weight>.001)col=sum/weight;
  }

@@ -50,6 +50,16 @@ void fragment(){
  METALLIC=0.;
  SPECULAR=.43*reflection_scale;
  ALPHA=clamp(.025+face_alpha*.55+edge_alpha*(f*.48+rim*.62)+glint*.25,0.,.66);
+#ifdef LAB_NATIVE_PT_GLASS
+ // The NVIDIA renderer alpha-peels transparents (no refracted ray). Avoid
+ // injecting unavailable screen pixels into emission. Real light drives the
+ // low-roughness wet glass highlight; Fresnel controls thin-wall opacity.
+ ALBEDO=mix(glass_tint*.08,glass_tint*.52,rim*.55);
+ EMISSION=vec3(.0);
+ ROUGHNESS=max(.035,glass_roughness);
+ SPECULAR=.5;
+ ALPHA=clamp(face_alpha*.45+edge_alpha*(f*.48+rim*.45)+.012,0.,.72);
+#endif
 #ifdef LAB_HYBRID_OPTICS
  // A single opaque-scene sample shared across all transmissive surfaces.
  // The bounded Snell deviation uses each optical material's actual IOR.

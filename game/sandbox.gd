@@ -31,6 +31,7 @@ const OUTLINE=preload("res://lab_outline.gd")
 const LABWARE=preload("res://labware_models.gd")
 const MOTION=preload("res://lab_motion.gd")
 const HOSE_FLOW=preload("res://shaders/hose_flow.gdshader")
+const PT_ATLAS=preload("res://lab_pt_atlas.gd")
 const LIQUID_SHADER=preload("res://shaders/sandbox_liquid.gdshader")
 const PHASE_FX=preload("res://lab_phase_effects.gd")
 const OPTICAL=preload("res://lab_optical_profiles.gd")
@@ -2528,10 +2529,8 @@ func update_liquid_field(id:int,n:Dictionary,profile:PackedVector2Array,bottom:f
 	var shape_key=[snappedf(bottom,.001),snappedf(top,.001)]
 	if n.get("last_field_bytes",PackedByteArray())==field_key and n.get("last_field_shape",[])==shape_key:return
 	n["last_field_bytes"]=field_key;n["last_field_shape"]=shape_key
-	var tex:ImageTexture3D=n["field_tex"]
-	if tex==null:
-		tex=ImageTexture3D.new();tex.create(Image.FORMAT_RGBA8,8,8,8,false,slices);n["field_tex"]=tex
-	else:tex.update(slices)
+	var tex:Texture=PT_ATLAS.upload(n["field_tex"],slices)
+	n["field_tex"]=tex
 	var profile_img=Image.create(64,1,false,Image.FORMAT_RF)
 	for x in 64:profile_img.set_pixel(x,0,Color(GEOM.radius_at(profile,lerpf(bottom,top,float(x)/63.)),0.,0.))
 	var radius:ImageTexture=n["radius_tex"]

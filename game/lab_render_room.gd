@@ -3,6 +3,9 @@ extends Node3D
 ## placement, volume or flow calculations.
 const VIS=preload("res://lab_visuals.gd")
 const AUTHORED=preload("res://lab_authored_materials.gd")
+const PT_ATLAS=preload("res://lab_pt_atlas.gd")
+const GLASS_PT=preload("res://shaders/lab_glass_pt.gdshader")
+const LIQUID_PT=preload("res://shaders/sandbox_liquid_pt.gdshader")
 const GLASS_DESKTOP=preload("res://shaders/lab_glass_refractive.gdshader")
 const GLASS_HYBRID=preload("res://shaders/lab_glass_hybrid.gdshader")
 const GLASS_MOBILE=preload("res://shaders/lab_glass_mobile.gdshader")
@@ -77,11 +80,12 @@ static func change_optics_quality(scene:Node,on:bool):
 	print("LAB_OPTICS_QUALITY ", "enhanced" if on else "lite")
 
 static func optical_liquid_shader()->Shader:
+	if PT_ATLAS.active():return LIQUID_PT
 	return HYBRID_LIQUID if hybrid_optics() else STATIC_LIQUID
 
 static func glass(tint:Color=Color(.96,.98,1.,.04),edge:float=.46)->ShaderMaterial:
 	var m=ShaderMaterial.new()
-	m.shader=GLASS_DESKTOP if desktop_quality() else (GLASS_HYBRID if hybrid_optics() else GLASS_MOBILE)
+	m.shader=GLASS_PT if PT_ATLAS.active() else (GLASS_DESKTOP if desktop_quality() else (GLASS_HYBRID if hybrid_optics() else GLASS_MOBILE))
 	m.render_priority=3
 	m.set_shader_parameter("glass_tint",Vector3(tint.r,tint.g,tint.b))
 	m.set_shader_parameter("face_alpha",tint.a)
