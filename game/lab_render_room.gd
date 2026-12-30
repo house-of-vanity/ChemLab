@@ -23,9 +23,13 @@ const GEOM=preload("res://vessel_geometry.gd")
 const ROOM_LAYER=512
 const WEB_TRANSMISSION=preload("res://lab_web_optical_shadows.gd")
 const DESK_LAMP=preload("res://lab_desk_lamp.gd")
+const NEON_SIGN=preload("res://lab_neon_sign.gd")
 var desk_lamp:Node3D
 var rear:Node3D
 var side:Node3D
+var right_wall:Node3D
+var front_wall:Node3D
+var ceiling:Node3D
 var forward_quality=false
 var room_environment:Environment
 var optical_projection:Node3D
@@ -265,15 +269,8 @@ func _shelf(parent:Node3D,x:float,y:float,width:float,kind:int):
 		for i in 4:_beaker_prop(parent,Vector3(x-1.21+i*.79,y+.066,-4.97),[.73,.80,.62,.86][i],colors[(i+kind)%colors.size()],[.75,.90,.55,.76][i],_label_material(i),cap if i%2==0 else warm_cap,i%2)
 
 func _clock(parent:Node3D,p:Vector3):
-	# Analog kitchen timer with actual raised ticks, hands and enamel housing.
-	var brass=metal(Color("#ad956e"),.34);var ivory=solid(Color("#ebe4d0"),.49);var ink=solid(Color("#39433e"),.65)
-	var case=_cyl(parent,.51,.54,.13,p,brass);case.rotation.x=PI*.5
-	var face=_cyl(parent,.46,.47,.025,p+Vector3(0,0,.080),ivory);face.rotation.x=PI*.5
-	for i in 12:
-		var a=TAU*float(i)/12.;var tick=_box(parent,Vector3(.018,.075 if i%3==0 else .046,.008),p+Vector3(sin(a)*.39,cos(a)*.39,.096),ink);tick.rotation.z=-a
-	for h in [Vector2(.19,-1.1),Vector2(.30,1.04)]:
-		var hand=_box(parent,Vector3(.025,h.x,.010),p+Vector3(sin(h.y)*h.x*.5,cos(h.y)*h.x*.5,.11),ink);hand.rotation.z=-h.y
-	var knob=_cyl(parent,.045,.052,.033,p+Vector3(0,0,.125),brass);knob.rotation.x=PI*.5
+	var clock=preload("res://lab_wall_clock.gd").new()
+	parent.add_child(clock);clock.position=p;clock.build();clock.bind_model_owner(get_parent())
 
 func _wall_print(parent:Node3D,p:Vector3):
 	var wood=_finish(Color("#735039"),1.,.55);var paper=solid(Color("#ece0c7"),.95)
@@ -327,10 +324,12 @@ func _lab_details(parent:Node3D):
 	_box(parent,Vector3(.91,.34,.46),Vector3(1.62,2.13,-5.08),enamel)
 	var label=QuadMesh.new();label.size=Vector2(.86,.29);_mesh(parent,label,Vector3(1.62,2.13,-4.845),_label_material(3))
 	_box(parent,Vector3(.81,.08,.42),Vector3(1.62,2.34,-5.08),dark)
-	# Center wall is intentionally quiet; a small framed sketch and clock leave
-	# a breathing gap between the shelves, visible through the workbench glass.
-	_wall_print(parent,Vector3(0.,3.80,-5.37))
-	_clock(parent,Vector3(1.52,4.64,-5.32))
+	# Mounted neon artwork in the open wall bay, with its own optical geometry.
+	# The clock remains visible to the right without covering the contour.
+	var neon=NEON_SIGN.new();parent.add_child(neon);neon.position=Vector3(-.10,4.02,-5.35)
+	var acrylic=glass(Color(.97,.99,1.,.023),.25);acrylic.set_shader_parameter("ior",1.49);acrylic.set_shader_parameter("glass_roughness",.025)
+	neon.build(acrylic,forward_quality)
+	_clock(parent,Vector3(2.53,5.05,-5.32))
 
 func _cabinet(parent:Node3D,x:float):
 	var trim=solid(Color("#3e4e48"),.62)
@@ -373,11 +372,12 @@ func build(environment:Environment):
 	forward_quality=desktop_quality()
 	var op=RenderingServer.get_current_rendering_method()
 	environment.background_mode=Environment.BG_COLOR
-	environment.background_color=Color("#82938e")
+	environment.background_color=Color("#241e19")
 	environment.tonemap_mode=Environment.TONE_MAPPER_FILMIC
 	VIS.studio(environment)
+	environment.reflected_light_source=Environment.REFLECTION_SOURCE_DISABLED
 	environment.ambient_light_color=Color("#eaf0ef")
-	environment.ambient_light_energy=.42 if forward_quality else .26
+	environment.ambient_light_energy=.10
 	# Use modest SSAO only with the desktop renderer. The mobile/web path has
 	# the same material colors and composed light without screen-space passes.
 	if forward_quality:
@@ -389,15 +389,18 @@ func build(environment:Environment):
 		environment.ssao_radius=.48
 		environment.ssao_intensity=.85
 		environment.ssao_power=1.35
+		# Restrained optical bloom on bright real emissive tube intersections;
+		# do not tint or replace the renderer's direct/specular lighting.
+		environment.glow_enabled=true;environment.glow_intensity=.52;environment.glow_strength=.95;environment.glow_bloom=.008;environment.glow_hdr_threshold=1.35;environment.glow_hdr_scale=1.9
 	desk_lamp=DESK_LAMP.new();desk_lamp.name="Adjustable warm desk lamp";add_child(desk_lamp);desk_lamp.position=Vector3(-7.7,.0,-2.36);desk_lamp.build()
 	# Same lamp and room primitives in web and RTX; web retains its cheap light.
 	if not forward_quality:
 		desk_lamp.lamp_energy=1.80 if hybrid_optics() else 1.25;desk_lamp.set_power(true);desk_lamp.light.shadow_enabled=hybrid_optics();desk_lamp.uv_light.shadow_enabled=hybrid_optics()
-	var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,7.4,7.0);fill.omni_range=22.;fill.omni_attenuation=.9;fill.light_energy=.86 if forward_quality else (.66 if hybrid_optics() else .54);fill.light_color=Color("ffe6c8");fill.light_size=.82 if forward_quality else .28;add_child(fill)
-	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=.32 if forward_quality else (.13 if hybrid_optics() else .43);window.shadow_enabled=not forward_quality;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70
+	var fill=OmniLight3D.new();fill.name="Warm overhead fill";fill.position=Vector3(0.,10.9,18.0);fill.omni_range=34.;fill.omni_attenuation=.8;fill.light_energy=1.6 if forward_quality else 1.3;fill.light_color=Color("ffd295");fill.light_size=.82 if forward_quality else .28;add_child(fill)
+	var window=DirectionalLight3D.new();window.name="Cool natural window light";window.rotation_degrees=Vector3(-56.,-36.,0.);window.light_color=Color("d9e8ff");window.light_energy=0.0;window.shadow_enabled=not forward_quality;window.directional_shadow_max_distance=27.;window.shadow_opacity=.42 if hybrid_optics() else .70
 	if forward_quality:window.light_angular_distance=6.0
 	add_child(window)
-	environment.ambient_light_color=Color("f3e9da") if hybrid_optics() else Color("dfdfd3");environment.ambient_light_energy=.29 if forward_quality else (.32 if hybrid_optics() else .30)
+	environment.ambient_light_color=Color("f3e9da") if hybrid_optics() else Color("dfdfd3");environment.ambient_light_energy=.08 if forward_quality else .15
 
 	var bench=_bench_material()
 	var edge=solid(Color("#536052"),.45)
@@ -410,16 +413,37 @@ func build(environment:Environment):
 	_box(self,Vector3(.065,.085,10.2),Vector3(8.49,-.085,0.),edge)
 	_box(self,Vector3(17.,.14,.095),Vector3(0.,-.05,-5.035),metal_trim)
 	for x in [-5.64,0.,5.64]:_cabinet(self,x)
-	_plane(self,Vector2(45.,45.),Vector3(0.,-2.54,0.),Vector3.ZERO,_finish(Color("#7e857c"),2.,.76))
+	_plane(self,Vector2(18.,30.),Vector3(0.,-2.54,7.8),Vector3.ZERO,_finish(Color("#7e857c"),2.,.76))
 
 	rear=Node3D.new();rear.name="Rear laboratory backdrop";add_child(rear)
 	side=Node3D.new();side.name="Side laboratory backdrop";add_child(side)
 	var wall=_finish(Color("#a8aa97"),2.,.88)
 	var tile=ShaderMaterial.new();tile.shader=TILE_SHADER;AUTHORED.apply_shader(tile,"wall_ceramic",1.,.22)
-	_plane(rear,Vector2(20.,7.5),Vector3(0.,2.55,-5.47),Vector3(90.,0.,0.),wall)
-	_plane(rear,Vector2(20.,3.1),Vector3(0.,1.40,-5.445),Vector3(90.,0.,0.),tile)
-	_plane(side,Vector2(7.5,12.),Vector3(-8.78,2.55,0.),Vector3(0.,0.,-90.),wall)
-	_plane(side,Vector2(3.1,12.),Vector3(-8.755,1.40,0.),Vector3(0.,0.,-90.),tile)
+	# Enclosed room, camera orbit remains inside these extents. Two wall
+	# finishes share exactly the existing painted plaster and ceramic tile.
+	_plane(rear,Vector2(18.,16.),Vector3(0.,5.5,-5.47),Vector3(90.,0.,0.),wall)
+	_plane(rear,Vector2(18.,3.1),Vector3(0.,1.40,-5.445),Vector3(90.,0.,0.),tile)
+	_plane(side,Vector2(16.,29.),Vector3(-8.78,5.5,7.8),Vector3(0.,0.,-90.),wall)
+	_plane(side,Vector2(3.1,29.),Vector3(-8.755,1.40,7.8),Vector3(0.,0.,-90.),tile)
+	right_wall=Node3D.new();right_wall.name="Right laboratory wall";add_child(right_wall)
+	_plane(right_wall,Vector2(16.,29.),Vector3(8.78,5.5,7.8),Vector3(0.,0.,90.),wall)
+	_plane(right_wall,Vector2(3.1,29.),Vector3(8.755,1.40,7.8),Vector3(0.,0.,90.),tile)
+	front_wall=Node3D.new();front_wall.name="Front laboratory wall";add_child(front_wall)
+	_plane(front_wall,Vector2(18.,16.),Vector3(0.,5.5,22.18),Vector3(-90.,0.,0.),wall)
+	ceiling=Node3D.new();ceiling.name="Laboratory ceiling";add_child(ceiling)
+	_plane(ceiling,Vector2(18.,29.),Vector3(0.,13.5,7.8),Vector3(180.,0.,0.),_finish(Color("#8b8677"),2.,.90))
+	# Warm pendant fixture behind the normal camera ray, no white skylight.
+	_cyl(front_wall,.065,.065,2.54,Vector3(0.,12.23,18.),metal_trim)
+	_cyl(front_wall,.59,.28,.32,Vector3(0.,11.07,18.),solid(Color("#72624a"),.55))
+	_cyl(front_wall,.48,.48,.035,Vector3(0.,10.89,18.),_emit(Color("#ffd295"),1.8))
+	# Quiet stationery on the upper shelf lip: papers, pencil and clips.
+	var paper=solid(Color("#dfd3b8"),.87)
+	var stationery=Node3D.new();rear.add_child(stationery);stationery.name="Stationery"
+	for i in 3:
+		var sheet=_box(stationery,Vector3(.58,.012,.34),Vector3(-3.52,3.894+i*.013,-4.87),paper);sheet.rotation.y=.05*float(i)
+	var pencil=_cyl(stationery,.022,.022,.42,Vector3(-3.52,3.95,-4.91),solid(Color("#bc8c40"),.70));pencil.rotation.z=PI*.5
+	for i in 2:
+		var clip=_box(stationery,Vector3(.07,.014,.15),Vector3(-3.72+i*.12,3.95,-4.80),metal_trim);clip.rotation.y=.2*float(i)
 	# The sparse wall-mounted shelf composition leaves the center of the
 	# bench free, with recognizable lab silhouettes to refract in the glass.
 	_shelf(rear,-5.0,2.05,3.8,0)
@@ -456,14 +480,17 @@ func apply_optics_lighting():
 		desk_lamp.set_power(desk_lamp.enabled)
 		desk_lamp.light.shadow_enabled=enhanced;desk_lamp.uv_light.shadow_enabled=enhanced
 	var fill=get_node_or_null("Warm overhead fill") as OmniLight3D
-	if is_instance_valid(fill):fill.light_energy=.66 if enhanced else .54
+	if is_instance_valid(fill):fill.light_energy=1.3
 	var window=get_node_or_null("Cool natural window light") as DirectionalLight3D
-	if is_instance_valid(window):window.light_energy=.13 if enhanced else .43;window.shadow_opacity=.42 if enhanced else .70
+	if is_instance_valid(window):window.light_energy=0.0;window.shadow_opacity=.42 if enhanced else .70
 	room_environment.ambient_light_color=Color("f3e9da") if enhanced else Color("dfdfd3")
-	room_environment.ambient_light_energy=.32 if enhanced else .30
+	room_environment.ambient_light_energy=.15
 
 func update_view(camera_position:Vector3):
 	# A wall nearest an orbiting camera should not obscure the working area.
 	# This is visual culling only, independent of geometry/physics.
 	if rear!=null:rear.visible=camera_position.z>-5.37
 	if side!=null:side.visible=camera_position.x>-8.65
+	if right_wall!=null:right_wall.visible=camera_position.x<8.65
+	if front_wall!=null:front_wall.visible=camera_position.z<22.0
+	if ceiling!=null:ceiling.visible=camera_position.y<13.35

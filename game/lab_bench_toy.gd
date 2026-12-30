@@ -14,6 +14,8 @@ var spring_mat:ShaderMaterial
 var verts=PackedVector3Array()
 var normals=PackedVector3Array()
 var colors=PackedColorArray()
+var paint_uv=PackedVector2Array()
+var swatches:Array[Color]=[]
 var indices=PackedInt32Array()
 var clicks=0
 
@@ -21,11 +23,14 @@ func _add(mesh:Mesh,xform:Transform3D,c:Color):
 	var a=mesh.surface_get_arrays(0);var start=verts.size()
 	var v:PackedVector3Array=a[Mesh.ARRAY_VERTEX];var n:PackedVector3Array=a[Mesh.ARRAY_NORMAL]
 	var normal_matrix=xform.basis.inverse().transposed()
+	var slot=swatches.find(c)
+	if slot<0:slot=swatches.size();swatches.append(c)
+	var uv=Vector2((float(slot%16)+.5)/16.,(floorf(float(slot)/16.)+.5)/16.)
 	for i in v.size():
 		var p=xform*v[i];verts.append(p);normals.append((normal_matrix*n[i]).normalized())
 		# Tiny baked-in pigment variation gives matte sculpted material a little life.
 		var shade=1.+.025*sin(p.x*45.+p.y*37.+p.z*61.)
-		colors.append(Color(c.r*shade,c.g*shade,c.b*shade,c.a))
+		colors.append(Color(c.r*shade,c.g*shade,c.b*shade,c.a));paint_uv.append(uv)
 	var input:PackedInt32Array=a[Mesh.ARRAY_INDEX]
 	if input.is_empty():
 		for i in v.size():indices.append(start+i)
@@ -45,11 +50,13 @@ func _line(a:Vector3,b:Vector3,thickness:float,c:Color):
 	var axis=b-a
 	_box((a+b)*.5,Vector3(thickness,axis.length(),thickness),c,Basis(Quaternion(Vector3.UP,axis.normalized())))
 func _finish(parent:Node3D)->MeshInstance3D:
-	var a=[];a.resize(Mesh.ARRAY_MAX);a[Mesh.ARRAY_VERTEX]=verts;a[Mesh.ARRAY_NORMAL]=normals;a[Mesh.ARRAY_COLOR]=colors;a[Mesh.ARRAY_INDEX]=indices
+	var a=[];a.resize(Mesh.ARRAY_MAX);a[Mesh.ARRAY_VERTEX]=verts;a[Mesh.ARRAY_NORMAL]=normals;a[Mesh.ARRAY_TEX_UV]=paint_uv;a[Mesh.ARRAY_INDEX]=indices
 	var m=ArrayMesh.new();m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
 	var mi=MeshInstance3D.new();mi.mesh=m
-	var mat=StandardMaterial3D.new();mat.vertex_color_use_as_albedo=true;mat.roughness=.91;mat.metallic=0.;mi.material_override=mat;mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;parent.add_child(mi)
-	verts=PackedVector3Array();normals=PackedVector3Array();colors=PackedColorArray();indices=PackedInt32Array()
+	var im=Image.create(128,128,false,Image.FORMAT_RGBA8);im.fill(Color.WHITE)
+	for i in swatches.size():im.fill_rect(Rect2i((i%16)*8,floori(float(i)/16.)*8,8,8),swatches[i])
+	im.generate_mipmaps();var mat=StandardMaterial3D.new();mat.albedo_texture=ImageTexture.create_from_image(im);mat.roughness=.91;mat.metallic=0.;mi.material_override=mat;parent.add_child(mi)
+	verts=PackedVector3Array();normals=PackedVector3Array();colors=PackedColorArray();indices=PackedInt32Array();paint_uv=PackedVector2Array();swatches.clear()
 	return mi
 
 func _person(x:float,suited:bool):
@@ -122,9 +129,12 @@ func build():
 uniform vec2 bend=vec2(0.);
 void vertex(){ float t=clamp((VERTEX.y-.10)/.21,0.,1.);VERTEX.xz+=bend*t*t; }
 void fragment(){ ALBEDO=vec3(.44,.49,.50);METALLIC=.63;ROUGHNESS=.50; }"""
-	spring_mat=ShaderMaterial.new();spring_mat.shader=shader;spring.material_override=spring_mat
+	spring_mat=ShaderMaterial.new();spring_mat.shader=shader
+	var steel=StandardMaterial3D.new();steel.albedo_color=Color("#737d80");steel.metallic=.65;steel.roughness=.48;spring.material_override=steel
 	ride=Node3D.new();ride.position=Vector3(0,TOP,0);add_child(ride)
 	var wood=Color("9b704d");var frame=Color("536b66")
+	# A metal deck links the four bench feet to the visible coil spring.
+	_cyl(Vector3(0.,-.023,0.),.415,.046,Color("#667b79"));_cyl(Vector3(0.,-.060,0.),.12,.028,Color("#8e9796"))
 	for i in 3:_box(Vector3(0.,.105,-.095+float(i)*.095),Vector3(.83,.035,.086),wood.lightened(i*.035))
 	for i in 3:_box(Vector3(0.,.19+float(i)*.052,-.143),Vector3(.83,.044,.032),wood.lightened(i*.028),Basis(Vector3.RIGHT,-.08))
 	for side in [-1.,1.]:
@@ -151,6 +161,12 @@ func _process(delta:float):
 	angle=e*(previous*co+(velocity+DAMP*previous)*si/w)
 	velocity=e*(velocity*co-(DAMP*velocity+OMEGA*OMEGA*previous)*si/w)
 	var bend=Vector2(-angle.y,angle.x)*.22
-	ride.position=Vector3(bend.x,TOP,bend.y);ride.rotation=Vector3(angle.x,0.,angle.y);spring_mat.set_shader_parameter("bend",bend)
+	ride.position=Vector3(bend.x,TOP,bend.y);ride.rotation=Vector3(angle.x,0.,angle.y);spring_mat.set_shader_parameter("bend",bend);_update_spring(bend)
 	if angle.length()<.001 and velocity.length()<.012:
-		angle=Vector2.ZERO;velocity=Vector2.ZERO;ride.position=Vector3(0,TOP,0);ride.rotation=Vector3.ZERO;spring_mat.set_shader_parameter("bend",Vector2.ZERO);set_process(false)
+		angle=Vector2.ZERO;velocity=Vector2.ZERO;ride.position=Vector3(0,TOP,0);ride.rotation=Vector3.ZERO;spring_mat.set_shader_parameter("bend",Vector2.ZERO);_update_spring(Vector2.ZERO);set_process(false)
+
+func _update_spring(bend:Vector2):
+	# An affine spring deformation keeps a single stable GPU geometry buffer;
+	# the visible top moves with the bench while the bottom remains attached.
+	var slope=bend/(TOP-.101)
+	spring.transform=Transform3D(Basis(Vector3.RIGHT,Vector3(slope.x,1.,slope.y),Vector3.BACK),Vector3(-.101*slope.x,0.,-.101*slope.y))

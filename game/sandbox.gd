@@ -46,6 +46,10 @@ const LAYER_RAIL=preload("res://lab_layer_rail.gd")
 const PLATFORM=preload("res://lab_platform.gd")
 const LAYERED_VISUAL=preload("res://lab_layered_liquid.gd")
 const PLATFORM_PART=6
+const FIXED_PLATFORM=1000000
+const FIXED_PLATFORM_POS=Vector3(0.,0.,-2.95)
+const FIXED_PLATFORM_SIZE=Vector2(14.8,3.9)
+const FIXED_PLATFORM_HEIGHT=1.55
 const TYPES=["Beaker","Round flask","Test tube","Receiver","Condenser","Staged column","Platform","Tall mixer"]
 const PART_ICONS=["beaker","flask","tube","receiver","condenser","condenser","platform","tube"]
 const LAYERS=["NORMAL","Composition","pH","Temperature","Gas pressure","Motion","Phases","Surface Temperature"]
@@ -493,6 +497,7 @@ var render_room:Node3D
 func build_world():
 	var env=WorldEnvironment.new();var e=Environment.new();env.environment=e;add_child(env);rt_environment=env
 	render_room=RENDER_ROOM.new();render_room.name="Laboratory room";add_child(render_room);render_room.build(e)
+	var fixed=PLATFORM.new();add_child(fixed);fixed.position=FIXED_PLATFORM_POS;fixed.build(FIXED_PLATFORM,FIXED_PLATFORM_SIZE,FIXED_PLATFORM_HEIGHT);fixed.name="Immutable laboratory riser";platforms[FIXED_PLATFORM]=fixed;sync_platform_layout()
 	bench_toy=BENCH_TOY.new();render_room.rear.add_child(bench_toy)
 	# The right lower shelf has a free end beyond the reagent bottles.
 	bench_toy.position=Vector3(6.43,2.093,-5.04);bench_toy.scale=Vector3.ONE*.72;bench_toy.build()
@@ -541,6 +546,9 @@ func update_camera():
 	var radius=zoom
 	if facing.x<-.0001:radius=minf(radius,(CAMERA_EYE_MIN_X-pivot.x)/facing.x)
 	if facing.z<-.0001:radius=minf(radius,(CAMERA_EYE_MIN_Z+rear_camera_offset()-pivot.z)/facing.z)
+	if facing.x>.0001:radius=minf(radius,(8.58-pivot.x)/facing.x)
+	if facing.z>.0001:radius=minf(radius,(21.9-pivot.z)/facing.z)
+	if facing.y>.0001:radius=minf(radius,(12.9-pivot.y-.85)/facing.y)
 	camera.position=pivot+facing*maxf(.20,radius)+Vector3.UP*.85;camera.look_at(pivot+Vector3.UP*.85,Vector3.UP)
 	if render_room!=null:render_room.update_view(camera.global_position)
 	if WORLD_LABELS_ENABLED and is_instance_valid(throughput_overlay):throughput_overlay.orient(camera)
@@ -742,6 +750,12 @@ func build_vessel(id:int,kind:int,pos:Vector3):
 	var forms_label=text3(root,"",Vector3(0,h+1.34,0),.004);forms_label.hide()
 	nodes[id]={"root":root,"kind":kind,"imported":imported,"radius":r,"height":h,"rim_radius":rim_radius,"profile":profile,"level":profile[0].x,"last_fill":-1.,"gas_fill":-1.,"drawn_fill":0.,"ph_badge":ph_badge,"ph_strip":ph_strip,"ph_mark":-1,"forms_label":forms_label,"condensate":condensate,"condenser_vapor":condenser_vapor,"condenser_liquid":condenser_liquid,"steam_in":0.,"steam_reverse":false,"stage_overlay":stage_overlay,"stage_up":stage_up,"stage_out":stage_out,"stage_down":stage_down,"liquid":liquid,"phase_fx":phase_fx,"fluid_mat":lm,"field_tex":null,"radius_tex":null,"gas":gas_mesh,"cap":cap,"vent":plug,"vent_base":vent_base,"ambient_hint":ambient_hint,"motion_lines":motion_lines,"near_mesh":near_mesh,"near_grid":near_grid,"motion_label":motion_label,"motion_height":-1.,"entry_arrow":entry_arrow,"vent_plume":plume,"vent_out_rate":0.,"entry_phase":0.,"field_arrows":field_arrows,"field_read":field_read,"field_phase":0.,"transport":{},"condense_arrow":condense_arrow,"condense_drip":condense_drip,"condense_phase":0.,"condense_path_y":-1.,"condense_path":PackedVector3Array(),"heater":heater_node,"stir":stir,"selection":selection,"pick_shell":vessel,"ports":ports,"port_mounts":mounts,"port_fittings":fittings,"port_stoppers":stoppers,"hose_obstacles":hose_obstacles,"outline_parts":outline_parts,"outline_vent":[vent_base,plug,plug_knob],"tag":name,"read":read,"crystals":mmesh,"crystal_node":crystals,"extra_crystals":extra_crystals,"grid":grid,"grid_node":grid_node,"solid_mesh":sm}
 	positions[id]=pos
+func fit_fixed_platform(pos:Vector3,kind:int)->Vector3:
+	var fixed=platforms.get(FIXED_PLATFORM);var half=Vector2.ONE*dimensions(kind).x
+	if is_instance_valid(fixed) and pos.y<fixed.upper_y() and fixed.intersects(pos,half):
+		if fixed.contains(pos,half):pos.y=fixed.upper_y()
+		else:pos.z=maxf(pos.z,fixed.position.z+fixed.footprint.y*.5+half.y+.01)
+	return pos
 func place_vessel(kind:int,pos:Vector3)->int:
 	var id:int=world.add_vessel(kind)
 	if id<0:message("Workbench is full");return -1
@@ -749,6 +763,7 @@ func place_vessel(kind:int,pos:Vector3)->int:
 func platform_records()->Array:
 	var result:Array=[]
 	for id in platforms:
+		if id==FIXED_PLATFORM:continue
 		var p=platforms[id];result.append({"id":id,"pos":experiment_vec(p.position),"size":[p.footprint.x,p.footprint.y],"height":p.rise})
 	return result
 func sync_platform_layout():
@@ -759,6 +774,8 @@ func sync_platform_layout():
 			depth=-.85
 	if is_instance_valid(render_room) and is_instance_valid(render_room.rear):render_room.rear.position.z=depth
 func make_platform(pos:Vector3,size:Vector2=PLATFORM.DEFAULT_SIZE,height:float=PLATFORM.DEFAULT_HEIGHT,forced_id=-1)->int:
+	if (pos-FIXED_PLATFORM_POS).length()<.01 and size.distance_to(FIXED_PLATFORM_SIZE)<.01 and absf(height-FIXED_PLATFORM_HEIGHT)<.01:return FIXED_PLATFORM
+	if forced_id==FIXED_PLATFORM:return -1
 	var id=next_platform_id if forced_id<0 else forced_id
 	next_platform_id=maxi(next_platform_id,id+1)
 	var p=PLATFORM.new();add_child(p);p.position=pos;p.build(id,size,height);platforms[id]=p
@@ -824,7 +841,7 @@ func object_drag_point(screen:Vector2)->Vector3:
 func snap(p:Vector3)->Vector3:
 	var q=Vector3(snappedf(p.x,.5),p.y,snappedf(p.z,.5));q.y=support_height(q);return q
 func select_platform(id:int):
-	choose_vessel(-1);selected_platform=id if platforms.has(id) else -1
+	choose_vessel(-1);selected_platform=id if id!=FIXED_PLATFORM and platforms.has(id) else -1
 	LabShell.hide_touch_summary()
 	if is_instance_valid(platform_remove_button):platform_remove_button.visible=selected_platform>=0
 	if selected_platform>=0:message("Platform: hold to move; remove when empty.")
@@ -845,7 +862,7 @@ func platform_dependents(id:int)->Dictionary:
 		if int(note.get("attachment",{}).get("platform",-1)) in stack or support_owner(note["pos"]) in stack:notes_on.append(i)
 	return {"platforms":stack,"vessels":objects,"notes":notes_on}
 func move_platform(screen:Vector2):
-	if not platforms.has(platform_drag):return
+	if platform_drag==FIXED_PLATFORM or not platforms.has(platform_drag):return
 	var p=platforms[platform_drag];var dest=plane_height_point(screen,p.position.y)+drag_offset
 	dest.y=p.position.y
 	var depend=platform_dependents(platform_drag)
@@ -856,7 +873,7 @@ func move_platform(screen:Vector2):
 	for i in depend["notes"]:notes[i]["pos"]+=delta
 	sync_platform_layout();position_notes();refresh_links(false)
 func remove_platform():
-	if not platforms.has(selected_platform):return
+	if selected_platform==FIXED_PLATFORM or not platforms.has(selected_platform):return
 	var depend=platform_dependents(selected_platform)
 	if depend["platforms"].size()>1 or not depend["vessels"].is_empty() or not depend["notes"].is_empty():message("Clear the platform before removing it.");return
 	platforms[selected_platform].queue_free();platforms.erase(selected_platform);selected_platform=-1;platform_remove_button.hide();sync_platform_layout()
@@ -882,6 +899,7 @@ func physical_ray_pick(screen:Vector2)->Dictionary:
 	var origin=camera.project_ray_origin(screen);var ray=camera.project_ray_normal(screen)
 	var result={}
 	for id in platforms:
+		if id==FIXED_PLATFORM:continue
 		for mesh in platforms[id].parts():
 			result=consider_pick(result,mesh,origin,ray,{"kind":"platform","id":id})
 	for id in nodes:
@@ -3282,8 +3300,9 @@ func clear_lab():
 	for hose in hose_nodes.values():hose["root"].queue_free()
 	hose_nodes.clear()
 	nodes.clear();positions.clear();rows.clear();selected=-1
-	for p in platforms.values():p.queue_free()
-	platforms.clear();next_platform_id=0;selected_platform=-1;platform_remove_button.hide();sync_platform_layout()
+	for id in platforms.keys():
+		if id!=FIXED_PLATFORM:platforms[id].queue_free();platforms.erase(id)
+	next_platform_id=0;selected_platform=-1;platform_remove_button.hide();sync_platform_layout()
 	vessel_view_pins.clear();link_view_pins.clear()
 	world=ClassDB.instantiate("SandboxWorld");LabShell.sandbox_world=world;LabShell.sandbox_initialized=true
 	paused=false;play_button.icon=ICON.icon("pause");accumulator=0.;animation_credit=0.;animation_rate=1.;budget_limited=false;set_rate(1.);set_tool(0)
@@ -3304,7 +3323,7 @@ func load_preset(index:int):
 	for p in spec.get("platforms",[]):make_platform(p["pos"],p["size"],float(p["height"]))
 	var ids:Array=[]
 	for v in spec["vessels"]:
-		var id=place_vessel(v["kind"],v["pos"])
+		var pos:Vector3=v["pos"];pos=fit_fixed_platform(pos,int(v["kind"]));var id=place_vessel(v["kind"],pos)
 		ids.append(id)
 		if id>=0 and bool(v.get("wall_game_sample",false)):nodes[id]["wall_game_sample"]=true
 		if id>=0 and bool(v.get("aerator",false)):build_aerator(id)
@@ -3445,7 +3464,7 @@ func prepare_experiment_scene(scene:Dictionary)->Dictionary:
 	var poses:Array=scene["poses"];var saved_notes:Array=scene["notes"];var jet:Dictionary=scene["jet"]
 	var saved_platforms:Variant=scene.get("platforms",[])
 	if not saved_platforms is Array or saved_platforms.size()>12:return {"error":"Invalid platforms"}
-	var platform_ids={}
+	var platform_ids={FIXED_PLATFORM:true}
 	for p in saved_platforms:
 		if not p is Dictionary or not experiment_integer(p.get("id"),0,1000000) or not experiment_vector(p.get("pos"),10.) or not p.get("size") is Array or p["size"].size()!=2 or not experiment_number(p["size"][0],1.,15.) or not experiment_number(p["size"][1],1.,5.) or not experiment_number(p.get("height"),.5,2.):return {"error":"Invalid platform"}
 		if platform_ids.has(int(p["id"])):return {"error":"Repeated platform"}
@@ -3511,7 +3530,7 @@ func restore_experiment_scene(scene:Dictionary)->String:
 	for p in prepared["platforms"]:make_platform(experiment_vector3(p["pos"]),Vector2(p["size"][0],p["size"][1]),float(p["height"]),int(p["id"]))
 	for d in saved_rows:
 		var id=int(d["id"]);var p:Dictionary=pose_by_id[id]
-		build_vessel(id,int(d["kind"]),experiment_vector3(p["pos"]))
+		build_vessel(id,int(d["kind"]),fit_fixed_platform(experiment_vector3(p["pos"]),int(d["kind"])))
 		nodes[id]["wall_wetting"]=str(p.get("wall_wetting",WETTING.CLEAN))
 		nodes[id]["root"].rotation=experiment_vector3(p["rot"])
 		var board=nodes[id]["heater"];board.setpoint=clampf(float(p.get("heat_setpoint",d["target"])),0.,200.);world.restore_source_setting(id,board.setpoint);board.stir_setting=clampf(float(p.get("stir_setting",maxf(.05,float(d["stir"])))),.05,1.)
@@ -3522,6 +3541,7 @@ func restore_experiment_scene(scene:Dictionary)->String:
 		jet_foil.plate.position=experiment_vector3(jet["plate"]);jet_foil.sync_geometry(world);world.jet_pump(jet["on"],jet["direction"],jet["power"])
 	for n in saved_notes:
 		var restored:Dictionary=n.duplicate(true);restored["pos"]=experiment_vector3(n["pos"]);restored["running"]=false
+		if restored.has("attachment") and not platforms.has(int(restored["attachment"].get("platform",-1))):restored["attachment"]["platform"]=FIXED_PLATFORM
 		# Legacy illustration notes remain readable but their retired action is inert.
 		if int(restored["action"].get("kind",0))==4:restored["action"]={};restored["button"]="";restored["done"]=false
 		if int(restored["action"].get("kind",0)) in [9,10]:restored["done"]=false
@@ -4875,7 +4895,7 @@ func reset_view():
 	elif active_preset==PRESETS.LAYERED_SHOWCASE:
 		pivot=Vector3(-.7,1.1,.3);pitch=.34;zoom=13.5
 		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=15.8
-	elif active_preset==PRESETS.BUBBLE_SHOWCASE or not platforms.is_empty():
+	elif active_preset==PRESETS.BUBBLE_SHOWCASE or platforms.size()>1:
 		pivot=Vector3(0.,.55,.1);pitch=.54;zoom=18.5
 		if vp.x<vp.y:camera.keep_aspect=Camera3D.KEEP_WIDTH;zoom=21.5
 	elif active_preset in [PRESETS.FLUID_SHOWCASE,PRESETS.THERMAL_SHOWCASE,PRESETS.AMBIENT_SHOWCASE,PRESETS.ACID_SHOWCASE,PRESETS.ORGANIC_SHOWCASE,PRESETS.TRANSFER_SHOWCASE,PRESETS.BUBBLE_SHOWCASE,PRESETS.CONDENSATION_SHOWCASE,4]:
@@ -5956,15 +5976,15 @@ func platform_smoke():
 		if attached>=0:ok=ok and absf(note_visuals[attached].global_basis.z.normalized().dot(Vector3.BACK))>.99
 	print("PLATFORM_DEMO ",ok," rear_y=",nodes[5]["root"].position.y," note=",note_visuals[5].position)
 	load_preset(0);await get_tree().process_frame
-	begin_place(PLATFORM_PART);world_tap(camera.unproject_position(Vector3(0.,0.,0.)))
-	ok=ok and platforms.size()==1 and selected_platform>=0 and platform_remove_button.visible
+	begin_place(PLATFORM_PART);world_tap(camera.unproject_position(Vector3(0.,0.,2.3)))
+	ok=ok and platforms.size()==2 and selected_platform>=0 and platform_remove_button.visible
 	update_object_outline();ok=ok and object_outline.visible and object_outline.edge_count>0 and (object_outline.mask_rect==null or not object_outline.mask_rect.visible)
-	remove_platform();ok=ok and platforms.is_empty()
-	var base=Vector3(-1.,0.,-1.8)
+	remove_platform();ok=ok and platform_records().is_empty()
+	var base=Vector3(-1.,0.,2.8)
 	ok=ok and valid_platform_position(base,Vector2(3.4,1.75),1.3)
 	var pid=make_platform(base,Vector2(6.8,3.5),1.3)
-	var a_pos=Vector3(-2.7,1.3,-1.8);var b_pos=Vector3(.7,1.3,-1.8)
-	ok=ok and valid_position(a_pos,1) and valid_position(b_pos,4) and not valid_position(Vector3(-1.,0.,-1.8),0)
+	var a_pos=Vector3(-2.7,1.3,2.8);var b_pos=Vector3(.7,1.3,2.8)
+	ok=ok and valid_position(a_pos,1) and valid_position(b_pos,4) and not valid_position(Vector3(-1.,0.,2.8),0)
 	var a=place_vessel(1,a_pos);var b=place_vessel(4,b_pos)
 	ok=ok and world.connect_ports(a,1,b,0)
 	refresh_links(false)
@@ -5981,7 +6001,7 @@ func platform_smoke():
 	ok=ok and port_transform(a,1).origin.distance_to(port_before+Vector3(.4,0.,0.))<.03 and note_visuals[0].position.distance_to(note_before+Vector3(.4,0.,0.))<.03
 	var saved=JSON.parse_string(JSON.stringify(capture_experiment_scene()))
 	var err=restore_experiment_scene(saved);await get_tree().process_frame
-	ok=ok and err.is_empty() and platforms.size()==1 and nodes.size()==2 and world.links().size()==5 and notes[0].has("attachment")
+	ok=ok and err.is_empty() and platforms.size()==2 and nodes.size()==2 and world.links().size()==5 and notes[0].has("attachment")
 	ok=ok and absf(nodes[a]["root"].position.y-1.3)<.01 and absf(note_visuals[0].global_basis.z.normalized().dot(Vector3.BACK))>.99
 	print("PLATFORM_SMOKE ",ok," saved=",err," elevated_port=",port_transform(a,1).origin," sticker=",note_visuals[0].position)
 	get_tree().quit(0 if ok else 2)

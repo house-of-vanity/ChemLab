@@ -51,8 +51,8 @@ func build(owner:Node3D,env:WorldEnvironment):
 	effect.denoiser_enabled=true;effect.denoiser_strength=.68;effect.temporal_accumulation=true
 	# Deterministic dielectric rays and one-trace specular instead of noisy
 	# diffuse path tracing. Real glass reflection and refraction are retained.
-	effect.global_illumination=false;effect.gi_intensity=0.;effect.glossy_reflections=false;effect.frosted_glass=false;effect.soft_shadow_radius=.075;effect.ambient_strength=.31
-	effect.sync_world_environment=false;effect.sky_color=Color(.37,.35,.32);effect.sky_horizon_color=Color(.43,.40,.36);effect.sky_ground_color=Color(.24,.23,.21)
+	effect.global_illumination=false;effect.gi_intensity=0.;effect.glossy_reflections=false;effect.frosted_glass=false;effect.soft_shadow_radius=.075;effect.ambient_strength=.12
+	effect.sync_world_environment=false;effect.sky_color=Color(.095,.075,.052);effect.sky_horizon_color=Color(.11,.082,.054);effect.sky_ground_color=Color(.065,.052,.040)
 	var compositor=Compositor.new();compositor.compositor_effects=[effect];env.compositor=compositor
 	get_viewport().msaa_3d=Viewport.MSAA_DISABLED;get_viewport().scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR;get_viewport().fsr_sharpness=.15
 	baseline_exposure=environment.environment.tonemap_exposure;print("LAB_HDR_INITIAL requested=",get_window().hdr_output_requested," active=",DisplayServer.window_is_hdr_output_enabled());get_window().hdr_output_requested=false;environment.environment.tonemap_exposure=exposure_choice;update_hdr_status()

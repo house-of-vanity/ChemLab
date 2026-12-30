@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.0-rc15
+
+- Enclosed shared laboratory with a fixed common workbench, compatible placement and saved experiment restoration.
+- Real neon artwork with optical geometry, simulation-time analogue wall clock, and a colored articulated bench figurine in the shared scene.
+- Unified desktop RTX and browser room rendering, lighting and fixture improvements.
+
 ## v0.1.0-rc14
 
 - Passive, pressure- and gravity-driven transfer through ordinary side ports, including gas exchange when those ports are above the liquid surface.

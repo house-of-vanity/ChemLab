@@ -209,8 +209,8 @@ static func bubble_showcase()->Dictionary:
 		note("Water on coated glass: rounder drops, different contact angle and meniscus.",-2.,-1.0,"Run water",{"kind":13,"target":6,"material":"Water","amount_ml":.28}),
 		note("Glycerol: viscous wall flow and slower drop movement. Compare water and oil.",2.,-1.0,"Run glycerol",{"kind":13,"target":7,"material":"Glycerol","amount_ml":.28}),
 		note("Silicone oil on clean glass: spreading film and a flatter contact profile.",6.,-1.0,"Run oil",{"kind":13,"target":8,"material":"Silicone oil","amount_ml":.28})]
-	for n in rear_notes:n["attachment"]={"platform":0,"face":0,"u":n["pos"].x,"v":.80}
-	return {"name":"Bubbles, condensation & wetting","platforms":[{"pos":Vector3(0.,0.,-2.95),"size":Vector2(14.8,3.9),"height":1.55}],"vessels":[still,stirred,ethanol,oil,foam,warm,coated,glycerol,oil_run],"warmup_steps":45,"setup":[
+	for n in rear_notes:n["attachment"]={"platform":1000000,"face":0,"u":n["pos"].x,"v":.80}
+	return {"name":"Bubbles, condensation & wetting","vessels":[still,stirred,ethanol,oil,foam,warm,coated,glycerol,oil_run],"warmup_steps":45,"setup":[
 		air(0,0),air(1,0),air(2,0),air(3,0),air(4,0),dose(2,"Ethanol",0,2150.),dose(3,"Silicone oil",0,1200.),
 		equipment(0,true,107.,0.),equipment(1,true,107.,.55),equipment(2,true,86.,0.),air(5,1),dose(5,"Water",2,4.),equipment(5,true,80.,0.),air(6,0),air(7,0),air(8,0),dose(7,"Glycerol",0,1600.),dose(8,"Silicone oil",0,1200.)],
 		"notes":[
